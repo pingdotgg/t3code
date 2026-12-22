@@ -279,6 +279,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
+      command === "thread.close" ||
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||

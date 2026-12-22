@@ -96,7 +96,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 
 ## Reserved and platform shortcuts
 
-- `mod+w` (desktop) closes the focused terminal, the selected range of right-panel tabs, or the active tab if there is no range. On web, browsers intercept `mod+w`. Rebind `rightPanel.close` and `terminal.close` to a shortcut such as `alt+w`.
+- In the macOS app, **⌘W** closes the active conversation view. The focused terminal and Browser retain their own close actions. On Windows and Linux, `ctrl+w` closes the focused terminal, selected right-panel tabs, or the active right-panel tab. Web browsers intercept these shortcuts. Assign another key in **Settings → Keybindings** to use the **Close thread**, **Right Panel: Close**, or **Terminal: Close** command.
 - `mod+shift+t`: Reopens the last closed panel tab (files, diffs, PRs, browsers, devices) in order. Browser tabs reopen as fresh sessions. Rebind on web if your browser intercepts it.
 - Keep `!terminalFocus` when remapping shortcuts that shouldn't intercept terminal input. `sidebar.toggle` ignores `Ctrl+B` inside terminals so `tmux` keeps its prefix (`Cmd+B` still works on macOS).
 

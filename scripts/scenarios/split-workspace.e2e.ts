@@ -22,6 +22,11 @@ test(
       model: "showcase",
     });
     const third = await t3.thread({ project, title: "Third panel", messages: ["Third history"] });
+    const replacement = await t3.thread({
+      project: otherProject,
+      title: "Replacement panel",
+      messages: ["Replacement history"],
+    });
     await browser.setViewport({ width: 1440, height: 950 });
     await t3.open(first);
     const panels = browser.locator("[data-split-pane]:not([hidden])");
@@ -137,7 +142,7 @@ test(
       const pane = document.querySelector("[data-split-active]")!.getBoundingClientRect();
       return {
         start: { x: row.left + row.width / 2, y: row.top + row.height / 2 },
-        end: { x: pane.left + pane.width / 2, y: pane.top + pane.height * 0.35 },
+        end: { x: pane.left + pane.width / 2, y: pane.top + pane.height * 0.18 },
       };
     }, third.threadId);
     await browser.mouse.move(drop.start.x, drop.start.y);
@@ -209,9 +214,34 @@ test(
     await panels.last().getByRole("button", "New thread in a split panel", { exact: true }).click();
     await expect(panels).toHaveCount(4);
     const draft = browser.locator("[data-split-pane][data-split-active]");
-    await draft.getByRole("textbox").pressSequentially("A separate draft");
+    await draft.getByRole("textbox").waitFor();
+    await browser.keyboard.type("A separate draft");
     await expect(draft.getByRole("textbox")).toContainText("A separate draft");
     await app.screenshot("split-four-panels");
+    const replace = await browser.evaluate((id) => {
+      const row = document.querySelector(`[data-sidebar-row$=":${id}"]`)!.getBoundingClientRect();
+      const pane = [...document.querySelectorAll("[data-split-pane]")].find(
+        (element) => element.querySelector("h2")?.textContent === "Third panel",
+      )!;
+      const box = pane.getBoundingClientRect();
+      return {
+        id: pane.getAttribute("data-split-pane")!,
+        start: { x: row.left + row.width / 2, y: row.top + row.height / 2 },
+        end: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+      };
+    }, replacement.threadId);
+    const replacedPane = browser.locator(`[data-split-pane="${replace.id}"]`);
+    const beforeReplace = await geometry();
+    await browser.mouse.move(replace.start.x, replace.start.y);
+    await browser.mouse.down();
+    await browser.mouse.move(replace.start.x + 12, replace.start.y);
+    await browser.mouse.move(replace.end.x, replace.end.y);
+    await expect(preview).toContainText("Replace thread");
+    await app.screenshot("split-replace-preview");
+    await browser.mouse.up();
+    await expect(panels).toHaveCount(4);
+    await expect(replacedPane.getByRole("textbox", "Message Replacement panel")).toBeVisible();
+    expect(await geometry()).toEqual(beforeReplace);
     await firstEditor.click();
     await expect(
       browser
@@ -219,7 +249,14 @@ test(
         .getByRole("textbox", "Message First panel", { exact: true }),
     ).toBeVisible();
     const draftPanel = panels.last();
-    await draftPanel.getByRole("button", "Close panel", { exact: true }).click();
+    await browser.evaluate(() => {
+      Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+      return null;
+    });
+    await draftPanel.getByRole("textbox").click();
+    await browser.keyboard.press("Meta+w");
+    const closeDialog = screen.getByRole("alertdialog", "Close this thread?", { exact: true });
+    await closeDialog.getByRole("button", "Close thread", { exact: true }).click();
     await expect(panels).toHaveCount(3);
     await expect(browser.locator(`[data-sidebar-row$=":${third.threadId}"]`)).toBeVisible();
     await t3.open("/");

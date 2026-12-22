@@ -8,11 +8,16 @@ import { FlaskConicalIcon } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
-  MAX_SPLIT_WORKSPACE_INACTIVE_DIM,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
+import {
+  MAX_SPLIT_WORKSPACE_INACTIVE_DIM,
+  useSplitNewThreadPlacement,
+  useSplitWorkspaceInactiveDim,
+  useSplitWorkspacePreference,
+} from "~/splitWorkspace";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import {
   persistClientSettingsUpdate,
@@ -256,10 +261,9 @@ function BroadcastModeRow() {
 
 function SplitWorkspaceRow() {
   const searchableSetting = useSearchableSetting();
-  const enabled = useScopedSettings((settings) => settings.splitWorkspaceEnabled);
-  const newThreadPlacement = useScopedSettings((settings) => settings.splitWorkspaceNewThread);
-  const inactiveDim = useScopedSettings((settings) => settings.splitWorkspaceInactiveDim);
-  const updateSettings = useUpdateScopedSettings();
+  const [enabled, setEnabled] = useSplitWorkspacePreference();
+  const [newThreadPlacement, setNewThreadPlacement] = useSplitNewThreadPlacement();
+  const [inactiveDim, setInactiveDim] = useSplitWorkspaceInactiveDim();
   const gt = useGT();
   const dimRatio = inactiveDim / MAX_SPLIT_WORKSPACE_INACTIVE_DIM;
   const dimSliderStyle = {
@@ -272,11 +276,7 @@ function SplitWorkspaceRow() {
       devicePreference
       description={gt`Use up to four main threads in one workspace on wide screens.`}
       control={
-        <Switch
-          checked={enabled}
-          onCheckedChange={(checked) => updateSettings({ splitWorkspaceEnabled: Boolean(checked) })}
-          aria-label={gt`Split Workspace`}
-        />
+        <Switch checked={enabled} onCheckedChange={setEnabled} aria-label={gt`Split Workspace`} />
       }
     >
       {enabled ? (
@@ -289,9 +289,7 @@ function SplitWorkspaceRow() {
             max={MAX_SPLIT_WORKSPACE_INACTIVE_DIM}
             min={0}
             step={5}
-            onChange={(event) =>
-              updateSettings({ splitWorkspaceInactiveDim: Number(event.currentTarget.value) })
-            }
+            onChange={(event) => setInactiveDim(Number(event.currentTarget.value))}
             style={dimSliderStyle}
             type="range"
             value={inactiveDim}
@@ -306,11 +304,7 @@ function SplitWorkspaceRow() {
               ? gt`New threads open in a new panel`
               : gt`New threads open in the active panel`}
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => updateSettings({ splitWorkspaceNewThread: "ask" })}
-          >
+          <Button variant="outline" size="sm" onClick={() => setNewThreadPlacement("ask")}>
             <T>Ask again when creating a thread</T>
           </Button>
         </div>

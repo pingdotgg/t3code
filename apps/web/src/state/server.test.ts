@@ -95,6 +95,31 @@ afterEach(() => {
 });
 
 describe("createShortcutKeybindingsAtom", () => {
+  it("keeps the thread-close default with an older server's full keybindings", () => {
+    const legacyRules = DEFAULT_KEYBINDINGS.filter((rule) => rule.command !== "thread.close");
+    const { keybindings } = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: config(legacyRules),
+    });
+    const cmdW = { key: "w", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false };
+    expect(resolveShortcutCommand(cmdW, keybindings(), { platform: "MacIntel" })).toBe(
+      "thread.close",
+    );
+    expect(
+      resolveShortcutCommand(cmdW, keybindings(), {
+        platform: "MacIntel",
+        context: { terminalFocus: true },
+      }),
+    ).toBe("terminal.close");
+    const custom = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: config([...legacyRules, { key: "cmd+w", command: "sidebar.toggle" }]),
+    });
+    expect(resolveShortcutCommand(cmdW, custom.keybindings(), { platform: "MacIntel" })).toBe(
+      "sidebar.toggle",
+    );
+  });
+
   it("prefers this computer's connected environment without a primary", () => {
     const harness = makeHarness({
       localEnvironmentId: B,

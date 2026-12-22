@@ -12767,5 +12767,15 @@
   "716723cfbdee52ff": "Volver a preguntar al crear un hilo",
   "702686f194689cec": "No volver a preguntar",
   "8dabb545ec882201": "beta dividir paneles varias conversaciones lado a lado atenuar inactivos opacidad",
-  "e5e1352f7cc0393e": "Atenuar paneles inactivos"
+  "e5e1352f7cc0393e": "Atenuar paneles inactivos",
+  "aed763efb0a6d555": "Nuevo hilo",
+  "352cc1494759b7b5": "Reemplazar hilo",
+  "c7d8645ca3b7cb44": "¿Cerrar este hilo?",
+  "1e89304d1f5b6133": "La conversación y los borradores se conservan. Las tareas en curso continuarán.",
+  "0e7e709a27fdc545": "Cerrar hilo",
+  "97ef817cf428fd96": "Cerrar hilo",
+  "0af60c88ea75bd4c": "Confirmación al cerrar hilos",
+  "2aa3c19ab824ec2c": "Restablecer la confirmación al cerrar hilos",
+  "2a79675cf306ce2b": "Confirmar el cierre de hilos",
+  "034dd84f0b2803c4": "Preguntar antes de cerrar un hilo con un atajo de teclado."
 }

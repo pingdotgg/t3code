@@ -144,18 +144,10 @@ export function placeSplitTreePane(
   return equalizeRun(placed, axis, source);
 }
 
-export function splitPlacement(
-  x: number,
-  y: number,
-  allowCenter: boolean,
-  preferredAxis: SplitAxis,
-): SplitPlacement {
+export function splitPlacement(x: number, y: number): SplitPlacement {
   const byColumn = Math.min(x, 1 - x);
   const byRow = Math.min(y, 1 - y);
-  if (byColumn > 0.27 && byRow > 0.27) {
-    if (allowCenter) return "center";
-    return preferredAxis === "columns" ? (x < 0.5 ? "left" : "right") : y < 0.5 ? "top" : "bottom";
-  }
+  if (byColumn > 0.27 && byRow > 0.27) return "center";
   return byColumn < byRow ? (x < 0.5 ? "left" : "right") : y < 0.5 ? "top" : "bottom";
 }
 

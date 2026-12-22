@@ -10,5 +10,6 @@ export const SplitPaneContext = createContext<{
   findStore: typeof useThreadFindStore;
   canOpenPane: boolean;
   globalComposerRef: ComposerHandleRef | null;
+  closePane: () => void;
   openDraft: (draftId: DraftId) => void;
 } | null>(null);

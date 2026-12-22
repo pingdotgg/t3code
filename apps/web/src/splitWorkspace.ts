@@ -4,7 +4,12 @@ import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 
 import { DraftId } from "./lib/draftId";
-import { readLocalStorageValue, setLocalStorageItem } from "./hooks/useLocalStorage";
+import {
+  readLocalStorageValue,
+  setLocalStorageItem,
+  useLocalStorage,
+  writeLocalStorageValue,
+} from "./hooks/useLocalStorage";
 import { randomUUID } from "./lib/utils";
 import {
   placeSplitTreePane,
@@ -20,6 +25,35 @@ import {
   splitTreePanes,
 } from "./splitWorkspaceGeometry";
 import type { ThreadRouteTarget } from "./threadRoutes";
+
+export function useSplitWorkspacePreference() {
+  return useLocalStorage("t3code:split-workspace-enabled:v1", false, Schema.Boolean);
+}
+
+const newThreadPlacementKey = "t3code:split-workspace-new-thread:v1";
+const newThreadPlacementSchema = Schema.Literals(["ask", "new-panel", "active-panel"]);
+
+export function useSplitNewThreadPlacement() {
+  return useLocalStorage(newThreadPlacementKey, "ask", newThreadPlacementSchema);
+}
+
+export function readSplitNewThreadPlacement() {
+  return readLocalStorageValue(newThreadPlacementKey, "ask", newThreadPlacementSchema);
+}
+
+export function rememberSplitNewThreadPlacement(placement: "new-panel" | "active-panel") {
+  writeLocalStorageValue(newThreadPlacementKey, placement, "ask", newThreadPlacementSchema);
+}
+
+export const MAX_SPLIT_WORKSPACE_INACTIVE_DIM = 60;
+
+export function useSplitWorkspaceInactiveDim() {
+  return useLocalStorage(
+    "t3code:split-workspace-inactive-dim:v1",
+    20,
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_SPLIT_WORKSPACE_INACTIVE_DIM })),
+  );
+}
 
 export const MAX_SPLIT_PANES = 4;
 export const SPLIT_WORKSPACE_QUERY = "lg";

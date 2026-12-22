@@ -1,3 +1,4 @@
+import { useThreadCloseConfirmation } from "../../hooks/useThreadCloseConfirmation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -484,6 +485,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   } = useTheme();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const [confirmThreadClose, setConfirmThreadClose] = useThreadCloseConfirmation();
 
   const isTextGenerationModelDirty = !Equal.equals(
     settings.textGenerationModelSelection ?? null,
@@ -654,6 +656,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive
       ? [gt`Archive confirmation`]
       : []),
+    ...(!confirmThreadClose ? [gt`Thread close confirmation`] : []),
     ...(settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose
       ? [gt`Terminal close confirmation`]
       : []),
@@ -811,6 +814,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     });
     setHiddenNavigationEntries([]);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
+    setConfirmThreadClose(true);
     onRestored?.();
   };
 
@@ -879,6 +883,7 @@ export function GeneralSettingsPanel() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const [confirmThreadClose, setConfirmThreadClose] = useThreadCloseConfirmation();
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
@@ -1131,6 +1136,25 @@ export function GeneralSettingsPanel() {
                 updateSettings({ confirmThreadDelete: Boolean(checked) })
               }
               aria-label={gt`Confirm thread deletion`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("thread-close-confirmation")}
+          description={<T>Ask before closing a thread with a keyboard shortcut.</T>}
+          resetAction={
+            !confirmThreadClose ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset thread close confirmation to default`}
+                onClick={() => setConfirmThreadClose(true)}
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={confirmThreadClose}
+              onCheckedChange={setConfirmThreadClose}
+              aria-label={gt`Confirm thread closing`}
             />
           }
         />

@@ -16,8 +16,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
 import { useDeadlinePassed } from "../hooks/useDeadline";
-import { useClientSettings, useClientSettingsHydrationStatus } from "../hooks/useSettings";
-import { readSplitLayout } from "../splitWorkspace";
+import { readSplitLayout, useSplitWorkspacePreference } from "../splitWorkspace";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -37,6 +36,7 @@ const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
+  const { closedThread } = Route.useSearch();
   const { environments, isReady } = useEnvironments();
 
   if (authGateState.status === "hosted-static") {
@@ -44,7 +44,21 @@ function ChatIndexRouteView() {
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return <IndexDraftLanding />;
+  return closedThread ? <ClosedThreadLanding /> : <IndexDraftLanding />;
+}
+
+function ClosedThreadLanding() {
+  const navigate = Route.useNavigate();
+  return (
+    <SidebarInset role="main" className="h-dvh min-h-0">
+      {isElectron ? <WorkspacePageHeader electron /> : null}
+      <Empty className="flex-1">
+        <Button onClick={() => void navigate({ to: "/", search: {}, replace: true })}>
+          <T>New thread</T>
+        </Button>
+      </Empty>
+    </SidebarInset>
+  );
 }
 
 function IndexDraftLanding() {
@@ -56,14 +70,12 @@ function IndexDraftLanding() {
   const connected = useConnectedEnvironmentIds();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
-  const splitEnabled = useClientSettings((settings) => settings.splitWorkspaceEnabled);
-  const settingsHydration = useClientSettingsHydrationStatus();
+  const [splitEnabled] = useSplitWorkspacePreference();
   const [savedTarget] = useState(() => {
     const layout = readSplitLayout();
     return layout.panes.find((pane) => pane.id === layout.active)?.target;
   });
   const resumeSplit = splitEnabled ? savedTarget : undefined;
-  const waitingForSavedWorkspace = savedTarget !== undefined && settingsHydration === "pending";
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
   const startedAttemptRef = useRef<number | null>(null);
@@ -92,7 +104,7 @@ function IndexDraftLanding() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
   useEffect(() => {
-    if (waitingForSavedWorkspace || !isStillOnIndex()) return;
+    if (!isStillOnIndex()) return;
     if (resumeSplit) {
       if (resumeSplit.kind === "server") {
         void router.navigate({
@@ -127,9 +139,9 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject, resumeSplit, router, waitingForSavedWorkspace]);
+  }, [attempt, handleNewThread, mostRecentProject, resumeSplit, router]);
 
-  if (resumeSplit || waitingForSavedWorkspace) return null;
+  if (resumeSplit) return null;
   if (mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError
@@ -178,4 +190,6 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 
 export const Route = createFileRoute("/_chat/")({
   component: ChatIndexRouteView,
+  validateSearch: (search: Record<string, unknown>): { closedThread?: true } =>
+    search.closedThread === true ? { closedThread: true } : {},
 });

@@ -1125,6 +1125,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Confirmations"), msg("ask before thread chat history")],
   },
   {
+    id: "thread-close-confirmation",
+    title: msg("Thread close confirmation"),
+    to: "/settings/general",
+    searchTerms: [msg("Confirmations"), "Cmd+W"],
+  },
+  {
     id: "terminal-close-confirmation",
     title: msg("Terminal close confirmation"),
     to: "/settings/general",

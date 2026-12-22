@@ -12727,5 +12727,15 @@
   "716723cfbdee52ff": "Voltar a perguntar ao criar uma conversa",
   "702686f194689cec": "Não perguntar novamente",
   "8dabb545ec882201": "beta dividir painéis várias threads lado a lado esmaecer inativos opacidade",
-  "e5e1352f7cc0393e": "Esmaecer painéis inativos"
+  "e5e1352f7cc0393e": "Esmaecer painéis inativos",
+  "aed763efb0a6d555": "Nova conversa",
+  "352cc1494759b7b5": "Substituir conversa",
+  "c7d8645ca3b7cb44": "Fechar esta conversa?",
+  "1e89304d1f5b6133": "A conversa e os rascunhos serão mantidos. As tarefas em andamento continuarão.",
+  "0e7e709a27fdc545": "Fechar conversa",
+  "97ef817cf428fd96": "Fechar conversa",
+  "0af60c88ea75bd4c": "Confirmação ao fechar conversas",
+  "2aa3c19ab824ec2c": "Restaurar a confirmação ao fechar conversas",
+  "2a79675cf306ce2b": "Confirmar o fechamento de conversas",
+  "034dd84f0b2803c4": "Pedir confirmação antes de fechar uma conversa com um atalho de teclado."
 }

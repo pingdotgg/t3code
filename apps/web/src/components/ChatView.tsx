@@ -2,6 +2,7 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { useThreadCloseConfirmation } from "../hooks/useThreadCloseConfirmation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -95,6 +96,7 @@ import {
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { SplitPaneContext } from "./chat/splitPaneContext";
+import { ThreadCloseDialog } from "./chat/ThreadCloseDialog";
 import type { OpenSplitDraft } from "../splitWorkspace";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -277,7 +279,7 @@ import {
   lockSelectionDuringTimelineDrag,
   TIMELINE_SELECTION_DRAG_LOCK_CLASS,
 } from "~/lib/timelineSelectionDragLock";
-import { useThreadPopoutStore } from "~/threadPopoutStore";
+import { closeThreadPopout, useThreadPopoutStore } from "~/threadPopoutStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
@@ -2620,7 +2622,7 @@ export default function ChatView(props: ChatViewProps) {
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
-    !embedded && ownsWorkspaceActions && (splitPane ? "drawer" : true),
+    !embedded && ownsWorkspaceActions && (splitPane ? "split" : true),
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
   );
@@ -3358,6 +3360,20 @@ export default function ChatView(props: ChatViewProps) {
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
 
+  const [confirmThreadClose, setConfirmThreadClose] = useThreadCloseConfirmation();
+  const [threadCloseConfirmKey, setThreadCloseConfirmKey] = useState<string | null>(null);
+  if (
+    threadCloseConfirmKey !== null &&
+    (!ownsWorkspaceActions || backgroundThread || threadCloseConfirmKey !== routeThreadKey)
+  ) {
+    setThreadCloseConfirmKey(null);
+  }
+  const closeThread = () => {
+    if (splitPane) splitPane.closePane();
+    else if (poppedOut && routeThreadRef) closeThreadPopout(routeThreadRef);
+    else void navigate({ to: "/", search: { closedThread: true } });
+  };
+
   const findStepRef = useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     workspacePane: splitPane ? workspaceLayoutElement : null,
@@ -3379,6 +3395,12 @@ export default function ChatView(props: ChatViewProps) {
       ...terminalShortcuts,
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
+      "thread.close": ({ event }) => {
+        if (embedded || !ownsWorkspaceActions) return false;
+        if (event.repeat) return;
+        if (confirmThreadClose) setThreadCloseConfirmKey(routeThreadKey);
+        else closeThread();
+      },
       "rightPanel.close": ({ event }) => {
         if (!activeRightPanelSurface) return false;
         if (!event.repeat) closeActiveRightPanelSurfaceStable();
@@ -4969,6 +4991,17 @@ export default function ChatView(props: ChatViewProps) {
         </ChatRightPanel>
       ) : null}
 
+      {ownsWorkspaceActions && !backgroundThread && threadCloseConfirmKey === routeThreadKey ? (
+        <ThreadCloseDialog
+          key={routeThreadKey}
+          onCancel={() => setThreadCloseConfirmKey(null)}
+          onConfirm={(skipConfirmation) => {
+            setThreadCloseConfirmKey(null);
+            if (skipConfirmation) setConfirmThreadClose(false);
+            closeThread();
+          }}
+        />
+      ) : null}
       <RevertConfirmHost
         threadKey={routeThreadKey}
         environmentId={environmentId}

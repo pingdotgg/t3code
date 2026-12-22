@@ -12,11 +12,6 @@ import {
 } from "../../composerHandleContext";
 import { useComposerDraftStore, type DraftId } from "../../composerDraftStore";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import {
-  getClientSettings,
-  updateClientSettings,
-  useClientSettings,
-} from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { shortcutLabelForCommand, threadJumpCommandForIndex } from "../../keybindings";
@@ -34,6 +29,9 @@ import {
   promoteSplitPane,
   readSplitDraftDrag,
   readSplitLayout,
+  readSplitNewThreadPlacement,
+  rememberSplitNewThreadPlacement,
+  useSplitWorkspaceInactiveDim,
   saveSplitLayout,
   SPLIT_DROP_ATTRIBUTE,
   SPLIT_DROP_EVENT,
@@ -119,18 +117,11 @@ interface DockPreview {
   readonly placement: SplitPlacement;
 }
 
-function dockPlacement(
-  element: HTMLElement,
-  point: SplitThreadDrop["point"],
-  moving: boolean,
-  orientation: SplitLayout["orientation"],
-) {
+function dockPlacement(element: HTMLElement, point: SplitThreadDrop["point"]) {
   const bounds = element.getBoundingClientRect();
   return splitPlacement(
     (point.x - bounds.left) / bounds.width,
     (point.y - bounds.top) / bounds.height,
-    moving,
-    orientation,
   );
 }
 
@@ -162,7 +153,7 @@ export const SplitWorkspace = memo(function SplitWorkspace({
   const shownMaximized = wide && maximized === layout.active ? maximized : null;
   const isolated = shownMaximized ?? (wide ? null : layout.active);
   const count = layout.panes.length;
-  const inactiveDim = useClientSettings((settings) => settings.splitWorkspaceInactiveDim);
+  const [inactiveDim] = useSplitWorkspaceInactiveDim();
   const pendingSource = useRef<string | null>(null);
   const recentPanes = useRef<string[]>([]);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -177,17 +168,21 @@ export const SplitWorkspace = memo(function SplitWorkspace({
   );
   const previewSource = dockPreview?.source ?? "";
   const previewBounds =
-    dockPreview && tree
-      ? splitGeometry(
-          placeSplitTreePane(
-            tree,
-            previewSource,
-            dockPreview.destination,
-            dockPreview.placement,
-            dockPreview.source !== null,
-          ),
-        ).panes.get(previewSource)
-      : undefined;
+    dockPreview?.placement === "center" && dockPreview.source === null
+      ? isolated
+        ? fullSplitBounds
+        : geometry.panes.get(dockPreview.destination)
+      : dockPreview && tree
+        ? splitGeometry(
+            placeSplitTreePane(
+              tree,
+              previewSource,
+              dockPreview.destination,
+              dockPreview.placement,
+              dockPreview.source !== null,
+            ),
+          ).panes.get(previewSource)
+        : undefined;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route/layout to event handlers and device storage
   useLayoutEffect(() => {
@@ -301,7 +296,7 @@ export const SplitWorkspace = memo(function SplitWorkspace({
       request.resolve("cancel");
       return;
     }
-    const preference = getClientSettings().splitWorkspaceNewThread;
+    const preference = readSplitNewThreadPlacement();
     if (preference === "active-panel") {
       request.resolve("active-panel");
     } else if (preference === "new-panel" && latest.current.panes.length < MAX_SPLIT_PANES) {
@@ -318,7 +313,7 @@ export const SplitWorkspace = memo(function SplitWorkspace({
       finishNewThread("cancel");
     }
   }, [background, finishNewThread, routeKey, wide]);
-  const close = useStableCallback((id: string, unavailable: boolean = false) => {
+  const close = useStableCallback((id: string, reason?: "unavailable" | "shortcut") => {
     const current = latest.current;
     const next = closeSplitPane(current, id);
     if (current === next) return;
@@ -331,7 +326,11 @@ export const SplitWorkspace = memo(function SplitWorkspace({
       navigateToTarget(resolveTarget(nextPane.target));
     } else if (!nextPane && !background) {
       saveSplitLayout(next);
-      void navigate({ to: "/", replace: unavailable });
+      void navigate({
+        to: "/",
+        search: reason === "shortcut" ? { closedThread: true } : {},
+        replace: reason === "unavailable",
+      });
     }
   });
   const promote = useStableCallback((id: string, ref: ScopedThreadRef) => {
@@ -392,7 +391,15 @@ export const SplitWorkspace = memo(function SplitWorkspace({
       setDockPreview(null);
       return;
     }
-    const placement = dockPlacement(element, point, source !== null, latest.current.orientation);
+    const placement = dockPlacement(element, point);
+    if (
+      source === null &&
+      placement !== "center" &&
+      latest.current.panes.length >= MAX_SPLIT_PANES
+    ) {
+      setDockPreview(null);
+      return;
+    }
     setDockPreview((previous) =>
       previous?.destination === destination &&
       previous.source === source &&
@@ -410,24 +417,27 @@ export const SplitWorkspace = memo(function SplitWorkspace({
     }
     const current = latest.current;
     const existing = findSplitPane(current, detail.target, resolveTarget);
-    if (!existing && current.panes.length >= MAX_SPLIT_PANES) {
-      setDockPreview(null);
-      return;
-    }
     showDock(existing?.id ?? null, element, detail.point);
   });
   const externalDrop = useStableCallback((event: Event) => {
     setDockPreview(null);
     const element = event.target;
-    if (!(element instanceof HTMLElement) || !element.dataset.splitPane) return;
+    if (!wide || background || !(element instanceof HTMLElement) || !element.dataset.splitPane)
+      return;
     const { target: incoming, point } = (event as CustomEvent<SplitThreadDrop>).detail;
     const current = latest.current;
     const id = element.dataset.splitPane;
     const existing = findSplitPane(current, incoming, resolveTarget);
-    const placement = dockPlacement(element, point, existing !== undefined, current.orientation);
+    const placement = dockPlacement(element, point);
     if (existing) {
       move(existing.id, id, placement);
       activate(existing.id);
+      event.preventDefault();
+    } else if (placement === "center" && current.panes.some((pane) => pane.id === id)) {
+      const next = navigateSplitLayout({ ...current, active: id }, incoming, resolveTarget);
+      requestedFocus.current = id;
+      updateLayout(next);
+      navigateToTarget(resolveTarget(incoming));
       event.preventDefault();
     } else if (placement !== "center" && add(incoming, { paneId: id, edge: placement })) {
       event.preventDefault();
@@ -446,7 +456,7 @@ export const SplitWorkspace = memo(function SplitWorkspace({
   const nativeDrop = useStableCallback(
     (source: string, element: HTMLElement, point: SplitThreadDrop["point"]) => {
       const id = element.dataset.splitPane;
-      if (id) move(source, id, dockPlacement(element, point, true, latest.current.orientation));
+      if (id) move(source, id, dockPlacement(element, point));
       nativeEnd();
     },
   );
@@ -493,10 +503,14 @@ export const SplitWorkspace = memo(function SplitWorkspace({
         onDragOver={(event) => {
           if (!readSplitDraftDrag(event.dataTransfer)) return;
           const pane = draftDropTarget(event.target);
-          if (!pane) return;
+          const point = { x: event.clientX, y: event.clientY };
+          if (!pane || dockPlacement(pane, point) === "center") {
+            setDockPreview(null);
+            return;
+          }
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
-          showDock(null, pane, { x: event.clientX, y: event.clientY });
+          showDock(null, pane, point);
         }}
         onDrop={(event) => {
           const createDraft = readSplitDraftDrag(event.dataTransfer);
@@ -505,12 +519,7 @@ export const SplitWorkspace = memo(function SplitWorkspace({
           const paneId = pane?.dataset.splitPane;
           setDockPreview(null);
           if (!pane || !paneId) return;
-          const placement = dockPlacement(
-            pane,
-            { x: event.clientX, y: event.clientY },
-            false,
-            latest.current.orientation,
-          );
+          const placement = dockPlacement(pane, { x: event.clientX, y: event.clientY });
           if (placement === "center") return;
           event.preventDefault();
           createDraft((draftId) => add({ kind: "draft", draftId }, { paneId, edge: placement }));
@@ -577,7 +586,11 @@ export const SplitWorkspace = memo(function SplitWorkspace({
           >
             <div className="grid size-full place-items-center rounded-lg border-2 border-primary/60 bg-primary/15">
               <span className="rounded-md border border-primary/30 bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-sm">
-                {dockPreview?.placement === "center" ? gt`Swap panels` : gt`Split here`}
+                {dockPreview?.placement === "center"
+                  ? dockPreview.source === null
+                    ? gt`Replace thread`
+                    : gt`Swap panels`
+                  : gt`Split here`}
               </span>
             </div>
           </div>
@@ -598,7 +611,7 @@ function SplitNewThreadDialog(props: {
   const [remember, setRemember] = useState(false);
   const choose = (destination: "new-panel" | "active-panel") => {
     if (remember) {
-      void updateClientSettings({ splitWorkspaceNewThread: destination });
+      rememberSplitNewThreadPlacement(destination);
     }
     props.onChoose(destination);
   };
@@ -664,7 +677,7 @@ const WorkspacePane = memo(function WorkspacePane(props: {
   canReorder: boolean;
   globalComposerRef: ComposerHandleRef | null;
   onActivate: (id: string) => void;
-  onClose: (id: string, unavailable?: boolean) => void;
+  onClose: (id: string, reason?: "unavailable" | "shortcut") => void;
   onPromote: (id: string, ref: ScopedThreadRef) => void;
   onMaximize: (id: string) => void;
   onOrientation: () => void;
@@ -681,7 +694,7 @@ const WorkspacePane = memo(function WorkspacePane(props: {
   const composerRef = useRef<ComposerHandleRef["current"]>(null);
   const [findStore] = useState(createSplitFindStore);
   const eligibleDropTarget = wide && !background && !hidden;
-  const unavailable = useStableCallback(() => onClose(pane.id, true));
+  const unavailable = useStableCallback(() => onClose(pane.id, "unavailable"));
   const promoted = useStableCallback((ref: ScopedThreadRef) => onPromote(pane.id, ref));
 
   return (
@@ -815,6 +828,7 @@ const WorkspacePane = memo(function WorkspacePane(props: {
             findStore,
             canOpenPane: wide && props.count < MAX_SPLIT_PANES,
             globalComposerRef: props.globalComposerRef,
+            closePane: () => onClose(pane.id, "shortcut"),
             openDraft: props.onOpenDraft,
           }}
         >

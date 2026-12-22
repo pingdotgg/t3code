@@ -159,6 +159,7 @@ import {
   SPLIT_OPEN_EVENT,
   SPLIT_WORKSPACE_QUERY,
   startSplitDraftDrag,
+  useSplitWorkspacePreference,
   useSplitPaneKeys,
 } from "../splitWorkspace";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -1132,7 +1133,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const acknowledgeWoke = useMarkThreadVisited();
   // A Settings or Usage modal keeps the thread behind it current.
   const { shownTarget: routeTarget, modalOpen } = useShownThreadRouteTarget();
-  const splitEnabled = useClientSettings((settings) => settings.splitWorkspaceEnabled);
+  const [splitEnabled] = useSplitWorkspacePreference();
   const splitPaneKeys = useSplitPaneKeys();
   const splitWide = useMediaQuery(SPLIT_WORKSPACE_QUERY);
   const canSplit = splitEnabled && splitWide && routeTarget !== null && !modalOpen;
@@ -3443,7 +3444,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
                 canRename: !fromSearch,
                 // With Labs off, an open window still offers its way back.
-                canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
+                canPopout:
+                  threadPopoutsSupported &&
+                  (threadPopoutWindowsEnabled || splitEnabled || wasPoppedOut),
                 isPoppedOut: wasPoppedOut,
                 canOpenToSide: canSplit && !wasPoppedOut,
                 ...(threadKey === routeThreadKey

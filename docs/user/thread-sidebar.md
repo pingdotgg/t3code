@@ -10,7 +10,7 @@ The app remembers your choices on this device. New environments appear by defaul
 
 ## Work in multiple threads on one screen
 
-In the web or desktop app, enable **Settings → Labs → Split Workspace**. On wide screens, right-click a sidebar thread and choose **Open to the side**, or drag the sidebar thread toward the edge of a conversation. The highlighted rectangle shows where the new panel will open. Dropping a thread directly onto a composer still attaches it as context.
+In the web or desktop app, enable **Settings → Labs → Split Workspace**. On wide screens, right-click a sidebar thread and choose **Open to the side**, or drag the sidebar thread toward the edge of a conversation. The highlighted rectangle shows where the new panel will open. Drop a thread in the center of a panel to replace its conversation, even with four panels open. Dropping a thread directly onto a composer still attaches it as context. In the desktop app, right-click a thread and choose **Pop out into window** to open it in a separate window.
 
 When creating a thread, choose whether to add a panel or use the active panel. Select **Don't ask again** to remember your choice on this device. To reset it, go to **Settings → Labs → Split Workspace** and choose **Ask again when creating a thread**. Drag **New thread** from the sidebar toward an edge to place a draft directly, or click **New thread in a split panel** in the chat header to add it beside the open conversations.
 

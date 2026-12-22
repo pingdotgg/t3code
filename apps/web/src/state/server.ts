@@ -17,7 +17,10 @@ import {
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
-import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -175,9 +178,32 @@ export function createShortcutKeybindingsAtom(input: {
         : [...environments.values()].find(isConnectedWithConfig);
     return source?.serverConfig?.keybindings ?? null;
   });
-  return Atom.make((get): ServerConfig["keybindings"] =>
-    mergeWithDefaultKeybindings(get(customAtom) ?? []),
-  );
+  return Atom.make((get): ServerConfig["keybindings"] => {
+    const custom = get(customAtom) ?? [];
+    const closeThread = DEFAULT_RESOLVED_KEYBINDINGS.find(
+      (rule) => rule.command === "thread.close",
+    );
+    if (!closeThread || custom.some((rule) => rule.command === "thread.close")) {
+      return mergeWithDefaultKeybindings(custom);
+    }
+    // An older server can send its full defaults. Keep custom shortcuts after its close binding.
+    const legacyCloseIndex = custom.findIndex(
+      ({ command, shortcut, whenAst }) =>
+        command === "rightPanel.close" &&
+        shortcut.key === "w" &&
+        shortcut.modKey &&
+        !shortcut.metaKey &&
+        !shortcut.ctrlKey &&
+        !shortcut.shiftKey &&
+        !shortcut.altKey &&
+        whenAst?.type === "not" &&
+        whenAst.node.type === "identifier" &&
+        whenAst.node.name === "terminalFocus",
+    );
+    return mergeWithDefaultKeybindings(
+      legacyCloseIndex < 0 ? custom : custom.toSpliced(legacyCloseIndex + 1, 0, closeThread),
+    );
+  });
 }
 
 // Settings' presentations import this module; mirror their catalog order and
