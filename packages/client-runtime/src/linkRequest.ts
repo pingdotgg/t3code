@@ -104,6 +104,8 @@ export interface LinkableMachine {
   readonly connectOnly: boolean;
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
+  /** Runs threads in the cloud, and adds the projects it is sent by itself. */
+  readonly cloud?: true;
   /** This client's saved connection to it; null when it has none (T3 Connect only, link-through). */
   readonly saved: {
     readonly enabled: boolean;
@@ -160,6 +162,9 @@ export function linkableMachines(input: {
         connected: environment.connection.phase === "connected",
         connectOnly: false,
         linked: linkedIds.has(environment.environmentId),
+        ...(environment.serverConfig?.environment.capabilities.cloudThreads === true
+          ? { cloud: true as const }
+          : {}),
         saved: { enabled: environment.entry.enabled, connection: environment.connection },
         urls: [
           ...new Set([
@@ -188,6 +193,7 @@ export function linkableMachines(input: {
         connected: false,
         connectOnly: true,
         linked: linkedIds.has(environment.environmentId),
+        ...(descriptor?.capabilities.cloudThreads === true ? { cloud: true as const } : {}),
         saved: null,
         urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
       };

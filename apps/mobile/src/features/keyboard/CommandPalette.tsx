@@ -59,6 +59,8 @@ import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
+import { MOVE_TO_CLOUD_LABEL } from "@t3tools/client-runtime/state/cloudMove";
+import { moveThreadToCloud, useCanMoveToCloud } from "../../state/cloudMove";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
 import {
   threadCanChangeProject,
@@ -322,6 +324,8 @@ export function CommandPalette(props: {
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
+  const m = useMessages();
+  const canMoveToCloud = useCanMoveToCloud(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(
     () =>
@@ -513,6 +517,19 @@ export function CommandPalette(props: {
             navigation.navigate("ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
         });
       }
+      if (canMoveToCloud && activeThread != null && threadCanStartHandoff(activeThread.handoff)) {
+        actions.push({
+          key: "moveToCloud",
+          kind: "action",
+          title: m(MOVE_TO_CLOUD_LABEL),
+          searchTerms: ["cloud", "continue", "move", "hand off", "handoff"],
+          run: () =>
+            void moveThreadToCloud(activeThreadRef, m, {
+              thread: () => {},
+              machinePicker: () => navigation.navigate("ThreadHandoff", activeThreadRef),
+            }),
+        });
+      }
       if (
         canMoveThreads &&
         activeThread != null &&
@@ -600,6 +617,7 @@ export function CommandPalette(props: {
     canTriage,
     canShareWithGuest,
     canMoveThreads,
+    canMoveToCloud,
     canMoveWorkspace,
     navigation,
     projects,
@@ -611,6 +629,7 @@ export function CommandPalette(props: {
     threads,
     triageEnvironmentId,
     gt,
+    m,
   ]);
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(

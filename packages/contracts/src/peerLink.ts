@@ -19,6 +19,8 @@ export const PeerLink = Schema.Struct({
   expiresAt: Schema.DateTimeUtc,
   lastReachedAt: Schema.NullOr(Schema.DateTimeUtc),
   lastError: Schema.NullOr(Schema.String),
+  /** The peer said it runs threads in the cloud (`cloudThreads`) when it last answered. */
+  cloudThreads: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLink = typeof PeerLink.Type;
 
@@ -34,11 +36,13 @@ export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 
 /**
  * A link's name only, for a client that may read threads here but not manage access: enough to
- * name and open a linked environment's threads, without its addresses, access or health.
+ * name and open a linked environment's threads and to offer moving one to the cloud, without its
+ * addresses, access or health.
  */
 export const PeerLinkName = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
+  cloudThreads: PeerLink.fields.cloudThreads,
 });
 export type PeerLinkName = typeof PeerLinkName.Type;
 

@@ -11,6 +11,8 @@ import {
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
+  type RepositoryIdentity,
+  repositoryGroupingKeyOf,
   type RuntimeMode,
   type ThreadGroup,
   type ThreadHandoffOption,
@@ -18,6 +20,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -51,6 +54,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import { withoutAgentAdvice } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -97,8 +101,8 @@ export class ThreadHandoff extends Context.Service<
     >;
     /**
      * Moves `threadId` to `environmentId`, for its user. With `turnItemId` it accepts that
-     * request, and while the asking turn still runs the thread moves once it ends. Returns the
-     * state the move is in.
+     * request, and while the asking turn still runs the thread moves once it ends, as any move
+     * to a cloud does. Returns the state the move is in.
      */
     readonly start: (input: {
       readonly threadId: ThreadId;
@@ -183,7 +187,7 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
       ? "Update T3 Code on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
         ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-        : cause.message,
+        : withoutAgentAdvice(cause.message),
     cause,
   });
 
@@ -236,6 +240,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const addingProjects = yield* KeyedLock.make<string>();
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -256,6 +261,26 @@ const make = Effect.gen(function* () {
     capabilities: new Set(["orchestration"]),
     issuedAt: 0,
   });
+
+  /**
+   * The user moving the thread, whose own access adds the project there: its agent may be held
+   * to modes that cannot. The link's access still bounds it.
+   */
+  const userScopeFor = (
+    thread: OrchestrationV2AppThread,
+  ): McpInvocationContext.McpInvocationScope => {
+    const { thread: _agent, ...scope } = scopeFor(thread);
+    return {
+      ...scope,
+      thread: undefined,
+      client: {
+        sessionId: scope.requestNamespace,
+        label: thread.title,
+        access: "full-access",
+        senderThread: { environmentId: hereId, threadId: thread.id, title: thread.title },
+      },
+    };
+  };
 
   const setHandoff = (
     threadId: ThreadId,
@@ -280,7 +305,13 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.asVoid,
         Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+          (error) =>
+            new ThreadHandoffError({
+              reason: "refused",
+              // The orchestrator's own message names only the command; its reason is the cause.
+              message:
+                "cause" in error && typeof error.cause === "string" ? error.cause : error.message,
+            }),
         ),
       );
 
@@ -344,9 +375,8 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
-    scope: McpInvocationContext.McpThreadInvocationScope,
-    environmentId: EnvironmentId,
+  /** A project here with its repository, or undefined when that has no remote to know it by. */
+  const repositoryHere = Effect.fn("ThreadHandoff.repositoryHere")(function* (
     projectId: ProjectId,
   ) {
     const here = yield* projects.getById(projectId).pipe(
@@ -354,26 +384,40 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     // The project's own identity reads blank while its cache is cold.
-    const key =
+    const repository =
       here === undefined
-        ? undefined
-        : (yield* repositoryIdentities
+        ? null
+        : yield* repositoryIdentities
             .resolve(here.workspaceRoot)
-            .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
-    if (key === undefined) {
+            .pipe(Effect.orElseSucceed(() => null));
+    return here === undefined || repository === null ? undefined : { here, repository };
+  });
+  type RepositoryHere = Effect.Success<ReturnType<typeof repositoryHere>>;
+
+  const inspectRemoteProjects = Effect.fn("ThreadHandoff.inspectRemoteProjects")(function* (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+    source: RepositoryHere,
+    cloud: boolean,
+  ) {
+    if (source === undefined) {
       return {
         projectId: null,
         projectSelectionRequired: true,
-        reason: "Choose the destination project for this thread.",
+        reason: cloud
+          ? "This project has no Git remote, so the cloud cannot clone it. Push it to one, then move the thread again."
+          : "Choose the destination project for this thread.",
       } as const;
     }
+    const { repository } = source;
     const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
+    const sameOriginById = new Map<ProjectId, ThreadHandoffProjectChoice>();
     let cursor: number | null = 0;
     while (cursor !== null) {
       const page: {
         readonly projects: ReadonlyArray<
           ThreadHandoffProjectChoice & {
-            readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+            readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
           }
         >;
         readonly nextCursor: number | null;
@@ -381,24 +425,75 @@ const make = Effect.gen(function* () {
         .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
       for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
+        if (!repositoryIdentity) continue;
+        if (repositoryIdentity.canonicalKey === repository.canonicalKey) {
           matchesById.set(id, { id, title, workspaceRoot });
+        } else if (
+          repositoryGroupingKeyOf(repositoryIdentity) === repositoryGroupingKeyOf(repository)
+        ) {
+          sameOriginById.set(id, { id, title, workspaceRoot });
         }
       }
       cursor = page.nextCursor;
     }
-    const matches = [...matchesById.values()];
+    // A clone of a fork has no upstream remote, which is what names the repository here.
+    const matches = [...(matchesById.size > 0 ? matchesById : sameOriginById).values()];
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
+    // The move adds it there.
+    if (matches.length === 0 && cloud) return { projectId: null, reason: null } as const;
     return {
       projectId: null,
       projectSelectionRequired: true,
       reason:
         matches.length === 0
-          ? `No project there has this repository (${key}). Add it there first.`
+          ? `No project there has this repository (${repository.canonicalKey}). Add it there first.`
           : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
       ...(matches.length > 1 ? { projectChoices: matches } : {}),
     } as const;
   });
+
+  /** Has a cloud clone the repository and opens the same folder of it as a project. */
+  const addProjectThere = Effect.fn("ThreadHandoff.addProjectThere")(function* (
+    thread: OrchestrationV2AppThread,
+    environmentId: EnvironmentId,
+    handoffId: string,
+    { here, repository }: NonNullable<RepositoryHere>,
+  ) {
+    const scope = userScopeFor(thread);
+    const folder = `~/${repository.name ?? "project"}`;
+    const clone = (destinationPath: string) =>
+      forwarding.call(scope, ProjectToolkit.tools.t3_project_clone, environmentId, {
+        remoteUrl: repository.origin?.remoteUrl ?? repository.locator.remoteUrl,
+        destinationPath,
+      });
+    const { cwd } = yield* clone(folder).pipe(
+      // Such as a clone an earlier move was cut off from opening. One is never adopted.
+      Effect.catchIf(
+        (error) => error.message.startsWith("Destination path already exists"),
+        () => clone(`${folder}-${handoffId.slice(0, 8)}`),
+      ),
+    );
+    const below = path.relative(repository.rootPath ?? here.workspaceRoot, here.workspaceRoot);
+    const nested = below !== "" && !below.startsWith("..") && !path.isAbsolute(below);
+    const added = yield* forwarding.call(
+      scope,
+      ProjectToolkit.tools.t3_project_create,
+      environmentId,
+      {
+        title: here.title,
+        workspaceRoot: nested ? `${cwd}/${below.replaceAll("\\", "/")}` : cwd,
+        // The folder can be part of the work that has not been pushed.
+        ...(nested ? { createWorkspaceRootIfMissing: true } : {}),
+      },
+    );
+    return added.id;
+  }, Effect.mapError(fromRemote));
+
+  const isCloud = (environmentId: EnvironmentId) =>
+    links.get(environmentId).pipe(
+      Effect.map((link) => Option.getOrUndefined(link)?.cloudThreads === true),
+      Effect.orElseSucceed(() => false),
+    );
 
   /** A scratch folder that has become a Git checkout still moves with its history. */
   const remoteProject = Effect.fn("ThreadHandoff.remoteProject")(function* (
@@ -406,6 +501,8 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     thread: OrchestrationV2AppThread,
     requested: ProjectId | undefined,
+    /** The move under way, which a cloud adds a missing project for. */
+    handoffId?: string,
   ) {
     if (
       thread.worktreePath !== null &&
@@ -414,9 +511,23 @@ const make = Effect.gen(function* () {
     )
       return undefined;
     if (requested !== undefined) return requested;
-    const match = yield* inspectRemoteProject(scope, environmentId, thread.projectId);
-    if (match.projectId !== null) return match.projectId;
-    return yield* new ThreadHandoffError({ reason: "project_required", message: match.reason });
+    const source = yield* repositoryHere(thread.projectId);
+    const cloud = handoffId !== undefined && (yield* isCloud(environmentId));
+    const resolve = Effect.gen(function* () {
+      const match = yield* inspectRemoteProjects(scope, environmentId, source, cloud);
+      if (match.projectId !== null) return match.projectId;
+      if (match.reason === null && source !== undefined && handoffId !== undefined) {
+        return yield* addProjectThere(thread, environmentId, handoffId, source);
+      }
+      return yield* new ThreadHandoffError({
+        reason: "project_required",
+        message: match.reason ?? "Choose the destination project for this thread.",
+      });
+    });
+    // Threads of one repository moving at once must not each add it.
+    return yield* cloud && source !== undefined
+      ? addingProjects.withLock(`${environmentId} ${source.repository.canonicalKey}`, resolve)
+      : resolve;
   });
 
   /** The thread's subagents, newest last, each with the thread it ran in. */
@@ -662,9 +773,10 @@ const make = Effect.gen(function* () {
   /** The move itself, from `departing`: package, send, import, then mark departed. */
   const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
     thread: OrchestrationV2AppThread,
-    handoff: Departing,
+    starting: Departing,
   ) {
     const threadId = thread.id;
+    let handoff = starting;
     const previous = recovering.get(threadId);
     const recovery: Recovery =
       previous?.handoffId === handoff.handoffId ? previous : { handoffId: handoff.handoffId };
@@ -680,7 +792,20 @@ const make = Effect.gen(function* () {
         handoff.sentScratch !== undefined
           ? undefined
           : (handoff.projectId ??
-            (yield* remoteProject(scope, handoff.environmentId, thread, undefined)));
+            (yield* remoteProject(
+              scope,
+              handoff.environmentId,
+              thread,
+              undefined,
+              handoff.handoffId,
+            )));
+      // Resolved once and kept, so a restart mid-move lands in the same project.
+      if (projectId !== undefined && handoff.projectId === undefined) {
+        handoff = { ...handoff, projectId };
+        yield* setHandoff(threadId, "departing", handoff, `project:${projectId}`).pipe(
+          Effect.uninterruptible,
+        );
+      }
       const project = yield* projects.getById(thread.projectId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
@@ -1111,6 +1236,7 @@ const make = Effect.gen(function* () {
         notGit &&
         records.thread.worktreePath !== null &&
         (yield* managedFolders.isScratchProject(records.thread.projectId));
+      const source = notGit ? undefined : yield* repositoryHere(records.thread.projectId);
       const options = yield* Effect.forEach(
         listed,
         (link) =>
@@ -1137,10 +1263,11 @@ const make = Effect.gen(function* () {
                   "This thread's folder is not a Git repository with a commit, so it cannot move.",
               };
             }
-            return yield* inspectRemoteProject(
+            return yield* inspectRemoteProjects(
               scopeFor(records.thread),
               link.environmentId,
-              records.thread.projectId,
+              source,
+              link.cloudThreads === true,
             ).pipe(
               Effect.map((match) => ({ ...destination, ...match })),
               Effect.catch((error) =>
@@ -1338,13 +1465,13 @@ const make = Effect.gen(function* () {
       const projectHint =
         input.projectId ??
         (request?.environmentId === input.environmentId ? request.projectId : undefined);
-      // Resolved once and kept, so a restart mid-move lands in the same project.
-      const projectId = yield* remoteProject(
-        scopeFor(thread),
-        input.environmentId,
-        thread,
-        projectHint,
-      );
+      const cloud = link.cloudThreads === true;
+      // Resolved once and kept, so a restart mid-move lands in the same project. A cloud may
+      // have to clone it first, which is part of the move and shows in its notice.
+      const projectId =
+        cloud && projectHint === undefined
+          ? undefined
+          : yield* remoteProject(scopeFor(thread), input.environmentId, thread, projectHint);
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       const busy = records.runs.some((run) =>
         ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
@@ -1361,11 +1488,19 @@ const make = Effect.gen(function* () {
       // Once the move starts, the server owns it even if the client stops waiting.
       return yield* Effect.gen(function* () {
         if (busy) {
-          // The agent that asked is still in its turn; anything else the user stops first.
-          if (request === undefined) {
+          // The agent that asked is still in its turn, and a cloud move waits for one too;
+          // anything else the user stops first.
+          if (request === undefined && !cloud) {
             return yield* new ThreadHandoffError({
               reason: "refused",
               message: "The thread is running a turn. Stop it, then move it.",
+            });
+          }
+          // Its turn would start before the move could, and call it off.
+          if (request === undefined && records.runs.some((run) => run.status === "queued")) {
+            return yield* new ThreadHandoffError({
+              reason: "refused",
+              message: "A message is still queued in this thread. Remove it or let it run first.",
             });
           }
           const pending: OrchestrationV2ThreadHandoff = {
@@ -1373,7 +1508,10 @@ const make = Effect.gen(function* () {
             ...base,
             acceptedAt: DateTime.formatIso(yield* DateTime.now),
           };
-          yield* setHandoff(input.threadId, current, pending, "pending", undefined, request.id);
+          yield* setHandoff(input.threadId, current, pending, "pending", undefined, request?.id);
+          if (request === undefined) {
+            yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
+          }
           // The turn may have ended while the other machine was asked about its projects.
           yield* settle(input.threadId);
           const settled = yield* threads

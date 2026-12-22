@@ -45,8 +45,13 @@ export function handoffRequestDisplay(
   }
 }
 
-/** What a link made from the move card lets agents here do there, until the user picks. */
-export const HANDOFF_LINK_DEFAULT_ACCESS: AuthMcpClientAccess = "approval-required";
+/**
+ * What a link made from the move card lets agents here do there, until the user picks. A cloud
+ * adds the projects it is sent, which a link below full access may not.
+ */
+export const handoffLinkDefaultAccess = (
+  machine: Pick<LinkableMachine, "cloud"> | undefined,
+): AuthMcpClientAccess => (machine?.cloud === true ? "full-access" : "approval-required");
 
 /**
  * Machines the thread's environment has no link to yet, which this client is connected to and

@@ -186,6 +186,7 @@ import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
+import { canMoveToCloud, moveThreadToCloud } from "../state/cloudMove";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import {
   buildThreadRouteParams,
@@ -3417,6 +3418,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canContinueElsewhere:
                   threadCanStartHandoff(thread.handoff) &&
                   readCanMoveThreads(threadRef.environmentId),
+                canMoveToCloud: canMoveToCloud(thread),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
                 canRename: !fromSearch,
                 // With Labs off, an open window still offers its way back.
@@ -3515,6 +3517,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "move-workspace":
             openThreadWorkspaceDialog(threadRef, "project");
+            return;
+          case "move-to-cloud":
+            await moveThreadToCloud(threadRef, thread, messages);
             return;
           case "continue-elsewhere":
             openThreadHandoffDialog(threadRef);

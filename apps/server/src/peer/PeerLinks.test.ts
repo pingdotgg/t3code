@@ -150,6 +150,15 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       expect(
         (yield* a.links.list).map(({ environmentId, status }) => [environmentId, status]),
       ).toEqual([[box.environmentId, "reachable"]]);
+      // The names say which link is a cloud without asking it.
+      yield* Ref.set(b.descriptor, {
+        ...box,
+        capabilities: { ...box.capabilities, cloudThreads: true },
+      });
+      yield* a.links.list;
+      expect(yield* a.links.names).toEqual([
+        { environmentId: box.environmentId, label: "Box", cloudThreads: true },
+      ]);
 
       // The caller's limits narrow the link's access; they never widen it.
       expect(

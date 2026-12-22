@@ -7,8 +7,10 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import {
   threadCanChangeProject,
+  threadCanStartHandoff,
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
+import { MOVE_TO_CLOUD_LABEL } from "@t3tools/client-runtime/state/cloudMove";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
@@ -91,6 +93,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { usePromptSuggestion } from "./usePromptSuggestion.ts";
+import { cloudMoves, moveThreadToCloud } from "../../state/cloudMove.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -547,6 +550,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
+  const cloudMove = useAtomValue(cloudMoves.cloudMoveAtom(environmentId));
   const canMoveWorkspace =
     useCanMoveThreadWorkspace(environmentId) &&
     shell !== null &&
@@ -694,6 +698,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     );
   };
 
+  const canMoveToCloud =
+    cloudMove !== null &&
+    shell !== null &&
+    !isProviderSubagent &&
+    threadCanStartHandoff(shell.handoff);
   const canContinueElsewhere =
     canMoveThreads &&
     shell !== null &&
@@ -798,6 +807,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             icon: "folder",
             disabled: !threadRuntimeCanArchive(shell.runtime),
             onPress: () => navigation.push("ThreadWorkspace", { ...threadRef, mode: "project" }),
+          },
+        ]
+      : []),
+    ...(canMoveToCloud
+      ? [
+          {
+            id: "thread-move-to-cloud",
+            title: m(MOVE_TO_CLOUD_LABEL),
+            icon: "cloud",
+            onPress: () =>
+              void moveThreadToCloud(threadRef, {
+                thread: () => {},
+                machinePicker: () => navigation.push("ThreadHandoff", threadRef),
+              }),
           },
         ]
       : []),

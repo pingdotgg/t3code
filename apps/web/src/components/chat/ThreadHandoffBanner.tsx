@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { HANDOFF_STAYS_BEHIND } from "@t3tools/client-runtime/state/cloudMove";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import {
   threadAwaitsAdoption,
@@ -11,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { mSource, msg, useGT } from "gt-react";
+import { mSource, msg, useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -84,6 +85,7 @@ export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   const adopt = useAtomCommand(threadHandoffEnvironment.adopt, { reportFailure: false });
@@ -151,7 +153,7 @@ export function useThreadHandoffBannerItem(
         variant: "info",
         icon,
         title: gt`Moving to ${{ machine }} when this turn ends`,
-        description: gt`Sending a message keeps it here instead.`,
+        description: `${gt`Sending a message keeps it here instead.`} ${m(HANDOFF_STAYS_BEHIND)}`,
         actions: (
           <Button
             size="xs"
@@ -181,7 +183,13 @@ export function useThreadHandoffBannerItem(
         ),
       };
     case "departing":
-      return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: gt`Moving to ${{ machine }}…`,
+        description: m(HANDOFF_STAYS_BEHIND),
+      };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
       return {

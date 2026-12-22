@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
+  handoffLinkDefaultAccess,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
@@ -92,7 +92,7 @@ function PendingHandoffRequest(props: {
     reportDefect: false,
   });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
-  const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
+  const [pickedAccess, setAccess] = useState<AuthMcpClientAccess | null>(null);
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Two taps can land before a re-render; this guard is synchronous.
@@ -116,6 +116,7 @@ function PendingHandoffRequest(props: {
   // This device creates the link's code there, which its session must be allowed to.
   const mayLink = useEnvironmentScope(pickedLinkable?.environmentId ?? null, AuthAccessWriteScope);
   const toLink = mayLink ? pickedLinkable : undefined;
+  const access = pickedAccess ?? handoffLinkDefaultAccess(toLink);
   const chosen = pickedLinkable === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
   const suggestedProject =
@@ -123,7 +124,7 @@ function PendingHandoffRequest(props: {
   const needsProject =
     suggestedProject === undefined &&
     (toLink !== undefined
-      ? targets.data?.scratch !== true
+      ? targets.data?.scratch !== true && toLink.cloud !== true
       : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },

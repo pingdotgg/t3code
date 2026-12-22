@@ -5,6 +5,7 @@ import {
   EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
+  type ExecutionEnvironmentDescriptor,
   managedCapabilityDenial,
   MCP_PEER_LINK_SOFTWARE_ID,
   type PeerLink,
@@ -149,6 +150,7 @@ interface PeerLinkRow {
   readonly last_reached_at: string | null;
   readonly last_error: string | null;
   readonly fenced: number;
+  readonly cloud_threads: number;
 }
 
 const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -331,6 +333,7 @@ const make = Effect.gen(function* () {
       expiresAt: DateTime.makeUnsafe(row.fenced === 1 ? row.expires_at : row.linked_at),
       lastReachedAt: row.last_reached_at === null ? null : DateTime.makeUnsafe(row.last_reached_at),
       lastError: row.last_error,
+      ...(row.cloud_threads === 1 ? { cloudThreads: true } : {}),
     } satisfies PeerLink;
   }, Effect.catch(failStorage));
 
@@ -588,6 +591,7 @@ const make = Effect.gen(function* () {
       expiresAt: DateTime.add(now, { seconds: issued.expires_in }),
       lastReachedAt: now,
       lastError: null,
+      ...(peer.capabilities.cloudThreads === true ? { cloudThreads: true } : {}),
     };
     // The token goes under a name of its own before the row points at it,
     // so the row and its token are replaced together.
@@ -602,11 +606,11 @@ const make = Effect.gen(function* () {
       yield* sql`
         INSERT INTO peer_environment_links (
           environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
-          last_reached_at, last_error, fenced
+          last_reached_at, last_error, fenced, cloud_threads
         ) VALUES (
           ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
           ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
-          ${DateTime.formatIso(now)}, NULL, 1
+          ${DateTime.formatIso(now)}, NULL, 1, ${linked.cloudThreads === true ? 1 : 0}
         )
         ON CONFLICT (environment_id) DO UPDATE SET
           secret_name = excluded.secret_name,
@@ -617,7 +621,8 @@ const make = Effect.gen(function* () {
           linked_at = excluded.linked_at,
           expires_at = excluded.expires_at,
           last_reached_at = excluded.last_reached_at,
-          last_error = NULL
+          last_error = NULL,
+          cloud_threads = excluded.cloud_threads
       `.pipe(Effect.catch(failStorage));
       return previous;
     }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
@@ -644,14 +649,23 @@ const make = Effect.gen(function* () {
   const linkUnlessLinked: PeerLinks["Service"]["linkUnlessLinked"] = (input) =>
     linkWith(input, true);
 
-  /** A peer's label follows its machine name, so the link takes the one its own address answers with. */
-  const withLabel = (link: PeerLink, label: string) =>
-    label === link.label
-      ? Effect.succeed(link)
-      : sql`
-          UPDATE peer_environment_links SET label = ${label}
-          WHERE environment_id = ${link.environmentId}
-        `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
+  /** The link as its own address now describes the peer: its name, and whether it is a cloud. */
+  const asAnswered = (
+    link: PeerLink,
+    peer: Pick<ExecutionEnvironmentDescriptor, "label" | "capabilities">,
+  ) => {
+    const { label } = peer;
+    const cloud = peer.capabilities.cloudThreads === true;
+    if (label === link.label && cloud === (link.cloudThreads === true)) return Effect.succeed(link);
+    const { cloudThreads: _cloudThreads, ...rest } = link;
+    return sql`
+      UPDATE peer_environment_links SET label = ${label}, cloud_threads = ${cloud ? 1 : 0}
+      WHERE environment_id = ${link.environmentId}
+    `.pipe(
+      Effect.ignoreCause({ log: true }),
+      Effect.as<PeerLink>({ ...rest, label, ...(cloud ? { cloudThreads: true } : {}) }),
+    );
+  };
 
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
@@ -666,7 +680,7 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
+    return { ...(yield* asAnswered(link, answered.value)), status: "reachable" };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
@@ -689,7 +703,13 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     return links.flatMap((link) =>
       DateTime.isGreaterThan(link.expiresAt, now)
-        ? [{ environmentId: link.environmentId, label: link.label }]
+        ? [
+            {
+              environmentId: link.environmentId,
+              label: link.label,
+              ...(link.cloudThreads === true ? { cloudThreads: true } : {}),
+            },
+          ]
         : [],
     );
   });
@@ -836,7 +856,7 @@ const make = Effect.gen(function* () {
         });
       }
       return {
-        link: yield* withLabel(link, peer.label),
+        link: yield* asAnswered(link, peer),
         url,
         token: new TextDecoder().decode(stored.value),
         capabilities: peer.capabilities,

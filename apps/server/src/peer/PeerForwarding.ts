@@ -192,9 +192,10 @@ const make = Effect.gen(function* () {
       args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, args.clientRequestId);
     }
     // So a message sent there names the thread that sent it, even to a client that cannot reach here.
+    // A user acting for one of their threads, as when moving it, names it in the scope.
     const sender =
       caller === undefined
-        ? undefined
+        ? scope.client?.senderThread
         : {
             environmentId: scope.environmentId,
             threadId: caller.id,

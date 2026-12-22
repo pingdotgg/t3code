@@ -301,6 +301,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  /** The folder a clone asked of the other environment ends in, instead of cloning there. */
+  clonedThere?: string,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -320,7 +322,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined
+      lostImportReplies === undefined && clonedThere === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -329,9 +331,12 @@ const makeLaptop = (
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
                 call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
+                  (clonedThere !== undefined && tool.name === "t3_project_clone"
+                    ? Effect.succeed({ cwd: clonedThere, remoteUrl: "", repository: null } as never)
+                    : peer.call(scope, tool, environmentId, input)
+                  ).pipe(
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import"
+                      lostImportReplies !== undefined && tool.name === "t3_thread_import"
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -1648,6 +1653,58 @@ it.live(
         expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a supervised thread's move to a cloud waits for its turn and adds the project there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const cloud = descriptorOf("environment-box", "Box", { cloudThreads: true });
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [], cloud);
+      const releases = yield* Queue.unbounded<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Queue.take(releases),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        boxRepo,
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.handoff.start_();
+      const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      // Its agent could not add a project there; the user moving it can.
+      yield* a.orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("command:supervise:laptop-login"),
+        threadId,
+        runtimeMode: "approval-required",
+      });
+      expect((yield* a.handoff.options(threadId)).options).toEqual([
+        { environmentId: box.environmentId, label: "Box", projectId: null, reason: null },
+      ]);
+      const accepted = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(accepted.state).toBe("pending");
+
+      yield* Queue.offer(releases, undefined);
+      yield* Fiber.join(seeding);
+      const { handoff } = (yield* until(a.orchestrator, threadId, ({ thread }) =>
+        ["departed", "failed"].includes(thread.handoff?.state ?? ""),
+      )).thread;
+      expect(handoff).toMatchObject({ state: "departed" });
+      if (handoff?.state !== "departed") return;
+      const there = yield* b.orchestrator.getThreadProjection(handoff.threadId);
+      expect(there.thread.runtimeMode).toBe("approval-required");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a move accepted while startup recovery runs departs when its turn ends", () =>

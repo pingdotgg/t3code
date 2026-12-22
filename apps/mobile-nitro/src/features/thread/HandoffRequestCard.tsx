@@ -1,8 +1,8 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
+  handoffLinkDefaultAccess,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
@@ -136,7 +136,7 @@ function PendingHandoffRequest(props: {
         m(msg("Could not load linked machines.")))
       : null;
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
-  const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
+  const [pickedAccess, setAccess] = useState<AuthMcpClientAccess | null>(null);
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -157,6 +157,7 @@ function PendingHandoffRequest(props: {
   const pickedLinkable = linkable.find((machine) => machine.environmentId === wanted);
   const mayLink = useEnvironmentScope(pickedLinkable?.environmentId ?? null, AuthAccessWriteScope);
   const toLink = mayLink ? pickedLinkable : undefined;
+  const access = pickedAccess ?? handoffLinkDefaultAccess(toLink);
   const chosen = pickedLinkable === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
   const suggestedProject =
@@ -164,7 +165,7 @@ function PendingHandoffRequest(props: {
   const needsProject =
     suggestedProject === undefined &&
     (toLink !== undefined
-      ? targetsData?.scratch !== true
+      ? targetsData?.scratch !== true && toLink.cloud !== true
       : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },

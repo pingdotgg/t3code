@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
@@ -10,6 +10,7 @@ import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { cloudMoves } from "~/state/cloudMove";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
@@ -32,6 +33,7 @@ import { useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
+  useAtomMount(cloudMoves.cloudMovesAtom);
   const request = useAtomValue(threadHandoffDialog.atom);
   if (request === null) return null;
   const close = () => threadHandoffDialog.close(request);

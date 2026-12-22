@@ -4,10 +4,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { HANDOFF_STAYS_BEHIND } from "@t3tools/client-runtime/state/cloudMove";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 
@@ -78,6 +79,7 @@ function AdoptMovedThread(props: {
  */
 export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThreadShell }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const openThread = useOpenLinkedThread();
   const openLinkedRead = useOpenLinkedThreadRead();
@@ -175,12 +177,12 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           : gt`Could not move to ${{ machine }}`;
   const detail =
     handoff.state === "pending"
-      ? gt`Sending a message keeps it here instead.`
-      : handoff.state === "departed"
-        ? gt`This copy is read-only.`
-        : handoff.state === "failed"
-          ? handoff.lastError
-          : null;
+      ? `${gt`Sending a message keeps it here instead.`} ${m(HANDOFF_STAYS_BEHIND)}`
+      : handoff.state === "departing"
+        ? m(HANDOFF_STAYS_BEHIND)
+        : handoff.state === "departed"
+          ? gt`This copy is read-only.`
+          : handoff.lastError;
 
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
@@ -192,7 +194,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
       >
         {title}
       </Text>
-      {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
+      <Text className="text-sm text-foreground-secondary">{detail}</Text>
       {handoff.state === "pending" ? (
         <Button
           label={gt`Keep it here`}

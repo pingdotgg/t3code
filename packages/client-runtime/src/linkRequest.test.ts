@@ -100,7 +100,7 @@ const presentation = (
       options.reported === undefined
         ? null
         : ({
-            environment: { platform: { machine: "laptop" } },
+            environment: { platform: { machine: "laptop" }, capabilities: {} },
             directEndpoints: options.reported.map((httpBaseUrl) => ({
               kind: "tailnet",
               httpBaseUrl,

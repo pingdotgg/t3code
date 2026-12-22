@@ -297,6 +297,8 @@ function submenuOrSingle<A extends ThreadListMenuAction>(
 export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
   input: {
     readonly direct: readonly A[];
+    /** Move to cloud, for a user who has one: a single press, so never inside a submenu. */
+    readonly cloud?: readonly A[];
     readonly secondary?: readonly A[];
     readonly organize?: readonly A[];
     readonly handOff?: readonly A[];
@@ -331,6 +333,7 @@ export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
   ];
   return [
     ...input.direct,
+    ...(input.cloud ?? []),
     ...submenuOrSingle(
       {
         id: "more",

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { HANDOFF_STAYS_BEHIND } from "@t3tools/client-runtime/state/cloudMove";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -203,12 +204,12 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
           : m(msg`Could not move to ${{ machine }}`);
   const detail =
     handoff.state === "pending"
-      ? m(msg("Sending a message keeps it here instead."))
-      : handoff.state === "departed"
-        ? m(msg("This copy is read-only."))
-        : handoff.state === "failed"
-          ? handoff.lastError
-          : null;
+      ? `${m(msg("Sending a message keeps it here instead."))} ${m(HANDOFF_STAYS_BEHIND)}`
+      : handoff.state === "departing"
+        ? m(HANDOFF_STAYS_BEHIND)
+        : handoff.state === "departed"
+          ? m(msg("This copy is read-only."))
+          : handoff.lastError;
 
   return (
     <View
@@ -222,11 +223,9 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
       >
         {title}
       </Text>
-      {detail === null ? null : (
-        <Text fontSize={14} color={theme.secondary}>
-          {detail}
-        </Text>
-      )}
+      <Text fontSize={14} color={theme.secondary}>
+        {detail}
+      </Text>
       {handoff.state === "pending" ? (
         <Button
           label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}

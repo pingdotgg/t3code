@@ -80,6 +80,16 @@ const NOTHING_SENT =
 const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
+const UNREACHABLE_ADVICE =
+  "Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.";
+
+/** A failure as a user reads it: without what it tells an agent to do next. */
+export const withoutAgentAdvice = (message: string) =>
+  [NOTHING_SENT, OUTCOME_UNKNOWN, UNREACHABLE_ADVICE].reduce(
+    (text, advice) => text.replace(` ${advice}`, ""),
+    message,
+  );
+
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
  * was, whether the call can have run there, and whether to retry. All stay
@@ -90,7 +100,7 @@ export const transportFailure = {
   unreachable: (didNotAnswer: string) =>
     new OrchestratorMcpFailure({
       code: "orchestration_error",
-      message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
+      message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. ${UNREACHABLE_ADVICE}`,
     }),
   /** The peer answered the reachability check, then no session started. */
   sessionNotStarted: new OrchestratorMcpFailure({

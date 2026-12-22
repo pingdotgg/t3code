@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useState } from "react";
@@ -34,6 +34,7 @@ import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
+import { cloudMoves } from "./state/cloudMove.ts";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
@@ -216,6 +217,8 @@ export function App() {
 }
 
 function NativeChromeSync() {
+  // Loaded ahead, so a thread row's menu has it when it opens.
+  useAtomMount(cloudMoves.cloudMovesAtom);
   const theme = useTheme();
   const { uiFonts } = useAppearanceTypography();
   const hasConnections = useAtomValue(

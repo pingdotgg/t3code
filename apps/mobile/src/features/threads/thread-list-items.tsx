@@ -122,6 +122,8 @@ import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
+import { MOVE_TO_CLOUD_LABEL } from "@t3tools/client-runtime/state/cloudMove";
+import { moveThreadToCloud, useCanMoveToCloud } from "../../state/cloudMove";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
@@ -1684,6 +1686,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const handleRename = useCallback(() => onRenameThread(thread), [onRenameThread, thread]);
   const { canOperateThread, triageOnly, canShareWithGuest } = props;
   const canContinueElsewhere = props.canMoveThreads && threadCanStartHandoff(thread.handoff);
+  const canMoveToCloud =
+    useCanMoveToCloud(thread.environmentId) && threadCanStartHandoff(thread.handoff);
   const canMoveWorkspace =
     useCanMoveThreadWorkspace(thread.environmentId) &&
     threadCanChangeProject(thread) &&
@@ -1986,6 +1990,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     const shared = {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
+      // Not disabled while a turn runs: this move waits for it.
+      cloud: canMoveToCloud
+        ? [{ id: "move-to-cloud", title: m(MOVE_TO_CLOUD_LABEL), image: "cloud" }]
+        : [],
     };
     const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
     if (snoozedRow) {
@@ -2056,6 +2064,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   }, [
     autoSettleMenuItems,
     canShareWithGuest,
+    canMoveToCloud,
     canContinueElsewhere,
     canMoveWorkspace,
     canTurnIntoProject,
@@ -2142,6 +2151,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           mode: "project",
         });
       }
+      if (nativeEvent.event === "move-to-cloud") {
+        const threadRef = { environmentId: thread.environmentId, threadId: thread.id };
+        void moveThreadToCloud(threadRef, m, {
+          thread: () => onSelectThread(thread),
+          machinePicker: () => navigation.navigate("ThreadHandoff", threadRef),
+        });
+      }
       if (nativeEvent.event === "continue-elsewhere") {
         navigation.navigate("ThreadHandoff", {
           environmentId: thread.environmentId,
@@ -2172,6 +2188,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     [
       gt,
       m,
+      onSelectThread,
       onNewThreadOnBranch,
       onStartMultiSelect,
       thread,

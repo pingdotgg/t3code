@@ -1,4 +1,5 @@
 import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
+import { MOVE_TO_CLOUD_LABEL } from "@t3tools/client-runtime/state/cloudMove";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
@@ -28,6 +29,7 @@ export type ThreadActionMenuId =
   | "hand-off"
   | "share-guest"
   | "move-workspace"
+  | "move-to-cloud"
   | "continue-elsewhere"
   | "copy"
   | "copy-path"
@@ -137,6 +139,8 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
   readonly canContinueElsewhere?: boolean;
+  /** As `canContinueElsewhere`, and the user has a cloud to move it to. */
+  readonly canMoveToCloud?: boolean;
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
@@ -500,6 +504,10 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
+      // One press, so not inside Hand off. A turn does not disable it: this move waits for it.
+      ...(state.canMoveToCloud
+        ? [{ id: "move-to-cloud" as const, label: resolve(MOVE_TO_CLOUD_LABEL) }]
+        : []),
       ...submenuOrSingle(
         {
           id: "hand-off",
@@ -635,6 +643,15 @@ export function buildThreadActionMenuItems(
             label: resolve(msg("Move to project…")),
             icon: "folder",
             disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.canMoveToCloud
+      ? [
+          {
+            id: "move-to-cloud" as const,
+            label: resolve(MOVE_TO_CLOUD_LABEL),
+            icon: "cloud-upload",
           },
         ]
       : []),

@@ -1,6 +1,11 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
+import { MOVE_TO_CLOUD_LABEL } from "@t3tools/client-runtime/state/cloudMove";
+import {
+  threadCanChangeProject,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
+import { cloudMoves, moveThreadToCloud } from "../../state/cloudMove.ts";
 import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
   sameProjectGroupOrder,
@@ -387,6 +392,10 @@ function OpenCommandPaletteContent() {
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const canMoveToCloud = useAtomValue(
+    cloudMoves.cloudMovesAtom,
+    (moves) => activeThreadRef != null && moves.get(activeThreadRef.environmentId) != null,
+  );
 
   const contentMatchByKey = useMemo(
     () =>
@@ -600,6 +609,19 @@ function OpenCommandPaletteContent() {
             openTabDetail("Chats", "ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
         });
       }
+      if (canMoveToCloud && activeThread != null && threadCanStartHandoff(activeThread.handoff)) {
+        actions.push({
+          key: "moveToCloud",
+          kind: "action",
+          title: m(MOVE_TO_CLOUD_LABEL),
+          searchTerms: ["cloud", "continue", "move", "hand off", "handoff"],
+          run: () =>
+            void moveThreadToCloud(activeThreadRef, {
+              thread: () => {},
+              machinePicker: () => openTabDetail("Chats", "ThreadHandoff", activeThreadRef),
+            }),
+        });
+      }
     }
 
     const projectItems: CommandPaletteItem[] = sortProjectsByGroupOrder(projects, projectOrder)
@@ -665,6 +687,7 @@ function OpenCommandPaletteContent() {
     activeThreadRef,
     boringSidebarEnabled,
     canMoveWorkspace,
+    canMoveToCloud,
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,

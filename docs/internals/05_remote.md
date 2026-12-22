@@ -27,7 +27,9 @@ side lists and revokes it in Sharing & access like any other session, and owns i
 
 - **Mode ceilings always narrow.** Forwarded calls carry the calling agent's modes in
   `T3-Mode-Limit`, which the receiving `/mcp` can only intersect downward with the link's approved
-  access.
+  access. Adding a missing project for a move to a cloud is the exception: the user who pressed
+  the button asks for it, so it carries full access and names the thread only as its sender, or a
+  supervised or planning thread could never move there.
 - **Non-full-access links are fenced by `linkOrigin`.** Threads launched by a peer link (and their
   derived forks, subagents, and spawned threads) carry an immutable `linkOrigin` stamp enforced in
   shared access rules ([`mcp/linkOrigin.ts`](../../apps/server/src/mcp/linkOrigin.ts)). Below full

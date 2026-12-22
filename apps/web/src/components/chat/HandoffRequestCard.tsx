@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
+  handoffLinkDefaultAccess,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
@@ -85,7 +85,7 @@ function PendingHandoffRequest(props: {
     reportDefect: false,
   });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
-  const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
+  const [pickedAccess, setAccess] = useState<AuthMcpClientAccess | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Two clicks can land before a render.
@@ -105,6 +105,7 @@ function PendingHandoffRequest(props: {
   );
   const wanted = picked ?? item.environmentId;
   const toLink = linkable.find((machine) => machine.environmentId === wanted);
+  const access = pickedAccess ?? handoffLinkDefaultAccess(toLink);
   const chosen = toLink === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
   const suggestedProject =
@@ -112,7 +113,7 @@ function PendingHandoffRequest(props: {
   const needsProject =
     suggestedProject === undefined &&
     (toLink !== undefined
-      ? targets.data?.scratch !== true
+      ? targets.data?.scratch !== true && toLink.cloud !== true
       : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },

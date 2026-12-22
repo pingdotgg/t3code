@@ -77,7 +77,10 @@ describe("buildThreadActionMenuItems", () => {
       isRunning: true,
       canTurnIntoProject: true,
       canContinueElsewhere: true,
+      canMoveToCloud: true,
     });
+    // A move to the cloud waits for the turn instead.
+    expect(items.find((item) => item.id === "move-to-cloud")?.disabled).toBeUndefined();
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
@@ -94,6 +97,7 @@ describe("buildSidebarThreadMenuItems", () => {
       branch: "main",
       canShareWithGuest: true,
       canContinueElsewhere: true,
+      canMoveToCloud: true,
       canMoveWorkspace: true,
       confirmsDelete: true,
     });
@@ -109,6 +113,7 @@ describe("buildSidebarThreadMenuItems", () => {
       "organize",
       "group",
       "move-workspace",
+      "move-to-cloud",
       "continue-elsewhere",
       "archive",
       "delete",

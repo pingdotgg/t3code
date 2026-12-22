@@ -8,7 +8,11 @@ import {
   threadRuntimeCanArchive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
+import { MOVE_TO_CLOUD_LABEL } from "@t3tools/client-runtime/state/cloudMove";
+import {
+  threadCanChangeProject,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type {
   EnvironmentProject,
@@ -70,6 +74,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
+import { cloudMoves, moveThreadToCloud } from "../../state/cloudMove.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -1394,6 +1399,14 @@ function ThreadListRowView(props: ThreadRowData) {
           mode: "project",
         });
         return;
+      case "move-to-cloud": {
+        const threadRef = { environmentId: thread.environmentId, threadId: thread.id };
+        void moveThreadToCloud(threadRef, {
+          thread: openThread,
+          machinePicker: () => navigation.push("ThreadHandoff", threadRef),
+        });
+        return;
+      }
       case "continue-elsewhere":
         navigation.push("ThreadHandoff", {
           environmentId: thread.environmentId,
@@ -1478,6 +1491,9 @@ function ThreadListRowView(props: ThreadRowData) {
       offersLinkedEnvironments(config) &&
       thread.handoff?.state !== "departed" &&
       thread.handoff?.state !== "departing";
+    const canMoveToCloud =
+      appAtomRegistry.get(cloudMoves.cloudMoveAtom(thread.environmentId)) !== null &&
+      threadCanStartHandoff(thread.handoff);
     const canGroupThreads = canOperate && config?.settings.threadGroupsEnabled === true;
     const threadGroups = canGroupThreads
       ? appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom)
@@ -1496,6 +1512,7 @@ function ThreadListRowView(props: ThreadRowData) {
       canShareWithGuest: canShareWithGuest(sharePermitted, config),
       canMoveWorkspace,
       canContinueElsewhere,
+      canMoveToCloud,
       canTurnIntoProject:
         thread.lineage.sideChat !== true &&
         thread.worktreePath !== null &&
@@ -1980,6 +1997,7 @@ function threadRowMenu(input: {
   readonly canShareWithGuest: boolean;
   readonly canMoveWorkspace: boolean;
   readonly canContinueElsewhere: boolean;
+  readonly canMoveToCloud: boolean;
   readonly canTurnIntoProject: boolean;
   readonly canGroupThreads: boolean;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
@@ -2168,6 +2186,10 @@ function threadRowMenu(input: {
   const shared = {
     secondary: groupsUnderMore ? [...secondaryMeta, ...groupMenuItems] : secondaryMeta,
     handOff,
+    // Not disabled while a turn runs: this move waits for it.
+    cloud: input.canMoveToCloud
+      ? [{ id: "move-to-cloud", title: m(MOVE_TO_CLOUD_LABEL), image: "cloud" }]
+      : [],
     destructive: [DELETE],
   };
   const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
