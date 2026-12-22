@@ -67,278 +67,26 @@ function buildZip(parts: Readonly<Record<string, string>>): {
 }
 
 describe("DocumentText", () => {
-  it.effect("preserves Word Symbol and Wingdings characters in attachment text", () =>
+  it.effect("extracts Office files as Markdown", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const documents = yield* DocumentText.DocumentText;
-      const path = NodePath.join(config.attachmentsDir, "symbols.docx");
-      const wingdings =
-        "f0fe f0a8 F06F F0FD F0FB 00FC F0DF F0E0 F0E7 F0E8 F0F3 F04A F04B F04C".split(" ");
-      const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+      const path = NodePath.join(config.attachmentsDir, "report.docx");
+      const row = (...cells: string[]) =>
+        `<w:tr>${cells.map((cell) => `<w:tc><w:p><w:r><w:t>${cell}</w:t></w:r></w:p></w:tc>`).join("")}</w:tr>`;
       const { local, central, end } = buildZip({
-        "word/styles.xml":
-          `<d:styles xmlns:d="${ns}"><d:style d:type="character" d:styleId="RTL">` +
-          '<d:rPr><d:rtl/><d:rFonts d:cs="Wingdings"/></d:rPr></d:style></d:styles>',
-        "word/document.xml":
-          `<d:document xmlns:d="${ns}" xmlns:s="${ns}" xmlns:x="urn:other"><d:body><d:p><d:r>` +
-          '<d:sym s:font="Symbol" s:char="F061"/><d:t> = 5</d:t><d:sym s:font="Symbol" s:char="00b1" x:char="F062"/><d:t>2</d:t><d:sym s:font="Symbol" s:char="F0E2"/>' +
-          '<d:sym s:font="Wingdings" s:char="F061"/><d:sym s:font="Symbol" s:char="F081"/>' +
-          '<x:sym s:font="Symbol" s:char="F062"/><d:sym x:font="Symbol" s:char="F062"/>' +
-          '</d:r><d:r><d:rPr><d:vanish/></d:rPr><d:sym s:font="Symbol" s:char="F062"/></d:r></d:p>' +
-          // LibreOffice writes Symbol-font text as U+F020 to U+F0FF in a run whose rFonts names the font.
-          '<d:p><d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol"/></d:rPr><d:t>\uf061 a\uf0b1</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts s:hAnsi="Symbol"/></d:rPr><d:t>\uf0a3</d:t></d:r><d:r><d:rPr><d:rFonts d:ascii="Symbol"/></d:rPr><d:t>\uf0ae</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Wingdings" d:hAnsi="Wingdings"/></d:rPr><d:t>\uf0e0</d:t></d:r><d:r><d:rPr><d:rFonts d:ascii="Arial"/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Wingdings"/></d:rPr><d:t>\uf0e0</d:t></d:r><d:r><d:rPr><d:rFonts x:hAnsi="Symbol"/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:cs="Wingdings"/><d:cs/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:cs="Wingdings"/><d:rtl/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:cs="Wingdings"/><d:cs d:val="0"/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:cs="Symbol"/><d:cs/></d:rPr><d:t>\uf062</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:cs="Symbol" d:cstheme="minorBidi"/><d:cs/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:hint="eastAsia" d:eastAsia="Wingdings"/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:hint="eastAsia" d:eastAsia="Symbol"/></d:rPr><d:t>\uf062</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:hAnsiTheme="minorHAnsi"/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol"/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol"/><d:cs d:val="0"/><d:rtl d:val="0"/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:cs="Symbol"/></d:rPr><d:t>\uf062</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol" d:val="superscript"/></d:rPr><d:t>2</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/><d:vertAlign d:val="superscript"/></d:rPr><d:t>\uf02d2</d:t></d:r></d:p>' +
-          `<d:p><d:r>${wingdings.map((char) => `<d:sym s:font="Wingdings" s:char="${char}"/>`).join("")}</d:r></d:p></d:body></d:document>`,
+        "[Content_Types].xml":
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+          '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        "_rels/.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        "word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl>${row("Item", "Total")}${row("North", "12")}</w:tbl></w:body></w:document>`,
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-      const stale = path + "-v26.txt";
-      NodeFS.writeFileSync(stale, "= 52");
-      const expected =
-        "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf061\uf061αβ2⁻²\n☑☐☐☒✗✓←→⬅➡⬄☺😐☹";
-      expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
-      const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v35.txt");
-      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
-      expect(attachmentStoragePaths(path)).toContain(stale);
-      const rtlPath = NodePath.join(config.attachmentsDir, "symbols-rtl.docx");
-      const rtlZip = buildZip({
-        "word/styles.xml":
-          `<d:styles xmlns:d="${ns}"><d:style d:type="paragraph" d:styleId="Arabic">` +
-          '<d:rPr><d:rtl/></d:rPr></d:style><d:style d:type="character" d:styleId="Strong">' +
-          "<d:rPr><d:b/></d:rPr></d:style></d:styles>",
-        "word/document.xml":
-          `<d:document xmlns:d="${ns}"><d:body><d:p><d:pPr><d:pStyle d:val="Arabic"/></d:pPr>` +
-          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/><d:cs d:val="0"/><d:rtl d:val="0"/></d:rPr><d:t>\uf061</d:t></d:r>' +
-          // Neither an RTL style the paragraph does not use nor a font-less character style makes it cs.
-          '</d:p><d:p><d:r><d:rPr><d:rStyle d:val="Strong"/><d:rFonts d:hAnsi="Symbol"/></d:rPr><d:t>\uf062</d:t></d:r>' +
-          "</d:p></d:body></d:document>",
-      });
-      NodeFS.writeFileSync(
-        rtlPath,
-        Buffer.concat([...rtlZip.local, ...rtlZip.central, rtlZip.end]),
+      expect(NodeFS.readFileSync((yield* documents.ensure(path))!, "utf8").trim()).toBe(
+        "| Item | Total |\n| --- | --- |\n| North | 12 |",
       );
-      expect(yield* Effect.promise(() => extractDocumentText(rtlPath, ".docx"))).toBe("\uf061α\nβ");
     }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("keeps Word form check boxes and drop-down choices in attachment text", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const documents = yield* DocumentText.DocumentText;
-      const path = NodePath.join(config.attachmentsDir, "form.docx");
-      // LibreOffice and Word save legacy form fields with the value in ffData and an empty result.
-      const field = (
-        data: string,
-        code: string,
-        run = "<w:r>",
-        result = "<w:r><w:rPr></w:rPr></w:r>",
-      ) =>
-        `${run}<w:fldChar w:fldCharType="begin"><w:ffData><w:enabled/>${data}</w:ffData></w:fldChar></w:r>` +
-        `<w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>` +
-        `${result}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
-      const box = (state: string) =>
-        field(`<w:checkBox><w:sizeAuto></w:sizeAuto>${state}</w:checkBox>`, "FORMCHECKBOX");
-      const { local, central, end } = buildZip({
-        "word/document.xml":
-          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
-          `<w:p>${box("<w:checked/>")}<w:r><w:t>Paid</w:t></w:r></w:p>` +
-          `<w:p>${box("")}<w:r><w:t>Shipped</w:t></w:r></w:p>` +
-          `<w:p>${box('<w:default w:val="1"/>')}<w:r><w:t>Signed</w:t></w:r></w:p>` +
-          `<w:p>${box('<w:default w:val="1"/><w:checked w:val="0"/>')}<w:r><w:t>Filed</w:t></w:r></w:p>` +
-          '<w:p><w:r><w:t xml:space="preserve">Size: </w:t></w:r>' +
-          field(
-            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
-            "FORMDROPDOWN",
-          ) +
-          '<w:r><w:t xml:space="preserve"> </w:t></w:r>' +
-          field(
-            '<w:ddList><w:listEntry w:val="Red"/><w:listEntry w:val="Blue"/></w:ddList>',
-            "FORMDROPDOWN",
-          ) +
-          "</w:p>" +
-          `<w:p>${field("<w:checkBox><w:checked/></w:checkBox>", "FORMCHECKBOX", "<w:r><w:rPr><w:vanish/></w:rPr>")}<w:r><w:t>Secret</w:t></w:r></w:p>` +
-          `<w:p>${box('<w:checked w:val="false"/>')}<w:r><w:t>Open</w:t></w:r></w:p>` +
-          // Word writes the chosen entry as the result text, so it must show once, not twice.
-          '<w:p><w:r><w:t xml:space="preserve">Word: </w:t></w:r>' +
-          field(
-            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
-            "FORMDROPDOWN",
-            "<w:r>",
-            "<w:r><w:t>Large</w:t></w:r>",
-          ) +
-          "</w:p>" +
-          '<w:p><w:r><w:t xml:space="preserve">Split:</w:t></w:r>' +
-          field(
-            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
-            "FORMDROPDOWN",
-            "<w:r>",
-            '<w:r><w:t xml:space="preserve"> </w:t><w:t>Large</w:t></w:r>',
-          ) +
-          "</w:p>" +
-          // Hidden text after a check box is not the next text, so the mark keeps its space.
-          `<w:p>${box("<w:checked/>")}<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space="preserve"> Hidden</w:t></w:r><w:r><w:t>Seen</w:t></w:r></w:p>` +
-          // Word keeps a space typed after the box; the mark's own space must not double it.
-          `<w:p>${box("<w:checked/>")}<w:r><w:t xml:space="preserve"> Late</w:t></w:r></w:p>` +
-          // A hidden field end still closes the drop-down, so later text cannot take its choice.
-          '<w:p><w:r><w:t xml:space="preserve">Hid: </w:t></w:r>' +
-          field(
-            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
-            "FORMDROPDOWN",
-          ).replace(
-            '<w:r><w:fldChar w:fldCharType="end"/>',
-            '<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/>',
-          ) +
-          "</w:p>" +
-          '<w:p><w:r><w:t xml:space="preserve">Range: </w:t></w:r>' +
-          field(
-            '<w:ddList><w:result w:val="5"/><w:listEntry w:val="Small"/></w:ddList>',
-            "FORMDROPDOWN",
-          ) +
-          "<w:r><w:t>x</w:t></w:r></w:p>" +
-          '<w:p><w:r><w:t xml:space="preserve">Empty: </w:t></w:r>' +
-          field("<w:ddList/>", "FORMDROPDOWN") +
-          "<w:r><w:t>x</w:t></w:r></w:p>" +
-          `<w:p><w:del w:id="1">${box("<w:checked/>")}</w:del><w:r><w:t>Kept</w:t></w:r></w:p>` +
-          // A form field inside another field's code is code; one inside its result is shown.
-          '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>' +
-          `${box("<w:checked/>")}<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Shown</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>` +
-          '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
-          `${box("<w:checked/>")}<w:r><w:t>Inner</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>` +
-          // The whole field, with its cached result, can sit in one run.
-          '<w:p><w:r><w:t>One:</w:t><w:fldChar w:fldCharType="begin"><w:ffData><w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList></w:ffData></w:fldChar>' +
-          '<w:instrText xml:space="preserve"> FORMDROPDOWN </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>Large</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
-          "</w:body></w:document>",
-      });
-      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-      const stale = path + "-v30.txt";
-      NodeFS.writeFileSync(stale, "Paid\nShipped");
-      const expected =
-        "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner\nOne:Large";
-      expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
-      const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v35.txt");
-      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
-      expect(attachmentStoragePaths(path)).toContain(stale);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("preserves PowerPoint Symbol font characters in attachment text", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const documents = yield* DocumentText.DocumentText;
-      const path = NodePath.join(config.attachmentsDir, "symbols.pptx");
-      const run = (font: string, text: string) =>
-        `<a:r><a:rPr lang="en-US">${font}</a:rPr><a:t>${text}</a:t></a:r>`;
-      const { local, central, end } = buildZip({
-        "ppt/presentation.xml":
-          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
-        "ppt/_rels/presentation.xml.rels":
-          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
-        "ppt/slides/slide1.xml":
-          '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p>' +
-          run('<a:latin typeface="Arial"/>', "Angle ") +
-          run('<a:latin typeface="Symbol"/>', "\uf061") +
-          run('<a:latin typeface="Arial"/>', " = 5") +
-          run('<a:sym typeface="Symbol" charset="2"/>', "\uf0b1") +
-          run("", "2 \uf0ae") +
-          run('<a:latin typeface="Wingdings"/>', "\uf0e0") +
-          run('<a:latin typeface="Symbol"/><a:sym typeface="Wingdings"/>', "\uf0e0") +
-          run('<a:latin typeface="Symbol"/>', "\uf081") +
-          "</a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
-      });
-      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-      const stale = path + "-v24.txt";
-      NodeFS.writeFileSync(stale, "Angle  = 52");
-      const expected = "## Slide 1\nAngle α = 5±2 \uf0ae\uf0e0\uf0e0\uf081";
-      expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(expected);
-      const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v28.txt");
-      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
-      expect(attachmentStoragePaths(path)).toContain(stale);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect.each<[string, string, Record<string, string>, string?]>([
-    [
-      "the shape's list style",
-      '<a:lstStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:lvl1pPr></a:lstStyle><a:p>',
-      {},
-    ],
-    [
-      "the paragraph's default run properties",
-      '<a:p><a:pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:pPr>',
-      {},
-    ],
-    [
-      "the layout's placeholder",
-      "<a:lstStyle/><a:p>",
-      {
-        "ppt/slideLayouts/slideLayout1.xml":
-          '<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:lstStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:lvl1pPr></a:lstStyle></p:txBody></p:sp></p:spTree></p:cSld></p:sldLayout>',
-      },
-    ],
-    [
-      "the master's body style",
-      "<a:lstStyle/><a:p>",
-      {
-        "ppt/slideLayouts/slideLayout1.xml":
-          '<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>',
-        "ppt/slideLayouts/_rels/slideLayout1.xml.rels":
-          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>',
-        "ppt/slideMasters/slideMaster1.xml":
-          '<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:txStyles><p:bodyStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:lvl1pPr></p:bodyStyle></p:txStyles></p:sldMaster>',
-      },
-    ],
-    [
-      "the master's other text style, in a plain text box",
-      "<a:lstStyle/><a:p>",
-      {
-        "ppt/slideLayouts/slideLayout1.xml":
-          '<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>',
-        "ppt/slideLayouts/_rels/slideLayout1.xml.rels":
-          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>',
-        "ppt/slideMasters/slideMaster1.xml":
-          '<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:txStyles><p:otherStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>',
-      },
-      "",
-    ],
-  ])(
-    "decodes PowerPoint characters in a Symbol font inherited from %s",
-    ([, opening, templates, placeholder = '<p:ph type="body" idx="1"/>']) =>
-      Effect.gen(function* () {
-        const config = yield* ServerConfig.ServerConfig;
-        const path = NodePath.join(config.attachmentsDir, "inherited-symbol.pptx");
-        const { local, central, end } = buildZip({
-          "ppt/presentation.xml":
-            '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
-          "ppt/_rels/presentation.xml.rels":
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
-          "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr>${placeholder}</p:nvPr></p:nvSpPr><p:txBody>${opening}<a:r><a:rPr lang="en-US"/><a:t>\uf061</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
-          "ppt/slides/_rels/slide1.xml.rels":
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>',
-          ...templates,
-        });
-        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(
-          "## Slide 1\nα",
-        );
-      }).pipe(Effect.provide(layer)),
   );
 
   it.effect("keeps ODT form control values in attachment text", () =>
@@ -1280,120 +1028,10 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("preserves Office Math group characters and refreshes stale extracts", () =>
+  it.effect("extracts OpenDocument and EPUB archives within size and entry limits", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const documents = yield* DocumentText.DocumentText;
-      const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
-      const group = (base: string, properties = "") =>
-        `<eq:groupChr>${properties}<eq:e>${mathRun(base)}</eq:e></eq:groupChr>`;
-      const derivative = (base: string) =>
-        `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${mathRun("′")}</eq:sup></eq:sSup>`;
-      const square = (base: string) =>
-        `<eq:sSup><eq:e>${mathRun(base)}</eq:e><eq:sup>${mathRun("2")}</eq:sup></eq:sSup>`;
-      // The shape Pandoc emits for an annotated overbrace.
-      const annotated = `<eq:limUpp><eq:e>${group("x+y", '<eq:groupChrPr><eq:chr eq:val="⏞"/><eq:pos eq:val="top"/><eq:vertJc eq:val="bot"/></eq:groupChrPr>')}</eq:e><eq:lim>${mathRun("sum")}</eq:lim></eq:limUpp>`;
-      const cases = [
-        [annotated, "(overbrace(x+y))^sum"],
-        [group("a+b"), "underbrace(a+b)"],
-        [
-          group("A", '<eq:groupChrPr><eq:chr eq:val="→"/><eq:pos eq:val="top"/></eq:groupChrPr>'),
-          "above[→](A)",
-        ],
-        [group("q", "<eq:groupChrPr><eq:chr/></eq:groupChrPr>"), "q"],
-        [
-          derivative(
-            `<eq:f><eq:num>${mathRun("a")}</eq:num><eq:den>${mathRun("b")}</eq:den></eq:f>`,
-          ),
-          "(a/b)′",
-        ],
-        [derivative(mathRun("(a)+(b)")), "((a)+(b))′"],
-        [derivative(mathRun("(a+b)")), "(a+b)′"],
-        [derivative(mathRun("f")), "f′"],
-        [square("y"), "y^2"],
-        [mathRun("(a+b") + square(")"), "(a+b)^2"],
-        [mathRun("|x") + square("|"), "|x|^2"],
-        [square("[a+b]"), "[a+b]^2"],
-        [square("(a)+(b)"), "((a)+(b))^2"],
-        [square("[0,1)"), "([0,1))^2"],
-        [square("(x∈[0,1))"), "(x∈[0,1))^2"],
-        [derivative(mathRun("[0,1)∪(2,3]")), "([0,1)∪(2,3])′"],
-        [derivative(mathRun("{x|x∈[0,1)}")), "{x|x∈[0,1)}′"],
-        [
-          `<eq:sSub><eq:e><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:endChr eq:val="]"/></eq:dPr><eq:e>${mathRun("a+b")}</eq:e></eq:d></eq:e><eq:sub>${mathRun("i")}</eq:sub></eq:sSub>`,
-          "[a+b]_i",
-        ],
-      ] as const;
-      for (const extension of [".docx", ".pptx"] as const) {
-        const word = extension === ".docx";
-        const para = word ? "w:p" : "a:p";
-        const body = cases
-          .map(([source]) => `<${para}><eq:oMath>${source}</eq:oMath></${para}>`)
-          .join("");
-        const path = NodePath.join(config.attachmentsDir, `groups${extension}`);
-        const { local, central, end } = buildZip(
-          word
-            ? {
-                "word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>${body}</w:body></w:document>`,
-              }
-            : {
-                "ppt/presentation.xml":
-                  '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
-                "ppt/_rels/presentation.xml.rels":
-                  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
-                "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody>${body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
-              },
-        );
-        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const stale = path + (word ? "-v27.txt" : "-v23.txt");
-        NodeFS.writeFileSync(stale, "([a+b])^2");
-        const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
-        expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v35.txt" : "-v28.txt");
-        expect(yield* documents.ensure(path)).toBe(current);
-        expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
-        expect(attachmentStoragePaths(path)).toContain(stale);
-      }
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("extracts office and EPUB archives within size and entry limits", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const documents = yield* DocumentText.DocumentText;
-      const picture = (properties: string) =>
-        '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
-        properties +
-        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
-        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
-        "</a:graphicData></a:graphic></wp:inline></w:drawing>";
-      const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
-      const apply = (name: string, argument: string, properties = "") =>
-        `<eq:func>${properties}<eq:fName>${mathRun(name)}</eq:fName><eq:e>${argument}</eq:e></eq:func>`;
-      const fraction = (numerator: string, denominator: string, properties = "") =>
-        `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
-      const power = (base: string, exponent: string) =>
-        `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
-      const prescript = (base: string, lower: string, upper: string) =>
-        `<eq:sPre><eq:sPrePr><eq:ctrlPr/></eq:sPrePr><eq:sub>${lower}</eq:sub><eq:sup>${upper}</eq:sup><eq:e>${base}</eq:e></eq:sPre>`;
-      const accent = (value: string, mark?: string) =>
-        `<eq:acc>${mark === undefined ? "" : `<eq:accPr><eq:chr eq:val="${mark}"/></eq:accPr>`}<eq:e>${mathRun(value)}</eq:e></eq:acc>`;
-      const bar = (value: string, position?: string) =>
-        `<eq:bar>${position === undefined ? "" : `<eq:barPr><eq:pos eq:val="${position}"/></eq:barPr>`}<eq:e>${mathRun(value)}</eq:e></eq:bar>`;
-      const limit = (kind: "Low" | "Upp", base: string, value: string) =>
-        `<eq:lim${kind}><eq:e>${mathRun(base)}</eq:e><eq:lim>${mathRun(value)}</eq:lim></eq:lim${kind}>`;
-      const padding = `<eq:phant><eq:phantPr><eq:show eq:val="off"/></eq:phantPr><eq:e>${mathRun("−")}</eq:e></eq:phant>`;
-      const series = (symbol: string, operand = mathRun("i")) =>
-        `<eq:nary><eq:naryPr><eq:chr eq:val="${symbol}"/></eq:naryPr><eq:sub>${mathRun("i=1")}</eq:sub>` +
-        `<eq:sup>${mathRun("4")}</eq:sup><eq:e>${operand}</eq:e></eq:nary>`;
-      const boxed = `<eq:box><eq:e>${mathRun("i+1")}</eq:e></eq:box>`;
-      const half = fraction(mathRun("1"), mathRun("2"));
-      const compound = fraction(mathRun("a+b"), mathRun("2c"));
-      const matrix = (first: string, second: string) =>
-        `<eq:m><eq:mr><eq:e>${first && mathRun(first)}</eq:e><eq:e>${mathRun(second)}</eq:e></eq:mr>` +
-        `<eq:mr><eq:e>${mathRun("4")}</eq:e><eq:e>${mathRun("5")}</eq:e></eq:mr></eq:m>`;
-      const equations = (...rows: string[]) =>
-        `<eq:eqArr><eq:eqArrPr><eq:ctrlPr/></eq:eqArrPr>${rows.map((row) => `<eq:e>${row && mathRun(row)}</eq:e>`).join("")}</eq:eqArr>`;
       const odtSalesTable =
         "<table:table><table:table-row><table:table-cell><text:p>Item</text:p></table:table-cell><table:table-cell><text:p>Q1</text:p></table:table-cell><table:table-cell><text:p>Q2</text:p></table:table-cell></table:table-row>" +
         "<table:table-row><table:table-cell><text:p>Revenue</text:p></table:table-cell><table:table-cell><text:p>100</text:p></table:table-cell><table:table-cell><text:p>200</text:p></table:table-cell></table:table-row></table:table>";
@@ -1403,199 +1041,6 @@ describe("DocumentText", () => {
         readonly expected: ReadonlyArray<string>;
         readonly absent?: ReadonlyArray<string>;
       }> = [
-        {
-          ext: "docx",
-          parts: {
-            "word/numbering.xml":
-              '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
-              '<w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="☐"/></w:lvl></w:abstractNum>' +
-              '<w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num>' +
-              '<w:num w:numId="2"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="☒"/></w:lvl></w:lvlOverride></w:num>' +
-              "</w:numbering>",
-            "word/_rels/document.xml.rels":
-              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>',
-            "word/footnotes.xml":
-              '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:t>Archive draft.</w:t></w:r></w:p><w:p><w:r>' +
-              picture('<wp:docPr descr="North pier: 12 m"/>') +
-              '</w:r></w:p></w:footnote><w:footnote w:id="2"><w:p><w:r>' +
-              picture('<wp:docPr descr="South pier: 8 m"/>') +
-              "</w:r></w:p></w:footnote></w:footnotes>",
-            "word/document.xml":
-              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
-              '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p>' +
-              '<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Review</w:t></w:r></w:p>' +
-              '<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Publish</w:t></w:r></w:p>' +
-              '<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>' +
-              "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
-              "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
-              '<w:p><w:r><w:t xml:space="preserve">Total is </w:t></w:r>' +
-              '<w:r><w:object><o:OLEObject xmlns:o="urn:schemas-microsoft-com:office:office" Type="Embed">' +
-              "<o:LockedField>false</o:LockedField></o:OLEObject></w:object></w:r>" +
-              "<w:r><w:t>42 EUR.</w:t></w:r></w:p>" +
-              "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
-              "<w:p><w:r><w:t>Before </w:t><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Q1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
-              "<w:p><w:r><w:t>Open</w:t>" +
-              picture('<wp:docPr name="Picture" descr="T3 &amp; Co"/>') +
-              picture('<wp:docPr descr="./icon.png"/>') +
-              picture('<wp:docPr hidden="1" descr="Hidden"/>') +
-              picture(
-                '<wp:docPr descr="Decoration"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
-              ) +
-              "<w:t>first.</w:t></w:r></w:p>" +
-              "<w:p><w:r>" +
-              picture(
-                '<wp:docPr descr="Divider"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
-              ) +
-              picture('<wp:docPr descr="Logo"/>') +
-              "</w:r></w:p>" +
-              '<w:p><w:pPr><w:pStyle w:val="ImageCaption"/></w:pPr><w:r><w:t>Logo</w:t></w:r></w:p>' +
-              "<w:p><w:r>" +
-              picture('<wp:docPr descr="Yield 1/2; scale by (a+b)/(2c)"/>') +
-              "</w:r></w:p>" +
-              `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Yield </w:t></w:r><eq:oMath>${half}${mathRun("; scale by ")}${compound}</eq:oMath></w:p>` +
-              `<w:p><w:r><w:t>Add 2</w:t></w:r><eq:oMath>${half}</eq:oMath><w:r><w:t> cups</w:t></w:r></w:p>` +
-              `<w:p><eq:oMath>${fraction(half, mathRun("3"))}${mathRun("; stack ")}${fraction(mathRun("n"), mathRun("k"), '<eq:fPr><eq:type eq:val="noBar"/></eq:fPr>')}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${fraction(mathRun("1"), mathRun("x"))}${mathRun("y vs ")}${fraction(mathRun("1"), mathRun("xy"))}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath><eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t+1")}</eq:sub></eq:sSub>${mathRun("=")}<eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t")}</eq:sub></eq:sSub>${mathRun("+1")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${prescript(mathRun("C"), mathRun("6"), mathRun("14"))}${mathRun(" vs ")}${prescript(mathRun("C"), mathRun("6"), mathRun("12"))}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${mathRun("x vs ")}${accent("x", "&#x307;")}${mathRun(" vs ")}${accent("x", "&#x308;")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${bar("x", "top")}${mathRun(" vs x vs ")}${bar("y")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath><eq:func><eq:fName>${limit("Low", "lim", "n→∞")}</eq:fName><eq:e>${mathRun("a")}</eq:e></eq:func>${mathRun("=0")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${apply("sin", mathRun("x"), "<eq:funcPr><eq:ctrlPr/></eq:funcPr>")}${mathRun(" vs sinx")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${apply("cos", `<eq:d><eq:e>${mathRun("2x")}</eq:e></eq:d>`)}${mathRun(" vs ")}${apply("tan", mathRun("(θ)"))}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${mathRun("Signs: ")}${padding}${mathRun("42 vs ")}<eq:phant><eq:e>${mathRun("−")}</eq:e></eq:phant>${mathRun("42")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${series("∏", boxed)}${mathRun(" vs ")}${series("∑")}${mathRun("+1")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${matrix("1", "23")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${mathRun("2")}<eq:d><eq:e>${mathRun("3+4")}</eq:e></eq:d>${mathRun(" vs 23+4")}</eq:oMath></w:p>` +
-              `<w:p><eq:oMath>${equations("x+y=5", "x−y=1")}</eq:oMath></w:p>` +
-              '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
-              '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
-              '<w:p><w:r><w:t>Ca</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2+</w:t></w:r><w:r><w:t> and SO</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>4</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2−</w:t></w:r><w:r><w:t> and Fe</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>3 +</w:t></w:r></w:p>' +
-              "</w:body></w:document>",
-            "word/media/black.bmp": "\0".repeat(64 * 1024),
-            "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
-          },
-          expected: [
-            "## Report & totals",
-            "☒ Review\n☐ Publish",
-            "☒ [Note: Archive draft.\nNorth pier: 12 m][Note: South pier: 8 m]",
-            "North\t12 34",
-            "Fee $700",
-            "Total is 42 EUR.",
-            "Callout box",
-            "Before \nItem\tQ1",
-            "Open T3 & Co first.\n\nLogo",
-            "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
-            "2 sqrt(1/2)",
-            "10^3 vs 103",
-            "y_(t+1)=y_t+1",
-            "{}_6^14 C vs {}_6^12 C",
-            "x vs x\u0307 vs x\u0308",
-            "x\u0305 vs x vs y\u0332",
-            "lim_(n→∞) a=0",
-            "sin(x) vs sinx",
-            "cos(2x) vs tan(θ)",
-            "Signs: 42 vs −42",
-            "∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1",
-            "[[1, 23], [4, 5]]",
-            "2(3+4) vs 23+4",
-            "x+y=5; x−y=1",
-            "log₂16 = 4; 10⁻³",
-            "Ca²⁺ and SO₄²⁻ and Fe³ ⁺",
-          ],
-          absent: [
-            "$500",
-            "icon.png",
-            "Picture",
-            "Divider",
-            "Logo\n\nLogo",
-            "Yield 1/2; scale by (a+b)/(2c)\n\nYield",
-            "[Extracted text truncated",
-          ],
-        },
-        {
-          ext: "xlsx",
-          parts: {
-            "xl/workbook.xml":
-              '<workbook><sheets><sheet name="Inventory_x000A_West&#x9;9" r:id="a"/><sheet name="Flags" r:id="b"/></sheets></workbook>',
-            "xl/_rels/workbook.xml.rels":
-              '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
-            "xl/sharedStrings.xml":
-              "<sst><si><t>Lantern</t></si>" +
-              '<si><r><rPr><sz val="10"/></rPr><t xml:space="preserve">Cells (×10</t></r><r><rPr><vertAlign val="superscript"/><sz val="10"/></rPr><t xml:space="preserve">6</t></r><r><rPr><sz val="10"/></rPr><t xml:space="preserve">) vs 106</t></r></si>' +
-              '<si><r><t>H</t></r><r><rPr><vertAlign val="subscript"/></rPr><t>2</t></r><r><t>O, 1</t></r><r><rPr><vertAlign val="superscript"/></rPr><t>st</t></r><r><t>, Fe</t></r><r><rPr><vertAlign val="superscript"/></rPr><t>3 +</t></r><r><t>, SO</t></r><r><rPr><vertAlign val="subscript"/></rPr><t>4</t></r><r><rPr><vertAlign val="superscript"/></rPr><t>2 −</t></r></si>' +
-              // Excel keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as Word does.
-              '<si><r><t>Angle </t></r><r><rPr><rFont val="Symbol"/></rPr><t>\uf061</t></r><r><t> = 5</t></r><r><rPr><rFont val="Symbol"/><vertAlign val="superscript"/></rPr><t>\uf0b1</t></r><r><t>2 \uf061</t></r><r><rPr><rFont val="Wingdings"/></rPr><t>\uf0e0</t></r></si></sst>',
-            "xl/styles.xml":
-              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
-            "xl/worksheets/a.xml":
-              '<worksheet><row><c t="s"><v>0</v></c><c><f>SUM(11,22)</f><v>33</v></c></row>' +
-              '<row><c t="s"><v>1</v></c><c t="s"><v>2</v></c></row>' +
-              '<row><c t="s"><v>3</v></c><c t="inlineStr"><is><r><rPr><rFont val="Symbol"/></rPr><t>\uf0b3</t></r><r><t> 1</t></r></is></c></row></worksheet>',
-            "xl/worksheets/b.xml":
-              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
-              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row>' +
-              '<row><c r="A3"><v>41</v></c><c r="c3"><v>73</v></c><c><v>86</v></c></row></worksheet>',
-          },
-          expected: [
-            "## Sheet: Inventory West 9\nLantern\t33\nCells (×10⁶) vs 106\tH₂O, 1st, Fe³ ⁺, SO₄² ⁻\nAngle \u03b1 = 5\u00b12 \uf061\uf0e0\t\u2265 1",
-            "## Sheet: Flags",
-            "true\tfalse",
-            "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
-            "41\t\t73\t86",
-          ],
-        },
-        {
-          ext: "pptx",
-          parts: {
-            "ppt/presentation.xml":
-              '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
-            "ppt/_rels/presentation.xml.rels":
-              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
-            "ppt/slides/slide1.xml":
-              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p>' +
-              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
-              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
-              '<a:p><a:r><a:t>Ca</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>2+</a:t></a:r></a:p>' +
-              // Impress saves a charge sign formatted apart from its digits as its own raised run.
-              '<a:p><a:r><a:t>Fe</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>3</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>+</a:t></a:r></a:p>' +
-              '<a:p><a:r><a:t>Na</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>+</a:t></a:r></a:p>' +
-              '<a:p><a:r><a:t>m</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>2 </a:t></a:r><a:r><a:t>area</a:t></a:r></a:p>' +
-              '<a:p><a:r><a:t>SO</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>4</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>2 −</a:t></a:r><a:r><a:t> and Fe</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3 +</a:t></a:r><a:r><a:t> (1</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>st </a:t></a:r><a:r><a:t>ion)</a:t></a:r></a:p>' +
-              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t> vs 102</a:t></a:r></a:p>' +
-              `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
-              `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
-              `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
-              `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${padding}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
-              `<a:p><eq:oMath>${prescript(mathRun("T+U"), padding, mathRun("2j+1"))}</eq:oMath></a:p>` +
-              `<a:p><eq:oMath>${accent("x+y")}${mathRun(" vs ")}${accent("x", "&#x20D7;")}</eq:oMath></a:p>` +
-              `<a:p><eq:oMath>${bar("x+y", "top")}${mathRun(" vs x+y")}</eq:oMath></a:p>` +
-              `<a:p><eq:oMath>${limit("Low", "max", "x∈S")}${mathRun(" vs ")}${limit("Upp", "y", "2")}</eq:oMath></a:p>` +
-              `<a:p><eq:oMath>${apply("exp", mathRun("x") + mathRun("+") + mathRun("y"))}${mathRun(" vs ")}${apply("sin", apply("cos", mathRun("x")))}</eq:oMath></a:p>` +
-              `<a:p><eq:oMath><eq:nary><eq:sub>${mathRun("0")}</eq:sub><eq:sup>${mathRun("1")}</eq:sup><eq:e>${mathRun("x")}</eq:e></eq:nary></eq:oMath></a:p>` +
-              `<a:p><eq:oMath>${matrix("", "123")}</eq:oMath></a:p>` +
-              '<a:p><eq:oMath><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:sepChr eq:val=","/><eq:endChr eq:val=")"/></eq:dPr>' +
-              `<eq:e>${mathRun("0")}</eq:e><eq:e>${mathRun("1")}</eq:e></eq:d></eq:oMath></a:p>` +
-              `<a:p><eq:oMath>${equations("2x=4", "", "y=3x")}</eq:oMath></a:p>` +
-              `<a:p><eq:oMath><eq:rad><eq:deg>${mathRun("3")}</eq:deg><eq:e>${mathRun("125")}</eq:e></eq:rad></eq:oMath></a:p>` +
-              `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp>` +
-              '<p:pic><p:nvPicPr><p:cNvPr id="3" name="Delivery trend" descr="Weekly deliveries rose from 22 to 31"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
-              '<p:pic><p:nvPicPr><p:cNvPr id="4" name="Hidden chart" descr="Hidden numbers" hidden="1"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
-              '<p:pic><p:nvPicPr><p:cNvPr id="5" name="Separator" descr="Only decoration"><a:extLst><a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}"><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
-              '<p:pic><p:nvPicPr><p:cNvPr id="6" name="UnnamedImage.png"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic></p:spTree></p:cSld></p:sld>',
-            "ppt/slides/_rels/slide1.xml.rels":
-              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes1.xml"/></Relationships>',
-            "ppt/notesSlides/notes1.xml":
-              '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
-          },
-          expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\nFe³⁺\nNa⁺\nm² area\nSO₄² ⁻ and Fe³ ⁺ (1st ion)\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n{}^(2j+1) (T+U)\naccent[◌\u0302](x+y) vs x\u20D7\naccent[◌\u0305](x+y) vs x+y\nmax_(x∈S) vs y^2\nexp(x+y) vs sin(cos(x))\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\n2x=4; y=3x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
-          ],
-          absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
-        },
         {
           ext: "odt",
           parts: {
@@ -1787,13 +1232,6 @@ describe("DocumentText", () => {
           ],
           absent: ["My Novel", "Draft note", "Hidden styled", "Template text", "\\frac{1}{2}"],
         },
-        {
-          ext: "docx",
-          parts: {
-            "word/document.xml": `<w:document><w:body><w:p><w:r><w:t>${"A".repeat(1_000_000)}</w:t></w:r></w:p></w:body></w:document>`,
-          },
-          expected: ["A".repeat(32), "[Extracted text truncated at document extraction limits.]"],
-        },
       ];
 
       const verifiedViaWorker = new Set<string>();
@@ -1816,33 +1254,6 @@ describe("DocumentText", () => {
 
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
-          if (item.ext === "docx") {
-            NodeFS.writeFileSync(path + "-v31.txt", "Total is false42 EUR.");
-            NodeFS.writeFileSync(path + "-v25.txt", "a/b′");
-            NodeFS.writeFileSync(path + "-v27.txt", "([a+b])^2");
-            NodeFS.writeFileSync(path + ".txt", "Openfirst.");
-            NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
-            NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
-            NodeFS.writeFileSync(path + "-v4.txt", "103 vs 103");
-            NodeFS.writeFileSync(path + "-v5.txt", "log216 = 4; 10-3");
-            NodeFS.writeFileSync(path + "-v6.txt", "Before ItemQ1");
-            NodeFS.writeFileSync(path + "-v7.txt", "yt+1=yt+1");
-            NodeFS.writeFileSync(path + "-v8.txt", "12345");
-            NodeFS.writeFileSync(path + "-v9.txt", "23+4 vs 23+4");
-            NodeFS.writeFileSync(path + "-v10.txt", "i=14i vs i=14i");
-            NodeFS.writeFileSync(path + "-v11.txt", "Signs: −42 vs −42");
-            NodeFS.writeFileSync(path + "-v12.txt", "Signs: −42 vs −42");
-            NodeFS.writeFileSync(path + "-v13.txt", "x vs x vs x");
-            NodeFS.writeFileSync(path + "-v14.txt", "Ca2+ and SO₄2−");
-            NodeFS.writeFileSync(path + "-v15.txt", "x+y=5x−y=1");
-            NodeFS.writeFileSync(path + "-v16.txt", "limn→∞a=0");
-            NodeFS.writeFileSync(path + "-v17.txt", "614C vs 612C");
-            NodeFS.writeFileSync(path + "-v18.txt", "x vs x vs y");
-            NodeFS.writeFileSync(path + "-v19.txt", "sinx vs sinx");
-            NodeFS.writeFileSync(path + "-v21.txt", "H2O vs H₂O");
-            NodeFS.writeFileSync(path + "-v23.txt", "Review\nPublish");
-            NodeFS.writeFileSync(path + "-v24.txt", "The note lost its chart.");
-          }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + "-v9.txt", "a/b′");
             NodeFS.writeFileSync(path + "-v10.txt", "Let ([x])_i be real");
@@ -1873,42 +1284,11 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v4.txt", "Visible slide text\n10⁶ vs 106 users");
             NodeFS.writeFileSync(path + "-v9.txt", "m2 area, Fe3 +");
           }
-          if (item.ext === "xlsx" || item.ext === "ods")
-            NodeFS.writeFileSync(path + ".txt", "Stale text");
-          if (item.ext === "xlsx") {
-            NodeFS.writeFileSync(path + "-v7.txt", "41\t73\t86");
-            NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
-            NodeFS.writeFileSync(path + "-v3.txt", "Cells (×106) vs 106\tH2O, 1st");
-            NodeFS.writeFileSync(path + "-v5.txt", "Angle \uf061 = 5\uf0b12");
-            NodeFS.writeFileSync(path + "-v6.txt", "H₂O, 1st, Fe3 +, SO₄2 −");
-          }
+          if (item.ext === "ods") NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "ods") {
             NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
             NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
             NodeFS.writeFileSync(path + "-v6.txt", "10⁶ m, m2 area");
-          }
-          if (item.ext === "pptx") {
-            NodeFS.writeFileSync(path + "-v22.txt", "a/b′");
-            NodeFS.writeFileSync(path + "-v23.txt", "([a+b])^2");
-            NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
-            NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
-            NodeFS.writeFileSync(path + "-v3.txt", "3125");
-            NodeFS.writeFileSync(path + "-v4.txt", "Slide without a picture description.");
-            NodeFS.writeFileSync(path + "-v5.txt", "2 1/2 x");
-            NodeFS.writeFileSync(path + "-v6.txt", "102 vs 102");
-            NodeFS.writeFileSync(path + "-v7.txt", "xi2");
-            NodeFS.writeFileSync(path + "-v8.txt", "12345");
-            NodeFS.writeFileSync(path + "-v9.txt", "01");
-            NodeFS.writeFileSync(path + "-v10.txt", "01x");
-            NodeFS.writeFileSync(path + "-v11.txt", "x_(−)^2");
-            NodeFS.writeFileSync(path + "-v12.txt", "x+y vs x");
-            NodeFS.writeFileSync(path + "-v13.txt", "Ca2+");
-            NodeFS.writeFileSync(path + "-v14.txt", "2x=4y=3x");
-            NodeFS.writeFileSync(path + "-v15.txt", "maxx∈S vs y2");
-            NodeFS.writeFileSync(path + "-v16.txt", "2j+1T+U");
-            NodeFS.writeFileSync(path + "-v17.txt", "x+y vs x+y");
-            NodeFS.writeFileSync(path + "-v18.txt", "expx+y vs sincosx");
-            NodeFS.writeFileSync(path + "-v26.txt", "SO₄2 − and Fe3 +");
           }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + "-v19.txt", "a/b′");
@@ -1939,25 +1319,14 @@ describe("DocumentText", () => {
                 ? path + "-v13.txt"
                 : item.ext === "ods"
                   ? path + "-v8.txt"
-                  : item.ext === "xlsx"
-                    ? path + "-v8.txt"
-                    : item.ext === "docx"
-                      ? path + "-v35.txt"
-                      : item.ext === "pptx"
-                        ? path + "-v28.txt"
-                        : item.ext === "epub"
-                          ? path + "-v27.txt"
-                          : extractedTextPath(path);
+                  : item.ext === "epub"
+                    ? path + "-v27.txt"
+                    : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
           if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v19.txt");
           if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
           if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
-          if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v7.txt");
-          if (item.ext === "docx")
-            expect(attachmentStoragePaths(path)).toContain(path + "-v33.txt");
-          if (item.ext === "pptx")
-            expect(attachmentStoragePaths(path)).toContain(path + "-v26.txt");
         }
 
         if (caseIndex === 0) {
@@ -1965,7 +1334,7 @@ describe("DocumentText", () => {
           end.writeUInt16LE(2049, 8);
           end.writeUInt16LE(2049, 10);
           NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-          expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toContain(
+          expect(yield* Effect.promise(() => extractDocumentText(path, `.${item.ext}`))).toContain(
             "[Extracted text truncated",
           );
           end.writeUInt16LE(central.length / 2, 8);
@@ -1973,89 +1342,11 @@ describe("DocumentText", () => {
           central[0]!.writeUInt16LE(8, 10);
           central[0]!.writeUInt32LE(33 * 1024 * 1024, 24);
           NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-          expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toContain(
+          expect(yield* Effect.promise(() => extractDocumentText(path, `.${item.ext}`))).toContain(
             "[Extracted text truncated",
           );
         }
       }
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("extracts a Word document whose caption after a figure holds a text box table", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const { local, central, end } = buildZip({
-        "word/document.xml":
-          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps"><w:body>' +
-          '<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
-          '<wp:docPr descr="Sales chart"/>' +
-          '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
-          '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
-          "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>" +
-          '<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Sales chart</w:t></w:r>' +
-          "<w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent>" +
-          "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Q1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
-          "</w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
-          "<w:p><w:r><w:t>Body text after figure.</w:t></w:r></w:p>" +
-          "</w:body></w:document>",
-      });
-      const path = NodePath.join(config.attachmentsDir, "caption-text-box.docx");
-      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
-      expect(extracted).toContain("Body text after figure.");
-      expect(extracted).toContain("Item\tQ1");
-      expect(extracted).not.toContain("[Skipped document part:");
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("keeps numbers raised or lowered by a Word character style", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const w =
-        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:foreign"';
-      const run = (style: string, value: string, direct = "") =>
-        `<w:r><w:rPr><w:rStyle w:val="${style}"/>${direct}</w:rPr><w:t>${value}</w:t></w:r>`;
-      const plain = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
-      // LibreOffice saves its Subscript and Superscript character styles to Word this way.
-      const { local, central, end } = buildZip({
-        "word/styles.xml":
-          `<w:styles ${w}>` +
-          '<w:style w:type="character" w:styleId="Superscript"><w:name w:val="Superscript"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
-          '<w:style w:type="character" w:styleId="IonCharge"><w:name w:val="IonCharge"/><w:basedOn w:val="Superscript" x:val="Emphasis"/><w:rPr><w:b/><x:vertAlign x:val="baseline"/></w:rPr></w:style>' +
-          '<w:style w:type="character" w:styleId="DeepCharge"><w:name w:val="DeepCharge"/><w:basedOn w:val="IonCharge"/><w:rPr><w:i/></w:rPr></w:style>' +
-          '<w:style w:type="character" w:styleId="Subscript"><w:name w:val="Subscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
-          '<w:style w:type="character" w:styleId="SubOverSuper"><w:name w:val="SubOverSuper"/><w:basedOn w:val="Superscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
-          '<w:style w:type="character" w:styleId="ResetPlain"><w:name w:val="ResetPlain"/><w:basedOn w:val="Superscript"/><w:rPr><w:vertAlign w:val="baseline"/></w:rPr></w:style>' +
-          '<w:style w:type="character" w:styleId="CycleA"><w:name w:val="CycleA"/><w:basedOn w:val="CycleB"/></w:style>' +
-          '<w:style w:type="character" w:styleId="CycleB"><w:name w:val="CycleB"/><w:basedOn w:val="CycleA"/></w:style>' +
-          // A style without an ID cannot be referenced, so it raises nothing.
-          '<w:style w:type="character"><w:name w:val="Raised"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
-          '<w:style w:type="character" w:styleId="Emphasis"><w:name w:val="Emphasis"/><w:rPr><w:i/></w:rPr></w:style>' +
-          "</w:styles>",
-        "word/document.xml":
-          `<w:document ${w} mc:Ignorable="x"><w:body><w:p>` +
-          `${plain("H")}${run("Subscript", "2")}${plain("O and x")}${run("Superscript", "2")}` +
-          // A direct value wins over the style, and is not raised twice.
-          `${plain(", 10")}${run("Superscript", "4", '<w:vertAlign w:val="baseline"/>')}` +
-          `${plain(" and 10")}${run("Subscript", "5", '<w:vertAlign w:val="superscript"/>')}` +
-          // Letters and styles that do not raise stay as written.
-          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}${plain(" and Na")}${run("Superscript", "1 +")}` +
-          // Derived character styles follow basedOn chains until a style overrides or resets vertAlign.
-          `${plain(", Ca")}${run("IonCharge", "2+")}${plain(", Fe")}${run("DeepCharge", "3+")}${plain(", O")}${run("SubOverSuper", "2")}` +
-          `${plain(", plain ")}${run("ResetPlain", "7")}${plain(" ")}${run("CycleA", "9")}` +
-          `${plain(" ")}<w:r><w:rPr><w:rStyle w:val="ResetPlain" x:val="IonCharge"/></w:rPr><w:t>3</w:t></w:r></w:p>` +
-          // Runs in a text box sit inside the drawing run that holds the box.
-          '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
-          `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
-          "</w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
-          "</w:body></w:document>",
-      });
-      const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
-      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
-      expect(extracted).toBe(
-        "H₂O and x², 104 and 10⁵ and th 6 and 123 and Na¹ ⁺, Ca²⁺, Fe³⁺, O₂, plain 7 9 3\nCO₂",
-      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -2190,66 +1481,30 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect(
-    "omits empty Word and OpenDocument heading markers while keeping visible headings",
-    () =>
-      Effect.gen(function* () {
-        const config = yield* ServerConfig.ServerConfig;
-        const documents = yield* DocumentText.DocumentText;
-        const picture = (descr: string) =>
-          '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
-          `<wp:docPr descr="${descr}"/>` +
-          '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
-          '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr=""/></pic:nvPicPr></pic:pic>' +
-          "</a:graphicData></a:graphic></wp:inline></w:drawing>";
-        const docxPath = NodePath.join(config.attachmentsDir, "empty-headings.docx");
-        const docx = buildZip({
-          "word/document.xml":
-            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
-            "<w:body>" +
-            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr></w:p>' +
-            '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden draft</w:t></w:r></w:p>' +
-            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>IF 1 = 1 "</w:instrText></w:r></w:p>' +
-            '<w:p><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Visible body</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
-            '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report</w:t></w:r></w:p>' +
-            '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r>' +
-            picture("Diagram") +
-            "</w:r></w:p>" +
-            "<w:p><w:r><w:t>Summary.</w:t></w:r></w:p>" +
-            "</w:body></w:document>",
-        });
-        NodeFS.writeFileSync(docxPath, Buffer.concat([...docx.local, ...docx.central, docx.end]));
-        const staleDocx = docxPath + "-v30.txt";
-        NodeFS.writeFileSync(staleDocx, "# \nVisible body");
-        const expectedDocx = "Visible body\n## Report\n## Diagram\nSummary.";
-        expect(yield* Effect.promise(() => extractDocumentText(docxPath, ".docx"))).toBe(
-          expectedDocx,
-        );
-        const docxSidecar = yield* documents.ensure(docxPath);
-        expect(docxSidecar).toBe(docxPath + "-v35.txt");
-        expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
-        expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
-
-        const odtPath = NodePath.join(config.attachmentsDir, "empty-headings.odt");
-        const odt = buildZip({
-          "content.xml":
-            '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
-            "<office:body><office:text>" +
-            '<text:h text:outline-level="1"/>' +
-            '<text:h text:outline-level="-1">Report</text:h>' +
-            '<text:h text:outline-level="2">Revenue</text:h>' +
-            "<text:p>Q4 summary.</text:p>" +
-            "</office:text></office:body></office:document-content>",
-        });
-        NodeFS.writeFileSync(odtPath, Buffer.concat([...odt.local, ...odt.central, odt.end]));
-        const staleOdt = odtPath + "-v12.txt";
-        NodeFS.writeFileSync(staleOdt, "# \n## Revenue\nQ4 summary.");
-        const expectedOdt = "# Report\n## Revenue\nQ4 summary.";
-        expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
-        const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v25.txt");
-        expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
-        expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
-      }).pipe(Effect.provide(layer)),
+  it.effect("omits empty OpenDocument heading markers while keeping visible headings", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const odtPath = NodePath.join(config.attachmentsDir, "empty-headings.odt");
+      const odt = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+          "<office:body><office:text>" +
+          '<text:h text:outline-level="1"/>' +
+          '<text:h text:outline-level="-1">Report</text:h>' +
+          '<text:h text:outline-level="2">Revenue</text:h>' +
+          "<text:p>Q4 summary.</text:p>" +
+          "</office:text></office:body></office:document-content>",
+      });
+      NodeFS.writeFileSync(odtPath, Buffer.concat([...odt.local, ...odt.central, odt.end]));
+      const staleOdt = odtPath + "-v12.txt";
+      NodeFS.writeFileSync(staleOdt, "# \n## Revenue\nQ4 summary.");
+      const expectedOdt = "# Report\n## Revenue\nQ4 summary.";
+      expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
+      const odtSidecar = yield* documents.ensure(odtPath);
+      expect(odtSidecar).toBe(odtPath + "-v25.txt");
+      expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
+      expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
+    }).pipe(Effect.provide(layer)),
   );
 });
