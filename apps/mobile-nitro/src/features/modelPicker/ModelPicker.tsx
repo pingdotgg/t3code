@@ -17,6 +17,7 @@ import {
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
@@ -137,7 +138,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     machineConfig,
     shell?.worktreePath ?? (project?.workspaceRoot || null),
   );
-  const selection: ModelSelection | null =
+  const picked: ModelSelection | null =
     settings.modelSelection ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
@@ -145,8 +146,13 @@ export function useThreadPicks(ref: ThreadRef | null) {
         )
       : null) ??
     (draftProjectId ? defaultNewThreadModel(config, project) : null);
-  const options = buildModelOptions(config, selection, projectId);
-  const current = findModelOption(config, options, selection);
+  const options = buildModelOptions(config, picked, projectId);
+  const current = findModelOption(config, options, picked);
+  // As the other clients send it: without options this folder's model does not offer.
+  const selection =
+    picked && current
+      ? normalizeSelectionOptions(picked, current.driver, current.capabilities)
+      : picked;
   return {
     config,
     projectId,

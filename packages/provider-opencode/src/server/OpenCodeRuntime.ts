@@ -409,10 +409,9 @@ export function openCodeVariant(selection: ModelSelection): string | undefined {
   return variant === DEFAULT_VARIANT_CHOICE_ID ? undefined : variant;
 }
 
-/** The picked OpenCode 2 agent; undefined leaves the choice to OpenCode. Plan mode alone runs plan. */
+/** The picked OpenCode 2 agent; undefined leaves the choice to OpenCode. */
 export function openCode2Agent(selection: ModelSelection): string | undefined {
-  const agent = getModelSelectionStringOptionValue(selection, "agent");
-  return agent === "plan" ? undefined : agent;
+  return getModelSelectionStringOptionValue(selection, "agent");
 }
 
 export function openCodeQuestionId(

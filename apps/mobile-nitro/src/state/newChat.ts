@@ -1,6 +1,7 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -20,7 +21,11 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
-import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
+import {
+  buildModelOptions,
+  findModelOption,
+  offeredSelection,
+} from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -355,10 +360,16 @@ export async function startNewChat(input: {
   const settings = appAtomRegistry.get(
     composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
-  const modelSelection = settings.modelSelection ?? defaultNewThreadModel(config, project);
-  if (modelSelection === null) {
+  const picked = settings.modelSelection ?? defaultNewThreadModel(config, project);
+  if (picked === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
+  // The composer's pick outlives a change of project, whose models can offer other options.
+  const modelSelection = offeredSelection(
+    serverConfigForCwd(config, project.workspaceRoot || null),
+    picked,
+    project.id,
+  );
   const runtimeMode =
     settings.runtimeMode !== undefined &&
     managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined

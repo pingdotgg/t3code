@@ -902,36 +902,36 @@ it("marks a default OpenCode 2 model so clients do not take the alphabetically f
   NodeAssert.ok(models.some((model) => model.isDefault));
 });
 
-it("offers OpenCode 2 agents beside plan mode, defaulting to the first listed", () => {
-  const agentOptions = (agents: OpenCode2Catalog["agents"]) =>
-    openCode2ProviderModels(
+it("offers OpenCode 2 agents, defaulting to the first listed that is not plan", () => {
+  const agentOptions = (agents: OpenCode2Catalog["agents"]) => {
+    const [first] = openCode2ProviderModels(
       { customModels: [] },
       { models: [model("any")], agents },
-    )[0]?.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === "agent");
+    );
+    const descriptor = first?.capabilities?.optionDescriptors?.find(({ id }) => id === "agent");
+    return descriptor?.type === "select" ? descriptor.options : undefined;
+  };
   NodeAssert.deepEqual(
     agentOptions([
-      { id: "orchestrator", name: "Orchestrator" },
-      { id: "build", name: "Build" },
       { id: "plan", name: "Plan" },
+      { id: "orchestrator", name: "Orchestrator" },
       { id: "security-researcher", name: "security-researcher" },
     ]),
-    {
-      id: "agent",
-      label: "Agent",
-      type: "select",
-      options: [
-        { id: "orchestrator", label: "Orchestrator", isDefault: true },
-        { id: "build", label: "Build" },
-        { id: "security-researcher", label: "Security Researcher" },
-      ],
-    },
+    [
+      { id: "plan", label: "Plan" },
+      { id: "orchestrator", label: "Orchestrator", isDefault: true },
+      { id: "security-researcher", label: "Security Researcher" },
+    ],
   );
-  // Stock OpenCode: plan mode already switches between its only two agents.
-  NodeAssert.equal(
+  // regression: #42213 stock OpenCode 2 advertised no agent option at all
+  NodeAssert.deepEqual(
     agentOptions([
       { id: "build", name: "Build" },
       { id: "plan", name: "Plan" },
     ]),
-    undefined,
+    [
+      { id: "build", label: "Build", isDefault: true },
+      { id: "plan", label: "Plan" },
+    ],
   );
 });

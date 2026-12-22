@@ -11,7 +11,7 @@ import {
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import { getProviderOptionDescriptors, normalizeSelectionOptions } from "@t3tools/shared/model";
 
 export type ModelOption = {
   readonly key: string;
@@ -198,6 +198,22 @@ export function optionDescriptors(option: ModelOption | null, selection: ModelSe
   return option?.capabilities
     ? getProviderOptionDescriptors({ caps: option.capabilities, selections: selection?.options })
     : [];
+}
+
+/** `selection` as the other clients send it: without options its model in `config` does not offer. */
+export function offeredSelection(
+  config: ServerConfig | null,
+  selection: ModelSelection,
+  projectId: ProjectId | null,
+): ModelSelection {
+  const option = findModelOption(
+    config,
+    buildModelOptions(config, selection, projectId),
+    selection,
+  );
+  return option
+    ? normalizeSelectionOptions(selection, option.driver, option.capabilities)
+    : selection;
 }
 
 /** `selection` with option `id` set to `value`, replacing any earlier value. */

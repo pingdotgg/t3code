@@ -58,7 +58,9 @@ vi.mock("./composerAttachments.ts", () => ({
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
+vi.mock("../features/modelPicker/modelOptions.ts", () => ({
+  offeredSelection: (_config: unknown, selection: unknown) => selection,
+}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));

@@ -1,7 +1,9 @@
 import type { ModelSelection, ServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildModelOptions, groupByProvider } from "./modelOptions.ts";
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
+
+import { buildModelOptions, groupByProvider, offeredSelection } from "./modelOptions.ts";
 
 const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
   ({
@@ -25,6 +27,44 @@ const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
 
 const select = (model: string) => ({ instanceId: "codex", model }) as ModelSelection;
 const keys = (options: ReturnType<typeof buildModelOptions>) => options.map((o) => o.key);
+
+describe("offeredSelection", () => {
+  it("drops a picked option that the project's model does not offer", () => {
+    const base = makeConfig([]);
+    const model = (agents: ReadonlyArray<string>) => ({
+      slug: "a",
+      name: "a",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "agent",
+            label: "Agent",
+            type: "select",
+            options: agents.map((id) => ({ id, label: id })),
+          },
+        ],
+      },
+    });
+    const config = {
+      ...base,
+      providers: [
+        {
+          ...base.providers[0],
+          driver: "opencode",
+          models: [model(["build"])],
+          workspaceSnapshots: [{ cwd: "/project", models: [model(["build", "reviewer"])] }],
+        },
+      ],
+    } as unknown as ServerConfig;
+    const picked = { ...select("a"), options: [{ id: "agent", value: "reviewer" }] };
+    const sentFrom = (cwd: string) =>
+      offeredSelection(serverConfigForCwd(config, cwd), picked, null).options;
+
+    expect(sentFrom("/project")).toEqual([{ id: "agent", value: "reviewer" }]);
+    expect(sentFrom("/other")).toBeUndefined();
+  });
+});
 
 describe("buildModelOptions", () => {
   it("reuses one list across visible selections", () => {

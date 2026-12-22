@@ -764,14 +764,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each([
-    { picked: undefined, after: "build" },
-    { picked: "reviewer", after: "reviewer" },
-  ])("denies edits outside the plan directory in plan mode and lifts it after ($after)", (row) =>
+    { name: "plan mode", picked: undefined, after: "build", planPicked: false },
+    {
+      name: "plan mode with a picked agent",
+      picked: "reviewer",
+      after: "reviewer",
+      planPicked: false,
+    },
+    // Picking the plan agent is plan mode: the same rules without the interaction mode.
+    { name: "a picked plan agent", picked: undefined, after: "build", planPicked: true },
+  ])("denies edits outside the plan directory in $name and lifts it after", (row) =>
     Effect.gen(function* () {
       const modelSelection = {
         ...bigPickle,
         ...(row.picked === undefined ? {} : { options: [{ id: "agent", value: row.picked }] }),
       };
+      const planSelection = row.planPicked
+        ? { ...bigPickle, options: [{ id: "agent", value: "plan" }] }
+        : modelSelection;
       const planPaths = [
         ...buildPaths,
         rule("edit", "/home/.opencode/plan/*", "allow"),
@@ -833,19 +843,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           execOk(),
         ]),
       ]);
-      const planPolicy = {
-        runtimeMode: "full-access" as const,
-        interactionMode: "plan" as const,
-        cwd: WORK,
-      };
+      const planPolicy = row.planPicked
+        ? policy()
+        : { runtimeMode: "full-access" as const, interactionMode: "plan" as const, cwd: WORK };
       const thread = yield* harness.ensureThread({
         threadId,
         title: TITLE,
-        modelSelection,
+        modelSelection: planSelection,
         runtimePolicy: planPolicy,
       });
       assert.equal(
-        (yield* thread.turn("plan", { modelSelection, runtimePolicy: planPolicy })).terminal.status,
+        (yield* thread.turn("plan", { modelSelection: planSelection, runtimePolicy: planPolicy }))
+          .terminal.status,
         "completed",
       );
       yield* harness.session.resumeThread({
@@ -860,8 +869,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  // The replay has no agent.list: a full-access thread reads none to run or change its agent.
-  it.effect("starts a session on the picked agent and switches when the pick changes", () =>
+  // One agent.list serves every pick in the folder; "gone" is not in it, so the default runs.
+  it.effect("starts a session on the picked agent and skips a pick OpenCode does not list", () =>
     Effect.gen(function* () {
       const picking = (agent: string) => ({
         ...bigPickle,
@@ -869,6 +878,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       });
       const harness = yield* openHarness([
         ...opening,
+        ...req("agent.list", "<any>", {
+          ...agentList,
+          data: [...agentList.data, { ...agentList.data[0], id: "reviewer", name: "Reviewer" }],
+        }),
         ...reqData(
           "session.create",
           {
@@ -893,7 +906,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         modelSelection: picking("reviewer"),
         runtimePolicy: policy(),
       });
-      for (const agent of ["reviewer", "build"]) {
+      for (const agent of ["reviewer", "gone"]) {
         assert.equal(
           (yield* thread.turn("hi", { modelSelection: picking(agent) })).terminal.status,
           "completed",
