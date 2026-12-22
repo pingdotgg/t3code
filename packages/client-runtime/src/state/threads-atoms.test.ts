@@ -57,6 +57,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
   readonly snapshot?: OrchestrationV2ThreadDetailSnapshot;
   readonly socketSnapshot?: false;
   readonly paged?: false;
+  readonly connected?: false;
   readonly beforeHttpSnapshot?: Effect.Effect<void>;
 }) {
   const subscriptions = yield* Queue.unbounded<{
@@ -113,10 +114,13 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
+  const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession>>(
+    options?.connected === false ? Option.none() : Option.some(session),
+  );
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-    session: yield* SubscriptionRef.make(Option.some(session)),
+    session: supervisorSession,
     prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
       Option.some({
         environmentId: TARGET.environmentId,
@@ -245,6 +249,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     subscriptions,
     olderLoads,
     backgroundSaves,
+    connect: SubscriptionRef.set(supervisorSession, Option.some(session)),
     saveLatestPage: Effect.promise(() =>
       runAtomCommand(registry, raw.saveLatestPage, {
         environmentId: TARGET.environmentId,
@@ -476,6 +481,17 @@ it.effect("drops a latest page whose thread is opened while the page loads", () 
     yield* Fiber.join(saving);
     expect(h.backgroundSaves).toEqual([]);
     unmount();
+  }),
+);
+
+it.effect("saves a latest page once the connection that listed the thread is ready", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({ snapshot: LATEST_PAGE, connected: false });
+    const saving = yield* h.saveLatestPage.pipe(Effect.forkScoped({ startImmediately: true }));
+    expect(h.counts().httpLoads).toBe(0);
+    yield* h.connect;
+    yield* Fiber.join(saving);
+    expect(h.backgroundSaves).toHaveLength(1);
   }),
 );
 

@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 
 import { threadKey } from "./entities.ts";
@@ -14,6 +14,7 @@ type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settl
   Parameters<typeof effectiveSnoozed>[0];
 
 interface SeenThread {
+  readonly environmentId: EnvironmentId;
   readonly working: boolean;
   readonly runId: string | null;
   readonly finished: boolean;
@@ -21,7 +22,8 @@ interface SeenThread {
 
 /**
  * The listed threads that stopped working since `seen`, newest first, and the next `seen`.
- * A thread seen for the first time is never returned: at launch that is every row.
+ * An environment's first rows are never returned: at launch that is every row. A finished row that
+ * joins them later started and finished since, and one that leaves the list keeps its last state.
  */
 export function threadsThatWentIdle(
   seen: ReadonlyMap<string, SeenThread>,
@@ -31,7 +33,8 @@ export function threadsThatWentIdle(
   readonly seen: ReadonlyMap<string, SeenThread>;
   readonly idle: ReadonlyArray<ScopedThreadRef>;
 } {
-  const next = new Map<string, SeenThread>();
+  const next = new Map(seen);
+  const listed = new Set(Array.from(seen.values(), (thread) => thread.environmentId));
   const idle: ListedThread[] = [];
   for (const thread of threads) {
     const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
@@ -40,10 +43,14 @@ export function threadsThatWentIdle(
     const runId = thread.latestRun?.runId ?? null;
     const finished = (thread.latestRun?.completedAt ?? null) !== null;
     const previous = seen.get(key);
-    next.set(key, { working, runId, finished });
-    if (previous === undefined || working) continue;
+    next.set(key, { environmentId: thread.environmentId, working, runId, finished });
+    if (working) continue;
     // A run can start, or resume from a pause, and finish between two updates.
-    if (!previous.working && previous.runId === runId && previous.finished === finished) continue;
+    const unchanged =
+      previous === undefined
+        ? !finished || !listed.has(thread.environmentId)
+        : !previous.working && previous.runId === runId && previous.finished === finished;
+    if (unchanged) continue;
     if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
     idle.push(thread);
   }
