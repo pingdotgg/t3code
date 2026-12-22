@@ -657,11 +657,11 @@ export const make = Effect.gen(function* () {
         // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
         const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
         const ignored = new Set<string>();
-        let plainPaths: string[] = [];
+        let checkIgnorePaths: string[] = [];
         let plainFileCount = 0;
         for (const entry of entries) {
           if (isGlobPath(entry.path)) continue;
-          plainPaths.push(entry.path);
+          checkIgnorePaths.push(entry.path);
           if (entry.kind === "file") plainFileCount++;
         }
         // check-ignore scans the index per path. A single glob lists only direct tracked files,
@@ -682,12 +682,21 @@ export const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => undefined));
           if (tracked?.exitCode === 0 && !tracked.stdoutInvalidUtf8) {
             const trackedPaths = new Set(tracked.stdout.split("\0"));
-            plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
+            checkIgnorePaths = checkIgnorePaths.filter(
+              (p) => !trackedPaths.has(p.slice(gitPrefix.length)),
+            );
           }
         }
-        for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
+        // status below prints nothing for paths in a nested clone unless the outer index tracks
+        // files there. check-ignore's glob reading can only miss an ignored path, never add one.
+        if (nestedGitRoots.length > 0 && nestedGitRoots.at(-1) !== gitRoot) {
+          for (const entry of entries) {
+            if (isGlobPath(entry.path)) checkIgnorePaths.push(entry.path);
+          }
+        }
+        for (let offset = 0; offset < checkIgnorePaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
           const result = yield* checkIgnore(
-            plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
+            checkIgnorePaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
           );
           if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
           for (const ignoredPath of result.stdout.split("\0")) {

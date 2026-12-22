@@ -144,6 +144,35 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("labels ignored glob-named paths inside a nested clone", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, ".gitignore", "*.log\n");
+        yield* git(cwd, ["init", "clone"]);
+        yield* writeTextFile(cwd, "clone/.gitignore", "*.tmp\n");
+        yield* writeTextFile(cwd, "clone/[id].tmp");
+        yield* writeTextFile(cwd, "clone/[id].ts");
+        yield* writeTextFile(cwd, "clone/app/[id]/debug.log");
+        yield* writeTextFile(cwd, "clone/app/[id]/page.tsx");
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        expect((yield* workspaceEntries.list({ cwd, directoryPath: "clone" })).entries).toEqual(
+          expect.arrayContaining([
+            { path: "clone/[id].tmp", kind: "file", ignored: true },
+            { path: "clone/[id].ts", kind: "file" },
+          ]),
+        );
+        expect(
+          (yield* workspaceEntries.list({ cwd, directoryPath: "clone/app/[id]" })).entries,
+        ).toEqual(
+          expect.arrayContaining([
+            { path: "clone/app/[id]/debug.log", kind: "file", ignored: true },
+            { path: "clone/app/[id]/page.tsx", kind: "file" },
+          ]),
+        );
+      }),
+    );
+
     it.effect("lists symlinks as what they point to, hiding ones that cannot be opened", () =>
       Effect.gen(function* () {
         const platform = yield* HostProcess.Platform;
