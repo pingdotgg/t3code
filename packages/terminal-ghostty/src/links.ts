@@ -120,8 +120,6 @@ function diagnosticStart(before: string, after: string) {
 // Require stronger evidence for a filename without a directory. Ordinary prose
 // like "I fixed a typo in notes.md on line 4" is not a diagnostic.
 function hasLineMarker(prefix: string, name: string, after: string) {
-  if (/^: \d/u.test(after))
-    return DASH_LINE_AFTER_PATH_PATTERN.test(after) || GROOVY_LINE_AFTER_PATH_PATTERN.test(after);
   if (/[\\/]/u.test(name)) return true;
   if (!FILE_NAME.test(name) && !(prefix && /^\w+$/u.test(name))) return false;
   if (name.includes(" ") && !prefix.endsWith(" file ")) return after.startsWith(": ");
@@ -273,72 +271,26 @@ const LINE_AFTER_QUOTE_PATTERN = /^(?:",? line |' line: |': line )(\d+)\b/u;
 // The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl, the `, line 3` of
 // Swift runtime errors and macOS `assert` and the ` (line 3)` of fish after a bare path.
 const LINE_AFTER_PATH_PATTERN = /^(?:(?::| on|,)? | \((?=line \d+\)))line (\d+)\b(?![\\/])/u;
-// The `: 3: ` of dash, read only when one of dash's own messages runs to the end of the line:
-// `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`. Free text ends
-// in `\S` so it shares no space with the `\s*` after it; hover runs this on every frame, and a
-// long line that fails at its end must not be retried at every split of its spaces.
-const DASH_ERROR = String.raw`: (\d+): (?:(?:Syntax error: |arithmetic expression: |set: Illegal option -|exit: Illegal number: |cd: can't cd to ).*\S|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|shift: can't shift that many|local: not in a function|read: arg count|[^:]+: (?:not found|Permission denied|parameter not set(?: or null)?|is read only))\s*$`;
-const DASH_LINE_AFTER_PATH_PATTERN = new RegExp(`^${DASH_ERROR}`, "u");
-// The `: 3: ` of groovyc, read only when Groovy's own ` @ line 3, column 13.` repeats the line at the end.
-const GROOVY_ERROR = String.raw`: (\d+): .* @ line \1, column \d+\.\s*$`;
-const GROOVY_LINE_AFTER_PATH_PATTERN = new RegExp(`^${GROOVY_ERROR}`, "u");
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
-// The `(10:5)` that Babel ends `SyntaxError: /src/App.jsx: Unexpected token (10:5)` with; its
-// column counts from 0, so only the line is read.
-const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
-// `SyntaxError: `, or a `[plugin:<name>] ` tag whose name is `[\w:-]+`, ending where the candidate
-// starts. Tested from the end rather than with one unanchored `$`, which makes the engine try every
-// start position in the prefix: with a candidate every few characters that is quadratic.
-const BABEL_PLUGIN_NAME_PATTERN = /^[\w:-]+$/u;
-function isBabelPrefix(before: string): boolean {
-  if (before.endsWith("SyntaxError: ")) return true;
-  if (!before.endsWith("] ")) return false;
-  const open = before.lastIndexOf("[plugin:", before.length - 2);
-  if (open === -1) return false;
-  const name = before.slice(open + "[plugin:".length, before.length - 2);
-  return name.length > 0 && BABEL_PLUGIN_NAME_PATTERN.test(name);
-}
 const LINE_BEFORE_FILE_PATTERN =
   /(?:(?:--|near )line (\d+) of file |bad config line (\d+) in file )/u;
-// The line that Graphviz puts after `Error: <path>`.
-const GRAPHVIZ_LINE_AFTER_PATH_PATTERN = /^: syntax error in line (\d+)\b/u;
-// The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
-// its column counts from 1, so both are read.
-const PRETTIER_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+:\d+)\)\s*$/u;
-// The ` 5:0-30` that webpack and Rspack put after the module in `ERROR in ./src/a.js 5:0-30`; its
-// columns count from 0, so only the line is read.
-const WEBPACK_POSITION_AFTER_PATH_PATTERN = /^ (\d+):\d+(?:-\d+(?::\d+)?)?\s*$/u;
-// The ` (1:9)` that Rollup puts after the module in `src/main.js (1:9): "x" is not exported`; its
-// column counts from 0, so only the line is read.
-const ROLLUP_POSITION_AFTER_PATH_PATTERN = /^ \((\d+):\d+\)(?=: |\s*$)/u;
-// The ` 1:19  ` that Sass stack frames put between a bare path and the member, as in
-// `src/_mix.scss 1:19  m()`.
-const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
+// The ` 5:0-30`, ` (1:9)` or ` 1:19  ` after a path. Tools disagree on whether columns count from
+// 0, so only the line is read. A lone ` 12:30` can be a time.
+const SPACED_POSITION_AFTER_PATH_PATTERN =
+  /^ (?:(\d+):\d+(?:-\d+(?::\d+)?\s*$| {2})|\((\d+):\d+\)(?:: |\s*$))/u;
 
 function adjacentPosition(before: string, after: string, continues: boolean) {
-  const direct =
-    LINE_AFTER_PATH_PATTERN.exec(after) ??
-    SPAN_AFTER_PATH_PATTERN.exec(after) ??
-    POSITION_BEFORE_MEMBER_PATTERN.exec(after);
+  const direct = LINE_AFTER_PATH_PATTERN.exec(after) ?? SPAN_AFTER_PATH_PATTERN.exec(after);
   if (direct || continues) return direct?.[1];
   if (before.endsWith(" file ")) {
     const leading = LINE_BEFORE_FILE_PATTERN.exec(before);
     if (leading && leading.index + leading[0].length === before.length)
       return leading[1] ?? leading[2];
   }
-  return (
-    (isBabelPrefix(before) ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (before === "[error] " ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (before === "Error: " ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (/^(?:ERROR|WARNING) in $/u.test(before)
-      ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(after)
-      : null) ??
-    DASH_LINE_AFTER_PATH_PATTERN.exec(after) ??
-    GROOVY_LINE_AFTER_PATH_PATTERN.exec(after) ??
-    ROLLUP_POSITION_AFTER_PATH_PATTERN.exec(after)
-  )?.[1];
+  const spaced = SPACED_POSITION_AFTER_PATH_PATTERN.exec(after);
+  return spaced?.[1] ?? spaced?.[2];
 }
 
 // Prose runs an en or em dash into the next word, as in `/src/a.ts—the handler`; only the
@@ -655,14 +607,10 @@ function collectMatches(
         LINE_AND_COLUMN_END_PATTERN.test(cut))
         ? cut
         : undefined);
-    const text =
-      kind === "path" && /^:\s+(?:error|warning) TS\d+:/u.test(line.slice(start + trimmed.length))
-        ? trimmed.replace(/\((\d+),(\d+)\)$/, ":$1:$2")
-        : trimmed;
     const located =
       kind === "path" && quotedPath === undefined
         ? toContextLineLocation(
-            text
+            trimmed
               .replace(SPAN_POSITION_PATTERN, ":$1:$2")
               .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
               .replace(BRACKETED_POSITION_PATTERN, toPosition)
@@ -671,14 +619,14 @@ function collectMatches(
             const row = NUMBER_AFTER_LINE_WORD_PATTERN.exec(line.slice(start + trimmed.length));
             return row ? `:${row[1]}` : word;
           })
-        : text;
+        : trimmed;
     const frame =
       kind === "path" && quotedPath === undefined
-        ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
+        ? POSITION_BEFORE_FUNCTION_PATTERN.exec(trimmed)?.[0]
         : undefined;
     const name =
       kind === "path" && quotedPath === undefined
-        ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
+        ? NAME_BEFORE_TEXT_PATTERN.exec(trimmed)?.[0]
         : undefined;
     const afterPath = line.slice(start + trimmed.length);
     const before = line.slice(rowStart, start);
@@ -690,13 +638,13 @@ function collectMatches(
         : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
-      text: position === undefined ? text : `${text}:${position}`,
+      text: position === undefined ? trimmed : `${trimmed}:${position}`,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),
       ...(fallback !== undefined
         ? { fallback: { text: fallback, end: start + fallback.length } }
-        : located !== text
+        : located !== trimmed
           ? { fallback: { text: located, end: start + trimmed.length } }
           : frame !== undefined
             ? {

@@ -1312,17 +1312,21 @@ describe("extractTerminalLinks", () => {
 
   it.each<[string, string, string?]>([
     ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
-    ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
     ["Error: my app/g.dot: syntax error in line 3 near ';'", "my app/g.dot"],
-    ["Error: /tmp/my app/g.dot: syntax error in line 3 near ';'", "/tmp/my app/g.dot"],
     [
       "Error: /work/My App/diagrams/my graph.dot: syntax error in line 3 near ';'",
       "/work/My App/diagrams/my graph.dot",
       "/work/My App",
     ],
-  ])("opens the graph file of the Graphviz error %j at its line", (line, path, folder) => {
+    ["[error] bad.js: SyntaxError: Unexpected token (2:11)", "bad.js"],
+    ["[error] my dir/bad.js: SyntaxError: Unexpected token (2:11)", "my dir/bad.js"],
+    ["SyntaxError: /repo/src/App.jsx: Unexpected token (10:5)", "/repo/src/App.jsx"],
+    ["deploy.sh: 3: nosuchcmd: not found", "deploy.sh"],
+    ["/tmp/my dir/c.sh: 2: foo: not found", "/tmp/my dir/c.sh"],
+  ])("links the whole path before the message in %j without a line", (line, path, folder) => {
+    const start = line.indexOf(path);
     expect(extractTerminalLinks(line, folder)).toMatchObject([
-      { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
+      { kind: "path", text: path, start, end: start + path.length },
     ]);
   });
 
@@ -1348,35 +1352,6 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toMatchObject([
       { kind: "path", text: `${path}:${row}`, start, end: line.length },
     ]);
-  });
-
-  it.each([
-    ["a.groovy: 3: unexpected token: = @ line 3, column 13.", "a.groovy"],
-    ["src/a.groovy: 3: unexpected token: = @ line 3, column 13.", "src/a.groovy"],
-    ["/home/dev/a.groovy: 3: unexpected token: = @ line 3, column 13.", "/home/dev/a.groovy"],
-  ])("opens the script of the groovyc error %j at its line", (line, path) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: `${path}:3`, start: 0, end: path.length },
-    ]);
-  });
-
-  it.each([
-    ["my dir/a.groovy: 3: Unexpected input: '(' @ line 3, column 8.", "my dir/a.groovy"],
-    [
-      "/home/dev/my app/a.groovy: 3: Unexpected input: '(' @ line 3, column 8.",
-      "/home/dev/my app/a.groovy",
-    ],
-  ])("opens the spaced script of the groovyc error %j at its line", (line, path) => {
-    expect(extractTerminalLinks(line)[0]).toMatchObject({
-      kind: "path",
-      text: `${path}:3`,
-      start: 0,
-      end: path.length,
-    });
-  });
-
-  it("leaves a bare name before `: 3: ` without Groovy's own line unlinked", () => {
-    expect(extractTerminalLinks("notes.txt: 3: meet @ line 4, column 1.")).toEqual([]);
   });
 
   it.each([
@@ -2027,16 +2002,16 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["src/my file.ts:3:7 - error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
-    ["src/my file.ts(3,7): error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
+    ["src/my file.ts(3,7): error TS2322: x", "src/my file.ts(3,7)", ["src/my", "file.ts(3,7)"]],
     [
       "[@t3tools/web#typecheck] src/a.ts(3,7): error TS2322: x",
-      "[@t3tools/web#typecheck] src/a.ts:3:7",
-      ["@t3tools/web", "src/a.ts:3:7"],
+      "[@t3tools/web#typecheck] src/a.ts(3,7)",
+      ["@t3tools/web", "src/a.ts(3,7)"],
     ],
     [
       "web typecheck src/a.ts(3,7): error TS2322: x",
-      "web typecheck src/a.ts:3:7",
-      ["typecheck src/a.ts:3:7", "src/a.ts:3:7"],
+      "web typecheck src/a.ts(3,7)",
+      ["typecheck src/a.ts(3,7)", "src/a.ts(3,7)"],
     ],
     [
       String.raw`C:\Users\Jo Ann\Program.cs(3,5): error CS1002: ; expected`,
@@ -2244,89 +2219,14 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
-    ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh:3"],
-    ['./deploy: 12: Syntax error: "fi" unexpected (expecting "then")', "./deploy:12"],
-    ["./app.log: 3: not found in cache", "./app.log"],
-    ["./app.log: 3: started", "./app.log"],
-    ["./build.log: 3: compiler: Illegal option --verbose", "./build.log"],
-    ["./deploy.sh: 2: set: Illegal option -o pipefail", "./deploy.sh:2"],
-    ["./deploy.sh: 4: cd: can't cd to build", "./deploy.sh:4"],
-    ["./deploy.sh: 5: exit: Illegal number: abc", "./deploy.sh:5"],
-    ["./deploy.sh: 6: shift: can't shift that many", "./deploy.sh:6"],
-    ['./deploy.sh: 7: arithmetic expression: expecting primary: "1+"', "./deploy.sh:7"],
-    ["./deploy.sh: 8: local: not in a function", "./deploy.sh:8"],
-    ["./deploy.sh: 9: r: is read only", "./deploy.sh:9"],
-    ["./deploy.sh: 10: read: arg count", "./deploy.sh:10"],
-    ["./deploy.sh: 11: TOKEN: parameter not set or null", "./deploy.sh:11"],
-    ["deploy.sh: 3: nosuchcmd: not found", "deploy.sh:3"],
-  ])("reads a line from the number after a path only in a dash error: %j", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: line.indexOf(":") },
-    ]);
-  });
-
-  it.each([
-    ['my dir/b.sh: 2: Syntax error: "then" unexpected', "my dir/b.sh", ["dir/b.sh:2"]],
-    ["./my dir/c.sh: 2: foo_not_cmd: not found", "./my dir/c.sh", ["./my", "dir/c.sh:2"]],
-    ["/tmp/my dir/c.sh: 2: foo_not_cmd: not found", "/tmp/my dir/c.sh", ["/tmp/my", "dir/c.sh:2"]],
-  ])(
-    "opens the spaced script of the dash error %j at its line, with its bare paths as fallbacks",
-    (line, path, inner) => {
-      expect(
-        extractTerminalLinks(line).map((link) => [
-          link.text,
-          link.start,
-          (link.inner ?? []).map((match) => match.text),
-        ]),
-      ).toEqual([[`${path}:2`, 0, inner]]);
-    },
-  );
-
-  it("leaves a bare name unlinked when the text after it is not a whole dash error", () => {
-    expect(extractTerminalLinks("app.log: 3: not found in cache")).toEqual([]);
-    expect(extractTerminalLinks("deploy.sh: 3: nosuchcmd: not found", undefined, true)).toEqual([]);
-  });
-
-  it.each([
-    ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
-    ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2:6"],
-    ["  styles.scss 13:10  root stylesheet", "styles.scss", "13:10"],
-    ["  _mix.sass 1:19  m()", "_mix.sass", "1:19"],
-  ])("opens the path in the Sass stack frame %j at its line and column", (line, path, position) => {
+    ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1"],
+    ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2"],
+    ["  styles.scss 13:10  root stylesheet", "styles.scss", "13"],
+    ["  _mix.sass 1:19  m()", "_mix.sass", "1"],
+  ])("opens the path in the Sass stack frame %j at its line", (line, path, position) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:${position}`, start, end: start + path.length },
-    ]);
-  });
-
-  it.each([
-    ["SyntaxError: /repo/src/App.jsx: Unexpected token (10:5)", "/repo/src/App.jsx", "10"],
-    [
-      "[plugin:vite:react-babel] /repo/src/App.jsx: Missing semicolon. (3:4)",
-      "/repo/src/App.jsx",
-      "3",
-    ],
-    ["SyntaxError: /repo/src/App.jsx: Unexpected token (10:5) later", "/repo/src/App.jsx", null],
-  ])("opens the path in the Babel error %j at its line", (line, path, row) => {
-    const start = line.indexOf(path);
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
-    ]);
-  });
-
-  it.each([
-    ["[error] src/bad.js: SyntaxError: Unexpected token (2:11)", "src/bad.js", "2:11"],
-    ["[error] bad.js: SyntaxError: Unexpected token (2:11)", "bad.js", "2:11"],
-    ["[error] src/bad.js: SyntaxError: Unexpected token (2:11) later", "src/bad.js", null],
-  ])("opens the path in the Prettier error %j at its line and column", (line, path, position) => {
-    const start = line.indexOf(path);
-    expect(extractTerminalLinks(line)).toEqual([
-      {
-        kind: "path",
-        text: position ? `${path}:${position}` : path,
-        start,
-        end: start + path.length,
-      },
     ]);
   });
 
@@ -2409,6 +2309,7 @@ describe("extractTerminalLinks", () => {
     ["WARNING in ./src/a.js 3:0-14", "./src/a.js", "3"],
     ["ERROR in /repo/src/App.tsx 12:4-14:2", "/repo/src/App.tsx", "12"],
     ["ERROR in ./src/index.js 5:0-30 later", "./src/index.js", null],
+    ["at 12:00 wrote ./src/index.js 12:30", "./src/index.js", null],
   ])("opens the module in the webpack error %j at its line", (line, path, row) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
@@ -2422,7 +2323,7 @@ describe("extractTerminalLinks", () => {
         link.text,
         (link.inner ?? []).map((path) => path.text),
       ]),
-    ).toEqual([["./src/my dir/a.js:5", ["./src/my", "dir/a.js"]]]);
+    ).toEqual([["./src/my dir/a.js:5", ["./src/my", "dir/a.js:5"]]]);
   });
 
   it("opens the spaced script of a Node uncaught error header at its line", () => {
@@ -2660,24 +2561,6 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text: "src/a.js:3", start: 9, end: 17 },
     ]);
   });
-  it("links spaced Prettier syntax error paths with line and column", () => {
-    const line = "[error] my dir/bad.js: SyntaxError: Unexpected token (2:11)";
-    expect(extractTerminalLinks(line)[0]).toMatchObject({
-      kind: "path",
-      text: "my dir/bad.js:2:11",
-      start: 8,
-      end: 21,
-      inner: [{ kind: "path", text: "dir/bad.js", start: 11, end: 21 }],
-    });
-    const prefixed = extractTerminalLinks(
-      "[error] Failed to compile src/bad.js: SyntaxError: Unexpected token (2:11)",
-    );
-    expect(innerTexts(prefixed[0]!)).toEqual([
-      "to compile src/bad.js:2:11",
-      "compile src/bad.js:2:11",
-      "src/bad.js",
-    ]);
-  });
   it("links spaced Ruby backtrace frame paths", () => {
     expect(extractTerminalLinks("\tfrom my dir/app.rb:3:in 'foo'")[0]).toMatchObject({
       kind: "path",
@@ -2735,8 +2618,9 @@ describe("resolvePathLinkTarget", () => {
     (path, target) => {
       const text = `${path}(42,7)`;
       const links = extractTerminalLinks(`${text}: error TS2322: Type mismatch`);
-      expect(links).toEqual([{ kind: "path", text: `${path}:42:7`, start: 0, end: text.length }]);
-      expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(`${target}:42:7`);
+      const fallback = { text: `${path}:42:7`, end: text.length };
+      expect(links).toEqual([{ kind: "path", text, start: 0, end: text.length, fallback }]);
+      expect(resolveTerminalLinkTarget(fallback.text, "/repo")).toBe(`${target}:42:7`);
     },
   );
 });
