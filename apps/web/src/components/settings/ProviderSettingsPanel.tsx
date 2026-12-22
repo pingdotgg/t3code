@@ -30,7 +30,13 @@ import {
   safeErrorLogAttributes,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import { moveProviderOrder, pendingProviderOrder } from "@t3tools/client-runtime/provider-order";
+import {
+  moveProviderOrder,
+  pendingProviderOrderSaves,
+  providerOrderKey,
+  settleProviderOrderSave,
+  type ProviderOrderSave,
+} from "@t3tools/client-runtime/provider-order";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -626,10 +632,17 @@ export function EnvironmentProviderSettings({
     (config) => config?.environment.capabilities.providerOrder === true,
   );
   const canReorderProviders = !readOnly && canWriteSettings && supportsProviderOrder;
-  const [pendingOrder, setPendingOrder] = useState<{
-    readonly ids: ReadonlyArray<string>;
-    readonly baseKey: string;
-  } | null>(null);
+  const [providerOrderSaves, setProviderOrderSaves] = useState<ReadonlyArray<ProviderOrderSave>>(
+    [],
+  );
+  const storedProviderOrderKey = providerOrderKey(settings.providerOrder);
+  const [previousStoredOrderKey, setPreviousStoredOrderKey] = useState(storedProviderOrderKey);
+  if (previousStoredOrderKey !== storedProviderOrderKey) {
+    setPreviousStoredOrderKey(storedProviderOrderKey);
+    // Reconcile against config-stream echoes so earlier local echoes never discard newer drags.
+    setProviderOrderSaves((saves) => pendingProviderOrderSaves(saves, storedProviderOrderKey));
+  }
+  const effectiveProviderOrder = providerOrderSaves.at(-1)?.order ?? settings.providerOrder;
   const reorderSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -855,20 +868,24 @@ export function EnvironmentProviderSettings({
     }
   }
 
-  const savedRows = sortByProviderOrder(baseRows, settings.providerOrder, (row) => row.instanceId);
-  const savedRowIds = savedRows.map((row) => row.instanceId);
-  const savedRowOrderKey = savedRowIds.join("\0");
-  const shownPendingOrder =
-    pendingOrder !== null && pendingOrder.baseKey === savedRowOrderKey
-      ? pendingProviderOrder(pendingOrder.ids, savedRowIds)
-      : null;
-  // Dropped during render so a stale order never outlives the save or a remote update.
-  if (pendingOrder !== null && shownPendingOrder === null) setPendingOrder(null);
-  const rows =
-    shownPendingOrder === null
-      ? savedRows
-      : sortByProviderOrder(savedRows, shownPendingOrder, (row) => row.instanceId);
+  const rows = sortByProviderOrder(baseRows, effectiveProviderOrder, (row) => row.instanceId);
   const rowIds = rows.map((row) => row.instanceId);
+
+  const persistProviderOrder = (nextOrder: ReadonlyArray<ProviderInstanceId>) => {
+    const sent: ProviderOrderSave = {
+      order: nextOrder,
+      key: providerOrderKey(nextOrder),
+    };
+    setProviderOrderSaves((saves) => [...saves, sent]);
+    updateSettings(
+      { providerOrder: nextOrder },
+      {
+        onSaved: () => setProviderOrderSaves((saves) => settleProviderOrderSave(saves, sent, true)),
+        onFailed: () =>
+          setProviderOrderSaves((saves) => settleProviderOrderSave(saves, sent, false)),
+      },
+    );
+  };
 
   const handleProviderDragEnd = (event: DragEndEvent) => {
     if (!canReorderProviders || event.over === null || event.active.id === event.over.id) return;
@@ -877,21 +894,11 @@ export function EnvironmentProviderSettings({
     if (from === -1 || to === -1) return;
     const knownIds = sortByProviderOrder(
       [...new Set([...serverProviders.map((provider) => provider.instanceId), ...rowIds])],
-      shownPendingOrder ?? settings.providerOrder,
+      effectiveProviderOrder,
       (id) => id,
     );
     const nextOrder = moveProviderOrder(knownIds, rowIds, from, to);
-    const visibleIdSet = new Set<string>(rowIds);
-    setPendingOrder({
-      ids: nextOrder.filter((id) => visibleIdSet.has(id)),
-      baseKey: savedRowOrderKey,
-    });
-    updateSettings(
-      { providerOrder: nextOrder },
-      {
-        onFailed: () => setPendingOrder(null),
-      },
-    );
+    persistProviderOrder(nextOrder);
   };
 
   const targetInstanceMissing =
@@ -1149,14 +1156,11 @@ export function EnvironmentProviderSettings({
         headerAction={
           // The ghost button's padding would inset its label, so pull the text to the card edge.
           <div className="-me-2 flex min-w-0 items-center gap-2">
-            {canReorderProviders && settings.providerOrder.length > 0 ? (
+            {canReorderProviders && effectiveProviderOrder.length > 0 ? (
               <SettingResetButton
                 ariaLabel={gt`Reset provider order to default`}
                 tooltip={gt`Reset provider order`}
-                onClick={() => {
-                  setPendingOrder(null);
-                  updateSettings({ providerOrder: [] });
-                }}
+                onClick={() => persistProviderOrder([])}
               />
             ) : null}
             <ProviderUpdatesAction />

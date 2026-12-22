@@ -11,7 +11,13 @@ import {
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { moveProviderOrder, pendingProviderOrder } from "@t3tools/client-runtime/provider-order";
+import {
+  moveProviderOrder,
+  pendingProviderOrderSaves,
+  providerOrderKey,
+  settleProviderOrderSave,
+  type ProviderOrderSave,
+} from "@t3tools/client-runtime/provider-order";
 import { sortByProviderOrder } from "@t3tools/shared/serverSettings";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
@@ -83,10 +89,17 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const [connectionExpanded, setConnectionExpanded] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
-  const [pendingOrder, setPendingOrder] = useState<{
-    readonly ids: ReadonlyArray<string>;
-    readonly baseKey: string;
-  } | null>(null);
+  const [providerOrderSaves, setProviderOrderSaves] = useState<ReadonlyArray<ProviderOrderSave>>(
+    [],
+  );
+  const storedProviderOrder = config?.settings.providerOrder ?? [];
+  const storedProviderOrderKey = providerOrderKey(storedProviderOrder);
+  const [previousStoredOrderKey, setPreviousStoredOrderKey] = useState(storedProviderOrderKey);
+  if (previousStoredOrderKey !== storedProviderOrderKey) {
+    setPreviousStoredOrderKey(storedProviderOrderKey);
+    setProviderOrderSaves((saves) => pendingProviderOrderSaves(saves, storedProviderOrderKey));
+  }
+  const effectiveProviderOrder = providerOrderSaves.at(-1)?.order ?? storedProviderOrder;
   const pendingRef = useRef(false);
   const [updatingProviders, setUpdatingProviders] = useState<
     ReadonlySet<ServerProvider["instanceId"]>
@@ -392,68 +405,52 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     }}
                   />
                   {(() => {
-                    const savedEnabledProviders = config.providers.filter(
-                      (provider) => provider.enabled,
-                    );
-                    const savedEnabledIds = savedEnabledProviders.map(
+                    const orderedProviders = sortByProviderOrder(
+                      config.providers,
+                      effectiveProviderOrder,
                       (provider) => provider.instanceId,
                     );
-                    const savedOrderKey = savedEnabledIds.join("\0");
-                    const shownPendingOrder =
-                      pendingOrder !== null && pendingOrder.baseKey === savedOrderKey
-                        ? pendingProviderOrder(pendingOrder.ids, savedEnabledIds)
-                        : null;
-                    if (pendingOrder !== null && shownPendingOrder === null) {
-                      setPendingOrder(null);
-                    }
-                    const enabledProviders =
-                      shownPendingOrder === null
-                        ? savedEnabledProviders
-                        : sortByProviderOrder(
-                            savedEnabledProviders,
-                            shownPendingOrder,
-                            (provider) => provider.instanceId,
-                          );
+                    const enabledProviders = orderedProviders.filter(
+                      (provider) => provider.enabled,
+                    );
                     const enabledIds = enabledProviders.map((provider) => provider.instanceId);
                     const canReorderProviders =
                       connected &&
                       canWriteSettings &&
                       capabilities?.providerOrder === true &&
                       !busy;
-                    const reorderProvider = (from: number, to: number) => {
-                      if (!canReorderProviders) return;
-                      const allIds = config.providers.map((provider) => provider.instanceId);
-                      const nextOrder = moveProviderOrder(allIds, enabledIds, from, to);
-                      const enabledIdSet = new Set<string>(enabledIds);
-                      setPendingOrder({
-                        ids: nextOrder.filter((id) => enabledIdSet.has(id)),
-                        baseKey: savedOrderKey,
-                      });
+                    const persistProviderOrder = (
+                      nextOrder: ReadonlyArray<ServerProvider["instanceId"]>,
+                    ) => {
+                      const sent: ProviderOrderSave = {
+                        order: nextOrder,
+                        key: providerOrderKey(nextOrder),
+                      };
+                      setProviderOrderSaves((saves) => [...saves, sent]);
                       setError(null);
                       void updateSettings({
                         environmentId,
                         input: { patch: { providerOrder: nextOrder } },
                       }).then((result) => {
-                        if (AsyncResult.isFailure(result)) {
-                          setPendingOrder(null);
-                          reportFailure(result);
-                        }
+                        const failed = AsyncResult.isFailure(result);
+                        setProviderOrderSaves((saves) =>
+                          settleProviderOrderSave(saves, sent, !failed),
+                        );
+                        if (failed) reportFailure(result);
                       });
+                    };
+                    const reorderProvider = (from: number, to: number) => {
+                      if (!canReorderProviders) return;
+                      const allIds = orderedProviders.map((provider) => provider.instanceId);
+                      persistProviderOrder(moveProviderOrder(allIds, enabledIds, from, to));
                     };
                     const resetProviderOrder = () => {
                       if (!canReorderProviders) return;
-                      setPendingOrder(null);
-                      setError(null);
-                      void updateSettings({
-                        environmentId,
-                        input: { patch: { providerOrder: [] } },
-                      }).then((result) => {
-                        if (AsyncResult.isFailure(result)) reportFailure(result);
-                      });
+                      persistProviderOrder([]);
                     };
                     return (
                       <>
-                        {canReorderProviders && config.settings.providerOrder.length > 0 ? (
+                        {canReorderProviders && effectiveProviderOrder.length > 0 ? (
                           <SettingsActionRow
                             icon="arrow.uturn.backward"
                             label={gt`Reset provider order`}

@@ -13,7 +13,13 @@ import {
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { moveProviderOrder, pendingProviderOrder } from "@t3tools/client-runtime/provider-order";
+import {
+  moveProviderOrder,
+  pendingProviderOrderSaves,
+  providerOrderKey,
+  settleProviderOrderSave,
+  type ProviderOrderSave,
+} from "@t3tools/client-runtime/provider-order";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -412,10 +418,17 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
   const canWriteSettings = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
-  const [pendingOrder, setPendingOrder] = useState<{
-    readonly ids: ReadonlyArray<string>;
-    readonly baseKey: string;
-  } | null>(null);
+  const [providerOrderSaves, setProviderOrderSaves] = useState<ReadonlyArray<ProviderOrderSave>>(
+    [],
+  );
+  const storedProviderOrder = config?.settings.providerOrder ?? [];
+  const storedProviderOrderKey = providerOrderKey(storedProviderOrder);
+  const [previousStoredOrderKey, setPreviousStoredOrderKey] = useState(storedProviderOrderKey);
+  if (previousStoredOrderKey !== storedProviderOrderKey) {
+    setPreviousStoredOrderKey(storedProviderOrderKey);
+    setProviderOrderSaves((saves) => pendingProviderOrderSaves(saves, storedProviderOrderKey));
+  }
+  const effectiveProviderOrder = providerOrderSaves.at(-1)?.order ?? storedProviderOrder;
   const [updatingProviders, setUpdatingProviders] = useState<
     ReadonlySet<ServerProvider["instanceId"]>
   >(() => new Set());
@@ -426,22 +439,12 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
     (provider) =>
       provider.updateState?.status === "running" || provider.updateState?.status === "queued",
   );
-  const savedEnabledProviders = config.providers.filter((provider) => provider.enabled);
-  const savedEnabledIds = savedEnabledProviders.map((provider) => provider.instanceId);
-  const savedOrderKey = savedEnabledIds.join("\0");
-  const shownPendingOrder =
-    pendingOrder !== null && pendingOrder.baseKey === savedOrderKey
-      ? pendingProviderOrder(pendingOrder.ids, savedEnabledIds)
-      : null;
-  if (pendingOrder !== null && shownPendingOrder === null) setPendingOrder(null);
-  const enabledProviders =
-    shownPendingOrder === null
-      ? savedEnabledProviders
-      : sortByProviderOrder(
-          savedEnabledProviders,
-          shownPendingOrder,
-          (provider) => provider.instanceId,
-        );
+  const orderedProviders = sortByProviderOrder(
+    config.providers,
+    effectiveProviderOrder,
+    (provider) => provider.instanceId,
+  );
+  const enabledProviders = orderedProviders.filter((provider) => provider.enabled);
   const enabledIds = enabledProviders.map((provider) => provider.instanceId);
   const canReorderProviders =
     canWriteSettings &&
@@ -449,36 +452,30 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
     !refreshing &&
     !providerBusy &&
     updatingProviders.size === 0;
-  const reorderProvider = (from: number, to: number) => {
-    if (!canReorderProviders) return;
-    const allIds = config.providers.map((provider) => provider.instanceId);
-    const nextOrder = moveProviderOrder(allIds, enabledIds, from, to);
-    const enabledIdSet = new Set<string>(enabledIds);
-    setPendingOrder({
-      ids: nextOrder.filter((id) => enabledIdSet.has(id)),
-      baseKey: savedOrderKey,
-    });
+  const persistProviderOrder = (nextOrder: ReadonlyArray<ServerProvider["instanceId"]>) => {
+    const sent: ProviderOrderSave = {
+      order: nextOrder,
+      key: providerOrderKey(nextOrder),
+    };
+    setProviderOrderSaves((saves) => [...saves, sent]);
     setError(null);
     void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
       environmentId: props.environmentId,
       input: { patch: { providerOrder: nextOrder } },
     }).then((result) => {
-      if (result._tag === "Failure") {
-        setPendingOrder(null);
-        setError(failureText(result, mNow));
-      }
+      const failed = result._tag === "Failure";
+      setProviderOrderSaves((saves) => settleProviderOrderSave(saves, sent, !failed));
+      if (failed) setError(failureText(result, mNow));
     });
+  };
+  const reorderProvider = (from: number, to: number) => {
+    if (!canReorderProviders) return;
+    const allIds = orderedProviders.map((provider) => provider.instanceId);
+    persistProviderOrder(moveProviderOrder(allIds, enabledIds, from, to));
   };
   const resetProviderOrder = () => {
     if (!canReorderProviders) return;
-    setPendingOrder(null);
-    setError(null);
-    void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-      environmentId: props.environmentId,
-      input: { patch: { providerOrder: [] } },
-    }).then((result) => {
-      setError(failureText(result, mNow));
-    });
+    persistProviderOrder([]);
   };
   const runRefresh = async () => {
     if (refreshingRef.current || providerBusy || updatingProvidersRef.current.size > 0) return;
@@ -524,7 +521,7 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
         disabled={!canRead || refreshing || providerBusy || updatingProviders.size > 0}
         onPress={() => void runRefresh()}
       />
-      {canReorderProviders && config.settings.providerOrder.length > 0 ? (
+      {canReorderProviders && effectiveProviderOrder.length > 0 ? (
         <ActionRow
           icon="arrow.uturn.backward"
           title={m(msg("Reset provider order"))}

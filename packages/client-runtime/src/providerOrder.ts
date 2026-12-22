@@ -33,16 +33,46 @@ export function moveProviderOrder(
   return combined.map((id) => (visibleSet.has(id) ? reorderedVisible[visibleCursor++]! : id));
 }
 
+export interface ProviderOrderSave {
+  /** Full provider order sent to the server, preserving hidden/disabled provider slots. */
+  readonly order: ReadonlyArray<ProviderInstanceId>;
+  /** Key matching `providerOrderKey(settings.providerOrder)` once this save lands. */
+  readonly key: string;
+  /** The server accepted it; only its config stream echo is outstanding. */
+  readonly replied?: true;
+  /** Another writer changed the order while this save was in flight. */
+  readonly raced?: true;
+}
+
+export function providerOrderKey(order: ReadonlyArray<string>): string {
+  return order.join("\0");
+}
+
 /**
- * Show an optimistic reorder until saved provider ids match it or the set of
- * visible providers changes.
+ * Reconcile queued local saves when `settings.providerOrder` changes on the config stream.
+ * A matching echo settles its save and every earlier one while keeping newer saves active;
+ * an unrelated remote change drops replied saves and marks in-flight saves raced.
  */
-export function pendingProviderOrder(
-  pending: ReadonlyArray<string> | null,
-  savedIds: ReadonlyArray<string>,
-): ReadonlyArray<string> | null {
-  if (pending === null || pending.length !== savedIds.length) return null;
-  const saved = new Set(savedIds);
-  if (!pending.every((id) => saved.has(id))) return null;
-  return pending.some((id, index) => id !== savedIds[index]) ? pending : null;
+export function pendingProviderOrderSaves(
+  saves: ReadonlyArray<ProviderOrderSave>,
+  storedKey: string,
+): ReadonlyArray<ProviderOrderSave> {
+  const echoed = saves.findLastIndex((entry) => entry.key === storedKey);
+  if (echoed >= 0) return saves.slice(echoed + 1);
+  return saves.flatMap((entry) => (entry.replied ? [] : [{ ...entry, raced: true as const }]));
+}
+
+/** Drop a failed or raced save; keep an accepted save until its config stream echo arrives. */
+export function settleProviderOrderSave(
+  saves: ReadonlyArray<ProviderOrderSave>,
+  sent: ProviderOrderSave,
+  saved: boolean,
+): ReadonlyArray<ProviderOrderSave> {
+  return saves.flatMap((entry) =>
+    entry.order !== sent.order
+      ? [entry]
+      : saved && !entry.raced
+        ? [{ ...entry, replied: true as const }]
+        : [],
+  );
 }
