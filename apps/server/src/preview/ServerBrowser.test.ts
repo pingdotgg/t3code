@@ -998,6 +998,41 @@ it.effect("saves the last page state when stopping a recording", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("saves the encoded frames when the screencast stop is never answered", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const fs = yield* FileSystem.FileSystem;
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+
+      const session = contexts[0]!.sessions.at(-1)!;
+      const send = session.send.getMockImplementation()!;
+      const stopSent = yield* Queue.unbounded<void>();
+      session.send.mockImplementation((method, input) => {
+        if (method !== "Page.stopScreencast") return send(method, input);
+        Queue.offerUnsafe(stopSent, undefined);
+        return new Promise(() => {});
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const stopping = yield* broker
+        .invoke<{ path: string; sizeBytes: number }>({
+          scope,
+          tabId,
+          operation: "recordingStop",
+          input: {},
+        })
+        .pipe(Effect.forkScoped);
+      yield* Queue.take(stopSent);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+
+      const artifact = yield* Fiber.join(stopping);
+      expect(artifact.sizeBytes).toBeGreaterThan(0);
+      expect((yield* fs.readFile(artifact.path)).byteLength).toBe(artifact.sizeBytes);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
   Effect.scoped(
     Effect.gen(function* () {
