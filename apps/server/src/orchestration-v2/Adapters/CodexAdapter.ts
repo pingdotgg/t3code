@@ -7781,7 +7781,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   (notification?.failure.class === "transport_error" &&
                     input.failureMessage === notification.nativeMessage))
               ) {
-                failure = { ...failure, class: "transport_error" };
+                // Name the dropped stream so clients can offer Resume for it.
+                failure = {
+                  ...failure,
+                  class: "transport_error",
+                  code: "responseStreamDisconnected",
+                };
               }
               const failureItemId = codexFailureItemId(input.context);
               const matchesNotification =

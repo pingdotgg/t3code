@@ -3,7 +3,7 @@ import {
   latestRootProviderFailure,
   latestRootProviderFailureItem,
   latestUnheldRun,
-  PROVIDER_CAPACITY_FAILURE_CODE,
+  PROVIDER_TRANSIENT_FAILURE_CODES,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
   usageLimitNoticeResetAt,
@@ -468,13 +468,14 @@ export function deriveResumableRunId(
   const run = latestExecutedRun(projection.runs);
   if (run === null) return null;
   const failure = latestRootProviderFailure(run, projection.turnItems);
-  // A capacity failure is the model's, so Resume offers it on another model.
+  // Capacity and connection failures are transient, so Resume resends, on another model if chosen.
   const resumable =
     run.status === "interrupted" ||
     (run.status === "failed" &&
       ((failure?.class === "usage_limit" && runtime?.lastErrorClass === "usage_limit") ||
-        (failure?.code === PROVIDER_CAPACITY_FAILURE_CODE &&
-          runtime?.lastErrorCode === PROVIDER_CAPACITY_FAILURE_CODE) ||
+        (failure?.code != null &&
+          PROVIDER_TRANSIENT_FAILURE_CODES.has(failure.code) &&
+          runtime?.lastErrorCode === failure.code) ||
         // The provider never saw the message; once the folder is restored or moved, resend it.
         failure?.code === WORKSPACE_MISSING_ERROR_CODE));
   if (!resumable) return null;
