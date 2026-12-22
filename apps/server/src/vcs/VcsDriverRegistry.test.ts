@@ -91,4 +91,39 @@ describe("VcsDriverRegistry", () => {
       }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  it.effect("stops returning a linked worktree after its .git file is removed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-vcs-registry-" });
+      const rootDir = yield* fs.realPath(tempDir);
+      const repoDir = path.join(rootDir, "repo");
+      const worktree = path.join(rootDir, "worktree");
+      const cwd = path.join(worktree, "packages", "app");
+      const git = (args: ReadonlyArray<string>) =>
+        vcsProcess.run({ operation: "test.git", command: "git", cwd: rootDir, args });
+
+      yield* git(["init", repoDir]);
+      yield* git(["-C", repoDir, "config", "user.name", "Test"]);
+      yield* git(["-C", repoDir, "config", "user.email", "test@example.com"]);
+      yield* git(["-C", repoDir, "commit", "--allow-empty", "--no-gpg-sign", "-m", "initial"]);
+      yield* git(["-C", repoDir, "worktree", "add", "--detach", worktree]);
+      yield* fs.makeDirectory(cwd, { recursive: true });
+      assert.isNotNull(yield* registry.detect({ cwd }));
+
+      yield* fs.remove(path.join(worktree, ".git"));
+
+      assert.isNull(yield* registry.detect({ cwd }));
+    }).pipe(
+      Effect.provide(
+        VcsDriverRegistry.layer.pipe(
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
 });

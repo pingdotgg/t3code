@@ -108,29 +108,31 @@ const make = Effect.gen(function* () {
   });
 
   // Symlinks can put cwd outside root; then inspect cwd alone.
-  const foldersThroughRoot = (cwd: string, rootPath: string) => {
+  const foldersBelowRoot = (cwd: string, rootPath: string) => {
     const relative = path.relative(path.resolve(rootPath), path.resolve(cwd));
     if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       return [cwd];
     }
-    const depth = relative === "" ? 0 : relative.split(path.sep).length;
-    return Array.from({ length: depth + 1 }, (_, levelsUp) =>
+    return Array.from({ length: relative.split(path.sep).length }, (_, levelsUp) =>
       path.resolve(cwd, ...Array<string>(levelsUp).fill("..")),
     );
   };
 
-  const readDiskState = (cwd: string, repository: VcsRepositoryIdentity) =>
-    Effect.all({
-      gitEntries: Effect.forEach(foldersThroughRoot(cwd, repository.rootPath), (folder) =>
-        fileSystem.exists(path.join(folder, ".git")),
-      ),
+  const readDiskState = (cwd: string, repository: VcsRepositoryIdentity) => {
+    const rootPath = path.resolve(repository.rootPath);
+    const metadataPath =
+      repository.metadataPath === null ? null : path.resolve(cwd, repository.metadataPath);
+    const folders = new Set(foldersBelowRoot(cwd, rootPath));
+    // Worktree and submodule metadata lives elsewhere and outlives the root's .git file.
+    if (metadataPath !== path.join(rootPath, ".git")) folders.add(rootPath);
+    return Effect.all({
+      gitEntries: Effect.forEach(folders, (folder) => fileSystem.exists(path.join(folder, ".git"))),
       repositoryOnDisk: Effect.forEach(
-        repository.metadataPath === null
-          ? [cwd]
-          : [cwd, path.resolve(cwd, repository.metadataPath)],
+        metadataPath === null ? [cwd] : [cwd, metadataPath],
         (target) => fileSystem.exists(target),
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
+  };
 
   const detectionCache = yield* Cache.makeWith<
     string,
