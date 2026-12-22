@@ -724,8 +724,9 @@ function ThreadDetailBody(
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
   if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
-  const composerBottomInset = useComposerBottomInset();
-  const composerRestingSideInset = useComposerRestingSideInset();
+  const composerPillRadius = isProviderSubagent ? 31 : undefined;
+  const composerBottomInset = useComposerBottomInset(composerPillRadius);
+  const composerRestingSideInset = useComposerRestingSideInset(composerPillRadius);
   const composerKeyboardOffset = composerBottomInset;
   const contentPresentationKind = props.contentPresentation.kind;
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, {

@@ -139,14 +139,17 @@ export function CommentComposer(props: {
   const bottomInset = useBottomInset();
   const chromePosture = useIOSChromePosture();
   const resolvedBottomInset = props.bottomInset ?? bottomInset;
-  const sideInset = restingPhoneComposerSideInset({
-    isIOS: Platform.OS === "ios",
-    isPhone: chromePosture === "phone",
-    usesLargeControls: false,
-    bottomSafeArea: resolvedBottomInset,
-    leftSafeArea: sides.left,
-    rightSafeArea: sides.right,
-  });
+  const sideInset = restingPhoneComposerSideInset(
+    {
+      isIOS: Platform.OS === "ios",
+      isPhone: chromePosture === "phone",
+      usesLargeControls: false,
+      bottomSafeArea: resolvedBottomInset,
+      leftSafeArea: sides.left,
+      rightSafeArea: sides.right,
+    },
+    COMPOSER_MIN_HEIGHT / 2,
+  );
   const input = useRef<TextInputRef>(null);
   const draftRef = useRef("");
   const [draft, setDraft] = useState("");

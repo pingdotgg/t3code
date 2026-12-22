@@ -305,9 +305,9 @@ function usePhoneComposerInsetInput() {
 }
 
 /** Horizontal resting inset for a phone composer pill so its ends track the screen corners. */
-export function useComposerRestingSideInset() {
+export function useComposerRestingSideInset(pillRadius?: number) {
   const { insetInput } = usePhoneComposerInsetInput();
-  return restingPhoneComposerSideInset(insetInput);
+  return restingPhoneComposerSideInset(insetInput, pillRadius);
 }
 
 /**
@@ -330,11 +330,11 @@ export function useComposerHorizontalPaddingStyle() {
  * The inset below a composer pinned to the bottom of a page. Fixed while the keyboard animates:
  * changing it at keyboardDidHide makes the composer land low, then jump back above the safe area.
  */
-export function useComposerBottomInset() {
+export function useComposerBottomInset(pillRadius?: number) {
   const { hasSidebarTabBar, bottomSafeArea, insetInput } = usePhoneComposerInsetInput();
   const { layout } = useAdaptiveWorkspaceLayout();
   const bottomBarInset = useDuoBottomBarInset();
-  const concentricPhoneBottomInset = concentricPhoneComposerInset(insetInput);
+  const concentricPhoneBottomInset = concentricPhoneComposerInset(insetInput, pillRadius);
   // The pill already adds its own gutter; iPad, Duo and rounded portrait iPhones align its edge directly.
   const alignedBottomInset =
     bottomBarInset ??

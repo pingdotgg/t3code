@@ -115,7 +115,7 @@ final class KeyboardInsetHostView: UIView {
     let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
     let composer = children.last
     let targetTransform = CGAffineTransform(
-      translationX: 0, y: restingDrop(of: composer, overlap: overlap) - overlap)
+      translationX: 0, y: restingDrop(of: composer, keyboardHeight: tracker.frame.height) - overlap)
     if let composer, composer.transform != targetTransform {
       composer.transform = targetTransform
     }
@@ -161,14 +161,26 @@ final class KeyboardInsetHostView: UIView {
   }
 
   /// How far to lower the resting composer so it ends level with the iPhone Duo's rail tab platter
-  /// or concentric with a rounded portrait iPhone's bottom corners. Zero with the keyboard up.
-  private func restingDrop(of composer: UIView?, overlap: CGFloat) -> CGFloat {
-    guard let composer, composer.bounds.height > 0, overlap == 0,
-      let targetLine = BottomChrome.railLine(in: self) ?? BottomChrome.concentricPhoneLine(in: self)
+  /// or concentric with a rounded portrait iPhone's bottom corners. Ramps to zero as the keyboard rises.
+  private func restingDrop(of composer: UIView?, keyboardHeight: CGFloat) -> CGFloat {
+    guard let composer, composer.bounds.height > 0,
+      let targetLine =
+        BottomChrome.railLine(in: self)
+        ?? BottomChrome.concentricPhoneLine(
+          in: self, pillRadius: KeyboardInsetHostView.pillCornerRadius(in: composer))
     else { return 0 }
     // The composer's resting gap to the bottom edge, from its untransformed frame.
     let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
-    return max(0, gap - targetLine)
+    // Ramp with remaining safe-area clearance so animated and interactive dismissals do not snap.
+    return min(max(0, gap - targetLine), max(0, safeAreaInsets.bottom - keyboardHeight))
+  }
+
+  private static func pillCornerRadius(in composer: UIView) -> CGFloat {
+    // ComposerSurface, LiquidGlassView, and ReadOnlyComposerBar set layer.cornerRadius on their pill.
+    for subview in composer.subviews.reversed() where !subview.isHidden && subview.layer.cornerRadius >= 16 {
+      return subview.layer.cornerRadius
+    }
+    return 24
   }
 
   /// A growing draft or safe-area change resizes/moves the composer without laying this view out.
