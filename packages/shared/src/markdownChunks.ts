@@ -880,6 +880,7 @@ function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<
   return closers;
 }
 
+const QUOTE_BOUNDARY = /\n {0,3}>/;
 const IMAGE_REF_LABEL = /\[((?:[^\\[\]]|\\[^\r\n]|\\(?=[\r\n])){1,999})\]/y;
 
 /** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, raw HTML (tags, comments, processing instructions, CDATA, declarations), link destinations, image alt text, and URI autolinks. */
@@ -899,6 +900,8 @@ function extractFootnoteRefs(
   // Unmatched openers: -1 for `[`, or `refs.length` at `![` so a valid image drops its alt's refs.
   const openBrackets: number[] = [];
   let imageBracket = -1;
+  // Openers below this depth sit before a quote boundary, so they cannot be images.
+  let boundaryDepth = 0;
   let scanLink: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   const linkEnd = (at: number) => {
     const dst = text[at] === "(" && (scanLink ??= markdownLinkDestinationScanner(text))(at);
@@ -908,17 +911,23 @@ function extractFootnoteRefs(
   };
   const imageEnd = (at: number) => {
     const end = linkEnd(at);
-    if (end !== -1 || text[at] !== "[") return end;
+    if (end !== -1) return QUOTE_BOUNDARY.test(text.slice(at, end)) ? -1 : end;
+    if (text[at] !== "[") return -1;
     IMAGE_REF_LABEL.lastIndex = at;
     const label = IMAGE_REF_LABEL.exec(text)?.[1];
     return label &&
       label.length <= LINK_LABEL_MAX_CHARS &&
+      !QUOTE_BOUNDARY.test(label) &&
       definedLinkIds.has(footnoteLabelKey(label).toLowerCase())
       ? IMAGE_REF_LABEL.lastIndex - 1
       : -1;
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    if (ch === "\n") {
+      if (QUOTE_BOUNDARY.test(text.slice(i, i + 5))) boundaryDepth = openBrackets.length;
+      continue;
+    }
     if (ch === "\\") {
       const next = text[i + 1];
       if (math && (next === "(" || next === "[")) {
@@ -1007,7 +1016,9 @@ function extractFootnoteRefs(
     }
     if (ch === "[" && text[i + 1] !== "^") openBrackets.push(-1);
     if (ch === "]" && openBrackets.length > 0) {
-      const refStart = openBrackets.pop()!;
+      const opener = openBrackets.pop()!;
+      const refStart = openBrackets.length < boundaryDepth ? -1 : opener;
+      boundaryDepth = Math.min(boundaryDepth, openBrackets.length);
       const end = refStart >= 0 ? imageEnd(i + 1) : linkEnd(i + 1);
       if (end !== -1) {
         if (refStart >= 0) refs.length = refStart;
@@ -1943,6 +1954,7 @@ function splitMarkdownBlocks(
       if (chunks[index]!.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) return [];
       const refs: string[] = [];
       let block: string[] = [];
+      let blockQuoteDepth = 0;
       const flushBlock = () => {
         if (block.length === 0) return;
         refs.push(
@@ -1965,11 +1977,25 @@ function splitMarkdownBlocks(
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it
         // but its own text can run on, so code spans cannot pair across these boundaries.
         if (isBodyLine[i] === 2 || isBodyLine[i] === 3) flushBlock();
-        // On a paragraph's later lines only quote markers are syntax; `2. ` or `[^a]:` is text.
-        if (isBodyLine[i])
-          block.push(
-            block.length > 0 ? sourceLines[i]!.replace(QUOTE_MARKERS, "") : sourceLines[i]!,
-          );
+        if (isBodyLine[i]) {
+          const line = sourceLines[i]!;
+          const markers = QUOTE_MARKERS.exec(line)?.[0] ?? "";
+          const content = line.slice(markers.length);
+          const afterHeading =
+            block.length > 0 && ATX_HEADING.test(containedContent(sourceLines[i - 1]!));
+          if (afterHeading && !markers) flushBlock();
+          if (block.length === 0)
+            blockQuoteDepth = CONTAINED_PREFIX.exec(line)![0].split(">").length;
+          // Markers left on a line that may start a new block keep images from closing across it.
+          const continues =
+            block.length > 0 &&
+            !afterHeading &&
+            markers.split(">").length <= blockQuoteDepth &&
+            !content.includes("|") &&
+            !SETEXT_UNDERLINE.test(content) &&
+            !interruptsFootnoteDefinition(content, math, true);
+          block.push(continues ? content : line);
+        }
         if (isBodyLine[i] === 0 || isBodyLine[i] === 2) flushBlock();
       }
       flushBlock();
