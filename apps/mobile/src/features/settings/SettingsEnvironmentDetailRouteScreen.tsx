@@ -8,6 +8,7 @@ import {
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
   type EnvironmentId,
+  isProviderAvailable,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -397,15 +398,17 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </Text>
                           </View>
                           <Text className="text-sm text-foreground-muted">
-                            {provider.versionAdvisory?.latestVersion
-                              ? gt`${{
-                                  version: provider.installed
-                                    ? (provider.version ?? gt`Version unknown`)
-                                    : gt`Not installed`,
-                                }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
-                              : provider.installed
-                                ? (provider.version ?? gt`Version unknown`)
-                                : gt`Not installed`}
+                            {!isProviderAvailable(provider)
+                              ? gt({ context: "provider status" })`Unavailable`
+                              : provider.versionAdvisory?.latestVersion
+                                ? gt`${{
+                                    version: provider.installed
+                                      ? (provider.version ?? gt`Version unknown`)
+                                      : gt`Not installed`,
+                                  }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
+                                : provider.installed
+                                  ? (provider.version ?? gt`Version unknown`)
+                                  : gt`Not installed`}
                           </Text>
                           {provider.updateState && provider.updateState.status !== "idle" ? (
                             <Text

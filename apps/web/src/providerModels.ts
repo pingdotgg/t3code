@@ -2,6 +2,7 @@ import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
+  isProviderAvailable,
   ProviderDriverKind,
   type ModelCapabilities,
   type ProviderInstanceId,
@@ -79,10 +80,13 @@ export function resolveSelectableProvider(
   provider: ProviderDriverKind | ProviderInstanceId | null | undefined,
 ): ProviderDriverKind {
   const requestedEntry = providers.find((candidate) => candidate.instanceId === provider);
-  if (requestedEntry?.enabled) {
+  if (requestedEntry?.enabled && isProviderAvailable(requestedEntry)) {
     return requestedEntry.driver;
   }
-  return providers.find((candidate) => candidate.enabled)?.driver ?? DEFAULT_DRIVER_KIND;
+  return (
+    providers.find((candidate) => candidate.enabled && isProviderAvailable(candidate))?.driver ??
+    DEFAULT_DRIVER_KIND
+  );
 }
 
 export function getProviderModelCapabilities(

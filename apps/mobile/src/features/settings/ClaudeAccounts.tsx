@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   isManagedSettingPath,
+  isProviderAvailable,
   type ProviderInstanceId,
   type ProviderInstanceMutation,
   type ServerProvider,
@@ -80,15 +81,20 @@ export function ClaudeAccount({
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
+  const unavailable = provider.enabled && !isProviderAvailable(provider);
   const status = !provider.enabled
     ? gt`Turned off`
-    : provider.auth.status === "authenticated"
-      ? gt`Signed in`
-      : provider.auth.status === "unauthenticated"
-        ? gt`Not signed in`
-        : !provider.installed
-          ? gt`Not installed`
-          : null;
+    : unavailable
+      ? [gt({ context: "provider status" })`Unavailable`, provider.unavailableReason]
+          .filter(Boolean)
+          .join(" · ")
+      : provider.auth.status === "authenticated"
+        ? gt`Signed in`
+        : provider.auth.status === "unauthenticated"
+          ? gt`Not signed in`
+          : !provider.installed
+            ? gt`Not installed`
+            : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -132,7 +138,11 @@ export function ClaudeAccount({
           <Text textRole="body" className="text-foreground" numberOfLines={1}>
             {name}
           </Text>
-          <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
+          <Text
+            textRole="footnote"
+            className="text-foreground-muted"
+            numberOfLines={unavailable ? undefined : 2}
+          >
             {[name === "Claude" ? null : "Claude", status, configDir || gt`Default config folder`]
               .filter(Boolean)
               .join(" · ")}

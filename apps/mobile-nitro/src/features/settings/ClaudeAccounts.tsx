@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   isManagedSettingPath,
+  isProviderAvailable,
   type ProviderInstanceId,
   type ProviderInstanceMutation,
   type ServerProvider,
@@ -76,15 +77,20 @@ export function ClaudeAccount(props: {
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
+  const unavailable = provider.enabled && !isProviderAvailable(provider);
   const status = !provider.enabled
     ? m(msg("Turned off"))
-    : provider.auth.status === "authenticated"
-      ? m(msg("Signed in"))
-      : provider.auth.status === "unauthenticated"
-        ? m(msg("Not signed in"))
-        : !provider.installed
-          ? m(msg("Not installed"))
-          : null;
+    : unavailable
+      ? [m(msg({ context: "provider status" })`Unavailable`), provider.unavailableReason]
+          .filter(Boolean)
+          .join(" · ")
+      : provider.auth.status === "authenticated"
+        ? m(msg("Signed in"))
+        : provider.auth.status === "unauthenticated"
+          ? m(msg("Not signed in"))
+          : !provider.installed
+            ? m(msg("Not installed"))
+            : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -123,7 +129,7 @@ export function ClaudeAccount(props: {
           <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
             {name}
           </Text>
-          <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+          <Text fontSize={14} color={theme.secondary} numberOfLines={unavailable ? 0 : 2}>
             {[
               name === "Claude" ? null : "Claude",
               status,

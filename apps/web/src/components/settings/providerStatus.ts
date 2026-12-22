@@ -1,7 +1,8 @@
-import type {
-  ServerProvider,
-  ServerProviderVersionAdvisory,
-  ServerProviderCompatibilityAdvisory,
+import {
+  isProviderAvailable,
+  type ServerProvider,
+  type ServerProviderVersionAdvisory,
+  type ServerProviderCompatibilityAdvisory,
 } from "@t3tools/contracts";
 import { mSource, msg } from "gt-react";
 
@@ -75,6 +76,12 @@ export function getProviderSummary(
       detail:
         provider.message ??
         resolve(msg("This provider is installed but disabled for new sessions in T3 Code.")),
+    };
+  }
+  if (!isProviderAvailable(provider)) {
+    return {
+      headline: resolve(msg({ context: "provider status" })`Unavailable`),
+      detail: provider.unavailableReason ?? provider.message ?? null,
     };
   }
   if (welcomeAgentState(provider, null) === "checking") {

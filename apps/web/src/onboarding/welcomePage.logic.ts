@@ -27,8 +27,8 @@ const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
 /**
  * An agent's state for new threads on this computer. The server also lists agents that only some
- * projects turn on, lists an agent it could not load as off, which Turn on cannot fix, and can pass
- * a CLI whose version it knows is broken.
+ * projects turn on, lists an agent it could not load, which Turn on cannot fix, and can pass a CLI
+ * whose version it knows is broken.
  */
 export function welcomeAgentState(
   provider: ServerProvider,

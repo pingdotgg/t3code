@@ -1,5 +1,6 @@
 import {
   defaultInstanceIdForDriver,
+  isProviderAvailable,
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
@@ -902,7 +903,10 @@ export const layer = Layer.effect(
               Effect.flatMap((providers) =>
                 instanceRegistryMutator.rebuild(
                   providers
-                    .filter((provider) => provider.enabled && !provider.installed)
+                    .filter(
+                      (provider) =>
+                        provider.enabled && !provider.installed && isProviderAvailable(provider),
+                    )
                     .map((provider) => provider.instanceId),
                 ),
               ),

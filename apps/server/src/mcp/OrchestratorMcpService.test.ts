@@ -2097,6 +2097,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         const forkShadow = yield* buildUnavailableProviderSnapshot({
           driverKind: "forkOnly",
           instanceId: forkOnlyInstanceId,
+          enabled: true,
           reason: "Driver 'forkOnly' is not registered in this build.",
           checkedAt: "2026-09-13T00:00:00.000Z",
         });
@@ -2225,7 +2226,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.deepEqual(fork!.constraints, [
             "No V2 provider adapter is registered.",
             "Driver 'forkOnly' is not registered in this build.",
-            "Provider instance is disabled.",
           ]);
         }).pipe(
           Effect.provide(
@@ -2245,6 +2245,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     enabled: true,
                   },
                   [projectDisabledInstanceId]: { driver: ProviderDriverKind.make("codex") },
+                  [forkOnlyInstanceId]: {
+                    driver: ProviderDriverKind.make("forkOnly"),
+                    enabled: true,
+                  },
                 },
                 projectSettingsOverrides: {
                   [projectId]: {

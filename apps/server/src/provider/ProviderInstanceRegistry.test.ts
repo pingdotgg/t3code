@@ -496,7 +496,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             driver: ProviderDriverKind.make("codex"),
             enabled: true,
             // The shadow home must differ from the shared home, so creation fails.
-            config: makeCodexConfig({ homePath: "/codex-home", shadowHomePath: "/codex-home" }),
+            config: makeCodexConfig({
+              enabled: true,
+              homePath: "/codex-home",
+              shadowHomePath: "/codex-home",
+            }),
           },
         },
       });
