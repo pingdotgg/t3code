@@ -136,8 +136,7 @@ describe("decodePreferences", () => {
       dismissedStoreUpdate: "2.7.0",
       reviewPrompt: {
         startedAt: 1_750_000_000_000,
-        finishedRuns: 3,
-        countedThrough: 1_760_000_000_000,
+        finishedRunIds: ["run-1"],
         askedAt: null,
       },
       connectDevicesSeenThrough: { "env-1": 1_750_000_000_000 },

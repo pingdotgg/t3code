@@ -41,14 +41,14 @@ describe("appStoreUpdate", () => {
 });
 
 describe("createReviewPrompt", () => {
+  const runIds = (count: number) => Array.from({ length: count }, (_, index) => `run-${index}`);
   beforeEach(() => void vi.useFakeTimers({ now: NOW }));
   afterEach(() => void vi.useRealTimers());
 
   function setup(saved: Partial<ReviewPromptHistory>) {
     let history: ReviewPromptHistory = {
       startedAt: NOW - 30 * DAY,
-      finishedRuns: 9,
-      countedThrough: 0,
+      finishedRunIds: runIds(9),
       askedAt: null,
       ...saved,
     };
@@ -60,50 +60,46 @@ describe("createReviewPrompt", () => {
       },
       requestReview,
     });
-    const readRun = (status = "completed") => {
-      prompt.threadShown({ status, completedAt: vi.getMockedSystemTime()!.toISOString() });
+    const readRun = (runId: string, status = "completed") => {
+      prompt.threadShown({ runId, status });
       return prompt.threadListShown();
     };
     return { prompt, readRun, requestReview, history: () => history };
   }
 
   it("asks once after enough finished runs, then waits months", () => {
-    const { readRun, requestReview, history } = setup({ finishedRuns: 8 });
-    readRun();
+    const { readRun, requestReview } = setup({ finishedRunIds: runIds(8) });
+    readRun("a");
     vi.advanceTimersByTime(DAY);
     expect(requestReview).not.toHaveBeenCalled();
-    readRun();
+    readRun("b");
     vi.advanceTimersByTime(DAY);
     expect(requestReview).toHaveBeenCalledTimes(1);
-    readRun();
+    readRun("c");
     vi.advanceTimersByTime(DAY);
     expect(requestReview).toHaveBeenCalledTimes(1);
-    expect(history().finishedRuns).toBe(11);
     vi.advanceTimersByTime(120 * DAY);
-    readRun();
+    readRun("d");
     vi.advanceTimersByTime(DAY);
     expect(requestReview).toHaveBeenCalledTimes(2);
   });
 
-  it("counts every run that finishes while its thread stays open", () => {
-    const { prompt, history } = setup({ finishedRuns: 0 });
-    for (const status of ["completed", "running", "completed", "completed"]) {
-      vi.advanceTimersByTime(1_000);
-      prompt.threadShown({
-        status,
-        completedAt: status === "running" ? null : vi.getMockedSystemTime()!.toISOString(),
-      });
-    }
-    expect(history().finishedRuns).toBe(3);
+  it("counts each finished run once, in any order", () => {
+    const { prompt, history } = setup({ finishedRunIds: [] });
+    prompt.threadShown({ runId: "newer", status: "completed" });
+    prompt.threadShown({ runId: "older", status: "running" });
+    prompt.threadShown({ runId: "older", status: "completed" });
+    prompt.threadShown({ runId: "newer", status: "completed" });
+    expect(history().finishedRunIds).toEqual(["newer", "older"]);
   });
 
   it("does not ask a new user, after a failed run, or once the list is covered", () => {
     const fresh = setup({ startedAt: NOW - DAY });
-    fresh.readRun();
-    const failed = setup({});
-    failed.readRun("failed");
+    fresh.readRun("a");
+    const failed = setup({ finishedRunIds: runIds(10) });
+    failed.readRun("a", "failed");
     const covered = setup({});
-    covered.readRun()?.();
+    covered.readRun("a")?.();
     vi.advanceTimersByTime(DAY);
     for (const { requestReview } of [fresh, failed, covered]) {
       expect(requestReview).not.toHaveBeenCalled();

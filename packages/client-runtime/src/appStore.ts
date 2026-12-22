@@ -96,10 +96,8 @@ export function createHourlyCheck(check: () => Promise<void>): () => void {
 
 export const ReviewPromptHistory = Schema.Struct({
   startedAt: Schema.Number,
-  /** Finished runs read on this device. */
-  finishedRuns: Schema.Number,
-  /** Completion time of the newest counted run, so reopening a thread does not count it twice. */
-  countedThrough: Schema.Number,
+  /** Ids of finished runs read on this device, kept only until there are enough to ask. */
+  finishedRunIds: Schema.Array(Schema.String),
   askedAt: Schema.NullOr(Schema.Number),
 });
 export type ReviewPromptHistory = typeof ReviewPromptHistory.Type;
@@ -112,7 +110,7 @@ const REVIEW_DELAY_MS = 1_000;
 
 function isReviewDue(history: ReviewPromptHistory, now: number): boolean {
   return (
-    history.finishedRuns >= REVIEW_AFTER_FINISHED_RUNS &&
+    history.finishedRunIds.length >= REVIEW_AFTER_FINISHED_RUNS &&
     now - history.startedAt >= REVIEW_AFTER_DAYS * DAY_MS &&
     (history.askedAt === null || now - history.askedAt >= REVIEW_AGAIN_AFTER_DAYS * DAY_MS)
   );
@@ -131,26 +129,19 @@ export function createReviewPrompt(options: {
   let endedWell = false;
   return {
     /** The thread on screen; called again as its latest run changes. */
-    threadShown: (
-      latestRun: { readonly status: string; readonly completedAt: string | null } | null,
-    ): void => {
-      const completedAt = latestRun?.status === "completed" ? latestRun.completedAt : null;
-      endedWell = completedAt !== null;
+    threadShown: (latestRun: { readonly runId: string; readonly status: string } | null): void => {
+      endedWell = latestRun?.status === "completed";
       const saved = options.load();
-      if (completedAt === null || saved === undefined) return;
-      const runAt = Date.parse(completedAt);
-      const history = saved ?? {
-        startedAt: Date.now(),
-        finishedRuns: 0,
-        countedThrough: 0,
-        askedAt: null,
-      };
-      if (!(runAt > history.countedThrough)) return;
-      options.save({
-        ...history,
-        finishedRuns: history.finishedRuns + 1,
-        countedThrough: runAt,
-      });
+      if (latestRun?.status !== "completed" || saved === undefined) return;
+      const history = saved ?? { startedAt: Date.now(), finishedRunIds: [], askedAt: null };
+      const { finishedRunIds } = history;
+      if (
+        finishedRunIds.length >= REVIEW_AFTER_FINISHED_RUNS ||
+        finishedRunIds.includes(latestRun.runId)
+      ) {
+        return;
+      }
+      options.save({ ...history, finishedRunIds: [...finishedRunIds, latestRun.runId] });
     },
     /** Returns a cancel for when the list is covered again before the ask. */
     threadListShown: (): (() => void) | undefined => {

@@ -532,8 +532,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const focused = useIsFocused();
   const shellRun = shell?.latestRun ?? null;
   useEffect(() => {
-    if (focused) reviewPrompt.threadShown(shellRun);
-  }, [focused, shellRun]);
+    if (focused && inspectorPreview === undefined) reviewPrompt.threadShown(shellRun);
+  }, [focused, inspectorPreview, shellRun]);
 
   useEffect(() => {
     if (projectId === null) return;
