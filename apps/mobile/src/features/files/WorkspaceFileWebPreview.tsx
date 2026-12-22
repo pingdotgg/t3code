@@ -12,6 +12,7 @@ import { PdfPreview } from "../../components/PdfPreview";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -45,6 +46,13 @@ function DocumentWebPreview(props: {
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [linkedPdf, setLinkedPdf] = useState<string | null>(null);
+  const handleLoadError = (url: string, description?: string) => {
+    setLoadProgress(0);
+    setLoadError(description || gt`The file could not be rendered.`);
+    // A page linked from the file can fail too, and must not reload the file.
+    if (url.split("#", 1)[0] === props.uri.split("#", 1)[0]) props.onLoadError?.();
+  };
+  const cutLoad = useCutWebViewLoad(handleLoadError);
 
   useHardwareBack(linkedPdf !== null, () => {
     setLinkedPdf(null);
@@ -97,21 +105,19 @@ function DocumentWebPreview(props: {
           }}
           startInLoadingState
           onLoadProgress={(event) => {
+            cutLoad.handleLoadProgress(event);
             setLoadProgress(event.nativeEvent.progress);
           }}
           onLoadStart={() => {
+            cutLoad.handleLoadStart();
             setLoadProgress(0.05);
             setLoadError(null);
           }}
           onLoadEnd={() => {
+            cutLoad.handleLoadEnd();
             setLoadProgress(0);
           }}
-          onError={(event) => {
-            setLoadProgress(0);
-            setLoadError(event.nativeEvent.description || gt`The file could not be rendered.`);
-            // A page linked from the file can fail too, and must not reload the file.
-            if (event.nativeEvent.url === props.uri) props.onLoadError?.();
-          }}
+          onError={(event) => handleLoadError(event.nativeEvent.url, event.nativeEvent.description)}
           renderLoading={() => (
             <View className="absolute inset-0 items-center justify-center bg-card">
               <AppActivityIndicator />

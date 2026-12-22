@@ -304,7 +304,11 @@ function FileContent(props: {
     return props.previewUri === null ? (
       <FilePreviewLoading message={gt`Loading file...`} />
     ) : (
-      <AudioFilePreview uri={props.previewUri} onRetry={props.onRetryPreview} />
+      <AudioFilePreview
+        uri={props.previewUri}
+        environmentId={props.environmentId}
+        onRetry={props.onRetryPreview}
+      />
     );
   }
 

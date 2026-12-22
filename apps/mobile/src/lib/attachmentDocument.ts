@@ -12,7 +12,10 @@ import * as Dialog from "../components/ui/Dialog";
 import { msg, useMessages } from "gt-react-native";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
+import {
+  CUT_DOWNLOAD_RETRY_MS,
+  readFilePreviewResponse,
+} from "@t3tools/client-runtime/file-preview";
 import {
   isFilePreviewDecodeError,
   filePreviewKind,
@@ -22,6 +25,7 @@ import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
 
@@ -100,7 +104,13 @@ export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
             : translatableMessage(msg("Could not read this file."))),
           cause,
         }),
-    }),
+    }).pipe(
+      Effect.retry({
+        times: 1,
+        schedule: Schedule.spaced(CUT_DOWNLOAD_RETRY_MS),
+        while: (error) => !isFilePreviewDecodeError(error.cause),
+      }),
+    ),
   ).pipe(Atom.withLabel("attachment-text")),
 );
 

@@ -31,6 +31,9 @@ export async function readFilePreviewSize(
   }
 }
 
+/** How long to wait before a cut download is tried again: at once, the connection is still down. */
+export const CUT_DOWNLOAD_RETRY_MS = 2_000;
+
 /**
  * Consume only a bounded prefix, even when a host ignores the requested HTTP range. React Native
  * ends the body of a dropped connection without an error, so pass `sizeBytes` where it is known.

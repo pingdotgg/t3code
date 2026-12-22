@@ -5,6 +5,7 @@ import { View } from "react-native";
 import { WebView } from "react-native-webview";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 
 export function EpubFilePreview(props: {
@@ -17,6 +18,11 @@ export function EpubFilePreview(props: {
   const bottom = useContentBottomInset();
   const url = props.uri ? epubPreviewUrl(props.uri, props.name) : null;
   const [failed, setFailed] = useState(false);
+  const handleLoadError = () => {
+    setFailed(true);
+    props.onLoadError?.();
+  };
+  const cutLoad = useCutWebViewLoad(handleLoadError);
   if (!props.uri) return <FilePreviewLoading message={gt`Loading file...`} />;
   if (!url || failed) {
     return (
@@ -28,10 +34,6 @@ export function EpubFilePreview(props: {
     );
   }
   const page = url.split("#", 1)[0];
-  const handleLoadError = () => {
-    setFailed(true);
-    props.onLoadError?.();
-  };
   return (
     <View
       className="flex-1 bg-sheet"
@@ -60,6 +62,9 @@ export function EpubFilePreview(props: {
         onOpenWindow={(event) => {
           void tryOpenWebLink(event.nativeEvent.targetUrl, "file-preview");
         }}
+        onLoadStart={cutLoad.handleLoadStart}
+        onLoadProgress={cutLoad.handleLoadProgress}
+        onLoadEnd={cutLoad.handleLoadEnd}
         onError={handleLoadError}
         onHttpError={(event) => {
           if (event.nativeEvent.url.split("#", 1)[0] === page) handleLoadError();
