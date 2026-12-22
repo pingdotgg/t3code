@@ -86,7 +86,7 @@ const LABEL = /^(?:(?![A-Za-z]:[\\/])[\w.-]+:(?!\/\/) ?)+/u;
 // Multiplexed logs prefix each row with `<stream> | `; exclude bare numeric line gutters.
 const PIPE_PREFIX = /^(?:\d+:\d+:\d+ )?(?!\d+ )[\w.-]+ +\| /u;
 const ROW_PREFIX =
-  /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
+  /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:(?:ERROR|WARNING)(?:\[\w+\])?|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
 const LOCATION_PREFIX =
   /^(?:In file included from |\s+from | *(?:--+>|[┌└]─+) | *❯ (?:[^\s/]+ (?=\S+\/))?)/u;
 const FIELD = /[,:] file |\) at |\b(?:[Ee]rror|[Ww]arning) at |, starting at: |', | panicked at /gu;
@@ -337,7 +337,7 @@ const GRAPHVIZ_LINE_AFTER_PATH_PATTERN = /^: syntax error in line (\d+)\b/u;
 // its column counts from 1, so both are read.
 const PRETTIER_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+:\d+)\)\s*$/u;
 // The ` 5:0-30` that webpack and Rspack put after the module in `ERROR in ./src/a.js 5:0-30`; its
-// columns count from 0, so only the line is read.
+// columns count from 0, so only the line is read. Newer webpack writes `ERROR[<code>] in`.
 const WEBPACK_POSITION_AFTER_PATH_PATTERN = /^ (\d+):\d+(?:-\d+(?::\d+)?)?\s*$/u;
 // The ` (1:9)` that Rollup puts after the module in `src/main.js (1:9): "x" is not exported`; its
 // column counts from 0, so only the line is read.
@@ -361,7 +361,7 @@ function adjacentPosition(before: string, after: string, continues: boolean) {
     (isBabelPrefix(before) ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
     (before === "[error] " ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
     (before === "Error: " ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (/^(?:ERROR|WARNING) in $/u.test(before)
+    (/^(?:ERROR|WARNING)(?:\[\w+\])? in $/u.test(before)
       ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(after)
       : null) ??
     DASH_LINE_AFTER_PATH_PATTERN.exec(after) ??
