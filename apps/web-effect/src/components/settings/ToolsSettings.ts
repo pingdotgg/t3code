@@ -1685,6 +1685,8 @@ export const ToolsSettings = Html.component({
         notice,
       };
       const config = Option.getOrNull(AsyncResult.value(h.queries.config));
+      // An administrator's policy keeps the agents' servers that are off as they are.
+      const switchLocked = isManagedSettingPath(config?.managedPolicy, "disabledAgentMcpServers");
       const scopeMembers = projectScopeMembers(h.props);
       const failures = canManage
         ? scopedMcpFailures(mcpStartupFailureRows(config), projectScoped ? scopeMembers : null)
@@ -2178,8 +2180,8 @@ export const ToolsSettings = Html.component({
               addReason,
               {
                 settings: config?.settings ?? null,
-                canSwitch: canWriteSettings && settings !== null && !projectScoped,
-                reason: editDisabledReason,
+                canSwitch: canWriteSettings && settings !== null && !projectScoped && !switchLocked,
+                reason: switchLocked ? managed : editDisabledReason,
               },
               m,
             )
