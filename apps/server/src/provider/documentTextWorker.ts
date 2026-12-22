@@ -1454,7 +1454,7 @@ function xml(
       if (parent.odfScript && node.name !== "p" && node.name !== "h")
         node.odfScript = parent.odfScript;
       if (parent.odfSymbol && node.name !== "p" && node.name !== "h") node.odfSymbol = true;
-      const textFamily = node.name === "span" || node.name === "ruby-text";
+      const textFamily = node.name === "span" || node.name === "ruby-text" || node.name === "a";
       const styles = odfTextStyles[textFamily ? "text" : "paragraph"];
       if (
         (textFamily || node.name === "p" || node.name === "h") &&
@@ -1466,7 +1466,10 @@ function xml(
           const hidden = odfTextProperty(styles, style, "hidden");
           if (hidden !== undefined) node.odfSpanHidden = hidden;
         }
-        const script = node.name === "span" ? odfTextProperty(styles, style, "script") : undefined;
+        const script =
+          node.name === "span" || node.name === "a"
+            ? odfTextProperty(styles, style, "script")
+            : undefined;
         if (script !== undefined) node.odfScript = script;
         // A ruby reading names its own text style, so it can leave a Symbol span's font.
         const symbol = odfTextProperty(styles, style, "symbol");
