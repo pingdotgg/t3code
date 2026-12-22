@@ -15,7 +15,7 @@ const MACHINE_COOLDOWN_MS = 10 * 60_000;
 const THREAD_COOLDOWN_MS = 60 * 60_000;
 const SAMPLE_MAX_AGE_MS = 15_000;
 /** Longer than this between checks and nobody saw whether the overload lasted, as after sleep. */
-const CHECK_GAP_MAX_MS = 150_000;
+const CHECK_GAP_MAX_MS = 4 * 60_000;
 
 export interface RebalanceSample {
   readonly environmentId: EnvironmentId;
