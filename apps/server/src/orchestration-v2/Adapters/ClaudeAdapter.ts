@@ -1967,6 +1967,7 @@ export const makeClaudeQueryRunner = (
       let processExited = false;
       let processExit: Promise<void> | undefined;
       let stopped = false;
+      let closed = false;
       const cliPid = () =>
         spawnedProcess && "pid" in spawnedProcess && typeof spawnedProcess.pid === "number"
           ? spawnedProcess.pid
@@ -2513,8 +2514,10 @@ export const makeClaudeQueryRunner = (
         ),
         // A job started since the last poll is recorded before the CLI is told to exit.
         close: Effect.suspend(() => {
-          // A Stop waits for its own CLI, and a forced Stop gives it up.
-          if (processExit && sessionId && !stopped) noteClosing(sessionId, processExit);
+          // A Stop waits for its own CLI, and a forced Stop gives it up. The first close decides,
+          // because the SDK then rejects every interrupt.
+          if (processExit && sessionId && !stopped && !closed) noteClosing(sessionId, processExit);
+          closed = true;
           return processExited || descendants === undefined ? Effect.void : descendants.refresh;
         }).pipe(
           Effect.andThen(Queue.shutdown(promptQueue)),

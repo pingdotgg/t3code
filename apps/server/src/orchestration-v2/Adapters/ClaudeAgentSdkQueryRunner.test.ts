@@ -409,12 +409,14 @@ it.effect("starts the next CLI of a session once the closed one has exited", () 
             const { signal } = new AbortController();
             options!.spawnClaudeCodeProcess!({ command: "claude", args: [], env: {}, signal });
             const init = { type: "system", subtype: "init", session_id: "cleared" };
-            const rejectsStop = clis.length === 1;
+            const answer = Promise.withResolvers<void>();
+            answer.promise.catch(() => {});
+            if (clis.length === 1) answer.reject(new Error("The first CLI rejects a Stop."));
             return {
               next: async () => ({ done: false, value: init }),
-              interrupt: () =>
-                rejectsStop ? Promise.reject(new Error("No.")) : new Promise(() => {}),
-              close: () => {},
+              interrupt: () => answer.promise,
+              // The SDK rejects the interrupts that wait, and every later one.
+              close: () => answer.reject(new Error("Query closed before response received")),
             } as unknown as ClaudeSdk.Query;
           },
         }),
@@ -446,28 +448,39 @@ it.effect("starts the next CLI of a session once the closed one has exited", () 
     clis[0]!.emit("exit", 0, null);
     const stopped = yield* Fiber.join(next);
 
-    // From here on no CLI answers or exits. After a Stop, even a forced one, the next starts at once.
-    const stop = yield* stopped.interrupt.pipe(
+    // From here on no CLI answers or exits. After a forced Stop the next one starts at once,
+    // both while the Stop still waits and after a second Stop.
+    const stop = yield* Effect.forkChild(Effect.flip(stopped.interrupt), {
+      startImmediately: true,
+    });
+    yield* stopped.close;
+    yield* Fiber.join(stop);
+    yield* stopped.close;
+    const stoppedTwice = yield* open("cleared");
+    const firstStop = yield* stoppedTwice.interrupt.pipe(
       Effect.timeoutOption("10 seconds"),
       Effect.forkChild,
     );
     yield* TestClock.adjust("10 seconds");
-    yield* Fiber.join(stop);
-    yield* stopped.close;
+    yield* Fiber.join(firstStop);
+    yield* stoppedTwice.close;
+    yield* Effect.flip(stoppedTwice.interrupt);
+    yield* stoppedTwice.close;
     const hanging = yield* open("cleared");
 
     yield* hanging.close;
     const late = yield* Effect.forkChild(open("cleared"));
     yield* TestClock.adjust("10 seconds");
     yield* Fiber.join(late);
-    // One wait is enough, for example when the open is retried.
+    // One wait is enough, for example when the open is retried or it is closed again.
+    yield* hanging.close;
     const failed = yield* open("cleared");
 
-    clis[4]!.pid = undefined;
-    clis[4]!.emit("error", new Error("A CLI that never started emits no exit."));
+    clis[5]!.pid = undefined;
+    clis[5]!.emit("error", new Error("A CLI that never started emits no exit."));
     yield* failed.close;
     yield* open("cleared");
-    assert.lengthOf(clis, 6);
+    assert.lengthOf(clis, 7);
   }),
 );
 
