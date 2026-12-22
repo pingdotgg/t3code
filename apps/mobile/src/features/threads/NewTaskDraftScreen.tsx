@@ -4,6 +4,7 @@ import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
+import { useKeepsKeyboardAfterSend } from "../layout/adaptive-workspace-context";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
@@ -282,6 +283,7 @@ export function NewTaskDraftScreen(props: {
     });
   const queuesInsteadOfStarting = !environmentConnected || attachmentsUploading;
   const promptInputRef = useRef<ComposerEditorHandle>(null);
+  const keepsKeyboardAfterSend = useKeepsKeyboardAfterSend();
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
   const [isReturningToProjectPicker, setIsReturningToProjectPicker] = useState(false);
   const incomingShare = props.incomingShareId ? getShare(props.incomingShareId) : null;
@@ -719,7 +721,8 @@ export function NewTaskDraftScreen(props: {
       );
       return null;
     }
-    promptInputRef.current?.blur();
+    // The submitted thread takes over this editor, so a split layout keeps typing in it.
+    if (!keepsKeyboardAfterSend) promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(
         submittedThreadParams(String(message.environmentId), String(message.threadId)),

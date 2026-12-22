@@ -105,6 +105,11 @@ export function useAdaptiveWorkspaceLayout(): AdaptiveWorkspaceLayoutValue {
   return use(AdaptiveWorkspaceContext);
 }
 
+/** A split layout has room for the keyboard, so a sent message leaves it up for the next one. */
+export function useKeepsKeyboardAfterSend(): boolean {
+  return use(AdaptiveWorkspaceContext).layout.variant !== "compact";
+}
+
 /** Which panes show, and the keyboard's hold on them. Re-renders on every pane toggle. */
 export function useWorkspacePaneState(): WorkspacePaneStateValue {
   return use(WorkspacePaneStateContext);
