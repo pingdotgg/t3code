@@ -203,6 +203,11 @@ describe("pullRequestCommentPreview", () => {
       "💡 Suggestion: keep :bulb: and :custom_team_icon:",
       "gitlab",
     ],
+    [
+      ":rocket: Ship it, but keep `:rocket:` and :codeberg:",
+      "🚀 Ship it, but keep :rocket: and :codeberg:",
+      "forgejo",
+    ],
     ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
     ['Linux<img src="linux.svg">Windows', "Linux Windows"],
     ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],
