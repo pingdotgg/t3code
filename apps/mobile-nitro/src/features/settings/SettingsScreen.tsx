@@ -110,6 +110,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTask":
       return "scheduled-tasks";
     case "Tools":
+    case "McpServer":
+    case "McpServerVariable":
       return "tools";
     case "HomeWidgets":
       return "home-widgets";
