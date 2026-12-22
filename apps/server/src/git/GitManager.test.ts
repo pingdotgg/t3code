@@ -4340,6 +4340,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* createLimited).toMatchObject({
         message: "feature/unpushed needed no push, but could not open the pull request.",
       });
+
+      // The upstream still resolves, but it no longer points to a commit Git can compare.
+      yield* runGit(repoDir, [
+        "update-ref",
+        "refs/remotes/origin/feature/unpushed",
+        "HEAD:README.md",
+      ]);
+      expect(yield* createLimited).toMatchObject({
+        _tag: "GitCommandError",
+        detail: "Could not compare feature/unpushed with origin/feature/unpushed.",
+      });
     }),
   );
 
