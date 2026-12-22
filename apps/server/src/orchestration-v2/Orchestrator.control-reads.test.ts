@@ -2,6 +2,9 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   CommandId,
   MessageId,
   EventId,
@@ -3568,6 +3571,195 @@ it.effect("a send to a thread with an unused fork does not read its finished run
         'old-provider-thread', 'completed', '{"obsolete":true}')`;
     const exit = yield* Effect.exit(send("after-fork"));
     assert.isTrue(Exit.isSuccess(exit), String(exit));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+/** A thread whose stable run sits below `newerFailedRuns` failed ones. */
+const forkSourceThread = Effect.fn(function* (newerFailedRuns: number, turnNamesAttempt = true) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const threadId = ThreadId.make("thread:fork-source");
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create-fork-source"),
+    threadId,
+    projectId: ProjectId.make("project:fork-source"),
+    title: "Fork source",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("send-fork-source"),
+    threadId,
+    messageId: MessageId.make("message:fork-source"),
+    text: "Work",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const { runs, attempts, providerThreads } = yield* projections.getThreadRecords(threadId, [
+    "runs",
+    "attempts",
+    "providerThreads",
+  ]);
+  const now = yield* DateTime.now;
+  const run = {
+    ...runs[0]!,
+    status: "completed" as const,
+    checkpointId: CheckpointId.make("checkpoint:fork-source"),
+    startedAt: now,
+    completedAt: now,
+  };
+  const attempt = attempts[0]!;
+  const turnId = ProviderTurnId.make("provider-turn:fork-source");
+  yield* projections.apply({
+    id: EventId.make("fork-source:run"),
+    type: "run.updated",
+    threadId,
+    runId: run.id,
+    occurredAt: now,
+    payload: run,
+  });
+  yield* projections.apply({
+    id: EventId.make("fork-source:attempt"),
+    type: "run-attempt.updated",
+    threadId,
+    runId: run.id,
+    occurredAt: now,
+    payload: { ...attempt, providerTurnId: turnId },
+  });
+  yield* projections.apply({
+    id: EventId.make("fork-source:provider-thread"),
+    type: "provider-thread.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      ...providerThreads[0]!,
+      nativeThreadRef: { driver: adapter.driver, nativeId: "native:fork", strength: "strong" },
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make("fork-source:turn"),
+    type: "provider-turn.updated",
+    threadId,
+    runId: run.id,
+    occurredAt: now,
+    payload: {
+      id: turnId,
+      providerThreadId: attempt.providerThreadId,
+      nodeId: attempt.rootNodeId,
+      runAttemptId: turnNamesAttempt ? attempt.id : null,
+      nativeTurnRef: { driver: adapter.driver, nativeId: "native:fork-turn", strength: "strong" },
+      ordinal: 1,
+      status: "completed",
+      startedAt: now,
+      completedAt: now,
+      tokenUsage: { usedTokens: 1234, updatedAt: DateTime.formatIso(now) },
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make("fork-source:checkpoint"),
+    type: "checkpoint.captured",
+    threadId,
+    runId: run.id,
+    occurredAt: now,
+    payload: {
+      id: run.checkpointId,
+      threadId,
+      scopeId: CheckpointScopeId.make("checkpoint-scope:fork-source"),
+      runId: run.id,
+      nodeId: attempt.rootNodeId,
+      parentCheckpointId: null,
+      ordinalWithinScope: 1,
+      appRunOrdinal: run.ordinal,
+      ref: CheckpointRef.make("refs/t3/fork-source"),
+      status: "ready",
+      files: [],
+      capturedAt: now,
+    },
+  });
+  yield* sql`WITH RECURSIVE copies(i) AS (
+      SELECT 1 UNION ALL SELECT i + 1 FROM copies WHERE i < ${newerFailedRuns}
+    )
+    INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+    SELECT 'failed-' || i, thread_id, ordinal + i, provider, 'failed', requested_at, completed_at,
+      json_set(payload_json, '$.id', 'failed-' || i, '$.ordinal', ordinal + i, '$.status', 'failed')
+    FROM copies, orchestration_v2_projection_runs WHERE run_id = ${run.id}`;
+  return { threadId, run };
+});
+
+it.effect.each<{
+  readonly from: "run" | "checkpoint" | "latest_stable";
+  readonly sideChat?: boolean;
+  readonly newerFailedRuns?: number;
+  readonly turnNamesAttempt?: boolean;
+}>([
+  { from: "run" },
+  { from: "checkpoint" },
+  { from: "latest_stable" },
+  { from: "latest_stable", sideChat: true },
+  // Too far back for the first read, so the whole thread is searched.
+  { from: "latest_stable", newerFailedRuns: 25 },
+  { from: "run", turnNamesAttempt: false },
+])("forks a long thread from its source run: %j", (scenario) =>
+  Effect.gen(function* () {
+    const { newerFailedRuns = 19 } = scenario;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const { threadId, run } = yield* forkSourceThread(newerFailedRuns, scenario.turnNamesAttempt);
+    if (newerFailedRuns < 20) {
+      // Older than every run a fork needs; reading any of these fails.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+        VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '1969-01-01T00:00:00.000Z',
+          '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+          provider_thread_id, status, payload_json)
+        VALUES ('obsolete-attempt', ${threadId}, 'obsolete-run', 1, 'old-node', 'codex',
+          'old-provider-thread', 'completed', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+        (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
+        VALUES ('obsolete-turn', ${threadId}, 'old-provider-thread', 'old-node', 1, 'completed',
+          '{"obsolete":true}')`;
+    }
+    const targetThreadId = ThreadId.make("thread:fork-target");
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("fork-long-thread"),
+      sourceThreadId: threadId,
+      targetThreadId,
+      sourcePoint:
+        scenario.from === "run"
+          ? { type: "run", runId: run.id }
+          : scenario.from === "checkpoint"
+            ? { type: "checkpoint", checkpointId: run.checkpointId }
+            : { type: "latest_stable" },
+      ...(scenario.sideChat ? { sideChat: true } : {}),
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const { contextTransfers } = yield* projections.getThreadRecords(targetThreadId, [
+      "contextTransfers",
+    ]);
+    assert.lengthOf(contextTransfers, 1);
+    assert.deepInclude(contextTransfers[0]?.sourcePoint, {
+      threadId,
+      runId: run.id,
+      checkpointId: run.checkpointId,
+      providerTurnRef: { driver: adapter.driver, nativeId: "native:fork-turn", strength: "strong" },
+    });
+    assert.equal(contextTransfers[0]?.sourceTokenUsage?.usedTokens, 1234);
   }).pipe(Effect.provide(layerTest)),
 );
 
