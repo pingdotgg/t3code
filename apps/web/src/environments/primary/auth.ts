@@ -377,6 +377,22 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   stripPairingTokenFromUrl();
 }
 
+let linkSignIn: { readonly credential: string; readonly result: Promise<boolean> } | null = null;
+
+/** One exchange per link, since route loads can overlap and its code works once. */
+function signInWithLink(credential: string): Promise<boolean> {
+  if (linkSignIn?.credential !== credential) {
+    linkSignIn = {
+      credential,
+      result: submitServerAuthCredential(credential).then(
+        () => true,
+        () => false,
+      ),
+    };
+  }
+  return linkSignIn.result;
+}
+
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
@@ -386,6 +402,12 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
   }
   if (explicitPairingRequested) {
     const currentSession = await fetchSessionState();
+    const linkCredential = currentSession.authenticated ? null : peekPairingTokenFromUrl();
+    // Without a session nothing has connected yet, so a link can sign in before the app mounts
+    // instead of reloading it afterwards. The pairing page retries a failure and explains it.
+    if (linkCredential !== null && (await signInWithLink(linkCredential))) {
+      return { status: "authenticated" };
+    }
     return { status: "requires-auth", auth: currentSession.auth };
   }
 
@@ -427,6 +449,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
 }
 
 export function __resetServerAuthBootstrapForTests() {
+  linkSignIn = null;
   bootstrapPromise = null;
   resolvedAuthenticatedGateState = null;
   explicitPairingRequested = false;

@@ -4241,6 +4241,7 @@
   "62c756d18cdfaa1a": "Falha no pareamento",
   "d3d17822e1244e3f": "Adicionar este backend?",
   "a27785e04cae4305": "Pareando o backend",
+  "b76d0fbe8c84322f": "Abrindo o T3 Code…",
   "8049e9ba2e8b4867": "Token de pareamento",
   "4f7aa9206a014532": ["Host:", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
   "ff5f1c260e87ecde": "Verifique se o backend está acessível a partir deste navegador, se permite CORS para clientes hospedados e se é servido por HTTPS quando esta página é aberta via HTTPS.",

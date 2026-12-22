@@ -4035,6 +4035,7 @@
   "62c756d18cdfaa1a": "Parkopplingen misslyckades",
   "d3d17822e1244e3f": "Lägga till den här backenden?",
   "a27785e04cae4305": "Parkopplar backend",
+  "b76d0fbe8c84322f": "Öppnar T3 Code…",
   "8049e9ba2e8b4867": "Parkopplingstoken",
   "4f7aa9206a014532": ["Värd:", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
   "ff5f1c260e87ecde": "Kontrollera att backenden kan nås från den här webbläsaren, stöder CORS för webbaserade klienter och betjänas via HTTPS när den här sidan öppnas via HTTPS.",
