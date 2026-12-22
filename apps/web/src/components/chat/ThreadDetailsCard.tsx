@@ -36,7 +36,7 @@ export function ThreadDetailsCard({
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
-  /** A second card pinned to the bottom of the column; it may render nothing. */
+  /** More cards stacked under this one; they may render nothing. */
   below?: ReactNode;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
@@ -187,7 +187,7 @@ export function ThreadDetailsCard({
           data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
           // Skip the return transition to avoid overlapping the rising preview.
           className={cn(
-            "pointer-events-none absolute z-20 flex flex-col justify-between gap-3",
+            "pointer-events-none absolute z-20 flex flex-col gap-3",
             topInset > 0 && "transition-[top] duration-150 ease-out motion-reduce:transition-none",
           )}
           style={{
