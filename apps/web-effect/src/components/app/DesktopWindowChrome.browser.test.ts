@@ -8,7 +8,6 @@ import { expect as expectElement } from "vite-plus/test";
 
 import { I18n } from "../../i18n/I18n.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
 
 const Host = Html.component({
@@ -72,5 +71,5 @@ it.live("the quit hint shows above an open popup, as apps/web (#50989)", () =>
         ? null
         : document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
     expect(pill?.contains(painted ?? null)).toBe(true);
-  }).pipe(Effect.provide(Layer.merge(LayersFixtures.layerMemory, heldQuit))),
+  }).pipe(Effect.provide(heldQuit)),
 );

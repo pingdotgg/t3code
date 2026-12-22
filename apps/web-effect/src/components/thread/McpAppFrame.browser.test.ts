@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId, WS_METHODS } from "@t3tools/contracts";
 import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
 import { BrowserHost, Html } from "effect/ui/html";
 import { expect, it } from "@effect/vitest";
@@ -8,8 +8,8 @@ import * as Schema from "effect/Schema";
 import { expect as expectElement, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
+import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import { McpAppEvent, MountMcpApp } from "./frames.ts";
 
@@ -40,7 +40,7 @@ const Host = Html.component({
   view: (h) =>
     h.div.class("w-[600px]").onMount(
       MountMcpApp({
-        environmentId: EnvironmentId.make("environment"),
+        environmentId: EnvironmentId.make("local"),
         threadId: ThreadId.make("thread"),
         conversationThreadId: ThreadId.make("thread"),
         itemId: TurnItemId.make("item"),
@@ -89,14 +89,32 @@ const answeredBy = (frame: HTMLIFrameElement) =>
     return yield* answered;
   });
 
+// A real frame can't reach the fake server's origin, so the app's document is minted as a data URL.
 const appLayer = (target: string) =>
   Layer.mergeAll(
-    LayersFixtures.layerMemory,
+    Layer.effect(
+      ThreadApi.ThreadApi,
+      Effect.map(Effect.service(ThreadApi.ThreadApi), (api) =>
+        ThreadApi.ThreadApi.of({
+          ...api,
+          mintedAsset: () =>
+            Effect.succeed({
+              url: `data:text/html,${encodeURIComponent(linkingApp(target))}`,
+              expiresAt: Number.MAX_SAFE_INTEGER,
+              mcpAppDocumentProof: DOCUMENT_PROOF,
+            }),
+        }),
+      ),
+    ),
     Confirmations.layer,
-    ThreadApiFixtures.makeMemory({
-      assetUrls: { attachment: `data:text/html,${encodeURIComponent(linkingApp(target))}` },
-      mcpAppDocumentProof: DOCUMENT_PROOF,
-    }),
+  ).pipe(
+    Layer.provideMerge(
+      makeBrowserApp({
+        primary: {
+          answers: { [WS_METHODS.mcpAppsToolInfo]: () => ({ callable: true, readOnly: true }) },
+        },
+      }),
+    ),
   );
 
 const openApp = (target: string) =>
@@ -111,9 +129,8 @@ const openApp = (target: string) =>
       Effect.sync(() => document.body.appendChild(document.createElement("div"))),
       (container) => Effect.sync(() => container.remove()),
     );
-    yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(
-      Effect.provide(appLayer(target)),
-    );
+    const services = yield* Layer.build(appLayer(target));
+    yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(Effect.provide(services));
     const frame = page.getByTitle("Demo app");
     // The app's reported height proves the bridge is up.
     yield* Effect.promise(() =>
@@ -132,10 +149,10 @@ const openApp = (target: string) =>
 
 it.live("opens a same-environment thread link in T3 instead of a browser tab, as apps/web", () =>
   Effect.gen(function* () {
-    const target = "https://app.t3.codes/threads/environment/other-thread";
+    const target = "https://app.t3.codes/threads/local/other-thread";
     const open = yield* openApp(target);
     expect(open).not.toHaveBeenCalled();
-    expect(location.pathname).toBe("/linked/environment/environment/other-thread");
+    expect(location.pathname).toBe("/linked/local/local/other-thread");
   }),
 );
 
@@ -175,9 +192,8 @@ it.live("an app in a thread pop-out talks to the window it is drawn in", () =>
     const body = popout.contentDocument?.body;
     if (body === undefined) throw new Error("The pop-out has no document.");
     const container = body.appendChild(document.createElement("div"));
-    yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(
-      Effect.provide(appLayer("https://example.com")),
-    );
+    const services = yield* Layer.build(appLayer("https://example.com"));
+    yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(Effect.provide(services));
     // The app posts to its parent, the pop-out's window; its reported height proves the bridge.
     yield* Effect.promise(() =>
       expectElement

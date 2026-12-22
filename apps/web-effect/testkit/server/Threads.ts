@@ -237,6 +237,10 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
       );
     },
   );
+  // One record, read whole, as a clipped or withheld item asks for it; null where the thread has none.
+  answer(ctx.host, ORCHESTRATION_V2_WS_METHODS.getTurnItem, ({ threadId, itemId }) => ({
+    item: projectionOf(threadId)?.turnItems.find((item) => item.id === itemId) ?? null,
+  }));
   const suggestions = subscription(
     ctx.host,
     ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
