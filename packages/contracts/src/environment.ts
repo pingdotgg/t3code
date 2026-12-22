@@ -203,6 +203,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       in them. Absent on servers from before linking, which clients must not
       offer linking for. */
   peerLinks: Schema.optionalKey(Schema.Boolean),
+  /** Thread shells carry `handoffBlocked`. Older servers hide held runs from the shell and never
+      send it, so its absence there does not mean a move would be accepted. */
+  threadHandoffBlocked: Schema.optionalKey(Schema.Boolean),
   /** Server has the Thread groups beta and its `threadGroupsEnabled` setting. */
   threadGroups: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so
@@ -248,6 +251,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   cloudVoiceTranscription: Schema.optionalKey(Schema.Boolean),
   /** Server reads 16-bit PCM voice uploads; older servers read only Float32 and reject them. */
   voicePcm16: Schema.optionalKey(Schema.Boolean),
+  /** Both modes forward AAC to compatible providers. Decode also supports local STT and WAV-only providers. */
+  voiceM4a: Schema.optionalKey(Schema.Literals(["passthrough", "decode"])),
   /**
    * The server config's flags of the same names. A server that names them here lets a client
    * load the shell snapshot before the socket opens, and answers its `resumeFrom`.
@@ -261,10 +266,14 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   agentFeedback: Schema.optionalKey(Schema.Boolean),
   /** Answers `issues.linkedThreads`, the threads an issue is linked to. */
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
+  /** `review.getDiffPreview` answers a group of `files`; older servers ignore the list. */
+  reviewFileGroups: Schema.optionalKey(Schema.Boolean),
   /** Reads linked GitLab issues through `issues.summaries`. */
   gitLabIssueSummaries: Schema.optionalKey(Schema.Boolean),
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
+  /** Follows the relay's signed mint key manifests; older servers trust only the key pinned at link. */
+  cloudMintKeyManifests: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });

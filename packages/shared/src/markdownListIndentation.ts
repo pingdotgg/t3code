@@ -101,8 +101,10 @@ function parseRecoveredMarkdown(value: string, parser: MarkdownParser, refs: str
  */
 export function expandIndentedCodeTabs(value: string, source: string, start: number): string {
   if (!value.includes("\t")) return value;
-  const columns = (text: string, from = 0) =>
-    [...text].reduce((col, c) => col + (c === "\t" ? 4 - (col % 4) : 1), from);
+  const columns = (text: string, col = 0) => {
+    for (const c of text) col += c === "\t" ? 4 - (col % 4) : 1;
+    return col;
+  };
   const marker = /^([-*+]|\d{1,9}[.)])/.exec(source.slice(start))?.[0];
   if (marker === undefined) return value;
   let lineStart = start;
@@ -116,7 +118,7 @@ export function expandIndentedCodeTabs(value: string, source: string, start: num
   return value.replace(/(?<=^|[\r\n])[\t ]+/g, (indent) => {
     let col = base;
     let at = 0;
-    while (at < indent.length && col < end) col = columns(indent[at++]!, col);
+    while (at < indent.length && col < end) col += indent[at++] === "\t" ? 4 - (col % 4) : 1;
     return " ".repeat(col - base) + indent.slice(at);
   });
 }

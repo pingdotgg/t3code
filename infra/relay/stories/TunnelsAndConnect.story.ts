@@ -127,6 +127,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       let initialTunnelId = "";
       let initialBaseUrl = "";
       let callsBeforeSecondRecover = 0;
+      let freshConnectorToken = "";
 
       return story(
         Story.User.exists(owner),
@@ -239,10 +240,14 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           expect(res.status).toBe(200);
           const body = res.body as {
             readonly endpoint: { readonly httpBaseUrl: string };
-            readonly endpointRuntime: { readonly tunnelId: string };
+            readonly endpointRuntime: {
+              readonly tunnelId: string;
+              readonly connectorToken: string;
+            };
           };
           expect(body.endpoint.httpBaseUrl).toBe(initialBaseUrl);
           expect(body.endpointRuntime.tunnelId).not.toBe(initialTunnelId);
+          freshConnectorToken = body.endpointRuntime.connectorToken;
         }),
 
         // Second recovery for the same origin reuses the ready tunnel with reads only.
@@ -252,11 +257,18 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.Host.recoverTunnel(box, {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
         }),
-        Story.ok(),
-        Story.expect("no tunnel mutations on idempotent recovery", ({ ctx }) => {
+        Story.response("idempotent recovery returns the cached connector token", (res) => {
+          expect(res.status).toBe(200);
+          const body = res.body as {
+            readonly endpointRuntime: { readonly connectorToken: string };
+          };
+          expect(body.endpointRuntime.connectorToken).toBe(freshConnectorToken);
+        }),
+        Story.expect("no tunnel mutations or token fetch on idempotent recovery", ({ ctx }) => {
           const ops = ctx.cloudflare.calls.slice(callsBeforeSecondRecover).map((c) => c.op);
           expect(ops).not.toContain("tunnel.create");
           expect(ops).not.toContain("tunnel.putConfiguration");
+          expect(ops).not.toContain("tunnel.getToken");
         }),
 
         // Forced deprovision disconnects active connectors and removes both tunnel and DNS.
@@ -472,7 +484,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           id: "legacy-recent",
           suffix: "1111111111111111",
           status: "down",
-          timestamp: "2026-08-20T12:00:00.000Z",
+          timestamp: "2026-08-24T12:00:00.000Z",
           recoveryEnabled: false,
         }),
         Story.Cloudflare.seedManagedTunnel({
@@ -517,53 +529,90 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         timestamp: "2026-08-25T10:00:00.000Z",
         recoveryEnabled: true,
       }),
-      Story.reap({ mode: "dry-run", scanned: 1, attempted: 0, deleted: 0, wouldDelete: 1 }),
+      Story.reap({ mode: "dry-run", scanned: 1, enqueued: 0, deleted: 0, wouldDelete: 1 }),
       Story.expect("tunnel untouched in dry-run", ({ ctx }) => {
         expect(ctx.cloudflare.tunnels.get("dry-expired")?.deletedAt).toBeNull();
       }),
     );
   });
 
-  it.effect("truncates reaper sweeps on Cloudflare 429 before attempting every wave", () =>
+  it.effect("drops queued tunnel releases once cleanup is turned off", () =>
     story(
-      Story.Cloudflare.seedManagedTunnels(
-        Array.from({ length: 12 }, (_, idx) => ({
-          id: `rl-${idx + 1}`,
-          suffix: `44444444444444${String(idx + 1).padStart(2, "0")}`,
-          status: "down",
-          timestamp: "2026-08-25T10:00:00.000Z",
-          recoveryEnabled: true,
-        })),
+      Story.Cloudflare.seedManagedTunnel({
+        id: "queued-expired",
+        suffix: "5555555555555555",
+        status: "down",
+        timestamp: "2026-08-25T10:00:00.000Z",
+        recoveryEnabled: true,
+      }),
+      Story.do("sweep queues the expired tunnel", ({ ctx }) =>
+        ctx
+          .run(
+            Effect.flatMap(ManagedEndpointReaper.ManagedEndpointReaper, (reaper) => reaper.sweep),
+          )
+          .pipe(Effect.map((result) => expect(result.enqueued).toBe(1))),
       ),
-      Story.Cloudflare.failTunnelOp("tunnel.delete", {
-        cause: { _tag: "TooManyRequests", status: 429 },
+      Story.do("an incident turns cleanup off", ({ ctx }) => {
+        Object.assign(ctx.config, { managedEndpointCleanupMode: "off" });
       }),
-      Story.reap({ truncated: true, deleted: 0 }),
-      Story.expect("stopped before attempting all 12", (state) => {
-        expect(state.lastSweep!.failed).toBeGreaterThanOrEqual(1);
-        expect(state.lastSweep!.attempted).toBeLessThan(12);
-      }),
+      Story.do("the consumer drops the queued job", ({ ctx }) =>
+        ctx.drainTunnelReleaseQueue().pipe(
+          Effect.map((result) => {
+            expect(result).toMatchObject({ disabled: 1, deleted: 0, retried: 0 });
+            expect(ctx.cloudflare.tunnels.get("queued-expired")?.deletedAt).toBeNull();
+          }),
+        ),
+      ),
     ),
   );
 
-  it.effect("deletes expired tunnels when Cloudflare lists slowly over a large backlog", () => {
+  it.effect(
+    "backs off queued tunnel releases on a Cloudflare 429 instead of trying every job",
+    () =>
+      story(
+        Story.Cloudflare.seedManagedTunnels(
+          Array.from({ length: 12 }, (_, idx) => ({
+            id: `rl-${idx + 1}`,
+            suffix: `44444444444444${String(idx + 1).padStart(2, "0")}`,
+            status: "down",
+            timestamp: "2026-08-25T10:00:00.000Z",
+            recoveryEnabled: true,
+          })),
+        ),
+        Story.Cloudflare.failTunnelOp("tunnel.delete", {
+          cause: { _tag: "TooManyRequests", status: 429 },
+        }),
+        Story.reap({ enqueued: 12, deleted: 0, rateLimited: true, retried: 12 }),
+        Story.expect("stopped before trying all 12, and kept every job queued", (state) => {
+          expect(state.lastSweep!.failed).toBeGreaterThanOrEqual(1);
+          expect(state.lastSweep!.failed).toBeLessThan(12);
+          expect(state.ctx.queues.tunnelReleaseJobs).toHaveLength(12);
+        }),
+      ),
+  );
+
+  it.effect("queues what it listed when Cloudflare is too slow to list every page", () => {
     const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
-    // Prod listed 10 pages one at a time at 10-17 s each, used up the 90 s delete budget, and
-    // deleted nothing while 120k down tunnels piled up.
+    // Prod once listed 10 pages one at a time at 10-17 s each and deleted nothing while 120k down
+    // tunnels piled up. Pages now list 4 at a time, and three rounds of 20 s calls would outlast
+    // the 55 s sweep timeout, so listing stops starting pages after 25 s and queues what it has.
     return story(
       Story.Cloudflare.seedManagedTunnels(
         (["down", "inactive"] as const).flatMap((status) =>
-          Array.from({ length: limit }, (_, idx) => ({
-            id: `${status}-${idx}`,
-            suffix: `${status === "down" ? "c" : "d"}${idx.toString(16).padStart(15, "0")}`,
+          Array.from({ length: 500 }, (_, idx) => ({
+            id: `${status}-slow-${idx}`,
+            suffix: `${status === "down" ? "e" : "f"}${idx.toString(16).padStart(15, "0")}`,
             status,
             timestamp: "2026-08-25T10:00:00.000Z",
             recoveryEnabled: true,
           })),
         ),
       ),
-      Story.Cloudflare.slowTunnelOp("tunnel.list", "15 seconds"),
-      Story.reap({ listRequests: 10, deleted: limit }, { within: "45 seconds" }),
+      Story.Cloudflare.slowTunnelOp("tunnel.list", "20 seconds"),
+      Story.reap(
+        { listRequests: 6, truncated: true, enqueued: limit, deleted: limit },
+        { within: "55 seconds" },
+      ),
     );
   });
 

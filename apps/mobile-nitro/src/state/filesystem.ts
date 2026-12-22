@@ -21,13 +21,13 @@ export function useFilesystemReadAccess(environmentId: EnvironmentId) {
     environmentCatalog.catalogValueAtom,
     (catalog) => catalog.isReady,
   );
-  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const connection = useAtomValue(environmentPresentations.connectionAtom(environmentId));
   const session = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const m = useMessages();
   return resolveFilesystemReadAccess(
     {
       isCatalogReady,
-      connection: presentation?.connection ?? null,
+      connection,
       session: AsyncResult.getOrElse(session, () => null),
       sessionError: session._tag === "Failure" ? formatQueryError(session.cause, m) : null,
     },

@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Aead from "effect/crypto/Aead";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -40,6 +41,7 @@ import * as EnvironmentLinks from "./environments/EnvironmentLinks.ts";
 import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublishSignatures.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import * as ManagedEndpointAllocations from "./environments/ManagedEndpointAllocations.ts";
+import * as ManagedEndpointConnectorTokens from "./environments/ManagedEndpointConnectorTokens.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
@@ -52,6 +54,7 @@ import * as T3ChatAccounts from "./t3chat/T3ChatAccounts.ts";
 import * as WebCrypto from "./WebCrypto.ts";
 
 export const layerWebcrypto = Layer.mergeAll(
+  Aead.layerWebCrypto,
   Digest.layerWebCrypto,
   Mac.layerWebCrypto,
   Signature.layerWebCrypto,
@@ -130,6 +133,7 @@ export const layerRelayRuntime = Layer.empty.pipe(
       CloudflareApiPause.layer,
       EnvironmentLinks.layer,
       ManagedEndpointAllocations.layer,
+      ManagedEndpointConnectorTokens.layer,
       ManagedTunnelLimits.layer,
     ),
   ),
@@ -220,7 +224,8 @@ export const runRelayCronAccountDeletions = AccountDeletion.AccountDeletion.pipe
 );
 
 export const runRelayCronTunnelReaper = ManagedEndpointReaper.ManagedEndpointReaper.pipe(
-  Effect.flatMap((reaper) => reaper.sweep.pipe(Effect.timeout("2 minutes"))),
+  // Sweeps run every minute; ending inside it keeps one from overlapping the next.
+  Effect.flatMap((reaper) => reaper.sweep.pipe(Effect.timeout("55 seconds"))),
   Effect.tap((result) =>
     result.scanned > 0 ? Effect.logInfo("Finished managed tunnel cleanup", result) : Effect.void,
   ),

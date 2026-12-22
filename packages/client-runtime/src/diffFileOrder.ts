@@ -1,72 +1,28 @@
+import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
+
 interface OrderableDiffFile {
+  readonly hunks?: ReadonlyArray<{
+    readonly additionLineIndex: number;
+    readonly deletionLineIndex: number;
+  }>;
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
 }
 
 type DiffFileTier = "source" | "test" | "generated";
 
-const GENERATED_FILE_NAMES = new Set([
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  "package-lock.json",
-  "npm-shrinkwrap.json",
-  "bun.lock",
-  "bun.lockb",
-  "deno.lock",
-  "Cargo.lock",
-  "go.sum",
-  "go.work.sum",
-  "gradle.lockfile",
-  "composer.lock",
-  "Gemfile.lock",
-  "packages.lock.json",
-  "Pipfile.lock",
-  "poetry.lock",
-  "pdm.lock",
-  "uv.lock",
-  "pixi.lock",
-  "flake.lock",
-  "Podfile.lock",
-  "MODULE.bazel.lock",
-  "Package.resolved",
-  "pubspec.lock",
-  "mix.lock",
-  ".terraform.lock.hcl",
-]);
-const GENERATED_DIRECTORIES = new Set([
-  "__snapshots__",
-  "__generated__",
-  "dist",
-  "build",
-  "vendor",
-]);
-const TEST_DIRECTORIES = new Set(["__tests__", "tests", "test"]);
 // `_test` (Go, Python, Dart, Elixir), `_spec` (RSpec) and pytest's `test_x.py` name tests.
 const AFFIXED_TEST_NAME = /_test\.(?:go|py|dart|exs)$|_spec\.rb$|^test_(.+)\.py$/;
 // `.mts` also ends in `.ts`, so longer extensions come first.
 const MODULE_EXTENSIONS = [".mts", ".cts", ".mjs", ".cjs", ".tsx", ".jsx", ".ts", ".js"];
 
 function diffFileTier(path: string): DiffFileTier {
-  const segments = path.split("/");
-  const name = segments.at(-1) ?? "";
-  if (
-    GENERATED_FILE_NAMES.has(name) ||
-    name.endsWith(".snap") ||
-    name.endsWith(".min.js") ||
-    name.endsWith(".min.css") ||
-    /\.generated\./.test(name) ||
-    segments.slice(0, -1).some((segment) => GENERATED_DIRECTORIES.has(segment))
-  ) {
-    return "generated";
-  }
-  if (
-    /\.(?:test|spec)\./.test(name) ||
-    AFFIXED_TEST_NAME.test(name) ||
-    segments.slice(0, -1).some((segment) => TEST_DIRECTORIES.has(segment))
-  ) {
-    return "test";
-  }
-  return "source";
+  // Review order puts build output and snapshots last even when the breakdown
+  // counts them as code or test fixtures.
+  if (/(?:^|\/)(?:__snapshots__|dist|build|vendor)\/|\.snap$/u.test(path)) return "generated";
+  const kind = classifyChangedFile(path);
+  if (kind === "generated") return "generated";
+  return kind === "tests" || kind === "mocks" ? "test" : "source";
 }
 
 function stripExtension(path: string): string {
@@ -104,7 +60,30 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*["']([^"']+)["']/g;
+// Up to three short block comments may sit before the path; the bounds keep each match's scan constant.
+const COMMENT_GAP = String.raw`\s*(?:\/\*(?:[^*]|\*(?!\/)){0,256}\*\/\s*){0,3}`;
+const IMPORT_SPECIFIER = new RegExp(
+  String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
+  "g",
+);
+// A `//` line, a `/*` line whose comment stays open, or a JSDoc `*` line holding an import or
+// export declaration. Any other `*` line may be code: `* as z from`, or a generator method named
+// `import`, whose name is followed by `(` or `<`.
+const COMMENT_LINE = new RegExp(
+  String.raw`^\s*(?:\/\/|\/\*(?!.*\*\/)|\*\s+(?:import|export)\b${COMMENT_GAP}[{*"'\w])`,
+);
+const QUOTED_LINE_START = /^\s*["']/;
+const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
+const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
+// Node's lookup order for a relative `require`, with the sources that compile to `.js` before it: a
+// diff that converts `a.js` to `a.ts`, or `a.ts` to `a.tsx`, also lists the deleted file.
+// An unchanged `.js` that shadows a changed `.json` is not in the diff, so it is missed.
+const REQUIRE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".json", ".node"];
+const REQUIRE_SUFFIXES = [
+  "",
+  ...REQUIRE_EXTENSIONS,
+  ...REQUIRE_EXTENSIONS.map((extension) => `/index${extension}`),
+];
 
 function importedPaths(
   path: string,
@@ -116,27 +95,61 @@ function importedPaths(
   const imported = new Set<string>();
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
+    // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
+    if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
+    if (COMMENT_LINE.test(line)) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
-      const specifier = (match[1] ?? "").replace(/\?.*$/, "");
-      const isRelative = specifier.startsWith(".");
+      const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
+      const isRelative = request.startsWith(".");
+      const isRelativeRequire = isRelative && match[0].startsWith("require");
+      // CommonJS treats # as part of the filename, unlike relative ES module URLs.
+      const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
+      // `.` or `..` that lands on the repository root can only mean its index file, and a directory
+      // such as `.` or `./config/` never means `config.js` beside it.
+      const isDirectory = resolvedPath === "" || (isRelative && DIRECTORY_REQUEST.test(specifier));
+      const indexPath = resolvedPath === "" ? "index" : `${resolvedPath}/index`;
+      const modulePath = isDirectory ? indexPath : resolvedPath;
+      // Node never loads a directory's extensionless `index`.
+      const suffixes = isDirectory ? REQUIRE_EXTENSIONS : REQUIRE_SUFFIXES;
+      const required = isRelativeRequire
+        ? suffixes
+            .map((suffix) => modulePath + suffix)
+            .find((candidate) => exactPaths.has(candidate))
+        : undefined;
       const resolved = stripModuleExtension(resolvedPath);
-      // `.` or `..` that lands on the repository root can only mean its index file.
       const target =
-        resolvedPath === ""
-          ? byModulePath.get("index")
+        required ??
+        (isDirectory
+          ? byModulePath.get(indexPath)
           : ((exactPaths.has(resolvedPath) ? resolvedPath : undefined) ??
             byModulePath.get(resolved) ??
             byModulePath.get(`${resolved}/index`) ??
-            (isRelative ? undefined : byModuleName.get(moduleName(resolved))));
+            (isRelative ? undefined : byModuleName.get(moduleName(resolved)))));
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
+  // A path on the line after `import`, `from` or `} from` belongs to it, unless a new hunk starts
+  // there and the previous line is unrelated code.
+  const scanSide = (
+    file: OrderableDiffFile,
+    lines: ReadonlyArray<string>,
+    hunkStart: "additionLineIndex" | "deletionLineIndex",
+  ) => {
+    lines.forEach((line, index) => {
+      const continuesImport =
+        index > 0 &&
+        QUOTED_LINE_START.test(line) &&
+        DANGLING_IMPORT.test(lines[index - 1]!) &&
+        !file.hunks?.some((hunk) => hunk[hunkStart] === index);
+      scan(continuesImport ? `import ${line.trimStart()}` : line);
+    });
+  };
   for (const file of files) {
-    file.additionLines.forEach(scan);
-    file.deletionLines.forEach(scan);
+    scanSide(file, file.additionLines, "additionLineIndex");
+    scanSide(file, file.deletionLines, "deletionLineIndex");
   }
   return imported;
 }
@@ -286,6 +299,20 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
     byModuleName.set(name, path);
   }
   for (const name of ambiguousModuleNames) byModuleName.delete(name);
+
+  // `./z` and `@pkg/z` also name `z.d.ts` when the diff holds no real `z` module.
+  const declarationsByName = new Map<string, string | null>();
+  for (const path of sourcePaths) {
+    const typed = /^(.+)\.d\.[cm]?ts$/.exec(path)?.[1];
+    if (typed === undefined) continue;
+    if (!byModulePath.has(typed)) byModulePath.set(typed, path);
+    const name = moduleName(typed);
+    if (byModuleName.has(name) || ambiguousModuleNames.has(name)) continue;
+    declarationsByName.set(name, declarationsByName.has(name) ? null : path);
+  }
+  for (const [name, path] of declarationsByName) {
+    if (path !== null) byModuleName.set(name, path);
+  }
 
   const imports = new Map<string, ReadonlySet<string>>();
   for (const path of sourcePaths) {
