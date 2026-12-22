@@ -654,10 +654,8 @@ describe("handoff delivery", () => {
           durable.delivery?.itemIds,
           messages.map((item) => item.itemId),
         );
-        assert.deepEqual(durable.delivery?.omittedItemIds, [
-          omittedBeforeDelivery,
-          oversized.itemId,
-        ]);
+        assert.deepEqual(durable.history?.omittedItemIds, [omittedBeforeDelivery]);
+        assert.deepEqual(durable.delivery?.omittedItemIds, [oversized.itemId]);
         assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
       }),
   );
