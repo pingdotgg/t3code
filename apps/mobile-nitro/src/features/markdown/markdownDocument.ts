@@ -15,7 +15,6 @@ import {
 import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
-  needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
@@ -1068,19 +1067,20 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
 const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
- * The Markdown the native view is given. Bare URLs become `<url>` for md4c (`nativeAutolinks`), and
- * on Android once the text has script punctuation, which its own URL matcher runs past.
+ * The Markdown the native view is given: HTML images as Markdown images, multiline file paths as
+ * links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
+ * reply's finished blocks are prepared once, so while it streams each update prepares only the
+ * block still being written.
  */
 export function preparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
 ): string {
-  const wrapUrls = nativeAutolinks || needsOwnAutolinkParse(text);
-  const key = `${wrapUrls}:${windowsDrivePaths !== false}`;
+  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}`;
   let prepare = preparedByOptions.get(key);
   if (prepare === undefined) {
-    prepare = streamedPreparedMarkdown(wrapUrls, windowsDrivePaths);
+    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
     preparedByOptions.set(key, prepare);
   }
   return prepare(text);

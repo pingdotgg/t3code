@@ -55,18 +55,6 @@ describe("markdownWithNativeAutolinks", () => {
   ])("leaves code and links alone: %s", (markdown) => {
     expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
   });
-
-  it("ends Android's bare URLs at CJK punctuation", () => {
-    expect(preparedMarkdown("https://a.com，[https://b.com，c](https://x.com)", false)).toBe(
-      "<https://a.com>，[https://b.com，c](https://x.com)",
-    );
-    expect(preparedMarkdown("See https://a.com.", false)).toBe("See https://a.com.");
-  });
-
-  it("prepares text nested deeper than the parser's stack", () => {
-    const text = `https://a.com，\n${"> ".repeat(6000)}[`;
-    expect(() => preparedMarkdown(text, false)).not.toThrow();
-  });
 });
 
 describe("markdownParts", () => {

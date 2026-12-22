@@ -6,8 +6,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
-import { needsOwnAutolinkParse } from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownImageSizeKey, SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -86,7 +85,6 @@ import {
   inlineVideoLinks,
   joinLinksJson,
   markdownLinkUrls,
-  markdownWithNativeAutolinks,
   markdownParts,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
@@ -509,7 +507,11 @@ export function useThreadLinkPress(
 }
 
 const MAX_SHARED_FILE_BYTES = 25 * 1024 * 1024;
-const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/g;
+// Like the renderers, a URL that is ASCII up to script punctuation ends there.
+const BARE_URL = new RegExp(
+  `https?://(?:[!#-&*-;=?-Z\\\\^_a-~]+(?=${SCRIPT_PUNCTUATION.source})|[^\\s<>()[\\]"'\`]+)`,
+  "gu",
+);
 
 const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
   "open-thread": "bubble.left",
@@ -593,11 +595,7 @@ function threadLinkMenusJson(
   if (markdown.includes("://")) {
     // Both spellings get the menu, since the renderers differ on which trailing punctuation they
     // leave out; the kind is read without it either way.
-    // Script punctuation ends a drawn URL, which only the `<url>` form shows.
-    const bareUrls = needsOwnAutolinkParse(markdown)
-      ? markdownWithNativeAutolinks(markdown)
-      : markdown;
-    for (const [bare] of bareUrls.matchAll(BARE_URL)) {
+    for (const [bare] of markdown.matchAll(BARE_URL)) {
       const trimmed = bare.replace(/[.,;:!?]+$/, "");
       if (!urls.has(bare)) urls.set(bare, trimmed);
       if (!urls.has(trimmed)) urls.set(trimmed, trimmed);

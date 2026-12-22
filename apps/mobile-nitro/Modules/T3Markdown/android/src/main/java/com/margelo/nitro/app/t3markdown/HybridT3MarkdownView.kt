@@ -672,6 +672,12 @@ private constructor(
     // A line that is one whole tag, of any name (kind 7).
     private val HTML_TAG_LINE_RE = Regex("^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*$")
 
+    // A URL that is ASCII up to Chinese, Japanese or Arabic punctuation ends there, as the shared
+    // markdownLinks.ts SCRIPT_PUNCTUATION has it; after other Unicode the mark may be part of it.
+    private const val ASCII_URL_RUN = "[!-'*-;=?-~]+"
+    private const val SCRIPT_PUNCTUATION =
+      "(?=[\\u3000-\\u303F\\uFF00-\\uFFEF\\u060C\\u061B\\u061F\\u06D4])[\\p{P}\\p{S}]"
+
     private const val INLINE_PATTERN =
       // 1: a backslash escape
       "\\\\([!-/:-@\\[-`{-~])" +
@@ -693,7 +699,7 @@ private constructor(
         "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
         "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
         // 16: bare URL
-        "|(https?://[^\\s<>()]+)" +
+        "|(https?://(?:$ASCII_URL_RUN(?=$SCRIPT_PUNCTUATION)|[^\\s<>()]+))" +
         // 17: a character reference
         "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 
