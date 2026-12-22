@@ -201,44 +201,9 @@ jobs:
         if: ${{ !cancelled() && steps.electron.outcome == 'success' && steps.apt.outcome == 'success' && needs.changes.outputs.build != 'false' }}
         run: vp run build:desktop
 
-      - name: Verify preload bundle output
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node apps/desktop/scripts/verify-preload-bundle.mjs
-
-      - name: Check the web app's startup chunk budget
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node apps/web/scripts/verify-eager-chunks.ts
-
-      # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
-      - name: Build CLI single-executable
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          node apps/server/scripts/cli.ts build-exe
-          apps/server/dist-exe/t3 --version
-
-      # The release launch check, run unpackaged against the same old-state fixture, for
-      # startup and sidebar changes. Packaging and signing stay release-only.
-      - name: Open the seeded thread in the built desktop app
-        id: desktop_launch
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.desktop_launch != 'false' }}
-        timeout-minutes: 4
-        run: |
-          electron=$(node -p "require('./apps/desktop/node_modules/electron')")
-          xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
-            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
-
-      - name: Upload desktop launch check
-        if: ${{ failure() && steps.desktop_launch.outcome == 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-launch-check
-          path: ${{ runner.temp }}/desktop-launch-check
-          if-no-files-found: ignore
-
-      # Browser tests run source modules; this boots the production chunk graph. The
-      # desktop build above already produced apps/web/dist, and the client waits about
-      # 15s for a session that never comes, so this runs here instead of in Test Web,
-      # which gates the whole run. Chromium comes from the cache Test Web shares.
+      # Browser tests run source modules; the built web boot check below boots the
+      # production chunk graph from apps/web/dist. Restore Chromium before fanning out
+      # the post-build checks so all of them run concurrently on the 8-vCPU runner.
       - name: Resolve Playwright version
         id: playwright_version
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
@@ -265,10 +230,85 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
-      - name: Boot the built web client
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
-        timeout-minutes: 3
-        run: node apps/web/scripts/verify-built-boot.ts
+      # All post-build checks only read build outputs and write to disjoint targets
+      # (apps/server/dist-exe, $RUNNER_TEMP/desktop-launch-check, ephemeral Chromium),
+      # so running them concurrently overlaps CLI packaging (~8s), Electron smoke (~35s),
+      # and web boot (~17s) on this 8-vCPU runner.
+      - name: Verify build outputs
+        id: verify_build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          RUN_DESKTOP_LAUNCH: ${{ needs.changes.outputs.desktop_launch }}
+          RUN_WEB_BOOT: ${{ needs.changes.outputs.test_web }}
+        run: |
+          set -uo pipefail
+          log_dir="$RUNNER_TEMP/build-verify"
+          mkdir -p "$log_dir"
+
+          names=()
+          pids=()
+
+          start_check() {
+            local name="$1"
+            shift
+            names+=("$name")
+            "$@" > "$log_dir/$name.log" 2>&1 &
+            pids+=("$!")
+          }
+
+          start_check "Verify preload bundle output" node apps/desktop/scripts/verify-preload-bundle.mjs
+          start_check "Check the web app's startup chunk budget" node apps/web/scripts/verify-eager-chunks.ts
+          # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
+          start_check "Build CLI single-executable" bash -euo pipefail -c '
+            node apps/server/scripts/cli.ts build-exe
+            apps/server/dist-exe/t3 --version
+          '
+
+          # The release launch check, run unpackaged against the same old-state fixture, for
+          # startup and sidebar changes. Packaging and signing stay release-only.
+          if [ "$RUN_DESKTOP_LAUNCH" != "false" ]; then
+            start_check "Open the seeded thread in the built desktop app" bash -euo pipefail -c '
+              electron=$(node -p "require(\"./apps/desktop/node_modules/electron\")")
+              xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
+                --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+            '
+          fi
+
+          if [ "$RUN_WEB_BOOT" != "false" ]; then
+            start_check "Boot the built web client" node apps/web/scripts/verify-built-boot.ts
+          fi
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            name="${names[$i]}"
+            pid="${pids[$i]}"
+            if wait "$pid"; then
+              status=0
+            else
+              status=$?
+            fi
+            echo "::group::$name (exit $status)"
+            cat "$log_dir/$name.log"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::$name failed with exit code $status"
+              failed=1
+              if [ "$name" = "Open the seeded thread in the built desktop app" ]; then
+                echo "desktop_launch_failed=true" >> "$GITHUB_OUTPUT"
+              fi
+            fi
+          done
+
+          exit "$failed"
+
+      - name: Upload desktop launch check
+        if: ${{ failure() && steps.verify_build.outputs.desktop_launch_failed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-launch-check
+          path: ${{ runner.temp }}/desktop-launch-check
+          if-no-files-found: ignore
 
   # Everything except `t3` (apps/server) and the web app, which has its own job
   # below. `--parallel` drops the package dependency ordering that `vp run`
