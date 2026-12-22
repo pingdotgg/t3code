@@ -383,6 +383,35 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("[#62637] stops a run that keeps repeating its answer without turn-ended", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ emitDelta, agentId, runId }) =>
+          Effect.succeed({
+            agentId,
+            runId,
+            // Cursor's SDK resumes from its checkpoint whenever the stream drops before turn-ended,
+            // so each pass is a new step with no tool, prompt or steer behind it.
+            wait: Effect.gen(function* () {
+              for (let stepId = 0; stepId < 10 && !cancelled; stepId++) {
+                yield* emitDelta({ type: "step-started", stepId });
+                yield* emitDelta({ type: "text-delta", text: "The work is done." });
+                yield* emitDelta({ type: "step-completed", stepId, stepDurationMs: 1 });
+              }
+              return cursorRunResult(cancelled ? "cancelled" : "finished", { id: runId });
+            }),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.isTrue(cancelled, "the run repeated its answer until the SDK gave up");
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
