@@ -244,6 +244,17 @@ const noFreshAssetUrl = Atom.make(
 ).pipe(Atom.withLabel("fresh-asset-url:none"));
 const noSessionGeneration = Atom.make(0);
 
+/** Runs `onSession` each time the environment has connected again. */
+export function useNewSession(environmentId: EnvironmentId | null, onSession: () => void) {
+  const sessionGeneration =
+    environmentId === null
+      ? noSessionGeneration
+      : environmentCatalog.sessionGenerationAtom(environmentId);
+  // A listener alone does not compute the atom, so nothing would follow the connection.
+  useAtomMount(sessionGeneration);
+  useAtomSubscribe(sessionGeneration, onSession);
+}
+
 /**
  * A signed URL minted when the reader mounts, not a cached one: cached links can
  * expire while the client is suspended.
@@ -261,13 +272,7 @@ export function useFreshAssetUrl(
       : freshAssetUrlFamily({ environmentId, resource, httpBaseUrl, revision });
   // Minting fails at once while the environment is unreachable; mint again once a new session is
   // up instead of keeping the error until Retry.
-  const sessionGeneration =
-    environmentId === null
-      ? noSessionGeneration
-      : environmentCatalog.sessionGenerationAtom(environmentId);
-  // A listener alone does not compute the atom, so nothing would follow the connection.
-  useAtomMount(sessionGeneration);
-  useAtomSubscribe(sessionGeneration, () => {
+  useNewSession(environmentId, () => {
     if (AsyncResult.isFailure(appAtomRegistry.get(atom))) appAtomRegistry.refresh(atom);
   });
   return useAtomValue(atom);

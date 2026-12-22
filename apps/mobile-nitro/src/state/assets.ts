@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import {
   type AssetUrlState,
   assetUrlStateFromResult,
@@ -16,7 +16,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { environmentPresentations } from "./environments.ts";
+import { environmentCatalog, environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
@@ -128,6 +128,14 @@ export function useAssetUrl(
 ): string | null {
   const state = useAssetUrlState(environmentId, resource);
   return state._tag === "Success" ? state.url : null;
+}
+
+/** Runs `onSession` each time the environment has connected again. */
+export function useNewSession(environmentId: EnvironmentId, onSession: () => void) {
+  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
+  // A listener alone does not compute the atom, so nothing would follow the connection.
+  useAtomMount(sessionGeneration);
+  useAtomSubscribe(sessionGeneration, onSession);
 }
 
 /** Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. */

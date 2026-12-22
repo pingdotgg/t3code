@@ -31,10 +31,14 @@ export async function readFilePreviewSize(
   }
 }
 
-/** Consume only a bounded prefix, even when a host ignores the requested HTTP range. */
+/**
+ * Consume only a bounded prefix, even when a host ignores the requested HTTP range. React Native
+ * ends the body of a dropped connection without an error, so pass `sizeBytes` where it is known.
+ */
 export async function readFilePreviewResponse(
   response: Pick<Response, "ok" | "body">,
   signal: AbortSignal,
+  sizeBytes = 0,
 ) {
   if (!response.ok) {
     // A streamed error body holds the connection open until GC otherwise.
@@ -66,6 +70,8 @@ export async function readFilePreviewResponse(
     await reader.cancel();
   }
   if (signal.aborted) throw translatableError(msg("Preview cancelled."));
+  if (length < Math.min(sizeBytes, limit))
+    throw translatableError(msg("The file could not be loaded. Reconnect and try again."));
   const bytes = new Uint8Array(length);
   let offset = 0;
   for (const chunk of chunks) {

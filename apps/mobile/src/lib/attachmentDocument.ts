@@ -28,7 +28,13 @@ import { useEffect, useRef, useState } from "react";
 import type { FileBackedComposerAttachment } from "./composerImages";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
 import { downloadAndShareAttachment, shareLocalAttachment } from "./attachmentDownload";
-import { refreshAssetUrl, useFreshAssetUrl, useRefreshAssetUrl } from "../state/assets";
+import {
+  type AuthorizedAssetUrl,
+  refreshAssetUrl,
+  useFreshAssetUrl,
+  useNewSession,
+  useRefreshAssetUrl,
+} from "../state/assets";
 import { attachmentDocumentPresentation } from "./attachmentDocumentPresentation";
 
 const isLocalUri = (uri: string) => /^(file|content):/.test(uri);
@@ -67,7 +73,9 @@ async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
       ...(key.revision > 0 ? { "Cache-Control": "no-cache" } : {}),
     },
   });
-  return readFilePreviewResponse(response, signal);
+  // The size of a host file can be out of date, but an attachment never changes.
+  const size = key.resource._tag === "attachment" ? key.sizeBytes : 0;
+  return readFilePreviewResponse(response, signal, size);
 }
 
 class AttachmentTextReadError extends Schema.TaggedError<AttachmentTextReadError>()(
@@ -136,9 +144,20 @@ export function useAttachmentDocument(input: {
   const localPreview = localAttachmentPreviewState(useAtomValue(localPreviewAtom));
   const refreshLocalPreview = useAtomRefresh(localPreviewAtom);
   const remote = useFreshAssetUrl(environmentId, attachment ? null : resource, revision);
-  const remoteUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;
-  const uri = attachment ? localPreview.uri : (remoteUrl?.url ?? null);
   const needsText = kind === "text" || kind === "markdown" || (kind === "html" && !rendered);
+  // The first URL stays until Retry. A dropped connection clears `remote`, but the file may be open
+  // already, or still be loading over a connection of its own. The URL of a text stays only once
+  // the whole text is there, which takes a known size to tell.
+  const urlKey = JSON.stringify([environmentId, resource, revision]);
+  const [kept, setKept] = useState<{ key: string; url: AuthorizedAssetUrl } | null>(null);
+  const [readKey, setReadKey] = useState<string | null>(null);
+  const keeps = kept?.key === urlKey && (!needsText || readKey === urlKey);
+  const freshUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;
+  if (!keeps && freshUrl !== null && (kept?.key !== urlKey || kept.url !== freshUrl)) {
+    setKept({ key: urlKey, url: freshUrl });
+  }
+  const remoteUrl = keeps ? kept.url : freshUrl;
+  const uri = attachment ? localPreview.uri : (remoteUrl?.url ?? null);
   const text = useAtomValue(
     uri && needsText
       ? attachmentTextAtom({
@@ -152,6 +171,7 @@ export function useAttachmentDocument(input: {
       : noAttachmentText,
   );
   const content = AsyncResult.isSuccess(text) ? text.value : null;
+  if (content !== null && input.sizeBytes > 0 && readKey !== urlKey) setReadKey(urlKey);
   const readError = Option.getOrNull(AsyncResult.error(text));
   const openNative = needsText && isFilePreviewDecodeError(readError?.cause);
   const contentError =
@@ -172,10 +192,29 @@ export function useAttachmentDocument(input: {
     ? localPreview.error &&
       (errorDisplayMessage(localPreview.error, resolve) ??
         resolve(msg("The local file is unavailable.")))
-    : AsyncResult.isFailure(remote)
+    : remoteUrl === null && AsyncResult.isFailure(remote)
       ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(remote)), resolve) ??
         resolve(msg("The attachment is unavailable.")))
       : null;
+  const [loadFailed, setLoadFailed] = useState(false);
+  const retriedLoad = useRef(false);
+  const reload = () => {
+    setLoadFailed(false);
+    setRevision((value) => value + 1);
+    if (attachment) refreshLocalPreview();
+  };
+  const handleLoadError = () => {
+    if (retriedLoad.current) {
+      setLoadFailed(true);
+      return;
+    }
+    retriedLoad.current = true;
+    reload();
+  };
+  useNewSession(environmentId, () => {
+    retriedLoad.current = false;
+    if (loadFailed || contentError) reload();
+  });
   const share = async () => {
     if (!uri || sharing) return;
     setSharing(true);
@@ -208,15 +247,17 @@ export function useAttachmentDocument(input: {
     resource,
     content,
     table,
-    error: error ?? contentError,
+    error: error ?? contentError ?? (loadFailed ? resolve(msg("Could not read this file.")) : null),
     needsText: needsText && !openNative,
     rendered,
     setRendered,
     revision,
     retry: () => {
-      setRevision((value) => value + 1);
-      if (attachment) refreshLocalPreview();
+      retriedLoad.current = false;
+      reload();
     },
+    /** For a viewer that could not load `uri`: tries once more, then shows the error. */
+    handleLoadError,
     share,
     sharing,
   };

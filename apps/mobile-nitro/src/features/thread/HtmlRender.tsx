@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
@@ -15,7 +15,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -154,20 +154,12 @@ function HtmlRenderFrame(props: {
   );
 }
 
-/** apps/mobile's ThreadHtmlRender: the page at its measured height, with a full-screen button. */
-export function TimelineHtmlRender(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly render: HtmlRenderReference;
-}) {
-  const theme = useTheme();
-  const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const width = useTimelineEmbedWidth();
-  const { attachmentId, title } = props.render;
-  const height = htmlRenderFrameHeight(props.render, width);
-  const resource = htmlRenderResource(attachmentId, title);
-  const asset = useAssetUrlState(props.environmentId, resource);
+/**
+ * A page's URL while it can be shown. A load that fails is tried once more at once, and again when
+ * the environment has connected again.
+ */
+function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource) {
+  const asset = useAssetUrlState(environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
   if (uri === null && asset._tag === "Success") setUri(asset.url);
@@ -180,13 +172,59 @@ export function TimelineHtmlRender(props: {
       return;
     }
     retried.current = true;
-    void refreshAssetUrl(props.environmentId, resource).then((next) => {
+    void refreshAssetUrl(environmentId, resource).then((next) => {
       if (next === null) setFailed(true);
       else if (next !== uri) setUri(next);
       else setAttempt((value) => value + 1);
     });
   };
-  const showing = uri !== null && !failed;
+  const reload = () => {
+    retried.current = false;
+    setFailed(false);
+    if (uri === null) {
+      void refreshAssetUrl(environmentId, resource).then((next) => next !== null && setUri(next));
+    }
+  };
+  useNewSession(environmentId, () => {
+    if (failed) reload();
+  });
+  return {
+    uri: failed ? null : uri,
+    key: `${uri}:${attempt}`,
+    failed: failed || (uri === null && asset._tag === "Failure"),
+    handleLoadError,
+    reload,
+  };
+}
+
+function PageUnavailable(props: { readonly onReload: () => void }) {
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <Pressable
+      onPress={props.onReload}
+      layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}
+    >
+      <Text fontSize={14} color={theme.muted}>
+        {m(msg("Page unavailable"))}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** apps/mobile's ThreadHtmlRender: the page at its measured height, with a full-screen button. */
+export function TimelineHtmlRender(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly render: HtmlRenderReference;
+}) {
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const width = useTimelineEmbedWidth();
+  const { attachmentId, title } = props.render;
+  const height = htmlRenderFrameHeight(props.render, width);
+  const resource = htmlRenderResource(attachmentId, title);
+  const page = useHtmlRenderPage(props.environmentId, resource);
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>
       <View
@@ -197,7 +235,7 @@ export function TimelineHtmlRender(props: {
           justifyContent: "flex-end",
         }}
       >
-        {showing ? (
+        {page.uri !== null ? (
           <Pressable
             onPress={() =>
               navigation.navigate("HtmlRender", {
@@ -225,30 +263,15 @@ export function TimelineHtmlRender(props: {
         ) : null}
       </View>
       <View layout={{ height }}>
-        {showing ? (
+        {page.uri !== null ? (
           <HtmlRenderFrame
-            key={`${uri}:${attempt}`}
-            uri={uri}
+            key={page.key}
+            uri={page.uri}
             nested
-            onLoadError={handleLoadError}
+            onLoadError={page.handleLoadError}
           />
-        ) : failed || asset._tag === "Failure" ? (
-          <Pressable
-            onPress={() => {
-              retried.current = false;
-              setFailed(false);
-              if (uri === null) {
-                void refreshAssetUrl(props.environmentId, resource).then(
-                  (next) => next !== null && setUri(next),
-                );
-              }
-            }}
-            layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}
-          >
-            <Text fontSize={14} color={theme.muted}>
-              {m(msg("Page unavailable"))}
-            </Text>
-          </Pressable>
+        ) : page.failed ? (
+          <PageUnavailable onReload={page.reload} />
         ) : (
           <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
             <ActivityIndicator />
@@ -262,23 +285,20 @@ export function TimelineHtmlRender(props: {
 /** A render full screen, as apps/mobile's attachment screen shows one. */
 export function HtmlRenderScreen() {
   const theme = useTheme();
-  const m = useMessages();
   const params = useRoute().params as DetailRoutes["HtmlRender"];
   const resource = htmlRenderResource(params.attachmentId, params.title);
-  const asset = useAssetUrlState(params.environmentId, resource);
-  const [uri, setUri] = useState<string | null>(null);
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
-  const [failed, setFailed] = useState(false);
+  const page = useHtmlRenderPage(params.environmentId, resource);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      {uri !== null && !failed ? (
-        <HtmlRenderFrame uri={uri} nested={false} onLoadError={() => setFailed(true)} />
-      ) : failed || asset._tag === "Failure" ? (
-        <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <Text fontSize={14} color={theme.muted}>
-            {m(msg("Page unavailable"))}
-          </Text>
-        </View>
+      {page.uri !== null ? (
+        <HtmlRenderFrame
+          key={page.key}
+          uri={page.uri}
+          nested={false}
+          onLoadError={page.handleLoadError}
+        />
+      ) : page.failed ? (
+        <PageUnavailable onReload={page.reload} />
       ) : (
         <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <ActivityIndicator />

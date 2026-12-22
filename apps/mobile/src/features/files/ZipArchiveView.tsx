@@ -70,6 +70,7 @@ import {
   createComposerFileAttachment,
   removePersistedComposerAttachmentFile,
 } from "../../lib/composerImages";
+import { useNewSession } from "../../state/assets";
 import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
@@ -278,6 +279,8 @@ function useZipArchive(input: {
         }),
       );
       abort.signal.throwIfAborted();
+      // A dropped connection can end the body early without an error.
+      if (bytes.byteLength < (headerSize ?? 0)) throw new ZipFailureError({ failure: NETWORK });
       return openArchive(bytes, abort.signal);
     })()
       .then((result) => {
@@ -613,6 +616,9 @@ export function ZipArchiveView(props: {
   readonly onRemove: (() => void) | null;
 }) {
   const { state, unlock, retry, loadAnyway, cancel } = useZipArchive(props);
+  useNewSession(props.environmentId, () => {
+    if (state.status === "failed" && state.failure.title === NETWORK.title) retry();
+  });
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();

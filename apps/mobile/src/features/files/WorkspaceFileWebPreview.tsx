@@ -16,12 +16,15 @@ import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 
-export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
+export function WorkspaceFileWebPreview(props: {
+  readonly uri: string | null;
+  readonly onLoadError?: () => void;
+}) {
   const gt = useGT();
   if (props.uri === null) {
     return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
   }
-  return <DocumentWebPreview key={props.uri} uri={props.uri} />;
+  return <DocumentWebPreview key={props.uri} uri={props.uri} onLoadError={props.onLoadError} />;
 }
 
 function isOtherSiteWebLink(url: string, documentUri: string): boolean {
@@ -33,7 +36,10 @@ function isOtherSiteWebLink(url: string, documentUri: string): boolean {
   }
 }
 
-function DocumentWebPreview(props: { readonly uri: string }) {
+function DocumentWebPreview(props: {
+  readonly uri: string;
+  readonly onLoadError: (() => void) | undefined;
+}) {
   const headerInset = useContentTopInset();
   const gt = useGT();
   const [loadProgress, setLoadProgress] = useState(0);
@@ -103,6 +109,8 @@ function DocumentWebPreview(props: { readonly uri: string }) {
           onError={(event) => {
             setLoadProgress(0);
             setLoadError(event.nativeEvent.description || gt`The file could not be rendered.`);
+            // A page linked from the file can fail too, and must not reload the file.
+            if (event.nativeEvent.url === props.uri) props.onLoadError?.();
           }}
           renderLoading={() => (
             <View className="absolute inset-0 items-center justify-center bg-card">

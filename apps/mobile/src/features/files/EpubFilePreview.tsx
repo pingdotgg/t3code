@@ -7,7 +7,11 @@ import { useContentBottomInset, useContentTopInset } from "../../components/ui/u
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 
-export function EpubFilePreview(props: { readonly uri: string | null; readonly name: string }) {
+export function EpubFilePreview(props: {
+  readonly uri: string | null;
+  readonly name: string;
+  readonly onLoadError?: () => void;
+}) {
   const gt = useGT();
   const header = useContentTopInset();
   const bottom = useContentBottomInset();
@@ -24,6 +28,10 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
     );
   }
   const page = url.split("#", 1)[0];
+  const handleLoadError = () => {
+    setFailed(true);
+    props.onLoadError?.();
+  };
   return (
     <View
       className="flex-1 bg-sheet"
@@ -52,9 +60,9 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
         onOpenWindow={(event) => {
           void tryOpenWebLink(event.nativeEvent.targetUrl, "file-preview");
         }}
-        onError={() => setFailed(true)}
+        onError={handleLoadError}
         onHttpError={(event) => {
-          if (event.nativeEvent.url.split("#", 1)[0] === page) setFailed(true);
+          if (event.nativeEvent.url.split("#", 1)[0] === page) handleLoadError();
         }}
         startInLoadingState
         renderLoading={() => <FilePreviewLoading message={gt`Loading file...`} />}

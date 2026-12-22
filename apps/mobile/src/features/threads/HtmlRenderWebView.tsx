@@ -21,7 +21,7 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { useAssetUrlState, useNewSession, useRefreshAssetUrl } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
@@ -240,6 +240,14 @@ export function ThreadHtmlRender(props: {
       else setAttempt((value) => value + 1);
     });
   };
+  const reload = () => {
+    retried.current = false;
+    setFailed(false);
+    if (uri === null) void refresh().then((next) => next !== null && setUri(next));
+  };
+  useNewSession(props.environmentId, () => {
+    if (failed) reload();
+  });
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
@@ -285,11 +293,7 @@ export function ThreadHtmlRender(props: {
             accessibilityRole="button"
             accessibilityLabel={gt`Reload ${{ title }}`}
             className="flex-1 items-center justify-center"
-            onPress={() => {
-              retried.current = false;
-              setFailed(false);
-              if (uri === null) void refresh().then((next) => next !== null && setUri(next));
-            }}
+            onPress={reload}
           >
             <Text className="text-sm text-foreground-muted">
               <T>Page unavailable</T>
