@@ -374,7 +374,7 @@ describe("ExpandedImageDialog", () => {
     await expect.element(done).not.toBeInTheDocument();
   });
 
-  it("undoes annotations with Mod+Z on non-Latin layouts and keeps Dvorak mappings", async () => {
+  it("undoes and switches tools on non-Latin layouts and keeps Dvorak mappings", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 160;
     canvas.height = 120;
@@ -448,6 +448,12 @@ describe("ExpandedImageDialog", () => {
     expect(strokeCount()).toBe(1);
     await press("z", "Slash", 90, modMask);
     await vi.waitFor(() => expect(strokeCount()).toBe(0));
+
+    // Tool letters follow the layout the same way: Russian types "у" on physical KeyE.
+    await press("у", "KeyE", 69, 0);
+    await expect
+      .element(screen.getByRole("button", { name: "Erase a stroke (E)" }))
+      .toHaveAttribute("aria-pressed", "true");
   });
 
   it.each([

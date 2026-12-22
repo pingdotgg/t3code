@@ -13,6 +13,7 @@ import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } f
 
 import { createCanvas, readImageColorSpace } from "../../lib/imageCanvas";
 import { encodeCanvas } from "../../lib/imageCompression";
+import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
@@ -198,8 +199,9 @@ export function ImageAnnotationOverlay({
       return;
     }
     if (mod || event.altKey || event.target instanceof HTMLInputElement) return;
-    if (event.key === "d") setTool("draw");
-    else if (event.key === "e") setTool("erase");
+    const key = surfaceShortcutKey(event);
+    if (key === "d") setTool("draw");
+    else if (key === "e") setTool("erase");
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for drawing keys anywhere in the preview and moves focus to Done so Enter saves
   useEffect(() => {
