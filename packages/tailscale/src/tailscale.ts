@@ -283,6 +283,8 @@ const spawnTailscale = Effect.fn("tailscale.spawnTailscale")(function* (
         }),
       )
       .pipe(
+        // Callers report post-spawn failures against the executable that actually spawned.
+        Effect.map((child) => ({ child, executable })),
         Effect.mapError(
           (cause) => new TailscaleCommandSpawnError({ ...commandContext, executable, cause }),
         ),
@@ -319,8 +321,12 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
     subcommand,
     argumentCount: args.length,
   };
+  // Starts as the PATH binary; becomes the bundled CLI if the macOS fallback spawned instead.
+  let spawnedExecutable: Schema.Struct.Type<typeof TailscaleCommandContext>["executable"] =
+    commandContext.executable;
   return yield* Effect.gen(function* () {
-    const child = yield* spawnTailscale(commandContext, args);
+    const { child, executable } = yield* spawnTailscale(commandContext, args);
+    spawnedExecutable = executable;
     const [stdout, stderr, exitCode] = yield* Effect.all(
       [
         collectStdout(child.stdout),
@@ -329,11 +335,19 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
       ],
       { concurrency: "unbounded" },
     ).pipe(
-      Effect.mapError((cause) => new TailscaleCommandOutputError({ ...commandContext, cause })),
+      Effect.mapError(
+        (cause) =>
+          new TailscaleCommandOutputError({
+            ...commandContext,
+            executable: spawnedExecutable,
+            cause,
+          }),
+      ),
     );
     if (exitCode !== 0) {
       return yield* new TailscaleCommandExitError({
         ...commandContext,
+        executable: spawnedExecutable,
         exitCode,
         stdoutLength: stdout.length,
         stderrLength: stderr.length,
@@ -351,6 +365,7 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
         Effect.fail(
           new TailscaleCommandTimeoutError({
             ...commandContext,
+            executable: spawnedExecutable,
             timeoutMs: Duration.toMillis(timeout),
             cause,
           }),
@@ -461,8 +476,12 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
     argumentCount: args.length,
   };
   const timeout = Duration.fromInputUnsafe(timeoutInput);
+  // Starts as the PATH binary; becomes the bundled CLI if the macOS fallback spawned instead.
+  let spawnedExecutable: Schema.Struct.Type<typeof TailscaleCommandContext>["executable"] =
+    commandContext.executable;
   return yield* Effect.gen(function* () {
-    const child = yield* spawnTailscale(commandContext, args);
+    const { child, executable } = yield* spawnTailscale(commandContext, args);
+    spawnedExecutable = executable;
     // An unread stdout pipe fills on a long success summary and blocks the child before it exits.
     const [, stderr, exitCode] = yield* Effect.all(
       [
@@ -472,11 +491,19 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
       ],
       { concurrency: "unbounded" },
     ).pipe(
-      Effect.mapError((cause) => new TailscaleCommandOutputError({ ...commandContext, cause })),
+      Effect.mapError(
+        (cause) =>
+          new TailscaleCommandOutputError({
+            ...commandContext,
+            executable: spawnedExecutable,
+            cause,
+          }),
+      ),
     );
     if (exitCode !== 0) {
       return yield* new TailscaleCommandExitError({
         ...commandContext,
+        executable: spawnedExecutable,
         exitCode,
         stderrLength: stderr.length,
         ...(stderrDiagnosticOf(stderr) !== undefined
@@ -492,6 +519,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
         Effect.fail(
           new TailscaleCommandTimeoutError({
             ...commandContext,
+            executable: spawnedExecutable,
             timeoutMs: Duration.toMillis(timeout),
             cause,
           }),
