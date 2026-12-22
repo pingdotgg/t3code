@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "T3 Code Tauri",
+  "identifier": "com.krugerlucas.t3code.tauri",
+  "app": { "windows": [] },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/128x128.png", "icons/icon.icns", "icons/icon.ico"]
+  }
+}

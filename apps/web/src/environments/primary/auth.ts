@@ -334,7 +334,9 @@ function isTransportError(error: unknown): boolean {
 
 async function bootstrapServerAuth(urlCredential: string | null): Promise<ServerAuthGateState> {
   const currentSession = await fetchSessionState();
-  if (currentSession.authenticated && !urlCredential) {
+  // The Tauri launcher supplies a fresh fallback credential on every start.
+  const localLaunch = window.tauriBridge !== undefined && window.location.pathname === "/";
+  if (currentSession.authenticated && (!urlCredential || localLaunch)) {
     return { status: "authenticated" };
   }
 

@@ -127,7 +127,7 @@ import {
 } from "./promptLinks/copyPromptLink";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { readLocalApi } from "../localApi";
+import { getNativeFolderPicker, readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -3181,7 +3181,7 @@ function OpenCommandPaletteDialog(props: {
         (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null)
       : workspaceCanUseFileManager) &&
     typeof window !== "undefined" &&
-    window.desktopBridge !== undefined;
+    getNativeFolderPicker() !== undefined;
   const fileManagerInitialPath = (() => {
     if (!canOpenProjectFromFileManager) {
       return undefined;

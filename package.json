@@ -10,6 +10,8 @@
     "dev:server": "node scripts/dev-runner.ts dev:server",
     "dev:web": "node scripts/dev-runner.ts dev:web",
     "dev:marketing": "vp run --filter @t3tools/marketing dev",
+    "dev:tauri": "vp run --filter t3 build && cargo run --locked --manifest-path apps/desktop-tauri/Cargo.toml",
+    "build:tauri": "vp run --filter t3 build && vp run build:resource-monitor && node apps/server/scripts/cli.ts build-exe && node scripts/build-cli-archive.ts stage-tauri && cd apps/desktop-tauri && pnpm dlx @tauri-apps/cli@2.13.1 build --config bundle.json",
     "dev:desktop": "node scripts/dev-runner.ts dev:desktop",
     "dev:fake-github": "node scripts/dev-fake-github.ts",
     "migrate-dev-db": "node apps/server/scripts/migrate-dev-db.ts",
