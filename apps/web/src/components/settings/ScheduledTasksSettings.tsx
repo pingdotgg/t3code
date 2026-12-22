@@ -2145,6 +2145,7 @@ function ScheduledTaskEditorForm({
             <Field label={gt`Checkout path`} htmlFor="scheduled-task-checkout">
               <Input
                 id="scheduled-task-checkout"
+                dir="ltr"
                 value={draft.existingWorktreePath}
                 placeholder="/path/to/checkout"
                 onChange={(event) =>
