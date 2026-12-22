@@ -2846,14 +2846,17 @@ it.effect("lets a worktree checkout that is still working run past five minutes"
 );
 
 // Holds every refresh of a private index copy until `release`, and lists what Git ran around it.
+// `held` gets an item as each of those refreshes starts.
 const withHeldIndexRefresh = <A, E, R>(
   use: (refresh: {
     readonly events: ReadonlyArray<string>;
+    readonly held: Queue.Dequeue<void>;
     readonly release: Effect.Effect<unknown>;
   }) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
     const events: string[] = [];
+    const held = yield* Queue.unbounded<void>();
     const released = yield* Deferred.make<void>();
     const layerSpawner = Layer.effect(
       ChildProcessSpawner.ChildProcessSpawner,
@@ -2866,6 +2869,7 @@ const withHeldIndexRefresh = <A, E, R>(
             }
             if (!command.args.includes("--force-write-index")) return handle;
             const isCopy = command.options.env?.GIT_INDEX_FILE !== undefined;
+            if (isCopy) Queue.offerUnsafe(held, undefined);
             return ChildProcessSpawner.makeHandle({
               ...handle,
               exitCode: handle.exitCode.pipe(
@@ -2877,7 +2881,7 @@ const withHeldIndexRefresh = <A, E, R>(
         ),
       ),
     );
-    return yield* use({ events, release: Deferred.succeed(released, undefined) }).pipe(
+    return yield* use({ events, held, release: Deferred.succeed(released, undefined) }).pipe(
       Effect.provide(
         Layer.fresh(
           Layer.merge(GitVcsDriver.layer, VcsDriverRegistry.layer).pipe(
@@ -2892,28 +2896,36 @@ const withHeldIndexRefresh = <A, E, R>(
   });
 
 it.effect("returns a new worktree while its checkout is still being hashed", () =>
-  withHeldIndexRefresh(({ events }) =>
+  withHeldIndexRefresh(({ events, held }) =>
     Effect.gen(function* () {
       const cwd = yield* makeTmpDir();
       const { initialBranch } = yield* initRepoWithCommit(cwd);
       const path = yield* Path.Path;
       const driver = yield* GitVcsDriver.GitVcsDriver;
-      const { worktree } = yield* driver.createWorktree({
-        cwd,
-        path: path.join(yield* makeTmpDir("git-worktrees-"), "new"),
-        refName: initialBranch,
-        newRefName: "feature/new",
-      });
+      const worktrees = yield* makeTmpDir("git-worktrees-");
+      const create = (name: string) =>
+        driver.createWorktree({
+          cwd,
+          path: path.join(worktrees, name),
+          refName: initialBranch,
+          newRefName: `feature/${name}`,
+        });
+      const { worktree } = yield* create("new");
       assert.equal(
         events.filter((event) => event === "refreshed").length,
         0,
         "full index refreshes the new worktree waited for",
       );
 
-      // The refresh never ends here, so removal has to stop it.
+      yield* Effect.forEach(["second", "third", "fourth", "queued", "last"], create);
+      yield* Queue.take(held).pipe(Effect.repeat({ times: 3 }));
+      assert.equal(yield* Queue.size(held), 0, "index refreshes past the limit of four");
+
+      // The refresh never ends here, so removal has to stop it, which lets a queued one start.
       yield* driver.removeWorktree({ cwd, path: worktree.path, force: true });
       assert.isFalse(NodeFS.existsSync(worktree.path));
       assert.isFalse(NodeFS.existsSync(path.join(cwd, ".git/worktrees/new")));
+      yield* Queue.take(held);
     }),
   ),
 );

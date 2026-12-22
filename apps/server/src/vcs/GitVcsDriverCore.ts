@@ -130,6 +130,8 @@ const ReviewDiffGitWork = Context.Reference<boolean>("t3/vcs/ReviewDiffGitWork",
   defaultValue: () => false,
 });
 const backgroundGitProcesses = Semaphore.makeUnsafe(2);
+// Refreshes outlive the checkout slots of a large task folder, so they need a limit of their own.
+const newWorktreeIndexRefreshes = Semaphore.makeUnsafe(4);
 // The fetch before `git worktree add` downloads everything the remote gained since
 // the last fetch; on busy repositories that alone outlasts the 30s default.
 const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
@@ -10439,7 +10441,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
             { discard: true },
           ),
-      );
+      ).pipe(newWorktreeIndexRefreshes.withPermit);
     yield* firstIndexRefreshes.track(worktreePath, refreshCopyOf(checkout)).pipe(
       Effect.flatMap((refreshed) =>
         refreshed === null
