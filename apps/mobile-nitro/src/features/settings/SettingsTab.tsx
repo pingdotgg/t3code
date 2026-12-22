@@ -35,6 +35,8 @@ import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
+import { ClaudeAccountScreen } from "./ClaudeAccounts.tsx";
+import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
@@ -207,6 +209,23 @@ export function SettingsTab() {
         options={{
           title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
         }}
+      />
+      <SettingsStack.Screen
+        name="ProviderSecret"
+        component={ProviderSecretScreen}
+        options={{
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+        }}
+      />
+      <SettingsStack.Screen
+        name="ProviderVariable"
+        component={ProviderVariableScreen}
+        options={{ title: m(msg("Environment variable")) }}
+      />
+      <SettingsStack.Screen
+        name="ClaudeAccount"
+        component={ClaudeAccountScreen}
+        options={{ title: m(msg`Add ${{ provider: "Claude" }} account`) }}
       />
       <SettingsStack.Screen
         name="ServerSettings"

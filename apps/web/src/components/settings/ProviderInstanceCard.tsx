@@ -1106,15 +1106,18 @@ export function ProviderInstanceCard({
           ) : null}
           {/* The policy refuses switching it on; switching it off stays the user's call. */}
           <ManagedControl
-            reason={projectOverride?.denial ?? (switchedOn ? undefined : managedDriverReason)}
+            reason={projectOverride?.denial ?? (enabled ? undefined : managedDriverReason)}
           >
             <Switch
               checked={switchedOn}
+              mixed={projectOverride?.mixed === true}
               disabled={
                 isProviderSwitchFixed(instance.driver) ||
                 (projectOverride ? projectOverride.disabled : readOnly)
               }
-              onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
+              onCheckedChange={(checked) =>
+                updateEnabled(checked && managedDriverReason === undefined)
+              }
               aria-label={gt`Enable ${{ provider: displayName }}`}
             />
           </ManagedControl>

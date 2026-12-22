@@ -10,13 +10,15 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ProviderInstanceMutation } from "@t3tools/contracts";
 import { useRef, useState } from "react";
-import { TextInput, View } from "react-native";
+import { Keyboard } from "react-native";
 
-import { AppText as Text } from "../../components/ui/AppText";
-import { ControlPill } from "../../components/ui/ControlPill";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListInputRow } from "../../components/ui/ListInputRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { Sheet } from "../../components/ui/Sheet";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { FormScrollView } from "./ProviderSecretSheets";
 import type { SettingsTarget } from "./settings-environment-filter";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
@@ -58,33 +60,37 @@ export function AddClaudeAccount({ environment }: { readonly environment: Settin
   const gt = useGT();
   const [adding, setAdding] = useState(false);
   return (
-    <View className="border-t border-border-subtle">
+    <>
+      <ListActionRow
+        icon="plus"
+        label={gt`Add ${{ provider: "Claude" }} account`}
+        description={gt`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`}
+        onPress={() => setAdding(true)}
+      />
       {adding ? (
-        <ClaudeAccountForm environment={environment} onDone={() => setAdding(false)} />
-      ) : (
-        <ListActionRow
-          icon="plus"
-          label={gt`Add ${{ provider: "Claude" }} account`}
-          description={gt`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`}
-          onPress={() => setAdding(true)}
-        />
-      )}
-    </View>
+        <ClaudeAccountSheet environment={environment} onClose={() => setAdding(false)} />
+      ) : null}
+    </>
   );
 }
 
-function ClaudeAccountForm({
+function ClaudeAccountSheet({
   environment,
-  onDone,
+  onClose,
 }: {
   readonly environment: SettingsTarget;
-  readonly onDone: () => void;
+  readonly onClose: () => void;
 }) {
   const m = useMessages();
   const gt = useGT();
   const [draft, setDraft] = useState<ClaudeAccountDraft>({ name: "", configDir: "" });
   const { run, pending, error, setError } = useProviderInstanceMutation(environment);
+  const change = (patch: Partial<ClaudeAccountDraft>) => {
+    setDraft((current) => ({ ...current, ...patch }));
+    setError(null);
+  };
   function save() {
+    Keyboard.dismiss();
     const plan = planClaudeAccount(
       {
         providerInstances: environment.serverConfig.settings.providerInstances,
@@ -98,44 +104,42 @@ function ClaudeAccountForm({
       return;
     }
     void run(plan.mutation).then((saved) => {
-      if (saved) onDone();
+      if (saved) onClose();
     });
   }
-  function field(key: keyof ClaudeAccountDraft, label: string, placeholder: string) {
-    return (
-      <TextInput
-        accessibilityLabel={label}
-        className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
-        placeholderTextColorClassName="accent-foreground-muted"
-        placeholder={placeholder}
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!pending}
-        value={draft[key]}
-        onChangeText={(value) => setDraft((current) => ({ ...current, [key]: value }))}
-      />
-    );
-  }
   return (
-    <View className="gap-2 px-4 py-3">
-      <Text textRole="footnote" className="text-foreground-muted">
-        {gt`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: environment.label }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`}
-      </Text>
-      {field("name", gt`Account name`, gt`Name, e.g. Work`)}
-      {field(
-        "configDir",
-        gt`${{ provider: "Claude" }} config folder`,
-        gt`Config folder, e.g. ${{ path: "~/.claude-work" }}`,
-      )}
-      {error ? (
-        <Text accessibilityRole="alert" className="text-danger-foreground">
-          {error}
-        </Text>
-      ) : null}
-      <View className="flex-row justify-end gap-2">
-        <ControlPill variant="pill" label={gt`Cancel`} disabled={pending} onPress={onDone} />
-        <ControlPill variant="primary" label={gt`Add`} disabled={pending} onPress={save} />
-      </View>
-    </View>
+    <Sheet
+      title={gt`Add ${{ provider: "Claude" }} account`}
+      dismissDisabled={pending}
+      confirm={{ label: gt`Add`, loading: pending, onPress: save }}
+      onClose={onClose}
+    >
+      <FormScrollView>
+        <ListSection
+          separated
+          problem={error ?? undefined}
+          footer={gt`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: environment.label }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`}
+        >
+          <ListInputRow
+            label={gt`Name`}
+            accessibilityLabel={gt`Account name`}
+            placeholder={gt`Name, e.g. Work`}
+            value={draft.name}
+            keyboard="verbatim"
+            disabled={pending}
+            onChangeText={(name) => change({ name })}
+          />
+          <ListInputRow
+            label={gt`Config folder`}
+            accessibilityLabel={gt`${{ provider: "Claude" }} config folder`}
+            placeholder="~/.claude-work"
+            value={draft.configDir}
+            keyboard="verbatim"
+            disabled={pending}
+            onChangeText={(configDir) => change({ configDir })}
+          />
+        </ListSection>
+      </FormScrollView>
+    </Sheet>
   );
 }

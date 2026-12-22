@@ -184,6 +184,10 @@
       "types": "./src/providerEnvironmentVariables.ts",
       "default": "./src/providerEnvironmentVariables.ts"
     },
+    "./provider-instance-draft": {
+      "types": "./src/providerInstanceDraft.ts",
+      "default": "./src/providerInstanceDraft.ts"
+    },
     "./provider-instance-saves": {
       "types": "./src/providerInstanceSaves.ts",
       "default": "./src/providerInstanceSaves.ts"
@@ -191,6 +195,10 @@
     "./provider-instance-settings": {
       "types": "./src/providerInstanceSettings.ts",
       "default": "./src/providerInstanceSettings.ts"
+    },
+    "./provider-secret-forms": {
+      "types": "./src/providerSecretForms.ts",
+      "default": "./src/providerSecretForms.ts"
     },
     "./provider-settings-form": {
       "types": "./src/providerSettingsForm.ts",

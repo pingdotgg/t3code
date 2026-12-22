@@ -341,6 +341,19 @@ export type SettingsRoutes = {
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
   Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
+  /** Forms over the Provider page, which holds the instance they save to. */
+  ProviderSecret: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly settingId: string;
+  };
+  ProviderVariable: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    /** Null adds one. */
+    readonly name: string | null;
+  };
+  ClaudeAccount: { readonly environmentId: EnvironmentId };
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;

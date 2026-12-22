@@ -104,6 +104,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "voice";
     case "Providers":
     case "Provider":
+    case "ProviderSecret":
+    case "ProviderVariable":
+    case "ClaudeAccount":
       return "providers";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;

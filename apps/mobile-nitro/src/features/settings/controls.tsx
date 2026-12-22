@@ -329,6 +329,8 @@ export function FieldRow(props: {
   readonly secret?: boolean;
   /** The environment holds a value it doesn't send; typing replaces it. */
   readonly stored?: boolean;
+  /** Adds a remove button at the end of a row without a label, for one of a list of values. */
+  readonly onRemove?: () => void;
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
@@ -371,8 +373,26 @@ export function FieldRow(props: {
     );
   if (label === undefined) {
     return (
-      <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 6, paddingBottom: 6 }}>
-        {input}
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: 18,
+          paddingRight: 18,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
+      >
+        <View layout={{ flex: 1 }}>{input}</View>
+        {props.onRemove === undefined ? null : (
+          <Pressable
+            disabled={disabled}
+            onPress={props.onRemove}
+            layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "flex-end" }}
+          >
+            <Icon name="xmark" size={15} color={theme.muted} />
+          </Pressable>
+        )}
       </View>
     );
   }

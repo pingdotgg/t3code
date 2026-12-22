@@ -38,6 +38,11 @@ import { useSettingsWriter } from "./useSettingsWriter";
 const NO_PROVIDERS: readonly ServerProvider[] = [];
 const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
 
+interface SaveOutcome {
+  readonly saved: boolean;
+  readonly error: string | null;
+}
+
 /** One provider instance and its writes, one at a time. A failed write shows its error. */
 export function useProviderInstanceEditor(
   environment: SettingsTarget,
@@ -79,8 +84,8 @@ export function useProviderInstanceEditor(
   if (saves !== storedSaves) setSaves(saves);
   const row = savedProviderInstanceRow(saves, streamedRow);
 
-  async function run(write: () => Promise<boolean>) {
-    if (pendingRef.current) return false;
+  async function run<Result>(write: () => Promise<Result>, busy: Result) {
+    if (pendingRef.current) return busy;
     pendingRef.current = true;
     setPending(true);
     const done = await write();
@@ -89,33 +94,40 @@ export function useProviderInstanceEditor(
     return done;
   }
 
-  function save(next: ProviderInstanceConfig) {
+  /** Resolves the error to show, or null once saved or when the save was interrupted. */
+  async function save(next: ProviderInstanceConfig): Promise<SaveOutcome> {
     if (!row || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) {
-      return Promise.resolve(false);
+      return { saved: false, error: null };
     }
-    return run(async () => {
-      const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
-        settings,
-        providers,
-        instanceId,
-        previous: row.explicitInstance ?? { driver: row.driver },
-        next,
-        canWriteSettings: readEnvironmentScope(environmentId, AuthSettingsWriteScope),
-      });
-      setSaves(startProviderInstanceSave);
-      const result = settleProviderInstanceSave(
-        await mutate({ environmentId, input: { patch, providerInstanceMutation } }),
-        providerInstanceMutation,
-        m,
-      );
-      const saved = result.saved && result.instance ? { instance: result.instance } : null;
-      setSaves((current) => finishProviderInstanceSave(current, saved));
-      if (result.saved) return true;
-      if (result.error !== null) {
-        Dialog.alert(gt`Could not update provider instance`, result.error);
-      }
-      return false;
-    });
+    return run<SaveOutcome>(
+      async () => {
+        const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
+          settings,
+          providers,
+          instanceId,
+          previous: row.explicitInstance ?? { driver: row.driver },
+          next,
+          canWriteSettings: readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+        });
+        setSaves(startProviderInstanceSave);
+        const result = settleProviderInstanceSave(
+          await mutate({ environmentId, input: { patch, providerInstanceMutation } }),
+          providerInstanceMutation,
+          m,
+        );
+        const reply = result.saved && result.instance ? { instance: result.instance } : null;
+        setSaves((current) => finishProviderInstanceSave(current, reply));
+        return { saved: result.saved, error: result.saved ? null : result.error };
+      },
+      { saved: false, error: gt`Another change is still being saved. Try again.` },
+    );
+  }
+
+  /** For a control without a place of its own for an error. */
+  async function saveNow(next: ProviderInstanceConfig) {
+    const { saved, error } = await save(next);
+    if (error !== null) Dialog.alert(gt`Could not update provider instance`, error);
+    return saved;
   }
 
   function remove() {
@@ -157,7 +169,7 @@ export function useProviderInstanceEditor(
         if (error !== null) Dialog.alert(gt`Provider deleted, but managed files remain`, error);
       }
       return true;
-    });
+    }, false);
   }
 
   /** Undefined drops the project's choice, so it follows the device again. */
@@ -184,8 +196,17 @@ export function useProviderInstanceEditor(
         ],
       );
       return true;
-    });
+    }, false);
   }
 
-  return { row, providers, pending, save, remove, canSetProjectEnabled, setProjectEnabled };
+  return {
+    row,
+    providers,
+    pending,
+    save,
+    saveNow,
+    remove,
+    canSetProjectEnabled,
+    setProjectEnabled,
+  };
 }

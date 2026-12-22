@@ -29,17 +29,17 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { openUrl } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecret, showAlert } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount } from "./ClaudeAccounts.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
@@ -105,6 +105,7 @@ function EnvironmentProviders(props: {
   return (
     <GroupedSection
       title={target.label}
+      separated
       {...(canManage
         ? {}
         : {
@@ -133,7 +134,7 @@ function EnvironmentProviders(props: {
         );
       })}
       {rows.length === 0 ? <TextBlock lines={[m(msg("No providers configured."))]} /> : null}
-      {canAddClaude ? <AddClaudeAccount key="add-claude" environment={target} /> : null}
+      {canAddClaude ? <AddClaudeAccount key="add-claude" environmentId={environmentId} /> : null}
     </GroupedSection>
   );
 }
@@ -190,7 +191,6 @@ export function ProviderAccount(props: {
 }) {
   const { environmentId, provider } = props;
   const m = useMessages();
-  const theme = useTheme();
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
@@ -204,6 +204,13 @@ export function ProviderAccount(props: {
     readonly id: string;
     readonly fields: Record<string, string>;
   }>({ id: "", fields: {} });
+  // The inputs keep their own text, so a sent answer is cleared by mounting them again.
+  const [answers, setAnswers] = useState(0);
+  const clearFields = (sent: boolean) => {
+    if (!sent) return;
+    setValues({ id: "", fields: {} });
+    setAnswers((count) => count + 1);
+  };
   const interaction = state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const fields = values.id === draftId ? values.fields : {};
@@ -276,7 +283,7 @@ export function ProviderAccount(props: {
         environmentId,
         input: { instanceId, flowId, callbackUrl },
       }),
-    );
+    ).then(clearFields);
   };
   const start = (methodId?: string) =>
     void run(() =>
@@ -320,10 +327,21 @@ export function ProviderAccount(props: {
     void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
   };
 
+  const fieldKey = (field: string) => `${draftId}:${answers}:${field}`;
+
   return (
-    <View>
+    <GroupedSection
+      title={m(msg("Account"))}
+      separated
+      problem={error ?? authError ?? undefined}
+      {...(showCallback && !callbackIsCode
+        ? {
+            footer: m(msg("After signing in, paste the address of the page your browser ends on.")),
+          }
+        : {})}
+    >
       <ProviderAccountSummary
-        key={email}
+        key={`summary:${email ?? ""}`}
         provider={provider}
         name={name}
         status={
@@ -334,24 +352,30 @@ export function ProviderAccount(props: {
         email={email}
       />
       {needsExternalSetup && provider.setup?.documentationUrl ? (
-        <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
-          <OpenLink url={provider.setup.documentationUrl} label={m(msg("Docs"))} />
-        </View>
+        <ActionRow
+          key="docs"
+          icon="arrow.up.right"
+          title={m(msg("Docs"))}
+          onPress={() => openUrl(provider.setup!.documentationUrl!)}
+        />
       ) : null}
       {interaction?.type === "deviceCode" ? (
         <TextBlock
+          key="device-code"
           lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
         />
       ) : null}
       {url !== null && !needsConsent ? (
-        <>
-          <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
-            <OpenLink url={url} label={m(msg("Open sign-in page"))} />
-          </View>
-        </>
+        <ActionRow
+          key="open"
+          icon="globe"
+          title={m(msg("Open sign-in page"))}
+          onPress={() => openUrl(url)}
+        />
       ) : null}
       {needsConsent ? (
         <ActionRow
+          key="consent"
           icon="globe"
           title={m(msg("Allow and show the sign-in link"))}
           disabled={disabled}
@@ -363,78 +387,75 @@ export function ProviderAccount(props: {
           }}
         />
       ) : null}
-      {interaction?.type === "terminal" ? (
-        <>
-          <TextBlock lines={[interaction.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")]} />
-          <FieldRow
-            key={`${draftId}:input`}
-            placeholder={m(msg("Terminal response"))}
-            defaultValue=""
-            onChange={(text) => setField("input", text)}
-          />
-          <ActionRow
-            icon="arrow.up"
-            title={m(msg("Send response"))}
-            disabled={disabled}
-            onPress={() =>
-              void send({ type: "terminal", data: `${fields.input ?? ""}\r` }).then((sent) => {
-                if (sent) setValues({ id: "", fields: {} });
-              })
-            }
-          />
-        </>
-      ) : null}
-      {interaction?.type === "credentials" ? (
-        <>
-          {interaction.fields.map((entry) => (
+      {interaction?.type === "terminal"
+        ? [
+            <TextBlock
+              key="output"
+              lines={[interaction.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")]}
+            />,
             <FieldRow
-              key={`${draftId}:${entry.name}`}
-              placeholder={entry.label}
-              defaultValue=""
-              onChange={(text) => setField(entry.name, text)}
-            />
-          ))}
-          <ActionRow
-            icon="person.crop.circle"
-            title={m(msg("Connect"))}
-            disabled={disabled}
-            onPress={() =>
-              void send({ type: "credentials", values: fields }).then((sent) => {
-                if (sent) setValues({ id: "", fields: {} });
-              })
-            }
-          />
-        </>
-      ) : null}
-      {showCallback && callbackIsCode ? (
-        <ActionRow
-          icon="key"
-          title={m(msg("Paste the code"))}
-          disabled={disabled}
-          onPress={() =>
-            void promptSecret({
-              title: name,
-              placeholder: m(msg("Paste the code")),
-              confirmText: m(msg("Continue")),
-            }).then(complete)
-          }
-        />
-      ) : showCallback ? (
-        <>
-          <FieldRow
-            key={`${draftId}:callback`}
-            placeholder={m(msg("Final localhost URL"))}
-            defaultValue=""
-            onChange={(text) => setField("callback", text)}
-          />
-          <ActionRow
-            icon="arrow.right"
-            title={m(msg("Continue"))}
-            disabled={disabled || !fields.callback?.trim()}
-            onPress={() => complete(fields.callback)}
-          />
-        </>
-      ) : null}
+              key={fieldKey("input")}
+              placeholder={m(msg("Terminal response"))}
+              defaultValue={fields.input ?? ""}
+              secret
+              disabled={disabled}
+              onChange={(text) => setField("input", text)}
+            />,
+            <ActionRow
+              key="send"
+              icon="arrow.up"
+              title={m(msg("Send response"))}
+              disabled={disabled}
+              onPress={() =>
+                void send({ type: "terminal", data: `${fields.input ?? ""}\r` }).then(clearFields)
+              }
+            />,
+          ]
+        : null}
+      {interaction?.type === "credentials"
+        ? [
+            ...interaction.fields.map((entry) => (
+              <FieldRow
+                key={fieldKey(entry.name)}
+                label={entry.label}
+                defaultValue={fields[entry.name] ?? ""}
+                verbatim
+                secret={entry.secret}
+                disabled={disabled}
+                onChange={(text) => setField(entry.name, text)}
+              />
+            )),
+            <ActionRow
+              key="connect"
+              icon="person.crop.circle"
+              title={m(msg("Connect"))}
+              disabled={disabled}
+              onPress={() => void send({ type: "credentials", values: fields }).then(clearFields)}
+            />,
+          ]
+        : null}
+      {showCallback
+        ? [
+            <FieldRow
+              key={fieldKey("callback")}
+              placeholder={
+                callbackIsCode ? m(msg("Paste the code")) : m(msg("Final localhost URL"))
+              }
+              defaultValue={fields.callback ?? ""}
+              verbatim
+              secret={callbackIsCode}
+              disabled={disabled}
+              onChange={(text) => setField("callback", text)}
+            />,
+            <ActionRow
+              key="continue"
+              icon="arrow.right"
+              title={m(msg("Continue"))}
+              disabled={disabled || !fields.callback?.trim()}
+              onPress={() => complete(fields.callback)}
+            />,
+          ]
+        : null}
       {active && state.flowId ? (
         <ActionRow
           icon="xmark.circle"
@@ -475,18 +496,15 @@ export function ProviderAccount(props: {
         />
       ) : null}
       {canSignOut ? (
-        <GroupedRow
+        <ActionRow
           icon="rectangle.portrait.and.arrow.right"
           title={m(msg("Sign out"))}
-          tint={theme.danger}
+          destructive
           disabled={disabled}
           onPress={() => void signOut()}
         />
       ) : null}
-      {error !== null || authError !== null ? (
-        <TextBlock lines={[error ?? authError]} tone="danger" />
-      ) : null}
-    </View>
+    </GroupedSection>
   );
 }
 

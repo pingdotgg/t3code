@@ -24,7 +24,7 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
-import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -34,6 +34,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
+import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -120,6 +121,7 @@ function EnvironmentProviders({
   return (
     <SettingsSection
       title={environment.label}
+      separated
       footer={
         readOnly
           ? gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`
@@ -168,11 +170,9 @@ function EnvironmentProviders({
 export function ProviderAccount({
   environment,
   provider,
-  divider,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
-  readonly divider: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -250,27 +250,17 @@ export function ProviderAccount({
     );
   }
   const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
-  function field(name: string, label: string, secret: boolean) {
-    const oneTimeCode = name === "callback" && callbackIsCode;
-    return (
-      <TextInput
-        accessibilityLabel={label}
-        className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
-        placeholderTextColorClassName="accent-foreground-muted"
-        placeholder={label}
-        secureTextEntry={secret}
-        autoComplete={oneTimeCode ? "off" : undefined}
-        textContentType={oneTimeCode ? "none" : undefined}
-        importantForAutofill={oneTimeCode ? "no" : undefined}
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!disabled}
-        maxLength={secret && interaction?.type === "terminal" ? 4_095 : 16_384}
-        value={values[name] ?? ""}
-        onChangeText={(value) => setDraft({ id: draftId, values: { ...values, [name]: value } })}
-      />
-    );
-  }
+  const changeValue = (name: string) => (value: string) =>
+    setDraft({
+      id: draftId,
+      values: {
+        ...values,
+        [name]: value.slice(0, interaction?.type === "terminal" ? 4_095 : 16_384),
+      },
+    });
+  const clearDraft = (sent: boolean) => {
+    if (sent) setDraft({ id: "", values: {} });
+  };
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
@@ -452,7 +442,16 @@ export function ProviderAccount({
     />
   ) : null;
   return (
-    <View className={divider ? "border-t border-border-subtle" : undefined}>
+    <SettingsSection
+      title={gt`Account`}
+      separated
+      problem={error ?? auth.error ?? undefined}
+      footer={
+        showCallback && !callbackIsCode
+          ? gt`After signing in, paste the address of the page your browser ends on.`
+          : undefined
+      }
+    >
       <View
         className={
           stacked
@@ -475,87 +474,6 @@ export function ProviderAccount({
         </View>
         {trailing}
       </View>
-      {interaction?.type === "deviceCode" ||
-      interaction?.type === "terminal" ||
-      interaction?.type === "credentials" ||
-      showCallback ||
-      error ||
-      auth.error ? (
-        <View className="gap-2 px-4 pb-3">
-          {interaction?.type === "deviceCode" ? (
-            <Text selectable className="text-foreground">
-              <T>
-                Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
-              </T>
-            </Text>
-          ) : null}
-          {interaction?.type === "terminal" ? (
-            <>
-              <ScrollView className="max-h-64" nestedScrollEnabled>
-                <Text selectable className="font-mono text-sm text-foreground">
-                  {interaction.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")}
-                </Text>
-              </ScrollView>
-              {field("input", gt`Terminal response`, true)}
-              <SettingsActionRow
-                icon="arrow.up"
-                label={gt`Send response`}
-                disabled={disabled}
-                onPress={() => {
-                  void send({ type: "terminal", data: `${values.input ?? ""}\r` }).then((sent) => {
-                    if (sent) setDraft({ id: "", values: {} });
-                  });
-                }}
-              />
-            </>
-          ) : null}
-          {interaction?.type === "credentials" ? (
-            <>
-              {interaction.fields.map((entry) => (
-                <View key={entry.name}>{field(entry.name, entry.label, entry.secret)}</View>
-              ))}
-              <SettingsActionRow
-                icon="person.crop.circle"
-                label={gt`Connect`}
-                disabled={disabled}
-                onPress={() => {
-                  void send({ type: "credentials", values }).then((sent) => {
-                    if (sent) setDraft({ id: "", values: {} });
-                  });
-                }}
-              />
-            </>
-          ) : null}
-          {showCallback ? (
-            <>
-              {callbackIsCode
-                ? field("callback", gt`Paste the code`, true)
-                : field("callback", gt`Final localhost URL`, false)}
-              <SettingsActionRow
-                icon="arrow.right"
-                label={gt`Continue`}
-                disabled={disabled || !values.callback?.trim()}
-                onPress={() => {
-                  if (!state?.flowId) return;
-                  void run(() =>
-                    complete({
-                      environmentId,
-                      input: { instanceId, flowId: state.flowId!, callbackUrl: values.callback! },
-                    }),
-                  ).then((sent) => {
-                    if (sent) setDraft({ id: "", values: {} });
-                  });
-                }}
-              />
-            </>
-          ) : null}
-          {error || auth.error ? (
-            <Text accessibilityRole="alert" className="text-danger-foreground">
-              {error ?? auth.error}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
       {url ? (
         <SettingsActionRow
           icon="globe"
@@ -575,7 +493,92 @@ export function ProviderAccount({
           }}
         />
       ) : null}
-    </View>
+      {interaction?.type === "deviceCode" ? (
+        <Text selectable className="px-4 py-3 text-foreground">
+          <T>
+            Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
+          </T>
+        </Text>
+      ) : null}
+      {interaction?.type === "terminal"
+        ? [
+            <ScrollView key="output" className="max-h-64 px-4 py-3" nestedScrollEnabled>
+              <Text selectable className="font-mono text-sm text-foreground">
+                {interaction.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")}
+              </Text>
+            </ScrollView>,
+            <ListInputRow
+              key="input"
+              accessibilityLabel={gt`Terminal response`}
+              placeholder={gt`Terminal response`}
+              secret
+              value={values.input ?? ""}
+              disabled={disabled}
+              onChangeText={changeValue("input")}
+            />,
+            <SettingsActionRow
+              key="send"
+              icon="arrow.up"
+              label={gt`Send response`}
+              disabled={disabled}
+              onPress={() =>
+                void send({ type: "terminal", data: `${values.input ?? ""}\r` }).then(clearDraft)
+              }
+            />,
+          ]
+        : null}
+      {interaction?.type === "credentials"
+        ? [
+            ...interaction.fields.map((entry) => (
+              <ListInputRow
+                key={entry.name}
+                label={entry.label}
+                keyboard="verbatim"
+                secret={entry.secret}
+                value={values[entry.name] ?? ""}
+                disabled={disabled}
+                onChangeText={changeValue(entry.name)}
+              />
+            )),
+            <SettingsActionRow
+              key="connect"
+              icon="person.crop.circle"
+              label={gt`Connect`}
+              disabled={disabled}
+              onPress={() => void send({ type: "credentials", values }).then(clearDraft)}
+            />,
+          ]
+        : null}
+      {showCallback
+        ? [
+            <ListInputRow
+              key="callback"
+              accessibilityLabel={callbackIsCode ? gt`Paste the code` : gt`Final localhost URL`}
+              placeholder={callbackIsCode ? gt`Paste the code` : gt`Final localhost URL`}
+              keyboard="url"
+              secret={callbackIsCode ? true : undefined}
+              value={values.callback ?? ""}
+              disabled={disabled}
+              onChangeText={changeValue("callback")}
+            />,
+            <SettingsActionRow
+              key="continue"
+              icon="arrow.right"
+              label={gt`Continue`}
+              disabled={disabled || !values.callback?.trim()}
+              onPress={() => {
+                if (!state?.flowId) return;
+                void run(() =>
+                  complete({
+                    environmentId,
+                    input: { instanceId, flowId: state.flowId!, callbackUrl: values.callback! },
+                  }),
+                ).then(clearDraft);
+              }}
+            />,
+          ]
+        : null}
+    </SettingsSection>
   );
 }
 
