@@ -25,6 +25,7 @@ describe("classifyChangedFile", () => {
     ["src/contest.py", "code"],
     ["polls/Tests.py", "tests"],
     ["polls/contests.py", "code"],
+    ["codex-rs/core/src/session/tests.rs", "tests"],
     ["test/fixtures/pr.json", "mocks"],
     ["src/MockTransport.ts", "mocks"],
     ["pnpm-lock.yaml", "generated"],
