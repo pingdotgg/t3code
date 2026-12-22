@@ -114,6 +114,21 @@ const remoteObjectText = (value: typeof RemoteObject.Type) =>
     ? value.value
     : (value.description ?? (value.value === undefined ? value.type : String(value.value)));
 
+// Chrome sends a format string and its values apart; `%c` only styles the text.
+const consoleArgsText = ([first, ...rest]: ReadonlyArray<typeof RemoteObject.Type>) => {
+  if (!first) return "";
+  let text = remoteObjectText(first);
+  if (first.type === "string") {
+    text = text.replace(/%[%sdifoOc]/g, (specifier) => {
+      if (specifier === "%%") return "%";
+      const value = rest.shift();
+      if (!value) return specifier;
+      return specifier === "%c" ? "" : remoteObjectText(value);
+    });
+  }
+  return [text, ...rest.map(remoteObjectText)].join(" ");
+};
+
 const CONSOLE_LEVELS: Readonly<Record<string, ConsoleMessage["level"]>> = {
   log: "log",
   debug: "log",
@@ -134,7 +149,7 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
   if (method === "Runtime.consoleAPICalled") {
     const event = Option.getOrUndefined(decodeConsoleApiCalled(params));
     const level = event === undefined ? undefined : CONSOLE_LEVELS[event.type];
-    return event && level ? { level, text: event.args.map(remoteObjectText).join(" ") } : undefined;
+    return event && level ? { level, text: consoleArgsText(event.args) } : undefined;
   }
   if (method === "Runtime.exceptionThrown") {
     const details = Option.getOrUndefined(decodeExceptionThrown(params))?.exceptionDetails;
