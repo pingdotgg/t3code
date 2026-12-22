@@ -38,6 +38,7 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { buildMessageContext } from "~/lib/composerContextRecords";
+import { isMacPlatform } from "~/lib/utils";
 import {
   forgetVoiceRecording,
   readVoiceRecording,
@@ -824,6 +825,58 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
     decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
       ?.records,
   ).toEqual([terminalRecord]);
+});
+
+it("Paste as Text drops the formatting of text copied from rendered Markdown", async () => {
+  const baseThread = threadWithHistory("paste-as-text-markdown", 1);
+  const thread = {
+    ...baseThread,
+    items: baseThread.items.map((item) =>
+      item.type === "assistant_message" ? { ...item, text: "# Release notes" } : item,
+    ),
+  };
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const heading = page.getByRole("heading", { name: "Release notes", exact: true });
+  await expect.element(heading).toBeVisible();
+  window.getSelection()!.selectAllChildren(heading.element().parentElement!);
+  const copied = new DataTransfer();
+  heading
+    .element()
+    .dispatchEvent(
+      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: copied }),
+    );
+  expect(copied.getData("text/plain")).toContain("Release notes");
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  // Chromium gives a plain-text paste only text/plain.
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", copied.getData("text/plain"));
+  await act(() => {
+    editor.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "V",
+        code: "KeyV",
+        shiftKey: true,
+        [isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey"]: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+      );
+  });
+
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toBe(
+      "Release notes",
+    ),
+  );
+  expect(editor.element().querySelector("h1")).toBeNull();
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {
