@@ -610,6 +610,57 @@ export const make = Effect.gen(function* () {
     return killed._tag === "Some" && killed.value.code === 0;
   });
 
+  // Fields after the command name, which can hold spaces and parentheses itself.
+  const readStat = (pid: string) =>
+    fileSystem.readFileString(`/proc/${pid}/stat`).pipe(
+      Effect.map((text) => {
+        const end = text.lastIndexOf(")");
+        if (end < 0) return undefined;
+        const [state = "", ppid] = text.slice(end + 2).split(" ");
+        return { state, ppid: Number(ppid) };
+      }),
+      // The process exited after cgroup.procs was read.
+      Effect.orElseSucceed(() => undefined),
+    );
+
+  const hasDetachedJob: AgentScopeShape["hasDetachedJob"] = Effect.fn("AgentScope.hasDetachedJob")(
+    function* (threadId) {
+      const tracked = scopeByThread.get(threadId);
+      if (tracked === undefined || tracked.shared || tracked.pid === undefined) return false;
+      const agentPid = tracked.pid;
+      const cgroup = yield* fileSystem
+        .readFileString(`/proc/${agentPid}/cgroup`)
+        .pipe(Effect.orElseSucceed(() => ""));
+      const controlGroup = /^0::(.+)$/m.exec(cgroup)?.[1];
+      // A reused PID sits in another cgroup.
+      if (controlGroup === undefined || !controlGroup.endsWith(`/${tracked.unit}`)) return false;
+      const procs = (yield* readCgroupFile(controlGroup, "cgroup.procs")).split("\n");
+      const stats = new Map<number, { readonly state: string; readonly ppid: number }>();
+      for (const pid of procs) {
+        if (pid.length === 0) continue;
+        const stat = yield* readStat(pid);
+        if (stat !== undefined) stats.set(Number(pid), stat);
+      }
+      const agent = stats.get(agentPid);
+      if (agent === undefined) return false;
+      // A job whose shell exited is reparented outside the scope. MCP servers T3 starts
+      // join it as the agent's siblings, so a chain reaching the agent's parent is not one.
+      const inAgentTree = (pid: number) => {
+        let current = pid;
+        for (let depth = 0; depth <= stats.size; depth++) {
+          const stat = stats.get(current);
+          if (stat === undefined) return false;
+          if (current === agentPid || (agent.ppid > 1 && stat.ppid === agent.ppid)) return true;
+          current = stat.ppid;
+        }
+        return false;
+      };
+      return [...stats].some(
+        ([pid, { state }]) => state !== "Z" && state !== "X" && !inAgentTree(pid),
+      );
+    },
+  );
+
   let sliceControlGroup: string | undefined;
   const controlGroups: AgentScopeShape["controlGroups"] = Effect.gen(function* () {
     const scope = yield* systemd;
@@ -710,6 +761,7 @@ export const make = Effect.gen(function* () {
         if (owner !== undefined) owner[1].pid = pid;
       }),
     kill,
+    hasDetachedJob,
     controlGroups,
     clear,
   } satisfies AgentScopeShape;

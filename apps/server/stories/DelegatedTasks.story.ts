@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -597,6 +598,51 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       );
     },
   );
+
+  // regression: #62531 a job with no port that a finished delegate detached died with its session
+  it.effect("keeps a finished delegate's session while a job it detached still runs", () => {
+    let jobRunning = true;
+    const detachedJobStory = Story.make({
+      name: "delegate-detached-job",
+      providers: {
+        codex: {
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          idleTimeoutMs: 60_000,
+        },
+      },
+    });
+    const parent = Thread.ref("detached-job-parent");
+    const child = Thread.ref("detached-job-child");
+    return detachedJobStory(
+      Story.runningTurn(parent, "delegate a watcher"),
+      Story.when(Thread.delegate(parent, "start watcher", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /start watcher/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "WATCHER_STARTED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /WATCHER_STARTED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.advance("5 minutes"),
+      Story.projection(child, (p) => {
+        assert.lengthOf(p.providerSessions, 1);
+        assert.notEqual(p.providerSessions[0]?.status, "stopped");
+        jobRunning = false;
+      }),
+      // Idle release takes over once the job exits.
+      Story.advance("1 minute"),
+      Story.projection(child, (p) => {
+        assert.deepEqual(
+          p.providerSessions.map((session) => session.status),
+          ["stopped"],
+        );
+      }),
+    ).pipe(
+      Effect.provideService(AgentScope, {
+        ...AgentScope.defaultValue(),
+        hasDetachedJob: (threadId) => Effect.sync(() => jobRunning && threadId !== parent),
+      }),
+    );
+  });
 
   it.effect("keeps a finished delegate's session until its detached command ends", () => {
     let commandRunning = true;
