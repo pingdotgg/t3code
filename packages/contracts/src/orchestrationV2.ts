@@ -1503,6 +1503,8 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
+      /** Runs with tool items too old to fit, counted in `omittedItems` but not listed by ID. */
+      omittedRunIds: Schema.optional(Schema.Array(RunId)),
     }),
   ),
   delivery: Schema.optional(

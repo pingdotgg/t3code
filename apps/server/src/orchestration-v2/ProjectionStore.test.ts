@@ -12617,9 +12617,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const prContext = yield* projectionStore.getPullRequestThreadContext(nestedThreadId);
       const digest = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
         items.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []);
+      // Only the newest tool rows can fit in a digest, so the older commands stay unread.
+      const digestible = digest(fullNested.visibleTurnItems.map(({ item }) => item));
+      const unread = new Set(
+        digestible
+          .filter((message) => message.kind === "command_execution")
+          .slice(0, prContext.unreadItems),
+      );
+      assert.isAbove(prContext.unreadItems, 0);
       assert.deepEqual(
         digest(prContext.history),
-        digest(fullNested.visibleTurnItems.map(({ item }) => item)),
+        digestible.filter((message) => !unread.has(message)),
       );
       assert.deepEqual(
         prContext.visibleItems,

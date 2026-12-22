@@ -643,13 +643,15 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
+      const unread = input.items.filter((item) => "unread" in item);
+      const omittedRunIds = new Set(unread.flatMap((item) => item.runId ?? []));
       const coverage = handoffCoverage({
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
       });
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
-          if ("skipped" in item) return [];
+          if ("skipped" in item || "unread" in item) return [];
           const message = historicalMessage(limitCommandOutput(withContextSources(item)));
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
@@ -667,6 +669,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ];
         }),
         coverage,
+        omittedItems: unread.length,
         budget: historyBudget,
       });
       observe?.("handoff", input.items, selected.messages);
@@ -687,6 +690,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           omittedItems: selected.omittedItems,
           omittedItemIds: selected.omittedItemIds,
+          ...(omittedRunIds.size === 0 ? {} : { omittedRunIds: [...omittedRunIds] }),
         },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,
