@@ -199,15 +199,29 @@ export function makeScanCacheWriter(): (
 type PathRange = [start: number, count: number];
 const isPathOrder = Schema.is(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])));
 
+function rowCount(entry: CachedFile) {
+  return 1 + entry.records.length + entry.tailRecords.length + entry.malformedRecords.length;
+}
+
 /** Ranges index the base keys followed by newly added keys. Gaps remove files. */
-export function scanCacheBase(id: string, files: ScanCache) {
+export function scanCacheBase(id: string, files: ScanCache, paths = [...files.keys()]) {
   const indexes = new Map<string, number>();
-  for (const path of files.keys()) indexes.set(path, indexes.size);
+  const rowsByIndex: number[] = [];
+  let baseRows = 0;
+  for (const path of paths) {
+    indexes.set(path, indexes.size);
+    const entry = files.get(path);
+    const rows = entry === undefined ? 0 : rowCount(entry);
+    rowsByIndex.push(rows);
+    baseRows += rows;
+  }
   const entries = new WeakSet(files.values());
   // A missing or reordered key would shift every subsequent ordinal, even in a valid range.
-  const baseHash = hashCacheDiscriminator(JSON.stringify([...indexes.keys()]));
-  const orderHash = (patch: ScanCache, order: readonly (readonly number[])[] | undefined) =>
-    hashCacheDiscriminator(JSON.stringify([baseHash, [...patch.keys()], order]));
+  const baseHash = hashCacheDiscriminator(JSON.stringify(paths));
+  const orderHash = (
+    patchPaths: readonly string[],
+    order: readonly (readonly number[])[] | undefined,
+  ) => hashCacheDiscriminator(JSON.stringify([baseHash, patchPaths, order]));
   return {
     id,
     changes(current: ScanCache) {
@@ -216,42 +230,51 @@ export function scanCacheBase(id: string, files: ScanCache) {
       let next = indexes.size;
       let totalRows = 0;
       let changedRows = 0;
+      let removedRows = baseRows;
       for (const [path, entry] of current) {
         const index = indexes.get(path) ?? next++;
         const last = ranges.at(-1);
         if (last !== undefined && last[0] + last[1] === index) last[1]++;
         else ranges.push([index, 1]);
-        const rows =
-          1 + entry.records.length + entry.tailRecords.length + entry.malformedRecords.length;
+        if (index < indexes.size) removedRows -= rowsByIndex[index]!;
+        const rows = rowCount(entry);
         totalRows += rows;
         if (index >= indexes.size || !entries.has(entry)) {
           changedRows += rows;
           changes.set(path, entry);
         }
       }
-      if (changedRows * 4 >= totalRows) return undefined;
+      if ((changedRows + removedRows) * 4 >= Math.max(baseRows, totalRows)) return undefined;
       const order = ranges.length === 1 && current.size === next ? undefined : ranges;
-      return { files: changes, order, orderHash: orderHash(changes, order) };
+      return { files: changes, order, orderHash: orderHash([...changes.keys()], order) };
     },
-    restore(snapshot: ScanCache, patch: ScanCache, order: unknown, hash: unknown) {
+    restoreOrder(
+      overlaid: ScanCache,
+      patch: {
+        files: ScanCache;
+        paths: readonly string[];
+        order: unknown;
+        orderHash: unknown;
+      },
+    ) {
+      const { order } = patch;
       if (order !== undefined && !isPathOrder(order)) return undefined;
-      if (hash !== orderHash(patch, order)) return undefined;
-      if (order === undefined) {
-        for (const [path, entry] of patch) snapshot.set(path, entry);
-        return snapshot;
-      }
-      const paths = [...indexes.keys()];
-      for (const path of patch.keys()) if (!indexes.has(path)) paths.push(path);
+      if (patch.orderHash !== orderHash(patch.paths, order)) return undefined;
+      if (order === undefined) return overlaid;
+      const paths: (string | undefined)[] = [...indexes.keys()];
+      for (const path of patch.paths) if (!indexes.has(path)) paths.push(path);
       const restored: ScanCache = new Map();
       for (const [start, count] of order) {
         if (start < 0 || count <= 0 || start + count > paths.length) return undefined;
         for (let i = start; i < start + count; i++) {
-          const path = paths[i]!;
-          if (restored.has(path)) return undefined;
-          restored.set(path, patch.get(path) ?? snapshot.get(path)!);
+          const path = paths[i];
+          if (path === undefined) return undefined;
+          paths[i] = undefined;
+          const entry = overlaid.get(path);
+          if (entry !== undefined) restored.set(path, entry);
         }
       }
-      for (const path of patch.keys()) if (!restored.has(path)) return undefined;
+      for (const path of patch.files.keys()) if (!restored.has(path)) return undefined;
       return restored;
     },
   };

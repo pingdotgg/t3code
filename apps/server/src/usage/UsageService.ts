@@ -173,15 +173,15 @@ function decodeSnapshot(document: unknown) {
     readonly order?: unknown;
     readonly orderHash?: unknown;
   } | null;
+  const paths =
+    typeof saved?.files === "object" && saved.files !== null ? Object.keys(saved.files) : undefined;
   return {
     files,
+    paths: paths ?? [],
     order: saved?.order,
     orderHash: saved?.orderHash,
     id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
-    complete:
-      typeof saved?.files === "object" &&
-      saved.files !== null &&
-      Object.keys(saved.files).length === files.size,
+    complete: paths?.length === files.size,
   };
 }
 
@@ -970,34 +970,51 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
-  const mergedLegacyPaths = new Set<string>();
+  const missing = Symbol("missing");
+  const mergedLegacyPaths = new Map<
+    string,
+    { snapshot: string; changes: string | typeof missing }
+  >();
+  const legacyFingerprint = (filePath: string) =>
+    fileSystem.stat(filePath).pipe(
+      Effect.map(
+        (info) =>
+          `${Option.getOrUndefined(info.ino)}:${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}`,
+      ),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(missing)),
+      Effect.catch(() => Effect.undefined),
+    );
+
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
   const ensureScanCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
       const readDocument = (filePath: string) =>
         fileSystem.readFileString(filePath).pipe(
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(missing)),
           Effect.catchCause(() => Effect.undefined),
         );
-      let document = yield* readDocument(scanCachePath);
+      const savedSnapshot = yield* readDocument(scanCachePath);
+      let document = savedSnapshot === missing ? undefined : savedSnapshot;
       const current = document != null;
       const snapshot = decodeSnapshot(document);
       let decoded = snapshot.files;
       let complete = snapshot.complete;
       if (snapshot.id !== undefined) {
-        if (complete) base = scanCacheBase(snapshot.id, decoded);
+        const loaded = scanCacheBase(snapshot.id, decoded, snapshot.paths);
+        if (complete) base = loaded;
         const changes = yield* readDocument(changesPath);
-        if (changes !== null) {
+        if (changes !== missing) {
           const patch = decodeSnapshot(changes);
-          const restored =
-            patch.id === snapshot.id && patch.complete
-              ? base?.restore(decoded, patch.files, patch.order, patch.orderHash)
-              : undefined;
-          complete = restored !== undefined;
-          if (restored !== undefined) {
-            decoded = restored;
+          if (patch.id === snapshot.id) {
+            // The patch may be the only copy of deleted history even when its order is corrupt.
+            for (const [path, entry] of patch.files) decoded.set(path, entry);
+            const restored = loaded.restoreOrder(decoded, patch);
+            complete = complete && patch.complete && restored !== undefined;
+            decoded = restored ?? decoded;
             document = changes;
+          } else {
+            complete = false;
           }
         }
       }
@@ -1008,38 +1025,39 @@ export const make = Effect.gen(function* () {
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         if (Option.isSome(names) && !names.value.includes(fileName)) continue;
         const legacyPath = path.join(config.stateDir, fileName);
+        const fingerprint = yield* legacyFingerprint(legacyPath);
         const saved = yield* readDocument(legacyPath);
-        if (saved == null) continue;
+        if (saved === missing || saved == null) continue;
         const legacy = decodeSnapshot(saved);
-        for (const [path, entry] of legacy.files) {
-          if (decoded.has(path)) continue;
-          decoded.set(path, entry);
-          cacheDirty = true;
-        }
+        const changesFingerprint = yield* legacyFingerprint(`${legacyPath}.changes`);
         const changes =
+          changesFingerprint !== missing &&
           legacy.id !== undefined &&
           LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES.some((name) => name === fileName)
             ? yield* readDocument(`${legacyPath}.changes`)
-            : null;
-        const patch = changes == null ? undefined : decodeSnapshot(changes);
+            : missing;
+        const patch = changes === missing ? undefined : decodeSnapshot(changes);
+        let changesMerged = changesFingerprint === missing;
         if (patch !== undefined && patch.id === legacy.id) {
-          for (const [path, entry] of patch.files) {
-            // A previously unreadable patch can replace its snapshot, but not a fresh scan.
-            const loaded = decoded.get(path);
-            const original = legacy.files.get(path);
-            if (
-              loaded === undefined ||
-              (loaded.mtimeMs === original?.mtimeMs && loaded.size === original.size)
-            ) {
-              decoded.set(path, entry);
-              cacheDirty = true;
-            }
-          }
+          for (const [path, entry] of patch.files) legacy.files.set(path, entry);
+          changesMerged = patch.complete;
           document ??= changes;
         }
         document ??= saved;
-        if (legacy.complete && (changes === null || (patch?.complete && patch.id !== undefined))) {
-          mergedLegacyPaths.add(legacyPath);
+        for (const [path, entry] of legacy.files) {
+          const loaded = decoded.get(path);
+          if (loaded !== undefined && !isLaterRead(entry, loaded)) continue;
+          decoded.set(path, entry);
+          scanCacheChangedSinceBoot = true;
+          cacheDirty = true;
+        }
+        if (
+          typeof fingerprint === "string" &&
+          changesFingerprint !== undefined &&
+          legacy.complete &&
+          changesMerged
+        ) {
+          mergedLegacyPaths.set(legacyPath, { snapshot: fingerprint, changes: changesFingerprint });
           cacheDirty = true;
         }
       }
@@ -1212,9 +1230,14 @@ export const make = Effect.gen(function* () {
   // removed once idle for an hour, so a write in progress from another server survives.
   let supersededFilesRemoved = false;
   const removeSupersededCacheFiles = Effect.gen(function* () {
-    for (const legacyPath of mergedLegacyPaths) {
+    for (const [legacyPath, merged] of mergedLegacyPaths) {
+      // A newer sidecar still needs its snapshot to be recoverable on the next start.
+      const sidecar = `${legacyPath}.changes`;
+      if ((yield* legacyFingerprint(legacyPath)) !== merged.snapshot) continue;
+      if ((yield* legacyFingerprint(sidecar)) !== merged.changes) continue;
+      if (merged.changes !== missing && !(yield* fileSystem.remove(sidecar).pipe(Effect.isSuccess)))
+        continue;
       yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
-      yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.ignore);
     }
     // Atomic writes share the state dir with settings saves; the idle threshold spares live ones.
     const tempPrefixes = [
