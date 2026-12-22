@@ -453,11 +453,19 @@ export interface AcpPromptBackgroundActivity {
   readonly progressTokens: ReadonlyArray<string>;
 }
 
+interface AcpPromptModelCooldown {
+  readonly resetAt: string | null;
+  readonly windowId?: string;
+  readonly accountResetAt?: string | null;
+}
+
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
+  /** Scoped pool/model cooldown so unrelated model pools on the same account stay runnable. */
+  readonly modelCooldown?: AcpPromptModelCooldown;
 }
 
 type AcpPromptOutcomeCheck = (
@@ -10310,6 +10318,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           options?: {
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
+            readonly modelCooldown?: AcpPromptModelCooldown;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -10503,6 +10512,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: settledStatus,
                   ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
                   failure: failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(options?.modelCooldown === undefined
+                    ? {}
+                    : { modelCooldown: options.modelCooldown }),
                   ...(context.providerRetry === undefined
                     ? {}
                     : {
@@ -11009,7 +11021,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     class: "provider_error",
                     message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
-                failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
+                failed === undefined
+                  ? undefined
+                  : {
+                      threadDisposition: failed.threadDisposition,
+                      ...(failed.modelCooldown === undefined
+                        ? {}
+                        : { modelCooldown: failed.modelCooldown }),
+                    },
               );
               return "retired" as const;
             }),
@@ -11495,6 +11514,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
                               childTurnsContinue: hasSurvivingBackgroundWork(context),
                               threadDisposition: hiddenFailure.threadDisposition,
+                              ...(hiddenFailure.modelCooldown === undefined
+                                ? {}
+                                : { modelCooldown: hiddenFailure.modelCooldown }),
                             });
                           }),
                         ),
@@ -11531,7 +11553,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       childTurnsContinue: hasSurvivingBackgroundWork(context),
                       ...(hiddenFailure === undefined
                         ? {}
-                        : { threadDisposition: hiddenFailure.threadDisposition }),
+                        : {
+                            threadDisposition: hiddenFailure.threadDisposition,
+                            ...(hiddenFailure.modelCooldown === undefined
+                              ? {}
+                              : { modelCooldown: hiddenFailure.modelCooldown }),
+                          }),
                     });
                     return;
                   }

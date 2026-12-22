@@ -58,6 +58,10 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
+// Antigravity meters Gemini and third-party (Claude/GPT) models in separate pools.
+const THIRD_PARTY_QUOTA =
+  /\bthird-party\s+(?:usage\s+limit|quota)\s+reached\b|\bswitch\s+to\s+gemini\s+models\b/i;
+const QUOTA_WINDOW = /\bquotaWindow"?\s*:\s*"?([^\s\]",}]+)/;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
@@ -295,6 +299,22 @@ function isInvalidMedia(text: string, httpStatus: string, message: string, statu
   return false;
 }
 
+function thirdPartyWindowId(text: string): string {
+  const window = QUOTA_WINDOW.exec(text)?.[1]?.toLowerCase();
+  if (window === "5h" || window === "5-hour" || window === "5_hour") return "3p-5h";
+  if (window === "weekly" || window === "7d" || window === "7-day" || window === "168h") {
+    return "3p-weekly";
+  }
+  if (/\b(?:5[- ]?hour|5h)\s+third-party\b/i.test(text)) return "3p-5h";
+  if (/\b(?:weekly|7[- ]?day)\s+third-party\b/i.test(text)) return "3p-weekly";
+  return "3p-quota";
+}
+
+function thirdPartyModelCooldown(text: string, resetAt: string | null) {
+  if (!THIRD_PARTY_QUOTA.test(text)) return undefined;
+  return { resetAt, windowId: thirdPartyWindowId(text) } as const;
+}
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -304,6 +324,11 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly modelCooldown?: {
+        readonly resetAt: string | null;
+        readonly windowId?: string;
+        readonly accountResetAt?: string | null;
+      };
     }
   | undefined {
   const errorText =
@@ -317,15 +342,23 @@ function turnFailure(
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
-    return reusable(
-      makeProviderFailure({
-        class: "usage_limit",
-        message: "You have reached your Antigravity quota for this period.",
-        code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
-        retryable: true,
-        resetAt: resetAtFrom(text, now) ?? null,
-      }),
-    );
+    const isThirdParty = THIRD_PARTY_QUOTA.test(text);
+    const failure = makeProviderFailure({
+      class: "usage_limit",
+      message: isThirdParty
+        ? "You have reached your Antigravity third-party model quota for this period."
+        : "You have reached your Antigravity quota for this period.",
+      code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
+      retryable: true,
+      resetAt: resetAtFrom(text, now) ?? null,
+    });
+    const modelCooldown = isThirdParty
+      ? thirdPartyModelCooldown(text, failure.resetAt ?? null)
+      : undefined;
+    return {
+      ...reusable(failure),
+      ...(modelCooldown === undefined ? {} : { modelCooldown }),
+    };
   }
   if (INVALID_THINKING_SIGNATURE.test(text)) {
     return {
@@ -408,9 +441,12 @@ function turnFailure(
     retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
     resetAt: resetAtFrom(text, now) ?? null,
   });
+  const modelCooldown = rateLimited
+    ? thirdPartyModelCooldown(text, failure.resetAt ?? null)
+    : undefined;
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
-    : reusable(failure);
+    : { ...reusable(failure), ...(modelCooldown === undefined ? {} : { modelCooldown }) };
 }
 
 const conversationSegments = ["antigravity-acp", "conversations"];

@@ -760,6 +760,42 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("forwards a prompt outcome modelCooldown onto the failed turn.terminal event", () =>
+    Effect.gen(function* () {
+      const quota = {
+        class: "usage_limit",
+        message: "You have reached your Antigravity third-party model quota for this period.",
+        code: "RESOURCE_EXHAUSTED",
+        retryable: true,
+        resetAt: "2030-01-01T00:00:00.000Z",
+      } as const;
+      const modelCooldown = {
+        resetAt: "2030-01-01T00:00:00.000Z",
+        windowId: "3p-5h",
+      } as const;
+      const acp = yield* openAcpHarness({
+        flavor: {
+          watchPromptOutcome: () =>
+            Effect.succeed(() =>
+              Effect.succeed({
+                failure: quota,
+                threadDisposition: "reusable" as const,
+                modelCooldown,
+              }),
+            ),
+        },
+        runtime: {
+          onPrompt: () => Effect.succeed(END_TURN),
+        },
+      });
+
+      const t1 = yield* acp.thread.turn("turn 1");
+      if (t1.terminal.status !== "failed") return assert.fail("expected failed terminal");
+      assert.deepEqual(t1.terminal.failure, quota);
+      assert.deepEqual(t1.terminal.modelCooldown, modelCooldown);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("resends a resumable outcome failure's prompt once before failing the turn", () =>
     Effect.gen(function* () {
       const notFound = {
