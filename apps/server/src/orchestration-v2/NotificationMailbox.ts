@@ -20,8 +20,8 @@ type PromptMessage =
   | Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 
 function threadMessageReference(message: PromptMessage): string {
+  // Codex keeps this text through every compaction, so it leaves out the receiver's own thread id.
   const read = {
-    threadId: message.threadId,
     itemId:
       "messageId" in message
         ? message.id

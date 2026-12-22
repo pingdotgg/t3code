@@ -1809,10 +1809,17 @@ const make = Effect.gen(function* () {
 
   const loadReadableThread = Effect.fn("OrchestratorMcpService.loadReadableThread")(function* (
     scope: McpInvocationScope,
-    threadId: ThreadId,
+    requestedThreadId: ThreadId | undefined,
     runLimit: number,
   ) {
     const { parent } = yield* loadCaller(scope, []);
+    const threadId = requestedThreadId ?? parent?.thread.id;
+    if (threadId === undefined) {
+      return yield* failure(
+        "target_required",
+        "Pass threadId: this MCP client is not running inside a T3 thread.",
+      );
+    }
     const exactShell = yield* threadManagement
       .getThreadShell(threadId)
       .pipe(Effect.mapError(threadManagementFailure));
@@ -4250,11 +4257,11 @@ const make = Effect.gen(function* () {
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
-      const messageId = stableOperationMessageId({
-        scope,
-        requestKey: key,
-        operation: "thread-send",
-      });
+      // Codex keeps this id in its history, so it is short unless a retry must reproduce it.
+      const messageId =
+        input.clientRequestId === undefined
+          ? MessageId.make(`message:mcp:${key}`)
+          : stableOperationMessageId({ scope, requestKey: key, operation: "thread-send" });
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
