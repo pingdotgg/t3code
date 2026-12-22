@@ -9,6 +9,7 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
   type ProviderAuthResponse,
   type ServerProvider,
@@ -93,7 +94,9 @@ function EnvironmentProviders({
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
-  const accounts = providers.filter(canManageProvider);
+  const accounts = providers.filter(
+    (provider) => canManageProvider(provider) || isUnavailableAccount(provider),
+  );
   // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
   const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
@@ -104,14 +107,18 @@ function EnvironmentProviders({
   );
   return (
     <>
-      {accounts.map((provider, index) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environment={environment}
-          provider={provider}
-          divider={index > 0}
-        />
-      ))}
+      {accounts.map((provider, index) =>
+        isUnavailableAccount(provider) ? (
+          <UnavailableAccount key={provider.instanceId} provider={provider} divider={index > 0} />
+        ) : (
+          <ProviderAccount
+            key={provider.instanceId}
+            environment={environment}
+            provider={provider}
+            divider={index > 0}
+          />
+        ),
+      )}
       {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <Text className="p-4 text-foreground-muted">
           <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
@@ -143,6 +150,41 @@ function managedProviders(
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
     provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
+  );
+}
+
+/** An account that failed to start reports no sign-in setup; Claude has its own row for it. */
+function isUnavailableAccount(provider: ServerProvider) {
+  return provider.enabled && !isProviderAvailable(provider) && provider.driver !== CLAUDE_DRIVER;
+}
+
+function UnavailableAccount({
+  provider,
+  divider,
+}: {
+  readonly provider: ServerProvider;
+  readonly divider: boolean;
+}) {
+  const gt = useGT();
+  const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+  const name = provider.displayName ?? providerName;
+  return (
+    <View className={divider ? "border-t border-border-subtle" : undefined}>
+      <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
+        <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={22} />
+        <ProviderAccountSummary
+          name={name}
+          status={[
+            name === providerName ? null : providerName,
+            gt({ context: "provider status" })`Unavailable`,
+            provider.unavailableReason,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          email={undefined}
+        />
+      </View>
+    </View>
   );
 }
 

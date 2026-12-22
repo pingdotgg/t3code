@@ -9,6 +9,7 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderAuthResponse,
@@ -76,7 +77,9 @@ function EnvironmentProviders(props: {
 }) {
   const m = useMessages();
   const canManage = useEnvironmentScope(props.target.environmentId, AuthProvidersManageScope);
-  const accounts = props.providers.filter(canManageProvider);
+  const accounts = props.providers.filter(
+    (provider) => canManageProvider(provider) || isUnavailableAccount(provider),
+  );
   // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
   const claudeAccounts = props.providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
@@ -101,14 +104,18 @@ function EnvironmentProviders(props: {
   }
   return (
     <GroupedSection title={props.target.label}>
-      {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
-        />
-      ))}
+      {accounts.map((provider) =>
+        isUnavailableAccount(provider) ? (
+          <UnavailableAccount key={provider.instanceId} provider={provider} />
+        ) : (
+          <ProviderAccount
+            key={provider.instanceId}
+            environmentId={props.target.environmentId}
+            environmentLabel={props.target.label}
+            provider={provider}
+          />
+        ),
+      )}
       {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <TextBlock
           lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
@@ -119,6 +126,32 @@ function EnvironmentProviders(props: {
       ))}
       {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
     </GroupedSection>
+  );
+}
+
+/** An account that failed to start reports no sign-in setup; Claude has its own row for it. */
+function isUnavailableAccount(provider: ServerProvider) {
+  return provider.enabled && !isProviderAvailable(provider) && provider.driver !== CLAUDE_DRIVER;
+}
+
+function UnavailableAccount(props: { readonly provider: ServerProvider }) {
+  const { provider } = props;
+  const m = useMessages();
+  const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+  const name = provider.displayName ?? providerName;
+  return (
+    <ProviderAccountSummary
+      provider={provider}
+      name={name}
+      status={[
+        name === providerName ? null : providerName,
+        m(msg({ context: "provider status" })`Unavailable`),
+        provider.unavailableReason,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      email={undefined}
+    />
   );
 }
 
