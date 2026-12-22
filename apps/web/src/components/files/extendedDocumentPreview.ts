@@ -949,13 +949,12 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let noteDepth: number | undefined;
   let noteParent = "";
   // A table cell's lines share its column, so the row stays on one line.
-  const lineBreak = (paragraph = state.paragraph) =>
-    isRtfTableParagraph(paragraph) ? " " : "<br>";
-  // \pard and \intbl can follow the text they format, so the text before each \line waits here
-  // until its paragraph ends.
-  let heldLines: { html: string; paragraph: RtfParagraph }[] = [];
-  const holdLine = () => {
-    heldLines.push({ html, paragraph: state.paragraph });
+  const lineBreak = () => (state.paragraph.inTable ? " " : "<br>");
+  // \pard and \intbl can follow the text they format, so the text before each \line or encoded
+  // line break waits here until its paragraph ends.
+  let heldLines: { html: string; end: string; paragraph: RtfParagraph }[] = [];
+  const holdLine = (end = "<br>") => {
+    heldLines.push({ html, end, paragraph: state.paragraph });
     // Count each break as a space until its paragraph ends.
     completedLength += html.length + 1;
     html = "";
@@ -968,7 +967,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (!heldLines.length) return;
     let resolved = "";
     for (const line of heldLines) {
-      resolved += line.html + lineBreak(line.paragraph);
+      resolved += line.html + (isRtfTableParagraph(line.paragraph) ? " " : line.end);
       completedLength -= line.html.length + 1;
     }
     html = resolved + html;
@@ -1031,6 +1030,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     }
     if (skip) return;
     startParagraph();
+    if (value === "\n" || value === "\r") {
+      flush();
+      holdLine(value);
+      return;
+    }
     decodeBytes();
     run += escape(value);
     checkLength();
@@ -1046,6 +1050,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     const bullet =
       state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
     if (bullet) emit(bullet);
+    else if (value === 10 || value === 13) emit(String.fromCharCode(value));
     else if (fallback > 0) fallback--;
     else if (!hidden()) {
       startParagraph();
