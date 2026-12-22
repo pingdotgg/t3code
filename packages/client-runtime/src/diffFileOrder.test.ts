@@ -21,8 +21,10 @@ describe("orderDiffFilesForReview", () => {
     const source = ["src/app.ts", "src/dist.ts", "src/testing.ts"];
     const tests = [
       "src/__tests__/app.ts",
+      "src/app_test.go",
       "src/app.spec.tsx",
       "src/app.test.ts",
+      "src/test_app.py",
       "test/app.ts",
       "tests/helpers/app.ts",
     ];
@@ -40,12 +42,12 @@ describe("orderDiffFilesForReview", () => {
       order([...generated, ...tests, ...source].toReversed().map((path) => file(path))),
     ).toEqual([
       ...source,
-      ...tests.slice(0, 3),
+      ...tests.slice(0, 5),
       // Generated files under src/ stay in src/ so the list matches the tree.
       "src/__snapshots__/app.ts",
       "src/api.generated.ts",
       "src/app.test.ts.snap",
-      ...tests.slice(3),
+      ...tests.slice(5),
       ...generated.slice(0, 5),
     ]);
   });
@@ -146,6 +148,78 @@ describe("orderDiffFilesForReview", () => {
       "src/a.test.ts",
       "dist/a.js",
       "pnpm-lock.yaml",
+    ]);
+  });
+
+  it("recognizes an apostrophe inside a double-quoted module path", () => {
+    const importer = file("src/a.ts", [`import "./user's theme.css";`]);
+    expect(order([importer, file("src/user's theme.css")])).toEqual([
+      "src/user's theme.css",
+      "src/a.ts",
+    ]);
+  });
+
+  it("ignores imports on comment lines", () => {
+    for (const line of [
+      '// import { a } from "./a";',
+      ' * import { a } from "./a";',
+      " * export * from './a';",
+      '/* import { a } from "./a";',
+    ]) {
+      const importer = file("src/a.ts", ['import { z } from "./z";']);
+      expect(order([importer, file("src/z.ts", [line])])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
+  });
+
+  it("keeps imports on code lines that look like comment lines", () => {
+    for (const lines of [
+      ['/* eslint-disable */ import { z } from "./z";'],
+      ["import", '  * as z from "./z";'],
+      ["class A {", '  * import /* lazy */ () { yield import("./z"); }', "}"],
+      ["class A {", '  * export<T>(): Generator<T> { yield import("./z"); }', "}"],
+    ]) {
+      expect(order([file("src/a.ts", lines), file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
+  });
+
+  it("recognizes module paths after inline block comments", () => {
+    for (const line of [
+      'import { z } from /* local */ "./z";',
+      'const z = import(/* webpackChunkName: "z" */ "./z");',
+      'const z = require(/* a */ /* b */ "./z");',
+      'router.get("/api/*", require("./z") /* fallback */);',
+      'const s = "/*"; const z = import(/* chunk */ "./z");',
+    ]) {
+      expect(order([file("src/a.ts", [line]), file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
+  });
+
+  it("distinguishes ES module fragments from literal hashes in CommonJS filenames", () => {
+    const commonJs = file("src/a.cjs", ['require("./z#v.cjs");']);
+    expect(order([commonJs, file("src/z#v.cjs")])).toEqual(["src/z#v.cjs", "src/a.cjs"]);
+    const importer = file("src/a.mjs", ['import "./worker.mjs#instance";']);
+    expect(order([importer, file("src/worker.mjs")])).toEqual(["src/worker.mjs", "src/a.mjs"]);
+  });
+
+  it("orders the folder index before files that import it as a directory", () => {
+    for (const specifier of [".", "../parser/"]) {
+      const importer = file("src/parser/ast.ts", [`import type { Options } from "${specifier}";`]);
+      expect(
+        order([file("src/parser.ts"), importer, file("src/parser/index.ts")]),
+        specifier,
+      ).toEqual(["src/parser.ts", "src/parser/index.ts", "src/parser/ast.ts"]);
+    }
+  });
+
+  it("orders an imported declaration file first unless its real module also changed", () => {
+    const importer = file("src/a.ts", ['import type { Z } from "./z";']);
+    for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {
+      expect(order([importer, file(declaration)])).toEqual([declaration, "src/a.ts"]);
+    }
+    expect(order([file("src/z.ts"), file("src/z.d.ts"), importer])).toEqual([
+      "src/z.d.ts",
+      "src/z.ts",
+      "src/a.ts",
     ]);
   });
 });

@@ -9,10 +9,12 @@ import {
 } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestLabelCandidate } from "@t3tools/contracts";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -76,7 +78,13 @@ export function SelectionRow(props: {
         <Icon
           name={props.selected ? "checkmark.circle.fill" : "circle"}
           size={20}
-          color={props.selected ? theme.primary : theme.iconMuted}
+          color={
+            !props.selected
+              ? theme.iconMuted
+              : Platform.OS === "android"
+                ? theme.variables["--color-focus"]
+                : theme.icon
+          }
         />
       )}
     </View>
@@ -175,7 +183,9 @@ export function PullRequestLabelsScreen() {
                 <SelectionRow
                   key={label.name}
                   title={label.name}
-                  {...(label.description ? { subtitle: label.description } : {})}
+                  {...(label.description
+                    ? { subtitle: withTextDirectionMark(label.description) }
+                    : {})}
                   selected={isSelected(draft, label.name, label.isApplied)}
                   disabled={!allowed}
                   leading={

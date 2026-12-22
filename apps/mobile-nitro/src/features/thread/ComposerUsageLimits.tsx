@@ -232,7 +232,8 @@ function WindowRow(props: {
   );
   const pace = paceOf(window, now);
   const resetsIn = resetLabels(window, now, m)?.full;
-  const fill = remaining <= 10 ? theme.danger : remaining <= 30 ? theme.warning : props.color;
+  // apps/mobile's fixed bg-red-500 / bg-amber-500, the same in light and dark.
+  const fill = remaining <= 10 ? "#fb2c36" : remaining <= 30 ? "#fe9a00" : props.color;
   return (
     <View layout={{ gap: 4 }}>
       <View layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>

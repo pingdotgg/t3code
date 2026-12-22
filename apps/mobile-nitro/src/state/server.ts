@@ -4,16 +4,21 @@ import {
   createOutdatedServerUpdateCommand,
 } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
-import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
+import {
+  createEnvironmentSessionAtoms,
+  sessionDeniesScope,
+} from "@t3tools/client-runtime/state/session";
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   type EnvironmentId,
+  type ScheduledTaskId,
+  type ScheduledTaskListResult,
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { connectionAtomRuntime, serverConfigOptions } from "../connection/runtime.ts";
+import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
@@ -24,7 +29,6 @@ export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRu
  */
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
-  ...serverConfigOptions,
   omitRefreshedProviders: true,
 });
 
@@ -64,5 +68,40 @@ export function useEnvironmentScope(
       ? NO_SESSION_STATE_ATOM
       : environmentSession.sessionStateAtom(environmentId),
     (result) => sessionHasScope(result, scope),
+  );
+}
+
+/** Unlike `!useEnvironmentScope`, stays false until the host has answered without the scope. */
+export function useEnvironmentScopeDenied(
+  environmentId: EnvironmentId | null,
+  scope: AuthEnvironmentScope,
+): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NO_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+    (result) => sessionDeniesScope(result, scope),
+  );
+}
+
+const NO_SCHEDULED_TASKS_ATOM = Atom.make(AsyncResult.initial<ScheduledTaskListResult>()).pipe(
+  Atom.withLabel("nitro:scheduled-tasks:none"),
+);
+
+export function useScheduledTaskTitle(
+  environmentId: EnvironmentId,
+  scheduledTaskId: ScheduledTaskId | undefined,
+): string | undefined {
+  return useAtomValue(
+    scheduledTaskId === undefined
+      ? NO_SCHEDULED_TASKS_ATOM
+      : serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+    (result) => {
+      if (scheduledTaskId === undefined) return undefined;
+      const title = AsyncResult.getOrElse(result, () => null)
+        ?.tasks.find((task) => task.id === scheduledTaskId)
+        ?.title.trim();
+      return title || undefined;
+    },
   );
 }

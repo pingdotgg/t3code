@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import JSZip from "jszip";
 import { checkZipDirectory } from "@t3tools/client-runtime/zip/directory";
@@ -244,11 +245,39 @@ function wordDocuments(
   return { documents, truncated };
 }
 
+const isSpreadsheetTag = (uri: string) =>
+  !uri ||
+  uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
+  uri === "http://purl.oclc.org/ooxml/spreadsheetml/main";
+
+function omitPhoneticRuns(xml: string, maxDepth = Infinity) {
+  if (!xml.includes("rPh")) return xml;
+  const parser = xmlParser();
+  let kept = "";
+  let offset = 0;
+  let depth = 0;
+  let runDepth = 0;
+  parser.on("opentag", (tag) => {
+    if (++depth > maxDepth) throw new PreviewError({ code: "workbook-xml-nesting" });
+    if (runDepth || tag.local !== "rPh" || !isSpreadsheetTag(tag.uri)) return;
+    runDepth = depth;
+    kept += xml.slice(offset, xml.lastIndexOf("<", parser.position - 1));
+  });
+  parser.on("closetag", () => {
+    if (depth-- !== runDepth) return;
+    runDepth = 0;
+    offset = parser.position;
+  });
+  parser.write(xml).close();
+  return kept + xml.slice(offset);
+}
+
 function boundedWorksheet(
   xml: string,
   strings: readonly string[],
   budget: { remaining: number; cells: number },
 ) {
+  xml = omitPhoneticRuns(xml, 64);
   const parser = xmlParser();
   const rows = new Map<number, Map<number, string>>();
   const rowTags = new Map<number, string>();
@@ -296,6 +325,7 @@ function boundedWorksheet(
   parser.on("opentag", (tag) => {
     depth++;
     if (depth > 64) throw new PreviewError({ code: "workbook-xml-nesting" });
+    if (!isSpreadsheetTag(tag.uri)) return;
     if (
       (tag.local === "row" && depth !== 3) ||
       (tag.local === "c" && depth !== 4) ||
@@ -377,15 +407,15 @@ function boundedWorksheet(
   parser.on("text", readCellText);
   parser.on("cdata", readCellText);
   parser.on("closetag", (tag) => {
+    if (!isSpreadsheetTag(tag.uri)) {
+      depth--;
+      return;
+    }
     if (depth === 4 && tag.local === "c" && cell) {
       const end = cell.selfClosing ? cell.start : xml.lastIndexOf("<", parser.position - 1);
       const raw = cell.opening + xml.slice(cell.start, end) + `</${cell.name}>`;
       const shown = cell.shared ? (strings[Number(cell.value)] ?? "") : cell.text || cell.value;
-      let limit = Math.min(4096, budget.remaining);
-      const before = shown.charCodeAt(limit - 1);
-      const after = shown.charCodeAt(limit);
-      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) limit--;
-      const kept = shown.slice(0, limit);
+      const kept = graphemePrefix(shown, Math.min(4096, budget.remaining));
       budget.remaining -= kept.length;
       if (kept.length < shown.length) {
         truncated = true;
@@ -575,8 +605,9 @@ async function boundWorkbook(archive: JSZip) {
   const styles = await archive.file(stylesPath)?.async("string");
   const digitWidth = styles ? workbookColumnDigitWidth(styles) : columnDigitWidth();
   const strings: string[] = [];
-  const shared = await archive.file(sharedPath)?.async("string");
+  const shared = omitPhoneticRuns((await archive.file(sharedPath)?.async("string")) ?? "");
   if (shared) {
+    archive.file(sharedPath, shared);
     const parser = xmlParser();
     let text = "";
     let reading = false;
@@ -654,6 +685,16 @@ function resolveWordTarget(folder: string, target: string) {
     }
   }
   return segments.join("/");
+}
+
+function omitXmlRanges(xml: string, ranges: readonly { start: number; end: number }[]) {
+  let kept = "";
+  let offset = 0;
+  for (const { start, end } of ranges) {
+    kept += xml.slice(offset, start);
+    offset = end;
+  }
+  return kept + xml.slice(offset);
 }
 
 function wordPartTypes() {
@@ -758,8 +799,7 @@ function wordPartTypes() {
         }
       });
       parser.write(xml).close();
-      for (const range of removed.toReversed())
-        xml = xml.slice(0, range.start) + xml.slice(range.end);
+      xml = omitXmlRanges(xml, removed);
       return xml;
     },
   };
@@ -1094,8 +1134,7 @@ async function wordExpansion(
       }
     });
     parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
+    xml = omitXmlRanges(xml, removed);
     archive.file(relPath, xml);
   }
   return { costs, truncated, omitted };
@@ -1232,8 +1271,7 @@ export async function boundedArchive(
       if (roles && [...roles].every((role) => WORD_DISABLED_PARTS.has(role))) continue;
       // Picture bullets come out, and their list levels keep the text bullets Word falls back to.
       if (roles?.has("numbering") && cost.pictures.length > 0) {
-        for (const range of cost.pictures.toReversed())
-          xml = xml.slice(0, range.start) + xml.slice(range.end);
+        xml = omitXmlRanges(xml, cost.pictures);
         cost = wordXmlCost(xml, roles);
         wordInputTruncated = true;
       }
@@ -1337,44 +1375,7 @@ export async function prepareOffice(
         ? "xl/workbook.xml"
         : "ppt/presentation.xml";
   if (!result.archive.file(root)) throw new PreviewError({ code: "office-not-open-xml" });
-  if (result.word) {
-    const references = new Map<string, string>();
-    const relationships = xmlParser();
-    relationships.on("opentag", (tag) => {
-      if (tag.local !== "Relationship") return;
-      const target = tag.attributes.Target?.value ?? "";
-      if (isExternalWordTarget(tag.attributes.TargetMode?.value ?? "", target)) return;
-      const type = tag.attributes.Type?.value ?? "";
-      const path = resolveWordTarget("word/", target);
-      if (path && result.archive.file(path))
-        references.set(tag.attributes.Id?.value ?? "", type.slice(type.lastIndexOf("/") + 1));
-    });
-    const relationshipXml = await result.archive
-      .file("word/_rels/document.xml.rels")
-      ?.async("string");
-    if (relationshipXml) relationships.write(relationshipXml).close();
-    let xml = joinWordBatches(result.word.documents);
-    const removed: { start: number; end: number }[] = [];
-    const parser = xmlParser();
-    let start = -1;
-    // Bounded parts can be omitted; dangling story references otherwise reject the entire body in the engine.
-    parser.on("opentag", (tag) => {
-      if (tag.local !== "headerReference" && tag.local !== "footerReference") return;
-      const id = Object.values(tag.attributes).find((attr) => attr.local === "id")?.value ?? "";
-      if (references.get(id) !== tag.local.replace("Reference", ""))
-        start = xml.lastIndexOf("<", parser.position - 1);
-    });
-    parser.on("closetag", (tag) => {
-      if (start >= 0 && (tag.local === "headerReference" || tag.local === "footerReference")) {
-        removed.push({ start, end: parser.position });
-        start = -1;
-      }
-    });
-    parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
-    result.archive.file(root, xml);
-  }
+  if (result.word) result.archive.file(root, joinWordBatches(result.word.documents));
   return {
     bytes: await result.archive.generateAsync({ type: "arraybuffer", compression: "STORE" }),
     truncated: result.word?.truncated || result.workbook?.truncated || false,

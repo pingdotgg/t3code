@@ -14,12 +14,12 @@ import { searchThreadList } from "./threadList.ts";
 
 import {
   createThreadSearchResultsAtomFamily,
+  makeThreadOpenLedger,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
   nextShownOrder,
   threadSearchMatchKey,
-  threadSearchSubject,
   threadTitleMatchesQuery,
 } from "./threadSearch.ts";
 
@@ -32,6 +32,12 @@ it("matches thread titles regardless of accents and case, like the server search
   expect(threadTitleMatchesQuery("Cafe\u0301 menu", "café")).toBe(true);
   expect(threadTitleMatchesQuery("Anything", "")).toBe(true);
   expect(threadTitleMatchesQuery("Résumé draft", "invoice")).toBe(false);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix scroll")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "sidebar  fix")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"mobile  sidebar"')).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"fix scroll"')).toBe(false);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix invoice")).toBe(false);
+  expect(threadTitleMatchesQuery("Julius\u2019s PR", "julius's")).toBe(true);
 
   const toLocaleLowerCase = String.prototype.toLocaleLowerCase;
   String.prototype.toLocaleLowerCase = function () {
@@ -318,20 +324,47 @@ it("marks untouched automated threads and settled/pinned flags in subjects", () 
     settledOverride: "settled" as const,
     pinnedAt: "2026-10-02T00:00:00.000Z",
   };
-  const subject = threadSearchSubject(base, "App", "Laptop");
+  const subject = makeThreadOpenLedger().subject(base, "App", "Laptop");
   expect(subject.untouchedAutomated).toBe(true);
   expect(subject.settled).toBe(true);
   expect(subject.pinned).toBe(true);
 
   // An empty brand-new thread or a human-authored thread is not marked untouched automated.
   expect(
-    threadSearchSubject({ ...base, latestUserMessageAt: null }, "App", "Laptop").untouchedAutomated,
+    makeThreadOpenLedger().subject({ ...base, latestUserMessageAt: null }, "App", "Laptop")
+      .untouchedAutomated,
   ).toBeUndefined();
   expect(
-    threadSearchSubject(
+    makeThreadOpenLedger().subject(
       { ...base, latestUserAuthoredMessageAt: "2026-10-01T00:05:00.000Z" },
       "App",
       "Laptop",
     ).untouchedAutomated,
   ).toBeUndefined();
+});
+
+it("rebuilds only the opened thread's subject after a local open", () => {
+  const ledger = makeThreadOpenLedger();
+  const shell = (id: string) => ({
+    environmentId: envA,
+    id: ThreadId.make(id),
+    title: id,
+    branch: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    opens: null,
+    projectId: ProjectId.make("proj-active"),
+  });
+  const a = shell("thread-a");
+  const b = shell("thread-b");
+  const subjectA = ledger.subject(a, "App");
+  const subjectB = ledger.subject(b, "App");
+
+  ledger.claim(envA, b.id, 1_000);
+
+  expect(ledger.subject(a, "App")).toBe(subjectA);
+  expect(ledger.subject(b, "App")).not.toBe(subjectB);
+  expect(ledger.recency(b)).not.toEqual(ledger.recency(a));
 });

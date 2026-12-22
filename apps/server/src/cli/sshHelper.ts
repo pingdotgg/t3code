@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalTimers:off
-// @effect-diagnostics globalDateInEffect:off
+// oxlint-disable effecttsgo/node-builtin-import -- port probes are Promise helpers over raw node:net sockets and a node:http request
+// oxlint-disable effecttsgo/global-timers -- wait-ready polls in a plain async loop that sleeps between probes
+// oxlint-disable effecttsgo/global-date-in-effect -- the wait-ready deadline is tracked inside a plain async loop wrapped in Effect.promise
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
@@ -13,6 +13,7 @@ import { Argument, Command } from "effect/cli";
 import packageJson from "../../package.json" with { type: "json" };
 import { compareExactServiceVersions, isExactServiceVersion } from "../cloud/serviceProtocol.ts";
 import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
+import { ownerElsewhere } from "../serverOwnerMachine.ts";
 import { serviceLauncherIsServing, stateDirOwned } from "../serviceLauncher.ts";
 
 const canBind = (port: number) =>
@@ -113,7 +114,7 @@ const runtimePort = Command.make("runtime-port", {
   Command.withHandler(({ runtimeFile }) =>
     Effect.sync(() => {
       try {
-        // @effect-diagnostics-next-line globalJsonInEffect:off - mirrors the shell snippet's loose parse.
+        // oxlint-disable-next-line effecttsgo/global-json-in-effect -- mirrors the shell snippet's loose parse.
         const runtime = JSON.parse(NodeFS.readFileSync(runtimeFile, "utf8")) as {
           pid?: unknown;
           port?: unknown;
@@ -202,6 +203,19 @@ const homeOwned = Command.make("home-owned", {
   ),
 );
 
+/** Prints the hostname of another machine whose server holds this home, or exits 1. */
+const ownerElsewhereCommand = Command.make("owner-elsewhere", {
+  baseDir: Argument.String("base-dir"),
+}).pipe(
+  Command.withHandler(({ baseDir }) =>
+    Effect.sync(() => {
+      const hostname = ownerElsewhere(baseDir);
+      if (hostname === undefined) process.exitCode = 1;
+      else process.stdout.write(hostname);
+    }),
+  ),
+);
+
 export const sshHelperCommand = Command.make("__ssh-helper").pipe(
   Command.unlisted,
   Command.withSubcommands([
@@ -210,6 +224,7 @@ export const sshHelperCommand = Command.make("__ssh-helper").pipe(
     runtimePort,
     updateRemaining,
     homeOwned,
+    ownerElsewhereCommand,
     keepServer,
   ]),
 );

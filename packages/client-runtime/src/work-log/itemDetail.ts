@@ -129,6 +129,7 @@ function parseJson(text: string): unknown {
 export function isJsonToolText(text: string): boolean {
   if (parseJson(text) !== undefined) return true;
   const trimmed = text.trim();
+  if (!/^[[{"\dntf-]/.test(trimmed)) return false;
   const documents = trimmed.split(/\n\s*\n/);
   if (documents.length > 1 && documents.every((document) => parseJson(document) !== undefined)) {
     return true;
@@ -224,11 +225,14 @@ function prettyJsonText(text: string): string {
   if (whole !== undefined) {
     return hasLossyJson(trimmed) ? text : JSON.stringify(whole, null, 2);
   }
-  const lines = trimmed.split("\n").filter((line) => line.trim());
-  const documents = lines.map((line) => parseJson(line.trim()));
-  if (documents.some((document) => document === undefined) || hasLossyJson(trimmed)) {
-    return text;
+  const documents: unknown[] = [];
+  for (const line of trimmed.split("\n")) {
+    if (!line.trim()) continue;
+    const document = parseJson(line.trim());
+    if (document === undefined) return text;
+    documents.push(document);
   }
+  if (hasLossyJson(trimmed)) return text;
   return documents.map((document) => JSON.stringify(document, null, 2)).join("\n\n");
 }
 
@@ -287,7 +291,13 @@ export function toolCallLines(input: {
             typeof value === "string" && value !== ""
               ? value
               : (JSON.stringify(value) ?? String(value)),
-          inlineJson: value === null || typeof value === "boolean" || typeof value === "number",
+          inlineJson:
+            value === null ||
+            typeof value === "boolean" ||
+            typeof value === "number" ||
+            (key === "include" &&
+              Array.isArray(value) &&
+              value.every((item) => typeof item === "string")),
         },
       ];
     });
@@ -508,9 +518,12 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   }
   if (!path) return null;
 
-  const eof = /\r?\n\r?\n\(End of file - total (\d+) lines\)([\s\S]*)$/.exec(raw);
+  const eof =
+    /\r?\n\r?\n\(End of file - total (\d+) lines\)(?:\r?\n\r?\n(<system-reminder>[\s\S]*<\/system-reminder>))?\r?\n?$/.exec(
+      raw,
+    );
   const continuation =
-    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\])\r?\n?$/.exec(
+    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\]|\((?:Output capped at [^)\r\n]+\. )?Showing lines (\d+)-\d+(?: of \d+)?\. Use offset=\d+ to continue\.\)(?:\r?\n\r?\n<system-reminder>[\s\S]*<\/system-reminder>)?)\r?\n?$/.exec(
       raw,
     );
   const note = continuation?.[1] ?? eof?.[2]?.trim();
@@ -523,6 +536,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     typeof input?.filePath === "string";
   const prefix =
     eof ||
+    continuation?.[3] ||
     openCodeRead ||
     typeof input?.Path === "string" ||
     typeof input?.AbsolutePath === "string" ||
