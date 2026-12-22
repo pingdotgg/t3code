@@ -61,6 +61,12 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
+  it("compacts when the only transcript shrinks from 1,000 rows to 100", () => {
+    const rows = Array.from({ length: 999 }, () => record());
+    const base = scanCacheBase("base", cacheWith([["/large", 100, rows]]));
+    expect(base.changes(cacheWith([["/large", 200, rows.slice(0, 99)]]))).toBeUndefined();
+  });
+
   it("compacts when removals reach a quarter of the snapshot rows", () => {
     const files = cacheWith([
       ["/small", 100, []],
@@ -70,6 +76,16 @@ describe("scan cache round trip", () => {
     const base = scanCacheBase("base", files);
     files.delete("/small");
     expect(base.changes(files)?.files.size).toBe(0);
+    const large = files.get("/large")!;
+    files.delete("/large");
+    files.set("/new", { ...large });
+    files.set("/large", large);
+    const delta = base.changes(files);
+    expect([...delta!.files.keys()]).toEqual(["/new"]);
+    expect(delta!.order).toEqual([
+      [2, 2],
+      [1, 1],
+    ]);
     files.delete("/large");
     expect(base.changes(files)).toBeUndefined();
   });

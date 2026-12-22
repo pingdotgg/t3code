@@ -206,14 +206,11 @@ function rowCount(entry: CachedFile) {
 /** Ranges index the base keys followed by newly added keys. Gaps remove files. */
 export function scanCacheBase(id: string, files: ScanCache, paths = [...files.keys()]) {
   const indexes = new Map<string, number>();
-  const rowsByIndex: number[] = [];
   let baseRows = 0;
   for (const path of paths) {
     indexes.set(path, indexes.size);
     const entry = files.get(path);
-    const rows = entry === undefined ? 0 : rowCount(entry);
-    rowsByIndex.push(rows);
-    baseRows += rows;
+    if (entry !== undefined) baseRows += rowCount(entry);
   }
   const entries = new WeakSet(files.values());
   // A missing or reordered key would shift every subsequent ordinal, even in a valid range.
@@ -229,22 +226,27 @@ export function scanCacheBase(id: string, files: ScanCache, paths = [...files.ke
       const ranges: PathRange[] = [];
       let next = indexes.size;
       let totalRows = 0;
-      let changedRows = 0;
-      let removedRows = baseRows;
+      let unchangedRows = 0;
       for (const [path, entry] of current) {
         const index = indexes.get(path) ?? next++;
         const last = ranges.at(-1);
         if (last !== undefined && last[0] + last[1] === index) last[1]++;
         else ranges.push([index, 1]);
-        if (index < indexes.size) removedRows -= rowsByIndex[index]!;
         const rows = rowCount(entry);
         totalRows += rows;
-        if (index >= indexes.size || !entries.has(entry)) {
-          changedRows += rows;
-          changes.set(path, entry);
-        }
+        if (index < indexes.size && entries.has(entry)) unchangedRows += rows;
+        else changes.set(path, entry);
       }
-      if ((changedRows + removedRows) * 4 >= Math.max(baseRows, totalRows)) return undefined;
+      const changedRows = totalRows - unchangedRows;
+      const obsoleteRows = baseRows - unchangedRows;
+      if (
+        totalRows === 0 ||
+        baseRows === 0 ||
+        changedRows * 4 >= totalRows ||
+        obsoleteRows * 4 >= baseRows
+      ) {
+        return undefined;
+      }
       const order = ranges.length === 1 && current.size === next ? undefined : ranges;
       return { files: changes, order, orderHash: orderHash([...changes.keys()], order) };
     },

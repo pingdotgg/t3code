@@ -30,6 +30,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -163,24 +164,18 @@ const encodePersistedSummaryCache = Schema.encodeEffect(
 );
 
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
-const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
+const decodeScanCacheFile = Schema.decodeUnknownOption(ScanCacheJson);
+const isLegacyBaseIds = Schema.is(Schema.Array(Schema.String));
 
-function decodeSnapshot(document: unknown) {
+function decodeSnapshot(document: Record<string, unknown> | undefined) {
   const files = decodeScanCache(document, transcriptFormats);
-  const saved = document as {
-    readonly baseId?: unknown;
-    readonly files?: unknown;
-    readonly order?: unknown;
-    readonly orderHash?: unknown;
-  } | null;
-  const paths =
-    typeof saved?.files === "object" && saved.files !== null ? Object.keys(saved.files) : undefined;
+  const paths = Predicate.isObject(document?.files) ? Object.keys(document.files) : undefined;
   return {
     files,
     paths: paths ?? [],
-    order: saved?.order,
-    orderHash: saved?.orderHash,
-    id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
+    order: document?.order,
+    orderHash: document?.orderHash,
+    id: typeof document?.baseId === "string" ? document.baseId : undefined,
     complete: paths?.length === files.size,
   };
 }
@@ -215,6 +210,23 @@ function usageInstanceEnabled(
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
+}
+
+function unresolvedTierCount(entry: CachedFile) {
+  let count = 0;
+  for (const records of [entry.records, entry.tailRecords]) {
+    for (const record of records) {
+      if (record.unresolvedServiceTierTurnId !== undefined) count++;
+    }
+  }
+  return count;
+}
+
+function isBetterCachedFile(candidate: CachedFile, existing: CachedFile) {
+  if (candidate.mtimeMs !== existing.mtimeMs || candidate.size !== existing.size)
+    return isLaterRead(candidate, existing);
+  // A Codex tier repair changes the saved records without touching the transcript.
+  return unresolvedTierCount(candidate) < unresolvedTierCount(existing);
 }
 
 const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
@@ -970,111 +982,151 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
-  const missing = Symbol("missing");
-  const mergedLegacyPaths = new Map<
-    string,
-    { snapshot: string; changes: string | typeof missing }
-  >();
-  const legacyFingerprint = (filePath: string) =>
-    fileSystem.stat(filePath).pipe(
-      Effect.map(
-        (info) =>
-          `${Option.getOrUndefined(info.ino)}:${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}`,
-      ),
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(missing)),
-      Effect.catch(() => Effect.undefined),
-    );
+  let importedLegacyBaseIds: readonly string[] | undefined;
+  let mergedLegacyPaths: ReadonlyMap<string, { hasSidecar: boolean }> = new Map();
+
+  const readDocument = Effect.fn("UsageService.readScanCacheDocument")(function* (
+    filePath: string,
+  ) {
+    const raw = yield* fileSystem.readFileString(filePath).pipe(Effect.result);
+    if (raw._tag === "Failure") {
+      const cause = raw.failure;
+      return cause.reason._tag === "NotFound"
+        ? { status: "missing" as const }
+        : { status: "ioError" as const, cause };
+    }
+    const document = Option.getOrUndefined(decodeScanCacheFile(raw.success));
+    return Predicate.isObject(document)
+      ? { status: "ok" as const, document }
+      : { status: "corrupt" as const };
+  });
+
+  const readCurrent = Effect.fn("UsageService.readCurrentScanCache")(function* (filePath: string) {
+    const result = yield* readDocument(filePath);
+    if (result.status === "ioError") {
+      return yield* new UsageReadError({
+        reason: "scanFailed",
+        detail: "Could not read the usage scan cache.",
+        cause: result.cause,
+      });
+    }
+    return result;
+  });
 
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
-  const ensureScanCacheLoaded = yield* Effect.cached(
+  const ensureScanCacheLoaded = yield* Effect.cachedWithTTL(
     Effect.gen(function* () {
-      const readDocument = (filePath: string) =>
-        fileSystem.readFileString(filePath).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(missing)),
-          Effect.catchCause(() => Effect.undefined),
-        );
-      const savedSnapshot = yield* readDocument(scanCachePath);
-      let document = savedSnapshot === missing ? undefined : savedSnapshot;
-      const current = document != null;
+      const savedSnapshot = yield* readCurrent(scanCachePath);
+      let document = savedSnapshot.status === "ok" ? savedSnapshot.document : undefined;
       const snapshot = decodeSnapshot(document);
       let decoded = snapshot.files;
-      let complete = snapshot.complete;
-      if (snapshot.id !== undefined) {
-        const loaded = scanCacheBase(snapshot.id, decoded, snapshot.paths);
-        if (complete) base = loaded;
-        const changes = yield* readDocument(changesPath);
-        if (changes !== missing) {
-          const patch = decodeSnapshot(changes);
-          if (patch.id === snapshot.id) {
-            // The patch may be the only copy of deleted history even when its order is corrupt.
-            for (const [path, entry] of patch.files) decoded.set(path, entry);
-            const restored = loaded.restoreOrder(decoded, patch);
-            complete = complete && patch.complete && restored !== undefined;
-            decoded = restored ?? decoded;
-            document = changes;
-          } else {
-            complete = false;
-          }
+      const loaded =
+        snapshot.id === undefined ? undefined : scanCacheBase(snapshot.id, decoded, snapshot.paths);
+      let complete = loaded !== undefined && snapshot.complete;
+      const changes = yield* readCurrent(changesPath);
+      if (changes.status === "corrupt") {
+        complete = false;
+      } else if (changes.status === "ok") {
+        if (savedSnapshot.status !== "ok") {
+          decoded = decodeScanCache(changes.document, transcriptFormats);
+          document = changes.document;
+        } else if (typeof changes.document.baseId !== "string") {
+          complete = false;
+        } else if (loaded !== undefined && changes.document.baseId === loaded.id) {
+          const patch = decodeSnapshot(changes.document);
+          // The patch may be the only copy of deleted history even when its order is corrupt.
+          for (const [path, entry] of patch.files) decoded.set(path, entry);
+          const restored = loaded.restoreOrder(decoded, patch);
+          complete = complete && patch.complete && restored !== undefined;
+          decoded = restored ?? decoded;
+          document = changes.document;
         }
       }
+      const current = savedSnapshot.status !== "missing" || changes.status !== "missing";
+      const imported = new Set(
+        isLegacyBaseIds(document?.importedLegacyBaseIds) ? document.importedLegacyBaseIds : [],
+      );
+      const active = new Set<string>();
+      const merged = new Map<string, { hasSidecar: boolean }>();
+      let historyChanged = false;
+      const merge = (path: string, entry: CachedFile) => {
+        const existing = decoded.get(path);
+        if (existing !== undefined && !isBetterCachedFile(entry, existing)) return;
+        decoded.set(path, entry);
+        historyChanged = true;
+      };
 
-      // Multiple server versions can share a directory. Merge newest first, keeping unreadable
-      // snapshot/changes pairs for another attempt even after the new cache has been saved.
+      // Retry unreadable pairs without replaying snapshots whose files v22 may have pruned.
       const names = yield* fileSystem.readDirectory(config.stateDir).pipe(Effect.option);
+      let anyLegacySnapshotUnreadable = false;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         if (Option.isSome(names) && !names.value.includes(fileName)) continue;
         const legacyPath = path.join(config.stateDir, fileName);
-        const fingerprint = yield* legacyFingerprint(legacyPath);
         const saved = yield* readDocument(legacyPath);
-        if (saved === missing || saved == null) continue;
-        const legacy = decodeSnapshot(saved);
-        const changesFingerprint = yield* legacyFingerprint(`${legacyPath}.changes`);
-        const changes =
-          changesFingerprint !== missing &&
+        if (saved.status === "missing") continue;
+        if (saved.status !== "ok") {
+          anyLegacySnapshotUnreadable = true;
+          continue;
+        }
+        const legacy = decodeSnapshot(saved.document);
+        const snapshotAlreadyImported = legacy.id !== undefined && imported.has(legacy.id);
+        if (!snapshotAlreadyImported) {
+          for (const [path, entry] of legacy.files) merge(path, entry);
+          document ??= saved.document;
+        }
+        const sidecar =
           legacy.id !== undefined &&
           LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES.some((name) => name === fileName)
             ? yield* readDocument(`${legacyPath}.changes`)
-            : missing;
-        const patch = changes === missing ? undefined : decodeSnapshot(changes);
-        let changesMerged = changesFingerprint === missing;
-        if (patch !== undefined && patch.id === legacy.id) {
-          for (const [path, entry] of patch.files) legacy.files.set(path, entry);
-          changesMerged = patch.complete;
-          document ??= changes;
+            : { status: "missing" as const };
+        let changesDone = sidecar.status === "missing";
+        if (sidecar.status === "ok" && typeof sidecar.document.baseId === "string") {
+          if (sidecar.document.baseId !== legacy.id) {
+            changesDone = true;
+          } else {
+            const patch = decodeSnapshot(sidecar.document);
+            for (const [path, entry] of patch.files) {
+              if (snapshotAlreadyImported && !decoded.has(path)) {
+                const original = legacy.files.get(path);
+                if (original !== undefined && !isLaterRead(entry, original)) continue;
+              }
+              merge(path, entry);
+            }
+            if (document === saved.document) document = sidecar.document;
+            changesDone = patch.complete;
+          }
         }
-        document ??= saved;
-        for (const [path, entry] of legacy.files) {
-          const loaded = decoded.get(path);
-          if (loaded !== undefined && !isLaterRead(entry, loaded)) continue;
-          decoded.set(path, entry);
-          scanCacheChangedSinceBoot = true;
-          cacheDirty = true;
-        }
-        if (
-          typeof fingerprint === "string" &&
-          changesFingerprint !== undefined &&
-          legacy.complete &&
-          changesMerged
-        ) {
-          mergedLegacyPaths.set(legacyPath, { snapshot: fingerprint, changes: changesFingerprint });
-          cacheDirty = true;
+        if (legacy.complete && changesDone) {
+          merged.set(legacyPath, { hasSidecar: sidecar.status !== "missing" });
+        } else if (legacy.complete && legacy.id !== undefined) {
+          active.add(legacy.id);
         }
       }
-      for (const [path, entry] of decoded) setFileCache(path, entry);
-      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
-      scanCacheLoaded = true;
+
+      if (Option.isNone(names) || anyLegacySnapshotUnreadable) {
+        for (const id of imported) active.add(id);
+      }
+      const importsChanged = active.size !== imported.size || !imported.isSubsetOf(active);
       const sources = decodeCachedSources(document);
+      for (const [path, entry] of decoded) setFileCache(path, entry);
       if (Option.isSome(sources)) {
         for (const [key, source] of Object.entries(sources.value.sources))
           sourceCache.set(key, source);
         // Coverage describes the saved files, so it needs every one, in this version's format.
-        if (current && complete && fileCache.size > 0) {
+        if (complete && fileCache.size > 0) {
           for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
             coveredSince.set(key, since);
         }
       }
+      base = complete ? loaded : undefined;
+      importedLegacyBaseIds = active.size > 0 ? [...active] : undefined;
+      mergedLegacyPaths = merged;
+      scanCacheChangedSinceBoot = historyChanged;
+      cacheDirty = (current && !complete) || historyChanged || importsChanged || merged.size > 0;
+      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
+      scanCacheLoaded = true;
     }),
+    (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   );
 
   interface PersistedSummaryEntry {
@@ -1226,16 +1278,10 @@ export const make = Effect.gen(function* () {
   // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
   const persistLock = yield* Semaphore.make(1);
 
-  // The saved cache supersedes older versions. Temp folders an aborted write left behind are
-  // removed once idle for an hour, so a write in progress from another server survives.
   let supersededFilesRemoved = false;
   const removeSupersededCacheFiles = Effect.gen(function* () {
-    for (const [legacyPath, merged] of mergedLegacyPaths) {
-      // A newer sidecar still needs its snapshot to be recoverable on the next start.
-      const sidecar = `${legacyPath}.changes`;
-      if ((yield* legacyFingerprint(legacyPath)) !== merged.snapshot) continue;
-      if ((yield* legacyFingerprint(sidecar)) !== merged.changes) continue;
-      if (merged.changes !== missing && !(yield* fileSystem.remove(sidecar).pipe(Effect.isSuccess)))
+    for (const [legacyPath, { hasSidecar }] of mergedLegacyPaths) {
+      if (hasSidecar && !(yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.isSuccess)))
         continue;
       yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
     }
@@ -1274,6 +1320,7 @@ export const make = Effect.gen(function* () {
           order: changes?.order,
           orderHash: changes?.orderHash,
           baseId: snapshot.id,
+          importedLegacyBaseIds,
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
         });
@@ -1950,9 +1997,9 @@ export const make = Effect.gen(function* () {
             return source;
           });
           if (markedRefreshing) {
-            yield* Effect.all([ensureScanCacheLoaded, loadSavedRates], { concurrency: 2 }).pipe(
-              Effect.forkIn(serviceScope),
-            );
+            yield* Effect.all([ensureScanCacheLoaded.pipe(Effect.ignore), loadSavedRates], {
+              concurrency: 2,
+            }).pipe(Effect.forkIn(serviceScope));
             const finishedAtMs = yield* Clock.currentTimeMillis;
             // readAt stays the scan time: clients let the newest read win when two servers share a directory.
             return {
