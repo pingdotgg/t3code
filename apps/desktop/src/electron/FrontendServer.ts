@@ -16,8 +16,10 @@ import {
 } from "@t3tools/shared/devProxy";
 import { isPrivateNetworkHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Electron from "electron";
 
@@ -32,7 +34,11 @@ class ElectronProtocolFetchError extends Schema.TaggedError<ElectronProtocolFetc
 
 const netFetch = (url: string, init: RequestInit) =>
   Effect.tryPromise({
-    try: (signal) => Electron.net.fetch(url, { ...init, signal }),
+    try: (signal) =>
+      Electron.net.fetch(url, {
+        ...init,
+        signal: init.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      }),
     catch: (cause) => new ElectronProtocolFetchError({ cause }),
   });
 
@@ -124,8 +130,14 @@ export const openDevFrontend = Effect.fn("desktop.protocol.openDevFrontend")(fun
   const targetOrigin = frontendOrigin(frontend.server);
   if (!targetOrigin) return;
   const challenge = NodeCrypto.randomBytes(16).toString("hex");
+  // Cancelling only the response body leaves Electron's socket open, and Chromium
+  // allows six per host. Closing this scope aborts the request.
+  const connection = yield* Scope.make();
+  const signal = yield* Effect.abortSignal.pipe(Scope.provide(connection));
+  const cancel = Scope.close(connection, Exit.void);
   const response = yield* netFetch(new URL(DESKTOP_FRONTEND_WATCH_PATH, targetOrigin).href, {
     ...frontendRequest,
+    signal,
     headers: { [DESKTOP_FRONTEND_HEADER]: challenge },
   }).pipe(
     Effect.timeout("3 seconds"),
@@ -133,7 +145,6 @@ export const openDevFrontend = Effect.fn("desktop.protocol.openDevFrontend")(fun
   );
   if (!response?.body) return;
   const body = response.body;
-  const cancel = Effect.promise(() => body.cancel().catch(() => {}));
   const verified = verifyServer(response.headers, challenge);
   if (
     !response.ok ||
@@ -152,6 +163,7 @@ export const openDevFrontend = Effect.fn("desktop.protocol.openDevFrontend")(fun
       Stream.timeout(DESKTOP_FRONTEND_HEARTBEAT_MS * 3),
       Stream.runDrain,
       Effect.ignore,
+      Effect.ensuring(cancel),
     ),
   };
 });
