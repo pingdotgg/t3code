@@ -314,11 +314,15 @@ export function moveDraftAttachments(
   const attachments = [...images, ...files];
   if (!draft || attachments.length === 0) return [];
   store.addImages(to, images);
-  setComposerDraftImagesUndoable(composerTargetKey(to), images, true);
   store.addFiles(to, files);
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
   const arrived = new Set(
     [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
+  );
+  setComposerDraftImagesUndoable(
+    composerTargetKey(to),
+    images.filter(({ id }) => arrived.has(id)),
+    true,
   );
   // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
   void store.appendPersistedAttachments(to, images, draft.persistedAttachments);

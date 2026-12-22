@@ -161,8 +161,10 @@ import {
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
 } from "@t3tools/client-runtime/composer-editor/draft-history";
-import type { ComposerEditorMode } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
-import { draftHistoryByKey } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
+import {
+  type ComposerEditorMode,
+  draftHistoryByKey,
+} from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import type { RetainedAttachmentContextPayloads } from "./chat/composerContextUndo";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import {
@@ -1457,24 +1459,28 @@ function ComposerPromptEditorTiptapInner(
   }));
 
   const replaySideEffects = useStableCallback(({ before, doc, steps }: Transaction) => {
+    const sideEffects = steps.filter((step) => step instanceof ComposerSideEffectStep);
+    if (sideEffects.length === 0) return true;
     const shown = new Set(serializeEditorDoc(before).contextIds);
-    const restored = serializeEditorDoc(doc).contextIds.filter(
+    const next = new Set(serializeEditorDoc(doc).contextIds);
+    const restored = [...next].filter(
       (id) =>
         !shown.has(id) &&
         (retainedAttachments?.files.has(id) ||
           retainedAttachments?.previewAnnotations.get(id)?.image),
-    );
-    return steps.every(
-      (step) =>
-        !(step instanceof ComposerSideEffectStep) ||
-        step.run(countReservedAttachments?.() ?? 0, restored.length),
+    ).length;
+    const leaving = new Set([...shown].filter((id) => !next.has(id)));
+    return sideEffects.every((step) =>
+      step.run({ reserved: countReservedAttachments?.() ?? 0, restored, leaving }),
     );
   });
-  const resolveImage = useStableCallback(
-    (contextId: string) =>
-      contextRecords.has(contextId) ||
-      draftHistoryByKey.get(props.draftKey ?? "")?.undoableImages.get(contextId),
-  );
+  const resolveImage = useStableCallback((contextId: string) => {
+    if (contextRecords.has(contextId)) return true;
+    const undoableImages = draftHistoryByKey.get(props.draftKey ?? "")?.undoableImages;
+    const image = undoableImages?.get(contextId);
+    // The held image a repeat points at can itself have left for good.
+    return typeof image === "string" && undoableImages?.get(image) === false ? false : image;
+  });
 
   const { environmentId } = use(ComposerContextActionsContext);
   const modelKeys = useAtomValue(modelMentionKeysAtom(environmentId ?? ""));

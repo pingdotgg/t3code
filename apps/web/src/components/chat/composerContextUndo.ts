@@ -6,13 +6,17 @@ import type {
   ThreadContextRecord,
 } from "@t3tools/contracts";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
-import { ComposerSideEffectStep } from "@t3tools/client-runtime/composer-editor/draft-history";
+import {
+  type ComposerReplayAttachments,
+  ComposerSideEffectStep,
+} from "@t3tools/client-runtime/composer-editor/draft-history";
 import { getMessages, msg } from "gt-react";
 import { type RefObject, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
-import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import {
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
   composerTargetKey,
@@ -197,13 +201,13 @@ function replayImageChange(
   target: ComposerThreadTarget,
   change: DraftImageChange,
   undo: boolean,
-  reservedAttachments: number,
-  restoredAttachments: number,
+  { reserved, restored, leaving }: ComposerReplayAttachments,
 ): boolean {
   const [out, back] = undo ? [change.added, change.removed] : [change.removed, change.added];
   const store = useComposerDraftStore.getState();
   const { undoableImages } = getOrCreateEntry(composerTargetKey(target));
-  const current = store.getComposerDraft(target)?.images ?? [];
+  const draft = store.getComposerDraft(target);
+  const current = draft?.images ?? [];
   const removed = out.filter(({ id }) => current.some((image) => image.id === id));
   // Undoing a discard can put back an image that had left for good.
   for (const image of removed) undoableImages.set(imageContextReference(image).contextId, true);
@@ -219,9 +223,13 @@ function replayImageChange(
     undoableImages.set(contextId, held ? imageContextReference(held).contextId : undoable);
     if (undoable && !held) added.push(image);
   }
-  const growth = added.length + restoredAttachments - removed.length;
+  // The draft drops these only after this replay, once the chips are gone.
+  const freedSlots =
+    (draft?.files ?? []).filter((file) => leaving.has(fileContextReference(file).contextId))
+      .length + kept.filter(({ id }) => leaving.has(previewAnnotationContextId(id))).length;
+  const growth = added.length + restored - removed.length - freedSlots;
   if (
-    (growth > 0 && reservedAttachments + growth > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) ||
+    (growth > 0 && reserved + growth > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) ||
     added.some((image) => findRepeat(image, kept))
   ) {
     void getMessages().then((m) =>
@@ -234,15 +242,18 @@ function replayImageChange(
     );
     return false;
   }
-  for (const { id } of removed) {
-    releaseAttachmentUpload(id);
-    if (!added.some((image) => image.id === id)) store.removeImage(target, id);
+  for (const image of removed) {
+    releaseAttachmentUpload(image.id);
+    if (added.some(({ id }) => id === image.id)) continue;
+    // Rewriting the prompt here would reach the editor halfway through this transaction.
+    const keepPrompt = leaving.has(imageContextReference(image).contextId);
+    store.removeImage(target, image.id, { keepPrompt });
   }
   const missing = added.filter(({ id, file }) => !store.replaceImageFile(target, id, file));
   store.addImages(
     target,
     missing.map((image) => ({ ...image, previewUrl: URL.createObjectURL(image.file) })),
-    { index: change.index },
+    { index: change.index, freedSlots },
   );
   change.undone = undo;
   return true;
@@ -258,8 +269,8 @@ export function recordImageChangeStep(
   flushSync(() => {});
   editorRef.current?.recordSideEffect(
     new ComposerSideEffectStep(
-      (...slots) => replayImageChange(target, change, false, ...slots),
-      (...slots) => replayImageChange(target, change, true, ...slots),
+      (attachments) => replayImageChange(target, change, false, attachments),
+      (attachments) => replayImageChange(target, change, true, attachments),
     ),
     joinLastStep,
   );

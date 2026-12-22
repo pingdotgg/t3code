@@ -13,10 +13,20 @@ import {
   touchEntry,
 } from "./draftHistoryCache.ts";
 
+/** Attachments an undo or redo moves with its chips, next to what its side effects move. */
+export interface ComposerReplayAttachments {
+  /** Slots taken before the undo or redo. */
+  readonly reserved: number;
+  /** Attachments whose chips come back. */
+  readonly restored: number;
+  /** Context ids of the chips that go away. */
+  readonly leaving: ReadonlySet<string>;
+}
+
 /** A change outside the document, such as an attached image, that undo orders with the text. */
 export class ComposerSideEffectStep extends Step {
   /** Undo and redo call these before they apply; returning false refuses that undo or redo. */
-  readonly run: (reservedAttachments: number, restoredAttachments: number) => boolean;
+  readonly run: (attachments: ComposerReplayAttachments) => boolean;
   readonly revert: ComposerSideEffectStep["run"];
 
   constructor(run: ComposerSideEffectStep["run"], revert: ComposerSideEffectStep["run"]) {

@@ -78,8 +78,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { countPreparingComposerImages, invalidatePendingSubmit } from "./preparingComposerImages";
-import type { DraftImageChange, QueuedAttachmentContextBinding } from "./composerContextUndo";
-import { recordImageChangeStep } from "./composerContextUndo";
+import {
+  type DraftImageChange,
+  type QueuedAttachmentContextBinding,
+  recordImageChangeStep,
+} from "./composerContextUndo";
 import { getOrCreateEntry } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { matchRestorableQueuedAttachment } from "./queuedMessageEdit";

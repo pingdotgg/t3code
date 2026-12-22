@@ -783,10 +783,17 @@ interface ComposerDraftStoreState {
     options?: {
       allowDuplicates?: boolean;
       index?: number;
+      /** Slots of attachments that leave right after this and still count as held. */
+      freedSlots?: number;
       onCapacityExceeded?: (image: ComposerImageAttachment) => void;
     },
   ) => string[];
-  removeImage: (threadRef: ComposerThreadTarget, imageId: string) => void;
+  removeImage: (
+    threadRef: ComposerThreadTarget,
+    imageId: string,
+    /** Leaves the prompt alone when the editor is already removing the image's chip. */
+    options?: { keepPrompt?: boolean },
+  ) => void;
   /** Swaps an image's bytes in place, keeping its id so references and position hold. */
   replaceImageFile: (threadRef: ComposerThreadTarget, imageId: string, file: File) => boolean;
   /** `addedIds` lists appended files; `committedIds` also lists re-picks that replaced a marker. */
@@ -3875,7 +3882,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               }
               if (
                 existing.images.length + existing.files.length + dedupedIncoming.length >=
-                PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+                PROVIDER_SEND_TURN_MAX_ATTACHMENTS + (options?.freedSlots ?? 0)
               ) {
                 capacityRejections.push(image);
                 if (!acceptedPreviewUrls.has(image.previewUrl)) {
@@ -3906,7 +3913,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           capacityRejections.forEach((image) => options?.onCapacityExceeded?.(image));
           return acceptedIds;
         },
-        removeImage: (threadRef, imageId) => {
+        removeImage: (threadRef, imageId, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
@@ -3926,10 +3933,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
-              prompt: removeInlineContextReference(
-                current.prompt,
-                toKindScopedComposerContextId("image", imageId),
-              ).prompt,
+              prompt: options?.keepPrompt
+                ? current.prompt
+                : removeInlineContextReference(
+                    current.prompt,
+                    toKindScopedComposerContextId("image", imageId),
+                  ).prompt,
               images: current.images.filter((image) => image.id !== imageId),
               nonPersistedImageIds: current.nonPersistedImageIds.filter((id) => id !== imageId),
               persistedAttachments: current.persistedAttachments.filter(
