@@ -315,4 +315,14 @@ describe("math in GFM tables", () => {
       expect(checkbox?.position?.start.offset).toBe(source.indexOf("- [ ]"));
     },
   );
+
+  it("splits a row whose dollar units would join the cells its table needs", () => {
+    const source =
+      "| Region | Q3 ($M) | Q4 ($M) |\n|---|--:|--:|\n| x ($M) | y ($M) | z |\n| $x|y$ | 1 | 2 |";
+    const table = parseMarkdownWithMath(source).children[0];
+    if (table?.type !== "table") throw new Error("Missing table");
+    expect(table.children.map((row) => row.children.length)).toEqual([3, 3, 3]);
+    expect(formulas(source)).toEqual([["inline", "x|y"]]);
+    expect(formulas("| ($M) | ($M) |\n\nnext")).toEqual([["inline", "M) | ("]]);
+  });
 });
