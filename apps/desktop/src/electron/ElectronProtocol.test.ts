@@ -193,8 +193,8 @@ describe("ElectronProtocol", () => {
         }
         assert.equal(netFetchMock.mock.calls.length, 0);
 
-        const watches: AbortSignal[] = [];
-        const openWatches = () => watches.filter((signal) => !signal.aborted);
+        const signals: AbortSignal[] = [];
+        const openRequests = () => signals.filter((signal) => !signal.aborted);
         let stream = new TransformStream<Uint8Array, Uint8Array>();
         const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ml-dsa-44");
         const pin = publicKey.export({ format: "der", type: "spki" }).toString("base64url");
@@ -207,7 +207,7 @@ describe("ElectronProtocol", () => {
           });
           const path = new URL(url).pathname;
           const watch = path === DESKTOP_FRONTEND_WATCH_PATH;
-          if (watch) watches.push(init.signal!);
+          signals.push(init.signal!);
           const body = 'new URL(import.meta.url); const directSocketHost = "127.0.0.1:5733/";';
           const digest = NodeCrypto.createHash("sha256").update(body).digest("hex");
           const proof = watch
@@ -233,7 +233,7 @@ describe("ElectronProtocol", () => {
           assert.isUndefined(frontend.current());
         }
         assert.equal(netFetchMock.mock.calls.length, 3);
-        assert.lengthOf(openWatches(), 0);
+        assert.lengthOf(openRequests(), 0);
 
         const server = "https://dev.example.ts.net";
         yield* settings.setCustomFrontend({ server, publicKey: pin });
@@ -241,18 +241,18 @@ describe("ElectronProtocol", () => {
         assert.isDefined(frontend.current());
         yield* frontend.choose({ server: "http://192.168.1.2:5733" }, () => Effect.succeed(false));
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
-        assert.lengthOf(openWatches(), 1);
+        assert.lengthOf(openRequests(), 1);
         for (const path of ["/@vite/client", "/bundledDevClient.mjs"]) {
           const client = yield* request(path);
           const code = yield* Effect.promise(() => client.text());
           assert.include(code, server + path);
           assert.notInclude(code, "127.0.0.1");
         }
-        // A stalled connection is aborted, not only replaced: Chromium allows six per host.
+        // Only the new watch stays open: Chromium allows six connections per host.
         stream = new TransformStream<Uint8Array, Uint8Array>();
         yield* TestClock.adjust(DESKTOP_FRONTEND_HEARTBEAT_MS * 3);
         yield* Deferred.await(changed);
-        assert.deepEqual(openWatches(), watches.slice(-1));
+        assert.deepEqual(openRequests(), signals.slice(-1));
         assert.equal((yield* request("/api/health")).status, 404);
         assert.equal((yield* request("/app.js")).status, 503);
         assert.equal(netFetchMock.mock.calls.at(-1)?.[1].redirect, "error");
@@ -268,7 +268,7 @@ describe("ElectronProtocol", () => {
         const client = yield* request("/@vite/client");
         assert.include(yield* Effect.promise(() => client.text()), server + "/@vite/client");
         yield* frontend.restore;
-        assert.lengthOf(openWatches(), 0);
+        assert.lengthOf(openRequests(), 0);
       }).pipe(Effect.provide(frontendLayer())),
   );
 
