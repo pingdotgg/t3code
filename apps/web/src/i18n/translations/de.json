@@ -10558,8 +10558,10 @@
   "993dcd04611f9571": "Sicher speichern",
   "043331464844229f": "Das kann nicht später gesendet werden",
   "9d43def2d1680c31": "Nur Text kann später gesendet werden. Entferne zuerst die Anhänge und den Kontext.",
+  "afa6fe3dd9b61105": "Das gewählte Modell wird erst verwendet, wenn du jetzt eine Nachricht sendest. Sende zuerst eine oder wechsle das Modell zurück.",
   "38830f231f8e0a00": "Dieser Befehl wird sofort ausgeführt. Sende ihn stattdessen jetzt.",
   "267fbce7240462e9": "Die Nachricht konnte nicht abgebrochen werden",
+  "6fa7b60b4966eeaa": "Sie wurde bereits an den Thread gesendet.",
   "d24ae3f181e09118": "Nachricht geplant",
   "c846def3b8376d57": [
     "Wird am ",

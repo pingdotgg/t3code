@@ -2522,6 +2522,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     thread: activeThread && threadHasStarted(activeThread) ? activeThread : null,
     draftTarget: typeof composerDraftTarget === "string" ? null : composerDraftTarget,
+    runtimeMode,
   });
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;

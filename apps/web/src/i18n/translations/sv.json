@@ -10407,8 +10407,10 @@
   "993dcd04611f9571": "Spara säkert",
   "043331464844229f": "Det här kan inte skickas senare",
   "9d43def2d1680c31": "Endast text kan skickas senare. Ta bort bilagorna och kontexten först.",
+  "afa6fe3dd9b61105": "Modellen du valde används först när du skickar ett meddelande nu. Skicka ett först eller byt tillbaka modellen.",
   "38830f231f8e0a00": "Det här kommandot körs direkt. Skicka det nu i stället.",
   "267fbce7240462e9": "Det gick inte att avbryta meddelandet",
+  "6fa7b60b4966eeaa": "Det har redan skickats till tråden.",
   "d24ae3f181e09118": "Meddelandet är schemalagt",
   "c846def3b8376d57": [
     "Skickas ",

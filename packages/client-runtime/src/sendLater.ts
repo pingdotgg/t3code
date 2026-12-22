@@ -12,12 +12,17 @@ import { parseCodexFeedbackCommand } from "./state/threadFeedback.ts";
 
 const TITLE_MAX_CHARS = 60;
 
-export type SendLaterBlock = "empty" | "context" | "command";
+export type SendLaterBlock = "empty" | "context" | "command" | "model";
 
-/** Why a draft cannot be sent later: scheduled tasks hold plain text and clients do not run them. */
+/**
+ * Why a draft cannot be sent later: scheduled tasks hold plain text, clients do not run them, and
+ * they use the thread's own model, which a pick on another provider only changes with a sent message.
+ */
 export function sendLaterBlock(draft: {
   readonly prompt: string;
   readonly hasContext: boolean;
+  /** The composer shows a model that is not on the thread yet. */
+  readonly modelPending: boolean;
 }): SendLaterBlock | null {
   if (draft.hasContext) return "context";
   const { prompt } = draft;
@@ -29,7 +34,9 @@ export function sendLaterBlock(draft: {
     isSkillReloadCommand(prompt) ||
     parseCodexFeedbackCommand(prompt) !== null
     ? "command"
-    : null;
+    : draft.modelPending
+      ? "model"
+      : null;
 }
 
 /** A one-time task that posts the draft in its thread. The server deletes it once it is answered. */

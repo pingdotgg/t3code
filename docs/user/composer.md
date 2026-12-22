@@ -57,7 +57,7 @@ On web and desktop, write a follow-up in an existing thread, right-click the sen
 
 The message is saved as a one-time [scheduled task](./project-settings.md#scheduled-tasks-and-webhooks). Until it is sent, edit, pause, or run it from **Automations** in the thread details, or delete it in **Settings → Scheduled tasks**. It runs with the thread's model and permission mode at that time.
 
-Only text can be sent later, not attachments or other context. The suggested times are your [snooze](./thread-sidebar.md) options.
+Only text can be sent later, not attachments or other context. The suggested times are your [snooze](./thread-sidebar.md) options. If right-clicking does not open the menu, update T3 Code on the environment: older versions cannot schedule a single message.
 
 ## Queue messages offline on mobile
 

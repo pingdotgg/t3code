@@ -10442,8 +10442,10 @@
   "993dcd04611f9571": "Guardar de forma segura",
   "043331464844229f": "Esto no se puede enviar más tarde",
   "9d43def2d1680c31": "Solo se puede enviar texto más tarde. Quita primero los adjuntos y el contexto.",
+  "afa6fe3dd9b61105": "El modelo que elegiste se usa cuando envías un mensaje ahora. Envía uno primero o vuelve al modelo anterior.",
   "38830f231f8e0a00": "Este comando se ejecuta de inmediato. Envíalo ahora.",
   "267fbce7240462e9": "No se pudo cancelar el mensaje",
+  "6fa7b60b4966eeaa": "Ya se envió al hilo.",
   "d24ae3f181e09118": "Mensaje programado",
   "c846def3b8376d57": [
     "Se envía: ",

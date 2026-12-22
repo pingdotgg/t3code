@@ -11458,8 +11458,10 @@
   "993dcd04611f9571": "Zapisz bezpiecznie",
   "043331464844229f": "Nie można wysłać tego później",
   "9d43def2d1680c31": "Później można wysłać tylko tekst. Najpierw usuń załączniki i kontekst.",
+  "afa6fe3dd9b61105": "Wybrany model zostanie użyty dopiero po wysłaniu wiadomości teraz. Najpierw ją wyślij albo przywróć poprzedni model.",
   "38830f231f8e0a00": "To polecenie działa od razu. Wyślij je teraz.",
   "267fbce7240462e9": "Nie udało się anulować wiadomości",
+  "6fa7b60b4966eeaa": "Została już wysłana do wątku.",
   "d24ae3f181e09118": "Wiadomość zaplanowana",
   "c846def3b8376d57": [
     "Wysłanie: ",

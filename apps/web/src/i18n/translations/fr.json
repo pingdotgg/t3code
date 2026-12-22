@@ -10519,8 +10519,10 @@
   "993dcd04611f9571": "Enregistrer de façon sécurisée",
   "043331464844229f": "Impossible d’envoyer ceci plus tard",
   "9d43def2d1680c31": "Seul du texte peut être envoyé plus tard. Retirez d’abord les pièces jointes et le contexte.",
+  "afa6fe3dd9b61105": "Le modèle choisi n’est utilisé qu’après l’envoi d’un message. Envoyez-en un d’abord ou revenez au modèle précédent.",
   "38830f231f8e0a00": "Cette commande s’exécute immédiatement. Envoyez-la maintenant.",
   "267fbce7240462e9": "Impossible d’annuler le message",
+  "6fa7b60b4966eeaa": "Il a déjà été envoyé dans le fil.",
   "d24ae3f181e09118": "Message planifié",
   "c846def3b8376d57": [
     "Envoi : ",
