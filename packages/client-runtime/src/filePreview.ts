@@ -1,6 +1,11 @@
+import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 import { translatableError } from "./errors/translatable.ts";
-import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
+import {
+  decodeFilePreviewText,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+  isFilePreviewDecodeError,
+} from "@t3tools/shared/filePreview";
 
 export function filePreviewResponseSize(
   response: Pick<Response, "ok" | "status" | "headers">,
@@ -31,8 +36,33 @@ export async function readFilePreviewSize(
   }
 }
 
-/** How long to wait before a cut download is tried again: at once, the connection is still down. */
-export const CUT_DOWNLOAD_RETRY_MS = 2_000;
+const RETRY_DELAY_MS = 2_000;
+
+/**
+ * Runs `download` once more when it fails. It waits first, as the connection is still down at once.
+ * The second try gets a new address, or null when none comes in time: an app that is connecting
+ * can take minutes to get one.
+ */
+export async function downloadWithRetry<T>(
+  download: (newUrl: string | null, isRetry: boolean) => Promise<T>,
+  options: {
+    readonly signal: AbortSignal;
+    readonly canRetry?: (cause: unknown) => boolean;
+    readonly refresh?: () => Promise<string | null>;
+  },
+): Promise<T> {
+  const { signal, canRetry = () => true, refresh = async () => null } = options;
+  try {
+    return await download(null, false);
+  } catch (cause) {
+    if (signal.aborted || isFilePreviewDecodeError(cause) || !canRetry(cause)) throw cause;
+  }
+  const newUrl = Effect.promise(() => refresh().catch(() => null)).pipe(
+    Effect.timeoutOrElse({ duration: RETRY_DELAY_MS, orElse: () => Effect.succeed(null) }),
+    Effect.delay(RETRY_DELAY_MS),
+  );
+  return download(await Effect.runPromise(newUrl, { signal }), true);
+}
 
 /**
  * Consume only a bounded prefix, even when a host ignores the requested HTTP range. React Native

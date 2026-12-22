@@ -1,5 +1,6 @@
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { useAtomValue } from "@effect/atom-react";
+import { downloadWithRetry, filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -53,20 +54,30 @@ class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("Att
   cause: Schema.Defect(),
 }) {}
 
-async function readAttachmentText(url: string, ranged: boolean, signal: AbortSignal) {
+async function readText(url: string, ranged: boolean, fresh: boolean, signal: AbortSignal) {
   const response = await fetch(url, {
     signal,
-    ...(ranged ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } } : {}),
+    headers: {
+      ...(ranged ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {}),
+      ...(fresh ? { "Cache-Control": "no-cache" } : {}),
+    },
   });
-  if (!response.ok)
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Android keeps the start of a cut download, and can return only that part the next time.
+  const size = Math.min(filePreviewResponseSize(response) ?? 0, FILE_TEXT_PREVIEW_MAX_BYTES);
+  if (!response.ok || bytes.byteLength < size)
     throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
-  return decodeFilePreviewText(new Uint8Array(await response.arrayBuffer()));
+  return decodeFilePreviewText(bytes);
 }
 
 const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ranged: boolean }) =>
   Atom.make(
     Effect.tryPromise({
-      try: (signal) => readAttachmentText(key.url, key.ranged, signal),
+      // Not with a new address: that one changes `key.url`, which starts another read.
+      try: (signal) =>
+        downloadWithRetry((_, isRetry) => readText(key.url, key.ranged, isRetry, signal), {
+          signal,
+        }),
       catch: (cause) =>
         new AttachmentTextError({
           message: cause instanceof Error ? cause.message : mNow(msg("Could not read this file.")),

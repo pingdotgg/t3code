@@ -1,4 +1,8 @@
-import { filePreviewResponseSize, readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
+import {
+  downloadWithRetry,
+  filePreviewResponseSize,
+  readFilePreviewSize,
+} from "@t3tools/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
@@ -179,7 +183,7 @@ function ZipArchiveSession(props: {
     const abort = new AbortController();
     controllerRef.current = abort;
     const startedAt = Date.now();
-    void (async () => {
+    const load = async () => {
       const tooLarge = (sizeBytes?: number) => ({
         status: "failed" as const,
         title: mNow(msg("This file is too large to preview.")),
@@ -196,14 +200,7 @@ function ZipArchiveSession(props: {
         void response.body?.cancel().catch(() => undefined);
         return tooLarge(knownSize);
       }
-      if (!response.ok) {
-        return {
-          status: "failed" as const,
-          title: mNow(msg("Couldn't download this ZIP")),
-          detail: mNow(msg("Check the connection to this environment and try again.")),
-          retry: true,
-        };
-      }
+      if (!response.ok) throw new Error(`The ZIP download failed with ${response.status}.`);
       let buffer: ArrayBuffer;
       if (response.body && typeof response.body.getReader === "function") {
         const reader = response.body.getReader();
@@ -245,7 +242,8 @@ function ZipArchiveSession(props: {
       }
       abort.signal.throwIfAborted();
       return openArchive(buffer, abort.signal);
-    })()
+    };
+    void downloadWithRetry(load, { signal: abort.signal })
       .then((next) => {
         if (abort.signal.aborted) return;
         setState(next);

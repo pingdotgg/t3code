@@ -12,10 +12,7 @@ import * as Dialog from "../components/ui/Dialog";
 import { msg, useMessages } from "gt-react-native";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import {
-  CUT_DOWNLOAD_RETRY_MS,
-  readFilePreviewResponse,
-} from "@t3tools/client-runtime/file-preview";
+import { downloadWithRetry, readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import {
   isFilePreviewDecodeError,
   filePreviewKind,
@@ -55,13 +52,17 @@ interface AttachmentTextKey {
   readonly revision: number;
 }
 
-async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
+async function readAttachmentText(
+  key: AttachmentTextKey,
+  signal: AbortSignal,
+  newUrl: string | null,
+) {
   if (isLocalUri(key.uri)) {
     return readFilePreviewResponse({ ok: true, body: new File(key.uri).readableStream() }, signal);
   }
   // Reauthorize before source reads; the opening URL may have expired.
-  let target = key.uri;
-  if (key.authorizedAt === null || Date.now() - key.authorizedAt > STALE_URL_MS) {
+  let target = newUrl ?? key.uri;
+  if (!newUrl && (key.authorizedAt === null || Date.now() - key.authorizedAt > STALE_URL_MS)) {
     const refreshed =
       key.environmentId === null
         ? null
@@ -90,29 +91,25 @@ class AttachmentTextReadError extends Schema.TaggedError<AttachmentTextReadError
   },
 ) {}
 
-const readText = (key: AttachmentTextKey) =>
-  Effect.tryPromise({
-    try: (signal) => readAttachmentText(key, signal),
-    catch: (cause) =>
-      new AttachmentTextReadError({
-        ...(cause instanceof Error
-          ? messageFromError(cause)
-          : translatableMessage(msg("Could not read this file."))),
-        cause,
-      }),
-  });
-
 // Plain-object keys compare structurally (Effect `Equal`/`Hash`). Unmounting the
 // last reader interrupts the read, which aborts the fetch.
 export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
   Atom.make(
-    readText(key).pipe(
-      Effect.catchIf(
-        (error) => !isFilePreviewDecodeError(error.cause),
-        // The environment may have connected again at another address, so sign a new URL.
-        () => Effect.delay(readText({ ...key, authorizedAt: null }), CUT_DOWNLOAD_RETRY_MS),
-      ),
-    ),
+    Effect.tryPromise({
+      try: (signal) =>
+        downloadWithRetry((newUrl) => readAttachmentText(key, signal, newUrl), {
+          signal,
+          refresh: async () =>
+            key.environmentId && refreshAssetUrl(key.environmentId, key.resource, signal),
+        }),
+      catch: (cause) =>
+        new AttachmentTextReadError({
+          ...(cause instanceof Error
+            ? messageFromError(cause)
+            : translatableMessage(msg("Could not read this file."))),
+          cause,
+        }),
+    }),
   ).pipe(Atom.withLabel("attachment-text")),
 );
 
@@ -157,9 +154,8 @@ export function useAttachmentDocument(input: {
   const refreshLocalPreview = useAtomRefresh(localPreviewAtom);
   const remote = useFreshAssetUrl(environmentId, attachment ? null : resource, revision);
   const needsText = kind === "text" || kind === "markdown" || (kind === "html" && !rendered);
-  // The first URL stays until Retry. A dropped connection clears `remote`, but the file may be open
-  // already, or still be loading over a connection of its own. A text of unknown size follows
-  // `remote` instead: nothing tells a cut read of it from a complete one.
+  // The first URL stays until Retry: a dropped connection clears `remote`, but not the file's own
+  // download. A text of unknown size follows `remote`, as nothing shows that a read of it was cut.
   const urlKey = JSON.stringify([environmentId, resource, revision]);
   const [kept, setKept] = useState<{ key: string; url: AuthorizedAssetUrl } | null>(null);
   const freshUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;

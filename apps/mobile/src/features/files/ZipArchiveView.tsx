@@ -1,5 +1,5 @@
 import {
-  CUT_DOWNLOAD_RETRY_MS,
+  downloadWithRetry,
   filePreviewResponseSize,
   readFilePreviewSize,
 } from "@t3tools/client-runtime/file-preview";
@@ -134,10 +134,6 @@ class ZipFailureError extends Schema.TaggedError<ZipFailureError>()("ZipFailureE
 
 const isZipFailureError = Schema.is(ZipFailureError);
 
-/** Anything but a failure of the archive itself is a failed download. */
-const isNetworkFailure = (cause: unknown) =>
-  !isZipFailureError(cause) || cause.failure.title === NETWORK.title;
-
 function errorMessage(cause: unknown, fallback: string, m: M) {
   return cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : fallback;
 }
@@ -251,8 +247,14 @@ function useZipArchive(input: {
     let downloadUrl = uri;
     // oxlint-disable-next-line react/set-state-in-effect -- A new archive load resets its progress.
     setState({ status: "loading", receivedBytes: 0, timeLeft: null });
-    const download = async (m: M) => {
-      downloadUrl = (await refresh()) ?? downloadUrl;
+    const load = async (newUrl: string | null, isRetry: boolean) => {
+      const m = await getMessages();
+      if (sizeBytes > limit) throw new ZipFailureError({ failure: { ...TOO_LARGE, sizeBytes } });
+      if (isLocal) {
+        const file = new File(uri);
+        return openArchive(await file.arrayBuffer(), abort.signal);
+      }
+      downloadUrl = (isRetry ? newUrl : await refresh()) ?? downloadUrl;
       const response = await fetch(downloadUrl, { signal: abort.signal });
       const headerSize = filePreviewResponseSize(response);
       if (response.status === 413 || (headerSize ?? 0) > limit) {
@@ -283,25 +285,13 @@ function useZipArchive(input: {
       abort.signal.throwIfAborted();
       // A dropped connection can end the body early without an error. An attachment never changes, so
       // its own size serves where the response names none.
-      if (bytes.byteLength < (headerSize ?? sizeBytes)) {
+      if (bytes.byteLength < (headerSize ?? sizeBytes))
         throw new ZipFailureError({ failure: NETWORK });
-      }
-      return bytes;
-    };
-    void (async () => {
-      const m = await getMessages();
-      if (sizeBytes > limit) throw new ZipFailureError({ failure: { ...TOO_LARGE, sizeBytes } });
-      if (isLocal) {
-        const file = new File(uri);
-        return openArchive(await file.arrayBuffer(), abort.signal);
-      }
-      const bytes = await download(m).catch(async (cause: unknown) => {
-        if (abort.signal.aborted || !isNetworkFailure(cause)) throw cause;
-        await new Promise((resolve) => setTimeout(resolve, CUT_DOWNLOAD_RETRY_MS));
-        return download(m);
-      });
       return openArchive(bytes, abort.signal);
-    })()
+    };
+    const canRetry = (cause: unknown) =>
+      !isLocal && (!isZipFailureError(cause) || cause.failure.retry);
+    void downloadWithRetry(load, { signal: abort.signal, canRetry, refresh })
       .then((result) => {
         if (!abort.signal.aborted) setState(result);
       })
