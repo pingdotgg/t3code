@@ -377,9 +377,14 @@ function labelText(node: XmlNode): string {
     const number = value ? scriptNumber("sup", value) : undefined;
     if (base && number) return `${number}√${mathGroup([base])}`;
   }
-  if (tag === "mfrac" && parseFloat(node.attrs.linethickness ?? "1") !== 0) {
+  if (tag === "mfrac") {
     const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
-    if (top && bottom && !extra) return `${mathGroup([top])}/${mathGroup([bottom])}`;
+    if (top && bottom && !extra) {
+      // Without a bar it is no division: Pandoc's $\binom{6}{3}$ reads (6 3).
+      if (parseFloat(node.attrs.linethickness ?? "1") === 0)
+        return `${navLabelText(top)} ${navLabelText(bottom)}`.trim();
+      return `${mathGroup([top])}/${mathGroup([bottom])}`;
+    }
   }
   if (node.name === "#text") return node.text;
   const parts = node.children.map(navLabelText);

@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopNetworkCost from "../app/DesktopNetworkCost.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -48,6 +49,7 @@ export interface UpdatesHarnessOptions {
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
   readonly wslBackend?: boolean;
+  readonly metered?: boolean;
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -327,6 +329,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
+    Layer.provide(
+      Layer.succeed(DesktopNetworkCost.DesktopNetworkCost, {
+        isMetered: Effect.fn("DesktopNetworkCost.isMetered")(function* () {
+          return yield* Effect.succeed(options.metered === true);
+        }),
+      }),
+    ),
     Layer.provideMerge(layerUpdater),
     Layer.provideMerge(layerPowerMonitor),
     Layer.provideMerge(layerWindow),

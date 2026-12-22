@@ -20,6 +20,7 @@ import {
   rtfCodePageDecoder,
   rtfFontDecoder,
   rtfStyleFlag,
+  rtfSymbolField,
   symbolGlyph,
   symbolText,
   type RtfCharacterStyle,
@@ -1373,7 +1374,7 @@ function xml(
   odfTextStyles?: OdfTextStyles,
   odfHiddenLayers?: Set<string>,
   partial = false,
-  odfFormula?: (href: string) => XmlNode | undefined,
+  linkedPart?: (reference: string) => XmlNode | undefined,
   wordComplexScript?: WordComplexScript,
   pptxTemplateSymbol?: PptxTemplateSymbol,
 ): XmlNode {
@@ -2347,16 +2348,30 @@ function xml(
       }
     }
     if (
-      odfFormula &&
+      linkedPart &&
       node.name === "object" &&
       node.attrs.href &&
       namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
     ) {
       // Resolved here so notes and paragraphs around the formula see it as text.
-      const math = odfFormula(node.attrs.href);
+      const math = linkedPart(node.attrs.href);
       if (math) {
         // An Impress formula is a shape of its own, not part of a paragraph, so it ends its line.
         node.children = extension === ".odp" ? [math, "\n"] : [math];
+        node.hasText = true;
+      }
+    }
+    if (
+      linkedPart &&
+      office &&
+      node.name === "relIds" &&
+      node.attrs.dm &&
+      !stack.some((ancestor) => ancestor.pptxHidden || ancestor.docxHidden)
+    ) {
+      // Resolved here so a diagram with text replaces its mc:Fallback copy.
+      const diagram = linkedPart(node.attrs.dm);
+      if (diagram) {
+        node.children = [diagram];
         node.hasText = true;
       }
     }
@@ -3260,6 +3275,28 @@ function* table(node: XmlNode): Generator<TextPart, void> {
   }
 }
 
+// SmartArt lists its shapes in one flat list; the parent connections hold the outline's order.
+function* diagramParagraphs(diagram: XmlNode): Generator<XmlNode, void> {
+  const points = new Map([...all(diagram, "pt")].map((point) => [point.attrs.modelId, point]));
+  const nested = Map.groupBy(
+    [...all(diagram, "cxn")]
+      .filter((link) => (link.attrs.type ?? "parOf") === "parOf")
+      .sort((a, b) => Number(a.attrs.srcOrd) - Number(b.attrs.srcOrd)),
+    (link) => link.attrs.srcId,
+  );
+  const pending = [...points.values()].filter((point) => point.attrs.type === "doc");
+  for (let point = pending.pop(); point; point = pending.pop()) {
+    const id = point.attrs.modelId;
+    // Each shape is drawn once, so a damaged file's connection loop ends here.
+    if (!points.delete(id)) continue;
+    yield* [...all(childNamed(point, "t") ?? point, "p")].filter(hasVisibleText);
+    for (const link of nested.get(id)?.toReversed() ?? []) {
+      const next = points.get(link.attrs.destId);
+      if (next) pending.push(next);
+    }
+  }
+}
+
 async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
   if (zip.entryCount > 2048) throw new Truncation("Archive limit");
   const files = new Map<string, string>();
@@ -3751,7 +3788,11 @@ function* rtfParts(
           if (button && field && !hidden(field)) {
             state.skip = false;
             i += button[0].length;
-          } else if (field && !hidden(field)) shownEntry = dropDownChoice(i + 1);
+          } else if (field && !hidden(field)) {
+            shownEntry = dropDownChoice(i + 1);
+            const glyph = rtfSymbolField(source, i + 1);
+            if (glyph) yield glyph;
+          }
         }
         // A drop-down form field with no cached result shows the entry its instruction picks.
         if (control === "ffl" && i + 1 === shownEntry) state.skip = false;
@@ -3929,19 +3970,20 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       odfTextStyles?: OdfTextStyles,
       odfHiddenLayers?: Set<string>,
       partial?: boolean,
-      odfFormula?: (href: string) => XmlNode | undefined,
+      linkedPart?: (reference: string) => XmlNode | undefined,
+      markup = extension,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
         return xml(
           data,
-          extension,
+          markup,
           wordStyles,
           odfTextStyles,
           odfHiddenLayers,
           partial,
-          odfFormula,
+          linkedPart,
           wordComplexScript,
           pptxTemplateSymbol,
         );
@@ -3958,10 +4000,11 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       wordStyles?: WordStyleRunHidden,
       odfTextStyles?: OdfTextStyles,
       odfHiddenLayers?: Set<string>,
-      odfFormula?: (href: string) => XmlNode | undefined,
-    ) => read(name, wordStyles, odfTextStyles, odfHiddenLayers, true, odfFormula);
+      linkedPart?: (reference: string) => XmlNode | undefined,
+    ) => read(name, wordStyles, odfTextStyles, odfHiddenLayers, true, linkedPart);
+    let diagramsCut = false;
     const endIfCut = (tree: XmlNode) => {
-      if (tree.truncated) throw new Truncation("XML node limit");
+      if (tree.truncated || diagramsCut) throw new Truncation("XML node limit");
     };
     const partRels = (name: string) =>
       NodePath.posix.join(
@@ -3975,6 +4018,36 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           .filter((rel) => rel.attrs.TargetMode !== "External")
           .map((rel) => [rel.attrs.Id, rel.attrs]),
       );
+    // SmartArt text lives in its own part. Office writes one per diagram, so a part named again is
+    // damage, and reading it once keeps such a file from multiplying its text.
+    const diagramReader = (name: string) => {
+      let targets: ReturnType<typeof relations> | undefined;
+      const seen = new Set<string>();
+      return (reference: string): XmlNode | undefined => {
+        targets ??= relations(partRels(name));
+        const target = targets.get(reference)?.Target;
+        if (!target) return;
+        const diagramPath = NodePath.posix
+          .resolve(`/${NodePath.posix.dirname(name)}`, target)
+          .slice(1);
+        if (seen.has(diagramPath)) return;
+        seen.add(diagramPath);
+        // Its runs are written as on a slide, in Word files too.
+        const diagram = read(
+          diagramPath,
+          undefined,
+          undefined,
+          undefined,
+          true,
+          undefined,
+          ".pptx",
+        );
+        if (diagram.truncated) diagramsCut = true;
+        const content = [...diagramParagraphs(diagram)];
+        // Like a text box, it holds its own paragraphs inside the one that anchors it.
+        if (content.length) return { name: "txbxContent", attrs: {}, children: content };
+      };
+    };
     // The package relationship names the main part; Word for the web saves word/document2.xml.
     const mainPart = (fallback: string) => {
       const target = has("_rels/.rels")
@@ -4005,7 +4078,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         .resolve(dir, relationTarget("numbering") || "numbering.xml")
         .slice(1);
       const applyTasks = wordTaskListFormatter(files.get(part(numberingPath)));
-      const doc = readText(main, styleRunHidden);
+      const doc = readText(main, styleRunHidden, undefined, undefined, diagramReader(main));
       if (styles) applyWordStyleScripts(doc, styles);
       omitWordFieldCodes(doc);
       let notesCut = false;
@@ -4358,7 +4431,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         }
         const name = NodePath.posix.resolve(`/${presentationDir}`, target).slice(1);
         pptxTemplateSymbol = slideTemplateSymbol(name);
-        const slidePart = readText(name);
+        const slidePart = readText(name, undefined, undefined, undefined, diagramReader(name));
         // Notes pages follow the notes master, not the slide's layout.
         pptxTemplateSymbol = undefined;
         // LibreOffice saves a slide number field with the same placeholder as in ODP.
