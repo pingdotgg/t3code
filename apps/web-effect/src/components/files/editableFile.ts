@@ -19,6 +19,7 @@ import {
   toLineRange,
 } from "../../lib/pierreDiff.ts";
 import { countLineBreaks } from "./lineBreaks.ts";
+import { markLongLineNotes } from "../../lib/longLineNotes.ts";
 
 /** Marks the panel's focus target that hands focus to the editor, as apps/web's. */
 export const FILE_CONTENT_FOCUS_ATTRIBUTE = "data-file-content-focus";
@@ -360,7 +361,10 @@ export const RenderEditableFile = Mount.makeStream(
               );
               Queue.offerUnsafe(queue, { _tag: "Edited", contents, lines });
             },
-            onPostRender: () => mark(current),
+            onPostRender: (fileNode: HTMLElement) => {
+              markLongLineNotes(fileNode);
+              mark(current);
+            },
           };
         };
 
