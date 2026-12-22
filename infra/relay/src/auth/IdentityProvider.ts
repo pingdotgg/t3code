@@ -97,6 +97,14 @@ class ClerkTokenRejected extends Schema.TaggedError<ClerkTokenRejected>()("Clerk
   }
 }
 
+// The Worker builds its layers for every request, so a cache inside the layer would never hit.
+// Requests share only finished key sets: one waiting on another's fetch hangs if that one is dropped.
+let isolateKeySet: { readonly keySet: Jwks.KeySet; readonly fetchedAt: number } | undefined;
+
+export function __resetKeySetCacheForTest(): void {
+  isolateKeySet = undefined;
+}
+
 const makeClerk = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const signature = yield* Signature.Signature;
@@ -113,15 +121,12 @@ const makeClerk = Effect.gen(function* () {
     HttpClient.retryTransient({ times: 2 }),
   );
 
-  // Jwks.makeRemote shares one fetch between callers. A Worker drops a request's I/O when that
-  // request ends, which would leave the others waiting, so each request fetches for itself.
-  let cached: { readonly keySet: Jwks.KeySet; readonly fetchedAt: number } | undefined;
   const loadKeySet = Effect.fn("IdentityProvider.loadKeySet")(function* (kid: string) {
     const now = yield* Clock.currentTimeMillis;
-    if (cached) {
-      const age = now - cached.fetchedAt;
-      const known = cached.keySet.keys.some((key) => key.kid === kid);
-      if (age < (known ? KEY_SET_TTL_MS : UNKNOWN_KEY_REFETCH_MS)) return cached.keySet;
+    if (isolateKeySet) {
+      const age = now - isolateKeySet.fetchedAt;
+      const known = isolateKeySet.keySet.keys.some((key) => key.kid === kid);
+      if (age < (known ? KEY_SET_TTL_MS : UNKNOWN_KEY_REFETCH_MS)) return isolateKeySet.keySet;
     }
     const keySet = yield* clerk
       .get("/v1/jwks")
@@ -129,7 +134,7 @@ const makeClerk = Effect.gen(function* () {
         Effect.flatMap(HttpClientResponse.schemaBodyJson(Jwks.KeySet)),
         Effect.timeout("10 seconds"),
       );
-    cached = { keySet, fetchedAt: now };
+    isolateKeySet = { keySet, fetchedAt: now };
     return keySet;
   });
 

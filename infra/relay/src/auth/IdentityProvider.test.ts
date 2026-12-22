@@ -50,6 +50,7 @@ const makeKey = (kid: string) =>
 
 const makeClerk = Effect.fnUntraced(function* () {
   yield* TestClock.setTime(NOW * 1000);
+  IdentityProvider.__resetKeySetCacheForTest();
   const key = yield* makeKey("ins_1");
   const clerk = {
     keys: [key.jwk],
@@ -99,10 +100,8 @@ const makeClerk = Effect.fnUntraced(function* () {
       ),
     ),
   );
-  const identity = yield* IdentityProvider.IdentityProvider.pipe(
-    Effect.provideContext(yield* Layer.build(layer)),
-  );
-  return { clerk, key, identity };
+  const build = IdentityProvider.IdentityProvider.pipe(Effect.provide(layer, { local: true }));
+  return { clerk, key, build, identity: yield* build };
 });
 
 describe("IdentityProvider", () => {
@@ -184,13 +183,15 @@ describe("IdentityProvider", () => {
 
   it.effect("picks up rotated keys and forgets retired ones without a fetch per token", () =>
     Effect.gen(function* () {
-      const { clerk, identity, key } = yield* makeClerk();
+      const { build, clerk, key } = yield* makeClerk();
       const next = yield* makeKey("ins_2");
       const claims = { exp: NOW + 3600 };
       const oldToken = yield* key.sign({ cat: SESSION }, claims);
       const newToken = yield* next.sign({ cat: SESSION }, claims);
+      // The Worker builds the service again for every request.
       const accepts = (token: string) =>
-        identity.verifySessionToken(token).pipe(
+        build.pipe(
+          Effect.flatMap((identity) => identity.verifySessionToken(token)),
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         );
