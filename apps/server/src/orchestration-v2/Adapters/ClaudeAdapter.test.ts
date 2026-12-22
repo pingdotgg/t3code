@@ -6685,6 +6685,15 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after 4m16s)",
     },
     {
+      name: "429 gateway limit that does not name the model",
+      status: 429,
+      cooldown: "30m0s",
+      seconds: 1800,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (reset after 30m0s)",
+    },
+    {
       name: "429 short retry after without duration",
       status: 429,
       cooldown: "short retry after without duration",
