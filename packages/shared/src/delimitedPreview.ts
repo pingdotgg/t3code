@@ -129,6 +129,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let semicolons = 0;
   let decimalCommas = 0;
   let number: "start" | "integer" | "comma" | "fraction" | "text" = "start";
+  let sawDecimalRecord = false;
   let inHeader = true;
   let dataRecords = 0;
   let hasContent = false;
@@ -157,10 +158,18 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    // Under a comma-free header, a ragged record with semicolons belongs to a semicolon file when
-    // each comma sits in a field that is only a number (1,5), not in text (SKU123,5 boxes).
-    if (recordSemicolons !== headerSemicolons)
-      return headerCommas === 0 && onlyDecimalCommas && recordSemicolons > 0 ? ";" : ",";
+    if (sawDecimalRecord && quotedDelimiter) return quotedDelimiter;
+    if (recordSemicolons !== headerSemicolons) {
+      if (headerCommas > 0) return ",";
+      if (recordCommas === 0) return recordSemicolons > 0 || sawDecimalRecord ? ";" : ",";
+      if (recordSemicolons === 0 || !onlyDecimalCommas) return ",";
+      if (sawDecimalRecord) return ";";
+      // Tea;1,5 is a short semicolon row, but 101,1;2 can also be a comma row under a title line.
+      // Let the next record decide; without evidence there, semicolon wins.
+      sawDecimalRecord = true;
+      quotedDelimiter = undefined;
+      return;
+    }
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
@@ -239,7 +248,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         const delimiter = endRecord();
         if (delimiter !== undefined) return delimiter;
       }
-      if (dataRecords > 0) return quotedDelimiter ?? ",";
+      if (dataRecords > 0) return quotedDelimiter ?? (sawDecimalRecord ? ";" : ",");
       if (inHeader) return quotedDelimiter ?? ",";
       if (inputComplete) return quotedDelimiter ?? (headerSemicolons > headerCommas ? ";" : ",");
       // Trust a comma-free header unless the partial record already rules it out.
