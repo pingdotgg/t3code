@@ -5712,6 +5712,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const pruneWindowMessages =
           window?.pruneOffWindowMessages === true &&
           (fields === undefined || fields.includes("messages"));
+        const useLiveProviderTurnsIndex =
+          filter?.runningProviderTurnsOnly === true &&
+          filter.latestProviderTurnOnly !== true &&
+          filter.latestProviderTurnUsageOnly !== true &&
+          filter.providerTurnIds === undefined &&
+          filter.providerTurnAttemptIds === undefined &&
+          filter.providerTurnAttemptId === undefined &&
+          filter.providerTurnThreadIds === undefined &&
+          recentRunIds === null &&
+          delivery === undefined;
         const [
           runRows,
           attemptRows,
@@ -6250,7 +6260,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${
               filter?.latestProviderTurnOnly === true && filter.providerTurnThreadIds?.length === 1
                 ? sql`INDEXED BY orchestration_v2_projection_provider_turns_thread_ordinal_idx`
-                : sql``
+                : useLiveProviderTurnsIndex
+                  ? sql`INDEXED BY orchestration_v2_projection_provider_turns_live_idx`
+                  : sql``
             }
             WHERE ${threadColumn(
               filter?.providerTurnIds ??
@@ -6287,7 +6299,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       sql`AND provider_thread_id = ${filter.providerTurnThreadIds[0]}`
                     : sql`AND provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnThreadIds)}))`
               }
-              ${filter?.runningProviderTurnsOnly === true ? sql`AND status = 'running'` : sql``}
+              ${
+                filter?.runningProviderTurnsOnly === true
+                  ? useLiveProviderTurnsIndex
+                    ? // SQLite does not infer the partial index predicate IN (...) from status = 'running'.
+                      sql`AND status IN ('starting','running','waiting') AND status = 'running'`
+                    : sql`AND status = 'running'`
+                  : sql``
+              }
               ${
                 filter?.latestProviderTurnUsageOnly === true
                   ? sql`AND json_extract(payload_json, '$.tokenUsage') IS NOT NULL
