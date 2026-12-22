@@ -100,6 +100,10 @@ export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
   {
     readonly startupFailures: Effect.Effect<ReadonlyArray<StartupFailure>>;
+    /** Includes sign-ins behind the one currently shown in Settings. */
+    readonly pendingStartupSignIns: (
+      server: string,
+    ) => Effect.Effect<ReadonlyArray<NonNullable<StartupFailure["signIn"]>>>;
     readonly startupFailureChanges: Stream.Stream<ReadonlyArray<StartupFailure>>;
     readonly reportStartup: (
       threadId: ThreadId,
@@ -338,6 +342,13 @@ const make = Effect.gen(function* () {
     clearFailures((entry) => entry.threadId === threadId);
   return McpProviderSessions.of({
     startupFailures: SubscriptionRef.get(failures).pipe(Effect.map(visibleStartupFailures)),
+    pendingStartupSignIns: Effect.fn("McpProviderSessions.pendingStartupSignIns")(
+      function* (server) {
+        return (yield* SubscriptionRef.get(failures)).flatMap(({ failure }) =>
+          failure.name === server && failure.signIn ? [failure.signIn] : [],
+        );
+      },
+    ),
     startupFailureChanges: SubscriptionRef.changes(failures).pipe(
       Stream.map(visibleStartupFailures),
     ),
@@ -365,6 +376,7 @@ const make = Effect.gen(function* () {
             previous?.definedBy === definedBy &&
             previous.projectId === projectId &&
             previous.canDisable === failure.canDisable &&
+            previous.signIn?.threadId === failure.signIn?.threadId &&
             previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
           )
             return Option.none();
@@ -379,14 +391,14 @@ const make = Effect.gen(function* () {
       return clearFailures(({ failure }) => matches(failure));
     }),
     set: Effect.fn("McpProviderSessions.set")(function* (config) {
-      const replaced = yield* Ref.modify(store, (current) => {
+      const changed = yield* Ref.modify(store, (current) => {
         const previous = current.sessions.get(config.threadId);
         const sessions = new Map(current.sessions).set(config.threadId, config);
         if (previous?.providerSessionId === config.providerSessionId) {
           return [false, { ...current, sessions }] as const;
         }
         return [
-          previous !== undefined,
+          true,
           {
             sessions,
             htmlRenders: withoutThread(current.htmlRenders, config.threadId),
@@ -395,19 +407,19 @@ const make = Effect.gen(function* () {
           },
         ] as const;
       });
-      if (replaced) yield* clearThreadFailures(config.threadId);
+      if (changed) yield* clearThreadFailures(config.threadId);
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
       return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)));
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function* (threadId) {
-      yield* clearThreadFailures(threadId);
       yield* Ref.update(store, (current) => ({
         sessions: withoutThread(current.sessions, threadId),
         htmlRenders: withoutThread(current.htmlRenders, threadId),
         toolResultState: clearThreadToolResults(current.toolResultState, threadId),
         approvalRequests: withoutThread(current.approvalRequests, threadId),
       }));
+      yield* clearThreadFailures(threadId);
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
       function (threadId, input, reference) {

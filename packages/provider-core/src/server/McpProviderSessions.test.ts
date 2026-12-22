@@ -78,7 +78,7 @@ it.effect("keeps one MCP sign-in action until every affected thread recovers", (
     yield* ready(b);
     assert.deepEqual(yield* targets, [a]);
     yield* fail(b);
-    yield* fail(b);
+    yield* fail(a);
     assert.deepEqual(yield* targets, [b]);
     yield* ready(b);
     assert.deepEqual(yield* targets, [a]);
@@ -119,6 +119,11 @@ it.effect("retires only the ending session's failure in a shared Settings row", 
     yield* sessions.reportStartup(a, instance, "docs", null);
     assert.deepEqual(yield* sessions.startupFailures, [row]);
     yield* sessions.clear(b);
+    assert.deepEqual(yield* sessions.startupFailures, []);
+
+    // A late notification can arrive after release on a shared provider process.
+    yield* sessions.reportStartup(b, instance, "docs", { canDisable: true });
+    yield* sessions.set(startupSession(b, "settings", "fresh"));
     assert.deepEqual(yield* sessions.startupFailures, []);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );

@@ -231,14 +231,16 @@ const withHarness = <A, E>(
     readonly noReconnect?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
+    readonly secondServerUrl?: string;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
+    readonly sessions: McpProviderSessions.McpProviderSessions["Service"];
     readonly calls: {
       readonly t3Completed: Array<string>;
       readonly native: Array<string>;
       readonly released: () => number;
-      readonly reconnected: Array<string>;
+      readonly reconnected: Array<[ProviderThreadId, string]>;
     };
   }) => Effect.Effect<A, E>,
 ) => {
@@ -249,7 +251,7 @@ const withHarness = <A, E>(
     t3Completed: [] as Array<string>,
     native: [] as Array<string>,
     released: () => releasedCount,
-    reconnected: [] as Array<string>,
+    reconnected: [] as Array<[ProviderThreadId, string]>,
   };
   const mcpSignIn: ProviderAdapter.ProviderAdapterMcpSignIn = {
     start: () =>
@@ -261,8 +263,8 @@ const withHarness = <A, E>(
     ...(options.noReconnect
       ? {}
       : {
-          reconnect: ({ server }: { readonly server: string }) =>
-            Effect.sync(() => void calls.reconnected.push(server)),
+          reconnect: ({ providerThread, server }) =>
+            Effect.sync(() => void calls.reconnected.push([providerThread.id, server])),
         }),
   };
   const layerDb = SqlitePersistence.layerMemory;
@@ -345,7 +347,7 @@ const withHarness = <A, E>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerGateway, layerSignIn);
+  const layerAll = Layer.mergeAll(layerCore, layerGateway, layerSignIn, McpProviderSessions.layer);
   return Effect.gen(function* () {
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
@@ -373,28 +375,40 @@ const withHarness = <A, E>(
         },
       });
     }
-    if (options.unrouted !== true) {
-      yield* gateway.route({
+    if (options.secondServerUrl) {
+      yield* seedThread({
+        id: otherThreadId,
+        providerThreadId: ProviderThreadId.make("provider-thread-b"),
+        providerSessionId,
+      });
+    }
+    const route = (id: ThreadId, url: string) =>
+      gateway.route({
         enabled: true,
         providerInstanceId: claude,
-        threadId,
-        credentialId: "cred-a",
+        threadId: id,
+        credentialId: `cred-${id}`,
         endpoint: "http://127.0.0.1/mcp",
         authorizationHeader: "Bearer test",
         tools: agentTools(
           [
             {
               name: McpServerName.make("logs"),
-              transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
+              transport: { type: "http", url, headers: [] },
             },
           ],
           [],
           [],
         ),
       });
-    }
+    if (options.unrouted !== true) yield* route(threadId, "https://logs.example/mcp");
+    if (options.secondServerUrl) yield* route(otherThreadId, options.secondServerUrl);
     const service = yield* McpSignIn.McpSignIn;
-    return yield* body({ service, calls });
+    return yield* body({
+      service,
+      calls,
+      sessions: yield* McpProviderSessions.McpProviderSessions,
+    });
   }).pipe(Effect.provide(layerAll));
 };
 
@@ -486,7 +500,7 @@ it.effect("checks the server against current settings, and spares a session alre
         yield* service.start(input);
         yield* service.complete({ ...input, callbackUrl });
         assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
-        assert.deepStrictEqual(calls.reconnected, ["logs"]);
+        assert.deepStrictEqual(calls.reconnected, [[providerThreadId, "logs"]]);
         assert.strictEqual(calls.released(), 0);
       }),
     );
@@ -499,6 +513,46 @@ it.effect("checks the server against current settings, and spares a session alre
         assert.strictEqual(calls.released(), 1);
       }),
     );
+  }),
+);
+
+it.effect("one gateway sign-in reconnects other waiting threads only at the same address", () =>
+  Effect.gen(function* () {
+    for (const same of [true, false]) {
+      const secondServerUrl = same ? "https://logs.example/mcp" : "https://other.example/mcp";
+      yield* withHarness(
+        { enabled: true, routed: true, secondServerUrl },
+        ({ service, calls, sessions }) =>
+          Effect.gen(function* () {
+            const other = {
+              threadId: otherThreadId,
+              providerThreadId: ProviderThreadId.make("provider-thread-b"),
+            };
+            for (const signIn of [other, { threadId, providerThreadId }]) {
+              yield* sessions.reportStartup(signIn.threadId, claude, input.server, {
+                canDisable: false,
+                signIn,
+              });
+            }
+            yield* service.start(input);
+            yield* service.complete({ ...input, callbackUrl });
+            assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+            assert.deepStrictEqual(
+              calls.reconnected,
+              same
+                ? [
+                    [providerThreadId, "logs"],
+                    [other.providerThreadId, "logs"],
+                  ]
+                : [[providerThreadId, "logs"]],
+            );
+            assert.deepStrictEqual(
+              (yield* sessions.startupFailures).map((f) => f.signIn),
+              same ? [] : [other],
+            );
+          }),
+      );
+    }
   }),
 );
 

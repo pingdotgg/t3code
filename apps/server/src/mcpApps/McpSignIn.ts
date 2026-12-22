@@ -367,30 +367,30 @@ const make = Effect.gen(function* () {
    * but a provider that failed it at startup has to connect it again, in the same session. One the
    * agent still holds natively needs its session reopened through the gateway.
    */
-  /** Whether the thread's recorded route to the server still matches its current config. */
-  const routeCurrent = Effect.fn("McpSignIn.routeCurrent")(
+  /** The thread's recorded route, only while it still matches the current config. */
+  const currentRoute = Effect.fn("McpSignIn.currentRoute")(
     function* (input: ProviderMcpSignInStartInput) {
-      if (Option.isNone(gateway) || Option.isNone(settings)) return false;
+      if (Option.isNone(gateway) || Option.isNone(settings)) return undefined;
       const projection = yield* threadManagement.getThreadRecords(input.threadId, [
         "providerThreads",
       ]);
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === input.providerThreadId,
       );
-      if (providerThread === undefined) return false;
+      if (providerThread === undefined) return undefined;
       const routed = yield* gateway.value.signInTarget(
         input.threadId,
         providerThread.providerInstanceId,
         input.server,
       );
-      if (routed === undefined) return false;
+      if (routed === undefined) return undefined;
       const [current, thread] = yield* Effect.all([
         settings.value.getSettings,
         projections.getThreadShell(input.threadId),
       ]);
-      return gatewayStillAllows(current, thread, routed);
+      return gatewayStillAllows(current, thread, routed) ? routed : undefined;
     },
-    (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+    (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
   );
 
   const connectSignedIn = Effect.fn("McpSignIn.connectSignedIn")(function* (
@@ -400,12 +400,37 @@ const make = Effect.gen(function* () {
       ? yield* gateway.value.routes(input.threadId, input.server)
       : false;
     // A route recorded for the server as it was configured then would reach the old address.
-    if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
+    if (!routed || !(yield* currentRoute(input))) return yield* reopenThroughGateway(input);
     const live = yield* resolve(input).pipe(Effect.option);
     if (Option.isNone(live)) return;
     const reconnect = live.value.mcpSignIn.reconnect;
     if (reconnect === undefined) return yield* reopenThroughGateway(input);
     yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
+  });
+
+  // A gateway sign-in belongs to the server, unlike a native agent sign-in. Reconnect
+  // other waiting threads only if their current route accepts this same grant.
+  const connectWaitingThreads = Effect.fn("McpSignIn.connectWaitingThreads")(function* (
+    server: ResolvedMcpServer,
+  ) {
+    if (server.transport.type !== "http" || Option.isNone(oauth)) return;
+    const url = server.transport.url;
+    const client = oauth.value;
+    const waiting = yield* mcpSessions.pendingStartupSignIns(server.name);
+    yield* Effect.forEach(
+      waiting,
+      (signIn) =>
+        Effect.gen(function* () {
+          const input = { ...signIn, server: server.name };
+          const route = yield* currentRoute(input);
+          if (route?.transport.url !== url || !(yield* client.holdsToken(route))) return;
+          yield* connectSignedIn(input);
+          yield* mcpSessions.clearStartupFailures(
+            (entry) => entry.name === server.name && entry.signIn === signIn,
+          );
+        }).pipe(Effect.ignoreCause),
+      { discard: true },
+    );
   });
 
   const complete = Effect.fn("McpSignIn.complete")(
@@ -431,6 +456,7 @@ const make = Effect.gen(function* () {
         forget();
         yield* signedIn(input.server, input);
         yield* connectSignedIn(input);
+        yield* connectWaitingThreads(target.server);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
