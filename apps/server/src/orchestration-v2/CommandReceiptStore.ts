@@ -79,6 +79,14 @@ export interface CommandReceiptStoreV2Shape {
   readonly getProjectByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<Option.Option<ProjectCommandReceiptV2>, CommandReceiptStoreV2Error>;
+  /**
+   * Counts a started attempt and returns the count, this one included. Every attempt that ends
+   * clears the count, so earlier ones still counted died with the server process.
+   */
+  readonly beginAttempt: (
+    commandId: CommandId,
+  ) => Effect.Effect<number, CommandReceiptStoreV2Error>;
+  readonly clearAttempts: (commandId: CommandId) => Effect.Effect<void, CommandReceiptStoreV2Error>;
 }
 
 export class CommandReceiptStoreV2 extends Context.Service<
@@ -193,6 +201,18 @@ const layerBase: Layer.Layer<
           ),
           Effect.mapError((cause) => new CommandReceiptStoreReadError({ commandId, cause })),
         ),
+      beginAttempt: (commandId) =>
+        receipts
+          .beginAttempt({ commandId })
+          .pipe(
+            Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),
+          ),
+      clearAttempts: (commandId) =>
+        receipts
+          .clearAttempts({ commandId })
+          .pipe(
+            Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),
+          ),
     } satisfies CommandReceiptStoreV2Shape);
   }),
 );

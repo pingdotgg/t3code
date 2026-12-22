@@ -1025,6 +1025,9 @@ function threadCreateInitialMessage(
   };
 }
 
+/** How often a message may take the server process down before it is rejected. */
+const MAX_CRASHED_MESSAGE_ATTEMPTS = 3;
+
 // Provider wakes can start follow-up work; monitor updates only report progress.
 // Dispatch takes the parent's lock for follow-ups because intake writes the parent.
 function mayStartSubagentFollowup(
@@ -19772,11 +19775,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   }, withCommandMetrics);
 
+  // A client resends a message whose reply was lost, so one that kills the server would kill it
+  // again after every restart. The receipt comes too late to stop that; the attempt count does not.
+  const dispatchUnlessCrashing: typeof dispatchCommandWithReceipt = (...args) => {
+    const [command] = args;
+    const dispatch = dispatchCommandWithReceipt(...args);
+    const sendsMessage =
+      command.type === "message.dispatch"
+        ? // An accepted steer's follow-up must keep its command ID usable until it commits.
+          command.steerFollowUpOfRunId === undefined
+        : command.type === "thread.create" && command.initialMessage !== undefined;
+    if (!sendsMessage) return dispatch;
+    return Effect.acquireUseRelease(
+      commandReceipts.beginAttempt(command.commandId).pipe(mapDispatchError(command)),
+      (attempts) =>
+        attempts <= MAX_CRASHED_MESSAGE_ATTEMPTS
+          ? dispatch
+          : DateTime.now.pipe(
+              Effect.flatMap((rejectedAt) =>
+                eventSink.commitRejectedCommand({
+                  commandId: command.commandId,
+                  threadId: commandThreadId(command),
+                  commandType: command.type,
+                  rejectedAt,
+                  error: `The T3 Code server stopped unexpectedly ${MAX_CRASHED_MESSAGE_ATTEMPTS} times while handling this message, so it was not sent.`,
+                }),
+              ),
+              mapDispatchError(command),
+              Effect.flatMap((receipt) => replayCommandReceipt(command, receipt)),
+            ),
+      () => commandReceipts.clearAttempts(command.commandId).pipe(Effect.ignore),
+    );
+  };
+
   // Before releasing the thread lock, an accepted Stop must invalidate waiting retries, and a
   // committed move must drop the launch failure of the workspace it left.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
-    const dispatch = dispatchCommandWithReceipt(...args);
+    const dispatch = dispatchUnlessCrashing(...args);
     if (command.type !== "thread.stop" && command.type !== "thread.workspace.move") return dispatch;
     return dispatch.pipe(
       Effect.tap((result) => {

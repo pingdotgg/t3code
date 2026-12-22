@@ -47,6 +47,15 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
       Option.Option<OrchestrationCommandReceipt>,
       OrchestrationCommandReceiptRepositoryError
     >;
+
+    /** Counts a started attempt and returns the count, this one included. */
+    readonly beginAttempt: (
+      input: GetByCommandIdInput,
+    ) => Effect.Effect<number, OrchestrationCommandReceiptRepositoryError>;
+
+    readonly clearAttempts: (
+      input: GetByCommandIdInput,
+    ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>;
   }
 >()("t3/persistence/OrchestrationCommandReceipts/OrchestrationCommandReceiptRepository") {}
 
@@ -156,10 +165,37 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ),
     );
 
+  const beginAttempt: OrchestrationCommandReceiptRepository["Service"]["beginAttempt"] = ({
+    commandId,
+  }) =>
+    sql<{ readonly attempts: number }>`
+      INSERT INTO orchestration_command_attempts (command_id, attempts)
+      VALUES (${commandId}, 1)
+      ON CONFLICT(command_id) DO UPDATE SET attempts = attempts + 1
+      RETURNING attempts
+    `.pipe(
+      Effect.map((rows) => rows[0]?.attempts ?? 1),
+      Effect.mapError(
+        toPersistenceSqlError("OrchestrationCommandReceiptRepository.beginAttempt:query"),
+      ),
+    );
+
+  const clearAttempts: OrchestrationCommandReceiptRepository["Service"]["clearAttempts"] = ({
+    commandId,
+  }) =>
+    sql`DELETE FROM orchestration_command_attempts WHERE command_id = ${commandId}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(
+        toPersistenceSqlError("OrchestrationCommandReceiptRepository.clearAttempts:query"),
+      ),
+    );
+
   return {
     insertIfAbsent,
     upsert,
     getByCommandId,
+    beginAttempt,
+    clearAttempts,
   } satisfies OrchestrationCommandReceiptRepository["Service"];
 });
 

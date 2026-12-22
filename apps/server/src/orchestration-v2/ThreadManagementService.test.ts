@@ -238,6 +238,68 @@ it.effect(
   },
 );
 
+it.effect("rejects a message whose sends keep killing the server, and only that message", () => {
+  const threadId = ThreadId.make("thread:crashing-message");
+  const adapter = makeStubAdapter(codexInstanceId);
+  let planning = adapter.getCapabilities();
+  const layer = makeLayer({ adapters: [{ ...adapter, getCapabilities: () => planning }] });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("command:crashing-message:create"),
+      threadId,
+      projectId: ProjectId.make("project:crashing-message"),
+      title: "Crashing message",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "mobile",
+    });
+    const send = (name: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:${name}`),
+        threadId,
+        messageId: MessageId.make(`message:${name}`),
+        text: name,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "mobile",
+      });
+    // A process that dies leaves its attempt begun and never cleared.
+    const die = (name: string) => receipts.beginAttempt(CommandId.make(`command:${name}`));
+
+    yield* die("crashing");
+    yield* die("crashing");
+    yield* die("crashing");
+    const error = yield* Effect.flip(send("crashing"));
+    expect(error._tag).toBe("OrchestratorCommandPreviouslyRejectedError");
+    expect(yield* Effect.flip(send("crashing"))).toEqual(error);
+
+    // An attempt cut off while the server lives, as by a shutdown, starts the count over.
+    yield* die("interrupted");
+    yield* die("interrupted");
+    const started = yield* Deferred.make<void>();
+    const capabilities = planning;
+    planning = Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+    const cutOff = yield* send("interrupted").pipe(Effect.forkChild);
+    yield* Deferred.await(started);
+    yield* Fiber.interrupt(cutOff);
+    planning = capabilities;
+    yield* die("interrupted");
+    yield* send("interrupted");
+
+    const { messages } = yield* orchestrator.getThreadProjection(threadId);
+    expect(messages.map((message) => message.text)).toEqual(["interrupted"]);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect.each([
   { label: "fails a send that starts a turn", running: false },
   { label: "still steers a running turn", running: true },
