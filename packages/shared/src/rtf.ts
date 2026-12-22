@@ -28,6 +28,9 @@ export const RTF_TAB = /^(?:tab|p(?:mar|ind)tabq[lcr])$/;
 export const RTF_LIST_BULLETS: ReadonlyMap<number, string> = new Map([
   [0xf0b7, "\u2022"],
   [0xf0a7, "\u25aa"],
+  [0xf076, "\u2756"],
+  [0xf0d8, "\u2b9a"],
+  [0xf0fc, "\u2713"],
 ]);
 
 // Word stores Symbol glyphs as U+F000 plus the font byte. Blank entries are glyph pieces.
