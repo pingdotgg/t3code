@@ -21,6 +21,8 @@ import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
+// Each concurrent WAL reader owns a V8 isolate and a SQLite page cache.
+const READER_WORKERS = ServerConfig.isTauriBuild ? 2 : 4;
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
 export const SqliteClientLayer = Context.Reference<typeof NodeSqliteClient.layer>(
@@ -147,7 +149,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
       makeSetup(dbPath),
       sqliteClientLayer({
         filename: dbPath,
-        readerWorker: true,
+        readerWorkers: READER_WORKERS,
         // A slow disk then delays writes instead of freezing every client.
         writerWorker: true,
         spanAttributes: {

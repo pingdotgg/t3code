@@ -6,11 +6,12 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        mpsc, Mutex,
+        mpsc, Arc, Mutex, OnceLock,
     },
     time::Duration,
 };
 use tauri::{webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 struct Backend(Child);
@@ -47,7 +48,7 @@ fn pairing_url(line: &str) -> Option<Url> {
     .then_some(url)
 }
 
-fn start_backend(mut command: Command, home: &Path) -> io::Result<(Backend, Url)> {
+fn start_backend(mut command: Command, home: &Path) -> io::Result<(Backend, mpsc::Receiver<Url>)> {
     std::fs::create_dir_all(home)?;
     #[cfg(windows)]
     {
@@ -99,13 +100,46 @@ fn start_backend(mut command: Command, home: &Path) -> io::Result<(Backend, Url)
             lines.for_each(drop);
         }
     });
-    let url = rx
+    Ok((backend, rx))
+}
+
+fn connect_window(
+    window: &tauri::WebviewWindow,
+    ready: mpsc::Receiver<Url>,
+    home: &Path,
+    server: &OnceLock<Url>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut url = ready
         .recv_timeout(Duration::from_secs(60))
         .map_err(|error| io::Error::other(format!("Local T3 server failed to start: {error}")))?;
     if let Some(port) = url.port() {
-        std::fs::write(port_path, port.to_string())?;
+        std::fs::write(home.join("desktop-port"), port.to_string())?;
     }
-    Ok((backend, url))
+    url.set_path("/");
+    let origin = url.origin();
+    let app = window.app_handle();
+    app.add_capability(
+        tauri::ipc::CapabilityBuilder::new("local-desktop")
+            .local(false)
+            .window("main")
+            .remote(format!("{}/*", origin.ascii_serialization()))
+            .permission("dialog:allow-open")
+            .permission("notification:allow-request-permission")
+            .permission("notification:allow-is-permission-granted")
+            .permission("notification:allow-notify"),
+    )?;
+    app.add_capability(
+        tauri::ipc::CapabilityBuilder::new("integrated-titlebar")
+            .windows(["main", "popup-*"])
+            .remote(format!("{}/*", origin.ascii_serialization()))
+            .permission("core:window:allow-start-dragging")
+            .permission("core:window:allow-toggle-maximize")
+            .permission("core:window:allow-minimize")
+            .permission("core:window:allow-close"),
+    )?;
+    let _ = server.set(url.join("/")?);
+    window.navigate(url)?;
+    Ok(())
 }
 
 fn open_external(app: &tauri::AppHandle, url: &Url) {
@@ -168,42 +202,27 @@ fn main() {
                 ),
                 app.path().app_local_data_dir()?,
             );
-            let (backend, mut url) = start_backend(command, &home)?;
-            url.set_path("/");
-            let origin = url.origin();
-            app.add_capability(
-                tauri::ipc::CapabilityBuilder::new("local-desktop")
-                    .local(false)
-                    .window("main")
-                    .remote(format!("{}/*", origin.ascii_serialization()))
-                    .permission("dialog:allow-open")
-                    .permission("notification:allow-request-permission")
-                    .permission("notification:allow-is-permission-granted")
-                    .permission("notification:allow-notify"),
-            )?;
-            app.add_capability(
-                tauri::ipc::CapabilityBuilder::new("integrated-titlebar")
-                    .windows(["main", "popup-*"])
-                    .remote(format!("{}/*", origin.ascii_serialization()))
-                    .permission("core:window:allow-start-dragging")
-                    .permission("core:window:allow-toggle-maximize")
-                    .permission("core:window:allow-minimize")
-                    .permission("core:window:allow-close"),
-            )?;
+            let (backend, ready) = start_backend(command, &home)?;
+            let server = Arc::new(OnceLock::<Url>::new());
+            let allowed = server.clone();
             let navigation = app.handle().clone();
             let popup = app.handle().clone();
             let next_popup = AtomicUsize::new(0);
-            integrated_titlebar(WebviewWindowBuilder::new(
+            // Warm the WebView without granting a loopback origin until the child announces its port.
+            let window = integrated_titlebar(WebviewWindowBuilder::new(
                 app,
                 "main",
-                WebviewUrl::External(url),
+                WebviewUrl::External(Url::parse("about:blank")?),
             ))
             .title("T3 Code")
             .initialization_script(include_str!("bridge.js"))
             .inner_size(1280., 820.)
             .min_inner_size(680., 480.)
             .on_navigation(move |url| {
-                if url.origin() == origin {
+                let Some(server) = allowed.get() else {
+                    return url.as_str() == "about:blank";
+                };
+                if url.origin() == server.origin() {
                     return true;
                 }
                 open_external(&navigation, url);
@@ -247,7 +266,20 @@ fn main() {
                 }
             })
             .build()?;
+            let _ = window
+                .eval("document.documentElement?.style.setProperty('color-scheme', 'light dark')");
             app.manage(Mutex::new(Some(backend)));
+            tauri::async_runtime::spawn_blocking(move || {
+                if connect_window(&window, ready, &home, &server).is_err() {
+                    let app = window.app_handle().clone();
+                    if app.get_webview_window("main").is_some() {
+                        window
+                            .dialog()
+                            .message("Could not start the local T3 Code server.")
+                            .show(move |_| app.exit(1));
+                    }
+                }
+            });
             Ok(())
         })
         .build(tauri::generate_context!())

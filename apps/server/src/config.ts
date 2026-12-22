@@ -27,6 +27,9 @@ declare const __T3CODE_TELEMETRY_CHANNEL__: ReleaseChannel | undefined;
 export const telemetryChannel: ReleaseChannel =
   typeof __T3CODE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __T3CODE_TELEMETRY_CHANNEL__;
 
+declare const __T3CODE_TAURI__: boolean | undefined;
+export const isTauriBuild = typeof __T3CODE_TAURI__ !== "undefined" && __T3CODE_TAURI__;
+
 export const DEFAULT_PORT = 3773;
 
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);

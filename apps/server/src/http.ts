@@ -71,7 +71,7 @@ import {
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { isDirectRouteRequest } from "./auth/utils.ts";
+import { isDirectRouteRequest, isLoopbackPeerRequest } from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
   annotateEnvironmentRequest,
@@ -1187,7 +1187,21 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       size: number,
       read: ImmutableAsset["read"],
     ) => {
-      if (!immutable || version === undefined || request.method === "HEAD") return response;
+      if (!immutable) return response;
+      // The local WebView reads the bundle over loopback. Recompressing it at startup
+      // costs more than transferring it. Leave explicit encoding preferences to negotiation.
+      if (
+        ServerConfig.isTauriBuild &&
+        isLoopbackHostname(url.value.hostname) &&
+        isLoopbackPeerRequest(request) &&
+        !request.headers["accept-encoding"]?.includes(";")
+      ) {
+        return HttpServerResponse.setHeaders(response, {
+          "content-encoding": "identity",
+          vary: "Accept-Encoding",
+        });
+      }
+      if (version === undefined || request.method === "HEAD") return response;
       let encoded = encodedAssets.get(relativePath);
       if (encoded?.etag !== version) {
         encoded = { etag: version, encodings: new Map() };

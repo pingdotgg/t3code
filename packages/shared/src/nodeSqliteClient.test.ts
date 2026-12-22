@@ -73,7 +73,7 @@ const withReaderClient = <A, E>(
       yield* sql`CREATE TABLE entries(name TEXT NOT NULL)`;
       yield* sql`INSERT INTO entries VALUES ('first')`;
       return yield* use(sql);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorker: true })));
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorkers: 4 })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 const countEntries = (sql: SqlClient.SqlClient) =>
@@ -177,9 +177,7 @@ it.effect.each([false, true])("batches worker results without losing rows (reade
           assert.deepEqual(lengths, [[{ size: 70_000 }], [], [{ size: 70_001 }]]);
         }
       }).pipe(Effect.ensuring(Effect.sync(() => worker.off("message", record))));
-    }).pipe(
-      Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
-    );
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorkers: 4 })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -200,9 +198,9 @@ it.effect("stops an interrupted scan and skips a canceled read queued behind it"
           startImmediately: true,
         });
         const batches: Array<number | "error"> = [];
-        const interrupt = (reply: { rows?: ReadonlyArray<unknown>; more?: boolean }) => {
+        const interrupt = (reply: { rows?: ReadonlyArray<unknown>; batchAck?: Int32Array }) => {
           batches.push(reply.rows?.length ?? "error");
-          if (reply.more) {
+          if (reply.batchAck) {
             scan.interruptUnsafe();
             queued.interruptUnsafe();
           }

@@ -67,7 +67,7 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
     expect(recorded.opened).toContainEqual(
       expect.objectContaining({
         filename: dbPath,
-        readerWorker: true,
+        readerWorkers: 4,
         writerWorker: true,
       }),
     );

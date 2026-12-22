@@ -7,7 +7,7 @@ import "./index.css";
 
 import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
-import { isElectron } from "./env";
+import { isElectron, isTauri } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
@@ -31,8 +31,8 @@ const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
   : null;
 
 const initialRouteLoad = router.load();
-if (isElectron) {
-  // Preload the /_chat route chunk while Electron's root auth check waits on the local server.
+if (isElectron || isTauri) {
+  // Load the chat route while desktop authentication waits on the local server.
   const chatRoute = router.routesById["/_chat"];
   const { matchedRoutes } = router.getMatchedRoutes(router.state.location.pathname);
   if (matchedRoutes.includes(chatRoute)) {

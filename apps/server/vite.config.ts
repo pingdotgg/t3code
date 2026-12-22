@@ -51,6 +51,7 @@ if (!TELEMETRY_CHANNELS.includes(telemetryChannel)) {
 // "bundle" emits the embedded CLI. "1" builds dist-exe/t3 from the bootstrap.
 const packMode = process.env.T3CODE_PACK_EXE;
 const packBootstrap = packMode === "1";
+const packTauri = process.env.T3CODE_PACK_TAURI === "1";
 const packExecutable = packBootstrap || packMode === "bundle";
 const cliAssetDir = process.env.T3CODE_CLI_ASSET_DIR ?? "";
 if (packExecutable && !cliAssetDir) throw new Error("Build the executable with build:exe.");
@@ -141,8 +142,12 @@ export default mergeConfig(
               // Node SEA useCodeCache breaks import(), which the server needs.
               seaConfig: {
                 useCodeCache: false,
-                // The bootstrap loads the embedded CLI with require(esm).
-                execArgv: ["--require-module"],
+                execArgv: [
+                  // The bootstrap loads the embedded CLI with require(esm).
+                  "--require-module",
+                  // NODE_OPTIONS would also change V8's memory policy in terminals and agent CLIs.
+                  ...(packTauri ? ["--max-semi-space-size=16"] : []),
+                ],
                 assets: cliAssets(cliAssetDir),
               },
             },
@@ -161,6 +166,7 @@ export default mergeConfig(
         js: "#!/usr/bin/env node\n",
       },
       define: {
+        __T3CODE_TAURI__: JSON.stringify(packTauri),
         __T3CODE_SERVER_ASSETS__: JSON.stringify(serverAssets),
         __T3CODE_PI_MCP_EXTENSION__: JSON.stringify(
           NodeFS.readFileSync(
