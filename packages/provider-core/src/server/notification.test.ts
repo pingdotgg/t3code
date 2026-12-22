@@ -8,6 +8,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import * as DateTime from "effect/DateTime";
 
 import { backgroundWorkNotification, notificationTurnItem } from "./notification.ts";
@@ -52,6 +53,21 @@ describe("backgroundWorkNotification", () => {
         { kind: "command", label: `${"a".repeat(78)}😀 and more`, outcome: "completed" },
       ]).summary,
       `Command "${"a".repeat(78)}…" finished`,
+    );
+  });
+
+  it("keeps the label of one command whose text reads like two", () => {
+    const report = (label: string) => ({ kind: "command", label, outcome: "completed" }) as const;
+    assert.isUndefined(
+      commandNotificationLabel(backgroundWorkNotification([report("a"), report("b")])),
+    );
+    assert.deepEqual(
+      commandNotificationLabel(backgroundWorkNotification([report('echo "a" and command "b"')])),
+      {
+        label: 'Command "echo "a" and command "b"',
+        command: 'echo "a" and command "b"',
+        suffix: '" finished',
+      },
     );
   });
 });
