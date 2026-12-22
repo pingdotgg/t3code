@@ -2961,6 +2961,9 @@ function hasVisibleText(node: XmlNode): boolean {
 }
 
 const OTHER_LIST_MARKER = /(?:^|;)\s*list-style(?:-type)?\s*:(?![^;]*\bdecimal\b(?!-))/iu;
+const drawsDecimal = (node: XmlNode) =>
+  (node.attrs.type ?? "1") === "1" && !OTHER_LIST_MARKER.test(node.attrs.style ?? "");
+
 // Books that hide the markers in their stylesheet type the numbers into the text.
 function startsWithNumber(item: XmlNode, number: number): boolean {
   let start = "";
@@ -2969,12 +2972,12 @@ function startsWithNumber(item: XmlNode, number: number): boolean {
     else if (typeof part === "object" && "imageDescription" in part) start += part.imageDescription;
     if (start.trimStart().length > 16) break;
   }
-  return new RegExp(`^\\s*[([]?${number}[.)\\]](?:\\s|$)`, "u").test(start);
+  return new RegExp(`^\\s*[([]?${number}[.)\\]](?!\\d)`, "u").test(start);
 }
 
 // A reader draws the numbers that steps and cross-references name; the file only has their items.
 function numberItems(list: XmlNode) {
-  if ((list.attrs.type ?? "1") !== "1" || OTHER_LIST_MARKER.test(list.attrs.style ?? "")) return;
+  if (!drawsDecimal(list)) return;
   const items = children(list).filter((child) => child.name === "li");
   const step = list.attrs.reversed === undefined ? 1 : -1;
   let next = Number.parseInt(list.attrs.start ?? "", 10);
@@ -2982,11 +2985,7 @@ function numberItems(list: XmlNode) {
   for (const item of items) {
     const value = Number.parseInt(item.attrs.value ?? "", 10);
     if (!Number.isNaN(value)) next = value;
-    if (
-      item.hasText &&
-      !OTHER_LIST_MARKER.test(item.attrs.style ?? "") &&
-      !startsWithNumber(item, next)
-    ) {
+    if (item.hasText && drawsDecimal(item) && !startsWithNumber(item, next)) {
       // The number shares the line of the item's first paragraph.
       let line = item;
       for (;;) {
