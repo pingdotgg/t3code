@@ -2475,16 +2475,17 @@ export function PullRequestDetailPanel({
             ) : null}
             {mountedTabs.has("timeline") ? (
               <div className={cn("absolute inset-0", tab !== "timeline" && "invisible")}>
-                {activityPending ? (
-                  <div tabIndex={-1} data-workspace-focus-default className="h-full outline-none">
-                    <PullRequestTimelineGhost />
-                  </div>
-                ) : activityError ? (
+                {activityError ? (
                   <PullRequestActivityUnavailableState
                     error={activityError}
                     term={changeRequestTermKind(terminology)}
+                    refreshing={activityPending}
                     onRetry={activityQuery.refresh}
                   />
+                ) : activityPending ? (
+                  <div tabIndex={-1} data-workspace-focus-default className="h-full outline-none">
+                    <PullRequestTimelineGhost />
+                  </div>
                 ) : (
                   <PullRequestTimelineTab
                     scrollerRef={scrollerRefs.timeline}

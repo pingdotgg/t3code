@@ -16,12 +16,14 @@ export function PullRequestDiffUnavailableState({
   provider,
   url,
   threadRef,
+  refreshing,
   onRetry,
 }: {
   error: string;
   provider: SourceControlProviderKind;
   url: string;
   threadRef: ScopedThreadRef | null;
+  refreshing: boolean;
   onRetry: () => void;
 }) {
   const m = useMessages();
@@ -44,8 +46,8 @@ export function PullRequestDiffUnavailableState({
         <EmptyDescription>{description}</EmptyDescription>
       </EmptyHeader>
       <div className="flex flex-wrap justify-center gap-2">
-        <Button size="sm" variant="default" onClick={onRetry}>
-          <RefreshIcon />
+        <Button size="sm" variant="default" onClick={onRetry} disabled={refreshing}>
+          <RefreshIcon refreshing={refreshing} />
           <T>Try again</T>
         </Button>
         <Button

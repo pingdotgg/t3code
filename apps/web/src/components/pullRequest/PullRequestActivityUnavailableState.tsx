@@ -11,11 +11,13 @@ import type { ChangeRequestTermKind } from "./changeRequestTerm";
 export function PullRequestActivityUnavailableState({
   error,
   term,
+  refreshing,
   onRetry,
   compact = false,
 }: {
   error: string;
   term: ChangeRequestTermKind;
+  refreshing: boolean;
   onRetry: () => void;
   compact?: boolean;
 }) {
@@ -36,8 +38,8 @@ export function PullRequestActivityUnavailableState({
         </T>
       </p>
       <p className="max-w-md text-xs text-muted-foreground">{error}</p>
-      <Button size="sm" variant="outline" onClick={onRetry}>
-        <RefreshIcon aria-hidden size="sm" />
+      <Button size="sm" variant="outline" onClick={onRetry} disabled={refreshing}>
+        <RefreshIcon aria-hidden size="sm" refreshing={refreshing} />
         <T>Retry</T>
       </Button>
     </div>
