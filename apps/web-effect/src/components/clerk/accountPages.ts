@@ -1,3 +1,4 @@
+import { AtomRegistry } from "effect/reactivity";
 import type { CustomPage } from "@clerk/shared/types";
 import { Command } from "effect/ui";
 import { BrowserHost } from "effect/ui/html";
@@ -30,8 +31,12 @@ const PAGES: ReadonlyArray<{
   { url: "t3-chat", label: "T3 Chat", icon: MessageSquare },
 ];
 
-/** What the pages' own queries and commands read from the app. */
-type AccountPageServices = CloudAuth.CloudAuth | DesktopHost.DesktopHost | T3Connect.T3Connect;
+/** What the pages' own queries and commands read from the app, and its registry for AppClock. */
+type AccountPageServices =
+  | AtomRegistry.AtomRegistry
+  | CloudAuth.CloudAuth
+  | DesktopHost.DesktopHost
+  | T3Connect.T3Connect;
 
 /**
  * The roots of the account pages Clerk has mounted, keyed by Clerk's node. Clerk's mount and

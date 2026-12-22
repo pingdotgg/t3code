@@ -66,7 +66,8 @@ it.live("the sidebar issue badge shows the whole issue key, as apps/web (#51015)
     );
     yield* Effect.promise(async () => {
       const badge = () => document.querySelector<HTMLElement>('[aria-label^="Issue ABCDE-1234"]');
-      await expect.poll(badge).not.toBe(null);
+      // The whole app boots in the page first, which takes longer while the suite runs in parallel.
+      await expect.poll(badge, { timeout: 30_000 }).not.toBe(null);
       const key = [...(badge()?.querySelectorAll("span") ?? [])].find(
         (span) => span.textContent === "ABCDE-1234",
       );
