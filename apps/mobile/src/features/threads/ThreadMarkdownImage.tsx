@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
-import { thumbnailAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { imageRevision, thumbnailAssetUrl } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -20,7 +20,7 @@ import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import { useImageAssetUrlState } from "../../state/assets";
+import { type AssetUrlState, useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
@@ -102,6 +102,7 @@ export function ThreadMarkdownImageView(props: {
   readonly cacheKey?: string | undefined;
   readonly unavailable: boolean;
   readonly unavailableDetail?: string | undefined;
+  readonly onUriFailed?: (() => void) | undefined;
   readonly alt: string | null;
   readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
   readonly format?: "svg";
@@ -215,7 +216,10 @@ export function ThreadMarkdownImageView(props: {
                           : { sourceKey: props.sourceKey, size },
                       )
                     }
-                    onError={() => setFailure({ uri: props.uri, failed: true })}
+                    onError={() => {
+                      setFailure({ uri: props.uri, failed: true });
+                      props.onUriFailed?.();
+                    }}
                   />
                 )}
               </ZoomableImagePressable>
@@ -313,10 +317,11 @@ export function ThreadMarkdownImage(props: {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
   const workspaceMutationId = useContext(WorkspaceMutationIdContext);
+  const [failed, setFailed] = useState<AssetUrlState>();
   const imageUrl = useImageAssetUrlState(
     props.environmentId,
     props.resource,
-    props.resource._tag === "media-file" ? workspaceMutationId : undefined,
+    props.resource._tag === "media-file" ? imageRevision(workspaceMutationId, failed) : undefined,
   );
   const assetUrl =
     props.thumbnail && imageUrl._tag === "Success" ? thumbnailAssetUrl(imageUrl) : imageUrl;
@@ -348,6 +353,7 @@ export function ThreadMarkdownImage(props: {
         resource: props.resource,
       })}
       unavailable={assetUrl._tag === "Failure"}
+      onUriFailed={() => setFailed(imageUrl)}
       unavailableDetail={
         assetUrl._tag === "Failure" && assetUrl.reason === "missing-file-access"
           ? gt`This connection cannot read host files. Pair again with a new link to view it.`

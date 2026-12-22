@@ -1,5 +1,5 @@
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
-import type { AssetThumbnail } from "@t3tools/client-runtime/state/assets";
+import { type AssetThumbnail, imageRevision } from "@t3tools/client-runtime/state/assets";
 import type {
   AssetImageDimensions,
   AssetResource,
@@ -26,6 +26,7 @@ import {
 } from "react";
 
 import {
+  type AssetUrlState,
   useAssetUrlRefresh,
   useAssetUrlState,
   useShownImageAssetUrlState,
@@ -240,6 +241,7 @@ export function ChatMarkdownImage(props: {
   /** Drawn here in place of `src`, which everything else still takes. */
   readonly thumbnail?: AssetThumbnail | undefined;
   readonly sourceFailed?: boolean | undefined;
+  readonly onSrcFailed?: (() => void) | undefined;
   readonly unavailableDetail?: string | undefined;
   readonly alt: string;
   readonly copyMarkdown: string | undefined;
@@ -283,6 +285,7 @@ export function ChatMarkdownImage(props: {
     onError: () => {
       setFailedSrc(loadingSrc);
       setLoadedSrc(null);
+      props.onSrcFailed?.();
     },
   });
 
@@ -526,6 +529,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   const resource = props.resource;
   const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
+  const [failed, setFailed] = useState<AssetUrlState>();
   const liveAssetUrl = useAssetUrlState(
     props.environmentId,
     props.pending ? null : resource,
@@ -534,7 +538,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       (resource._tag === "media-file" ||
         resource._tag === "workspace-file" ||
         resource._tag === "draft-workspace-file")
-      ? workspaceMutationId
+      ? imageRevision(workspaceMutationId, failed)
       : undefined,
   );
   const shownAssetUrl = useShownImageAssetUrlState(props.environmentId, resource, liveAssetUrl);
@@ -604,6 +608,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       src={src}
       thumbnail={props.thumbnail && assetUrl._tag === "Success" ? assetUrl.thumbnail : undefined}
       sourceFailed={unavailable}
+      onSrcFailed={() => setFailed(assetUrl)}
       unavailableDetail={unavailableDetail}
       alt={props.alt}
       copyMarkdown={props.copyMarkdown}

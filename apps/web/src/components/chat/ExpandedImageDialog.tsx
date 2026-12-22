@@ -136,9 +136,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const gt = useGT();
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
-  // By index. A file that was replaced meanwhile has a new URL, and the chat may have loaded only
-  // its thumbnail.
-  const [renewedSrcs, setRenewedSrcs] = useState<Readonly<Record<number, string>>>({});
+  const [failedIndex, setFailedIndex] = useState<number>();
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
   const zoomableImageRef = useRef<ZoomableImageHandle>(null);
   // Drawing happens in place over the current image, so the preview around it never moves.
@@ -169,10 +167,17 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const index =
     imageCount > 0 ? (((preview.index + imageOffset) % imageCount) + imageCount) % imageCount : 0;
   const openedItem = preview.images[index];
-  const renewedSrc = renewedSrcs[index];
-  const previewItem = openedItem && renewedSrc ? { ...openedItem, src: renewedSrc } : openedItem;
-  const asset = previewItem?.actionsSource?.asset;
-  const renewSrc = useAssetUrlRefresh(asset?.environmentId ?? null, asset?.resource ?? null);
+  const asset = failedIndex === index ? openedItem?.actionsSource?.asset : undefined;
+  // A file that was replaced meanwhile has a new URL. Asks once for each image.
+  const renewed = useAssetUrlState(
+    asset?.environmentId ?? null,
+    asset?.resource._tag === "media-file" ? asset.resource : null,
+    openedItem?.src,
+  );
+  const previewItem =
+    openedItem?.src && renewed._tag === "Success"
+      ? { ...openedItem, src: renewed.url + new URL(openedItem.src).hash }
+      : openedItem;
   const editedImage = editedImages[index];
   const item =
     previewItem && editedImage
@@ -253,7 +258,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   if (!item) return null;
   const isVideo = item.type === "video";
   const editTarget = editing && !isVideo ? item.edit : undefined;
-  const imageUnavailable = item.src === null || failedImageSrc === item.src;
+  const renewing = renewed._tag === "Success" && renewed.waiting;
+  const imageUnavailable = item.src === null || (failedImageSrc === item.src && !renewing);
   const openOriginalLink =
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
       <OpenMediaLink originalUrl={item.originalUrl} />
@@ -426,7 +432,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   className="h-[min(var(--media-height),40rem)] w-[min(var(--media-width),42rem)] transition-opacity duration-140 ease-out starting:opacity-0 rounded-lg border border-border/70 bg-background p-4 text-xs leading-5 shadow-2xl motion-reduce:transition-none"
                 />
               ) : null
-            ) : item.src === null || failedImageSrc === item.src ? (
+            ) : item.src === null || imageUnavailable ? (
               <ExpandedMediaFailure>
                 <p>
                   {openOriginalLink
@@ -444,17 +450,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 name={item.name}
                 mimeType={itemMimeType(item)}
                 onError={() => {
-                  const fail = () => {
-                    setFailedImageSrc(item.src);
-                    setEditing(false);
-                    setEditStatus({ dirty: false, saving: false });
-                  };
-                  if (renewedSrc || asset?.resource._tag !== "media-file") return fail();
-                  void renewSrc().then((url) => {
-                    if (!url) return fail();
-                    const src = url + new URL(item.src ?? url).hash;
-                    setRenewedSrcs((current) => ({ ...current, [index]: src }));
-                  }, fail);
+                  setFailedIndex(index);
+                  setFailedImageSrc(item.src);
+                  setEditing(false);
+                  setEditStatus({ dirty: false, saving: false });
                 }}
                 overlay={
                   editTarget ? (

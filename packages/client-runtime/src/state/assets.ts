@@ -273,6 +273,19 @@ export function makeRevisionedAssetUrlFamily(
     family(JSON.stringify([target.environmentId, target.input.resource, target.revision]));
 }
 
+/**
+ * An image's revision for the family above. The host refuses the URL of a file that was replaced,
+ * also by somebody else than this thread, so an image that did not load asks for a new one: once
+ * for each content of the file, or a broken image would ask for ever.
+ */
+export const imageRevision = (
+  workspaceMutationId: string | null | undefined,
+  failed: { readonly _tag: "Loading" | "Failure" } | ResolvedAssetUrl | undefined,
+) =>
+  failed?._tag === "Success" && failed.thumbnail
+    ? `${workspaceMutationId}:${failed.fileRevision}`
+    : workspaceMutationId;
+
 export function createAssetEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     EnvironmentRegistry.EnvironmentRegistry | AssetUrlMinter.AssetUrlMinter | R,
