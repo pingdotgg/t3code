@@ -228,6 +228,18 @@ const execInt = (sid = SESSION, extra: Record<string, unknown> = {}) =>
   ev("session.execution.interrupted", { sessionID: sid, ...extra });
 const textEnded = (msg: string, text: string, sid = SESSION) =>
   ev("session.text.ended", { sessionID: sid, assistantMessageID: msg, ordinal: 0, text });
+const reasoningEv = (
+  step: "started" | "delta" | "ended",
+  ordinal: number,
+  data: Record<string, unknown> = {},
+  sid = SESSION,
+) =>
+  ev(`session.reasoning.${step}`, {
+    sessionID: sid,
+    assistantMessageID: "msg_assistant_gap",
+    ordinal,
+    ...data,
+  });
 const delivered = (inboxID: string) =>
   ev("session.inbox.delivered", { sessionID: SESSION, inboxID });
 const stepStarted = (msg = ASSISTANT, label?: string) =>
@@ -696,6 +708,8 @@ const startContinuation = (
   });
 const turnItemTags = (h: AdapterHarness.AdapterHarness) =>
   h.eventsOf("turn_item.updated").map((e) => `${e.turnItem.type}:${e.turnItem.status}`);
+const reasoningNodes = (h: AdapterHarness.AdapterHarness) =>
+  h.eventsOf("node.updated").flatMap((e) => (e.node.kind === "reasoning" ? [e.node] : []));
 const errorItems = (h: AdapterHarness.AdapterHarness) =>
   h.eventsOf("turn_item.updated").flatMap((e) => (e.turnItem.type === "error" ? [e.turnItem] : []));
 const asstTexts = (h: AdapterHarness.AdapterHarness, tid?: ProviderTurnId) =>
@@ -2551,6 +2565,106 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           );
         }
       }),
+  );
+
+  it.effect("publishes one running node per streamed reasoning block", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        reasoningEv("started", 0),
+        ...["Is ", "391 ", "prime?"].map((delta) => reasoningEv("delta", 0, { delta })),
+        reasoningEv("ended", 0, { text: "Is 391 prime?" }),
+        ...["No: ", "17 × 23."].map((delta) => reasoningEv("delta", 1, { delta })),
+        reasoningEv("ended", 1, { text: "No: 17 × 23." }),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      const running = reasoningNodes(harness).filter((node) => node.status === "running");
+      assert.equal(running.length, 2, "redundant running reasoning nodes");
+    }),
+  );
+
+  it.effect("keeps every reasoning update and node end across reconnect and interruption", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        reasoningEv("started", 0),
+        reasoningEv("delta", 0, { delta: "One" }),
+        reasoningEv("delta", 0, { delta: " two" }),
+        reasoningEv("ended", 0, { text: "One two." }),
+        reasoningEv("started", 1),
+        reasoningEv("delta", 1, { delta: "Before" }),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          content: [
+            { type: "reasoning", text: "One two." },
+            { type: "reasoning", text: "" },
+          ],
+          finish: undefined,
+        }),
+        ...openRequests(),
+        reasoningEv("delta", 1, { delta: " and after." }),
+        execInt(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "interrupted");
+      const items = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "reasoning" ? [e.turnItem] : []));
+      const [first, second] = [items[0]!, items.at(-1)!];
+      assert.isBelow(first.ordinal, second.ordinal);
+      assert.deepEqual(
+        items.map((item) => [item.ordinal, item.text, item.streaming]),
+        [
+          [first.ordinal, "One", true],
+          [first.ordinal, "One two", true],
+          [first.ordinal, "One two.", false],
+          [second.ordinal, "Before", true],
+          [first.ordinal, "One two.", false],
+          [second.ordinal, "Before", true],
+          [second.ordinal, "Before and after.", true],
+          [second.ordinal, "Before and after.", false],
+        ],
+      );
+      for (const item of [first, second]) {
+        const nodes = reasoningNodes(harness).filter((node) => node.id === item.nodeId);
+        assert.deepInclude(nodes[0], { status: "running", completedAt: null });
+        assert.deepEqual(nodes.at(-1), {
+          ...nodes[0]!,
+          status: "completed",
+          completedAt: nodes.at(-1)!.completedAt,
+        });
+        assert.isNotNull(nodes.at(-1)!.completedAt);
+      }
+    }),
+  );
+
+  it.effect("republishes a running child's reasoning node for the call that takes it over", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        reasoningEv("delta", 0, { delta: "One" }, CHILD),
+        ...callAgain(),
+        reasoningEv("delta", 0, { delta: " two" }, CHILD),
+        reasoningEv("ended", 0, { text: "One two" }, CHILD),
+        execOk(CHILD),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      const events = harness.events();
+      const takenOver = events.findIndex(
+        (e) => e.type === "subagent.updated" && e.subagent.title === "Again",
+      );
+      assert.isAtLeast(takenOver, 0);
+      assert.isTrue(
+        events
+          .slice(takenOver)
+          .some(
+            (e) =>
+              e.type === "node.updated" &&
+              e.node.kind === "reasoning" &&
+              e.node.status === "running",
+          ),
+      );
+    }),
   );
 
   it.effect.each(["html_preview", "mcp__acme__edit_document", "t3u-1a2b3c4d-github_search_issues"])(
