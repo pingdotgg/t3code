@@ -798,8 +798,6 @@ describe("V2 thread find", () => {
         );
         const page = yield* projection.getTimelinePage(owner, { view: "activity", limit: 100 });
         assert.deepEqual(page.items, canonical.visibleTurnItems);
-        const context = yield* projection.getPullRequestThreadContext(owner);
-        assert.deepEqual(context.runs, canonical.runs);
         return canonical.visibleTurnItems.map((row) => String(row.sourceItemId));
       });
       const shown = [

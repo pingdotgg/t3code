@@ -10457,13 +10457,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               FROM orchestration_v2_projection_run_attempts
               WHERE thread_id = ${threadId}`,
             // Copying one string from the worker costs a fraction of copying a row object per item.
+            // The subquery takes its order from the covering index. An ORDER BY inside the
+            // aggregate would sort every packed row again.
             sql<{ readonly items: string }>`
               SELECT json_group_array(json_array(
-                  item.rowid, item.turn_item_id, item.run_id, item.node_id, item.type, item.status,
-                  item.ordinal, ${includeAttempts ? sql`item.inline_work_output` : sql`0`}
-                ) ORDER BY item.ordinal ASC, item.turn_item_id ASC) AS items
-              FROM orchestration_v2_projection_turn_items AS item
-              WHERE item.thread_id = ${threadId} AND item.inline_work_output >= 0`,
+                rowid, turn_item_id, run_id, node_id, type, status, ordinal, persistent_output
+              )) AS items
+              FROM (
+                SELECT item.rowid AS rowid, item.turn_item_id, item.run_id, item.node_id,
+                  item.type, item.status, item.ordinal,
+                  ${includeAttempts ? sql`item.inline_work_output` : sql`0`} AS persistent_output
+                FROM orchestration_v2_projection_turn_items AS item
+                WHERE item.thread_id = ${threadId} AND item.inline_work_output >= 0
+                ORDER BY item.ordinal ASC, item.turn_item_id ASC
+              )`,
           ],
           { concurrency: "unbounded" },
         );
