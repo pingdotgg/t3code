@@ -137,4 +137,10 @@ export type BinaryWorkerResult =
   | { type: "archive"; entries: ArchiveEntry[] }
   | { type: "entry"; path: string; bytes: Uint8Array<ArrayBuffer> }
   | { type: "sqlite"; tables: { name: string; count: number }[] }
-  | { type: "rows"; table: string; page: number; columns: string[]; rows: string[][] };
+  | {
+      type: "rows";
+      table: string;
+      page: number;
+      columns: string[];
+      rows: Array<Array<string | { blob: number }>>;
+    };

@@ -167,7 +167,7 @@ it("sorts archive folders first, then numbered names in natural order", () => {
   ]);
 });
 
-it("formats singular and plural byte labels for SQLite BLOB cells", async () => {
+it("sends the byte size of SQLite BLOB cells, not their contents", async () => {
   const { default: initSqlJs } = await import("sql.js");
   const SQL = await initSqlJs();
   const db = new SQL.Database();
@@ -185,7 +185,7 @@ it("formats singular and plural byte labels for SQLite BLOB cells", async () => 
       table: "blobs",
       page: 0,
       columns: ["empty", "one", "four"],
-      rows: [["[blob: 0 bytes]", "[blob: 1 byte]", "[blob: 4 bytes]"]],
+      rows: [[{ blob: 0 }, { blob: 1 }, { blob: 4 }]],
     });
   } finally {
     vi.unstubAllGlobals();
