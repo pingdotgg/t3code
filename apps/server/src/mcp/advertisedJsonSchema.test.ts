@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { ModelSelection } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
@@ -134,5 +135,23 @@ it("advertises null for t3_queue beforeRunId, which moves a queued message to th
   };
   expect(schema.properties.beforeRunId).toEqual({
     anyOf: [{ type: "string" }, { type: "null" }],
+  });
+});
+
+it("advertises null for the nested model selection ids a tool accepts as null", () => {
+  const tool = Tool.make("example", {
+    parameters: Schema.Struct({ modelSelection: ModelSelection }),
+  });
+  expect(advertisedJsonSchema(tool)).toMatchObject({
+    properties: {
+      modelSelection: {
+        properties: {
+          provider: { anyOf: [{ type: "string" }, { type: "null" }] },
+          instanceId: { anyOf: [{ type: "string" }, { type: "null" }] },
+          model: { type: "string" },
+        },
+        required: ["model"],
+      },
+    },
   });
 });
