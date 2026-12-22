@@ -25,6 +25,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
@@ -238,6 +239,8 @@ interface Wake {
   readonly events: Array<OpenCode2Client.OpenCode2StreamEvent>;
   running: boolean;
   readonly reports: Array<BackgroundWorkReport>;
+  /** Finished subagents listed as pending until the run that reads their reports is dispatched. */
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly detail: string | null;
   dropped: boolean;
   readonly after: string | undefined;
@@ -314,6 +317,7 @@ interface ThreadState {
       readonly childId: string;
       readonly report: BackgroundWorkReport;
       readonly text: string;
+      readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
     }
   >;
   readonly stoppedChildren: Set<string>;
@@ -1956,19 +1960,34 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(call.state);
     });
 
+    const subagentTask = (call: SubagentCall): OrchestrationV2PendingBackgroundTask => ({
+      taskId: call.nativeId,
+      kind: "subagent",
+      ...(call.title?.trim() ? { description: call.title.trim() } : {}),
+      ...(call.child?.subagent === undefined
+        ? {}
+        : { childThreadId: call.child.subagent.appThread.id }),
+    });
+
+    const undeliveredTasks = (state: ThreadState) =>
+      [...state.reports.values()].flatMap((entry) =>
+        state.stoppedChildren.has(entry.childId) ? [] : entry.tasks,
+      );
+
+    // Without these the thread looks finished between a subagent's end and the run it wakes.
+    const awaitingWake = (state: ThreadState) =>
+      state.subagent === undefined
+        ? [...undeliveredTasks(state), ...state.wakes.flatMap((wake) => wake.tasks)]
+        : [];
+
     const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
       const sessions = sessionsOf(state);
-      const roster: Array<import("@t3tools/contracts").OrchestrationV2PendingBackgroundTask> =
-        runningCalls(state)
-          .filter((call) => call.background)
-          .map((call) => ({
-            taskId: call.nativeId,
-            kind: "subagent" as const,
-            ...(call.title?.trim() ? { description: call.title.trim() } : {}),
-            ...(call.child?.subagent === undefined
-              ? {}
-              : { childThreadId: call.child.subagent.appThread.id }),
-          }));
+      const roster = runningCalls(state)
+        .filter((call) => call.background)
+        .map(subagentTask);
+      // A report lists its calls before they settle one by one.
+      const running = new Set(roster.map((task) => task.taskId));
+      roster.push(...awaitingWake(state).filter((task) => !running.has(task.taskId)));
       for (const [taskId, shell] of shells) {
         if (shell.running && sessions.includes(shell.state)) {
           roster.push({
@@ -2584,6 +2603,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const route = state.providerThread.appThreadId;
       if (route === null || wake.messageId === undefined) return;
       const notification = backgroundWorkNotification(wake.reports);
+      // Also runs when the dispatch is declined or fails, or the thread would wait forever.
+      const release = lock.withPermit(
+        Effect.suspend(() => {
+          if (wake.tasks.length === 0) return Effect.void;
+          wake.tasks = [];
+          return syncRosterAncestors(state);
+        }),
+      );
       yield* continuationRequests.offer({
         threadId: route,
         providerThreadId: state.providerThread.id,
@@ -2592,7 +2619,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         messageId: wake.messageId,
         ...(notification === null ? {} : { notification }),
         dispatchIfCurrent: (dispatch) =>
-          wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
+          (wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch)).pipe(
+            Effect.ensuring(release),
+          ),
+        clearIfCurrent: () => release,
       });
     });
 
@@ -3324,6 +3354,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const takeReports = Effect.fnUntraced(function* (state: ThreadState) {
       const delivered = [...state.reports.values()];
+      const tasks = undeliveredTasks(state);
       state.reports.clear();
       const stopped =
         delivered.length > 0 &&
@@ -3335,11 +3366,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           .interrupt({ sessionID: Session.ID.make(state.sessionId) })
           .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
       }
-      return { delivered, stopped };
+      return { delivered, stopped, tasks };
     });
 
     const onWake = Effect.fnUntraced(function* (state: ThreadState) {
-      const { delivered, stopped } = yield* takeReports(state);
+      const { delivered, stopped, tasks } = yield* takeReports(state);
       if (stopped) return;
       const route = state.providerThread.appThreadId;
       // History begins at whichever OpenCode queued first: a report or another client's prompt.
@@ -3354,6 +3385,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         events: [],
         running: true,
         reports: delivered.map((entry) => entry.report),
+        tasks: route === null ? [] : tasks,
         detail: delivered.length === 0 ? null : delivered.map((entry) => entry.text).join("\n\n"),
         dropped: false,
         after: delivered.at(-1)?.inboxId,
@@ -3472,6 +3504,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             label: "Code Mode script",
             outcome: reportOutcome(stringField(payload.metadata, "state")),
           },
+          tasks: [],
         });
         return;
       }
@@ -3488,6 +3521,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             label: shell?.command ?? payload.description,
             outcome: reportOutcome(stringField(payload.metadata, "state")),
           },
+          tasks: [],
         });
         if (id !== undefined && shell === undefined) {
           const outcome = reportOutcome(stringField(payload.metadata, "state"));
@@ -3569,6 +3603,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childThreadId: call?.child?.subagent?.appThread.id,
           outcome,
         },
+        tasks: [...lost, ...calls].filter((each) => each.background).map(subagentTask),
       });
       const status = state.stoppedChildren.has(childId)
         ? "interrupted"
@@ -3844,6 +3879,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (event.type === "session.inbox.cancelled" || event.type === "session.inbox.delivered") {
         const report = state.reports.get(event.data.inboxID);
         state.reports.delete(event.data.inboxID);
+        if (report !== undefined && report.tasks.length > 0) yield* syncRosterAncestors(state);
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
         const turn = state.active;
