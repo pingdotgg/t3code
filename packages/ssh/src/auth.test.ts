@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { buildSshChildEnvironment, isSshAuthFailure } from "./auth.ts";
@@ -48,6 +48,31 @@ describe("ssh auth", () => {
       assert.equal(env.DISPLAY, "t3code");
       assert.equal(yield* fs.exists(askpassPath), true);
       assert.include(yield* fs.readFileString(askpassPath), 'printf "%s\\n" "$T3_SSH_AUTH_SECRET"');
+    }).pipe(
+      Effect.provide(Layer.merge(NodeServices.layer, Layer.succeed(HostProcess.Platform, "linux"))),
+    ),
+  );
+
+  it.effect("does not answer a security key PIN prompt with the cached secret", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
+      const env = yield* buildSshChildEnvironment({
+        authSecret: "key-passphrase",
+        interactiveAuth: true,
+        askpassDirectory: directory,
+        baseEnv: {},
+      });
+
+      const output = yield* spawner.string(
+        ChildProcess.make(
+          "sh",
+          [env.SSH_ASKPASS ?? "", "Enter PIN for ED25519-SK key /home/me/.ssh/id_ed25519_sk: "],
+          { env, extendEnv: true },
+        ),
+      );
+      assert.notInclude(output, "key-passphrase");
     }).pipe(
       Effect.provide(Layer.merge(NodeServices.layer, Layer.succeed(HostProcess.Platform, "linux"))),
     ),
