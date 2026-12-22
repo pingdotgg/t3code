@@ -44,7 +44,7 @@ const readCatalog = <E>(
             hidden: agent.hidden,
           })),
         ),
-        Effect.timeout("3 seconds"),
+        Effect.timeout("1 second"),
         Effect.orElseSucceed((): ReadonlyArray<OpenCode2Agent> => []),
       ),
     },
