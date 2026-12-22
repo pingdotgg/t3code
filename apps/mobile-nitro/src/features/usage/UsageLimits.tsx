@@ -9,6 +9,7 @@ import {
   collectLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
+  paceTickCrossesText,
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
@@ -22,10 +23,18 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { memo, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  memo,
+  type ReactNode,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, useRootContext, View, type ViewRef } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
@@ -137,7 +146,11 @@ function AccountChip(props: { readonly email: string }) {
 const FILL = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 } as const;
 
 /** Where the window would be at an even burn rate, with a card-colored gap so it reads on any fill. */
-function PaceTick(props: { readonly timeLeft: number | null }) {
+function PaceTick(props: {
+  readonly timeLeft: number | null;
+  /** The tick would run through the segment's number, so only its ends show. */
+  readonly crossesText?: boolean;
+}) {
   const theme = useTheme();
   const fraction = paceTickFraction(props.timeLeft);
   if (fraction === null) return null;
@@ -149,12 +162,68 @@ function PaceTick(props: { readonly timeLeft: number | null }) {
         style={{ background: theme.groupedCard }}
       >
         <View
-          layout={{ width: 2, flex: 1 }}
+          layout={{ width: 2, ...(props.crossesText ? { height: 4 } : { flex: 1 }) }}
           style={{ background: theme.foreground, cornerRadius: 1 }}
         />
+        {props.crossesText ? (
+          <>
+            <View layout={{ flex: 1 }} />
+            <View
+              layout={{ width: 2, height: 4 }}
+              style={{ background: theme.foreground, cornerRadius: 1 }}
+            />
+          </>
+        ) : null}
       </View>
       {fraction < 1 ? <View layout={{ flex: 1 - fraction }} /> : null}
     </View>
+  );
+}
+
+/** A pooled segment's pace tick and number, measured so the tick does not strike the number out. */
+function SegmentNumber(props: { readonly timeLeft: number | null; readonly number: number }) {
+  const { timeLeft, number } = props;
+  const theme = useTheme();
+  const controller = useRootContext();
+  const segment = useRef<ViewRef | null>(null);
+  const text = useRef<ViewRef | null>(null);
+  const [crossesText, setCrossesText] = useState(false);
+  // Nitro has no layout event, so frames are read after layout and again when the screen resizes.
+  useLayoutEffect(() => {
+    if (timeLeft === null) return;
+    let frame: number | undefined;
+    const measure = () => {
+      frame = undefined;
+      if (!segment.current || !text.current) return;
+      const { x, width } = text.current.getFrame();
+      const span = { start: x, end: x + width };
+      setCrossesText(paceTickCrossesText(timeLeft, segment.current.getFrame().width, [span]));
+    };
+    const schedule = () => {
+      frame ??= requestAnimationFrame(measure);
+    };
+    schedule();
+    const resize = controller.addOnSizeChangedListener(schedule);
+    return () => {
+      resize.remove();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [controller, timeLeft]);
+  return (
+    <>
+      <PaceTick timeLeft={timeLeft} crossesText={crossesText} />
+      <View
+        ref={segment}
+        layout={{ ...FILL, justifyContent: "center", alignItems: "center" }}
+        isUserInteractionEnabled={false}
+      >
+        <View ref={text}>
+          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+            {String(number)}
+          </Text>
+        </View>
+      </View>
+    </>
   );
 }
 
@@ -234,6 +303,8 @@ function PoolWindowRow(props: {
             ? Math.min(100 - remaining, member.refillPercent)
             : 0;
           const timeLeft = paceRemainingPercent(window, now);
+          const tickPercent =
+            timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
           const fill = (
             <>
               {displayed > 0 ? (
@@ -269,9 +340,6 @@ function PoolWindowRow(props: {
                   )}
                 </View>
               ) : null}
-              <PaceTick
-                timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-              />
             </>
           );
           if (single) {
@@ -282,6 +350,7 @@ function PoolWindowRow(props: {
                 style={{ background: theme.subtle, cornerRadius: 4 }}
               >
                 {fill}
+                <PaceTick timeLeft={tickPercent} />
               </View>
             );
           }
@@ -293,14 +362,7 @@ function PoolWindowRow(props: {
               style={{ background: theme.subtle, cornerRadius: 6 }}
             >
               {fill}
-              <View
-                layout={{ ...FILL, justifyContent: "center", alignItems: "center" }}
-                isUserInteractionEnabled={false}
-              >
-                <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-                  {String(index + 1)}
-                </Text>
-              </View>
+              <SegmentNumber timeLeft={tickPercent} number={index + 1} />
             </Pressable>
           );
         })}

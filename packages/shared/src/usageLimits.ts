@@ -972,6 +972,19 @@ export function paceRemainingPercent(
   return elapsed === null ? null : Math.round((1 - elapsed) * 100);
 }
 
+/** Whether the 2px pace tick, kept 3px inside a bar `width` wide, touches text drawn on that bar. */
+export function paceTickCrossesText(
+  tickPercent: number,
+  width: number,
+  texts: Iterable<{ readonly start: number; readonly end: number }>,
+): boolean {
+  const x = Math.min(Math.max((width * tickPercent) / 100, 3), width - 3);
+  for (const { start, end } of texts) {
+    if (end > start && x + 2 > start && x - 2 < end) return true;
+  }
+  return false;
+}
+
 export type LimitPace = "ahead" | "on" | "under";
 
 export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPace | null {

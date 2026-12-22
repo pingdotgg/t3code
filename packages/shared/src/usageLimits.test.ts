@@ -20,6 +20,7 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  paceTickCrossesText,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
@@ -235,6 +236,23 @@ describe("pace", () => {
     expect(paceOf(window, now)).toBe("under");
     expect(paceOf({ ...window, usedPercent: 62 }, now)).toBe("on");
     expect(paceOf({ ...window, usedPercent: 80 }, now)).toBe("ahead");
+  });
+  it.each([
+    ["through centred text", 50, [{ start: 46, end: 54 }], true],
+    ["beside the text", 40, [{ start: 46, end: 54 }], false],
+    [
+      "through the second text",
+      90,
+      [
+        { start: 8, end: 40 },
+        { start: 70, end: 95 },
+      ],
+      true,
+    ],
+    ["clamped onto text at the end", 100, [{ start: 90, end: 96 }], true],
+    ["at a hidden label", 50, [{ start: 50, end: 50 }], false],
+  ])("detects a pace tick %s", (_, tickPercent, texts, crosses) => {
+    expect(paceTickCrossesText(tickPercent, 100, texts)).toBe(crosses);
   });
 });
 

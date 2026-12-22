@@ -15,6 +15,7 @@ import {
   type LimitPace,
   paceOf,
   paceRemainingPercent,
+  paceTickCrossesText,
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
@@ -106,19 +107,30 @@ function paceMarkStyles(timeLeft: number | null) {
 
 /**
  * Pace mark styles for the bar given the returned ref. Below 6px there is no room for the gap
- * and tick, so the bar draws neither, as the mobile bars do.
+ * and tick, so the bar draws neither, as the mobile bars do. `crossesText` is true while the tick
+ * would run through a child of one of the bar's `data-pace-labels` elements.
  */
 export function usePaceMark(timeLeft: number | null) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [roomy, setRoomy] = useState(false);
+  const [crossesText, setCrossesText] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the bar DOM width before paint and remeasures through a ResizeObserver
   useLayoutEffect(() => {
     if (!bar) return;
-    const measure = () => setRoomy(bar.getBoundingClientRect().width >= 6);
+    const labels = () => [...bar.querySelectorAll("[data-pace-labels] > *")];
+    const measure = () => {
+      const { left, width } = bar.getBoundingClientRect();
+      setRoomy(width >= 6);
+      const texts = labels().map((label) => {
+        const rect = label.getBoundingClientRect();
+        return { start: rect.left - left, end: rect.right - left };
+      });
+      setCrossesText(timeLeft !== null && paceTickCrossesText(timeLeft, width, texts));
+    };
     measure();
-    return observeResize(bar, measure);
-  }, [bar]);
-  return [setBar, roomy ? paceMarkStyles(timeLeft) : null] as const;
+    return observeResize([bar, ...labels()], measure);
+  }, [bar, timeLeft]);
+  return [setBar, roomy ? paceMarkStyles(timeLeft) : null, crossesText] as const;
 }
 
 function WindowBar({

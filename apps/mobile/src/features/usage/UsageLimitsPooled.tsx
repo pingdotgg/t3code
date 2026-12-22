@@ -10,6 +10,7 @@ import {
   collectLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
+  paceTickCrossesText,
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
@@ -22,7 +23,7 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
-import { Pressable, View } from "react-native";
+import { type LayoutChangeEvent, Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -82,12 +83,20 @@ function AccountChip({ email }: { readonly email: string }) {
   );
 }
 
+interface TextSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
 // Same gap-and-tick as the Limits rows: two clipped copies of the segment leave a see-through gap.
+// Where the tick would run through one of `texts`, only its ends show, above and below the text.
 function PaceGap({
   timeLeft,
+  texts = [],
   children,
 }: {
   readonly timeLeft: number | null;
+  readonly texts?: readonly (TextSpan | undefined)[];
   readonly children: ReactNode;
 }) {
   const [width, setWidth] = useState(0);
@@ -95,6 +104,13 @@ function PaceGap({
     timeLeft === null || width < 6
       ? null
       : Math.min(Math.max((width * timeLeft) / 100, 3), width - 3);
+  const crossesText =
+    timeLeft !== null &&
+    paceTickCrossesText(
+      timeLeft,
+      width,
+      texts.filter((text) => text !== undefined),
+    );
   return (
     <View
       pointerEvents="none"
@@ -121,9 +137,18 @@ function PaceGap({
           ))}
       {tickX !== null ? (
         <View
-          className="absolute top-0.5 bottom-0.5 w-0.5 rounded-full bg-foreground"
+          className="absolute top-0.5 bottom-0.5 w-0.5 justify-between"
           style={{ left: tickX - 1 }}
-        />
+        >
+          {crossesText ? (
+            <>
+              <View className="h-1 rounded-full bg-foreground" />
+              <View className="h-1 rounded-full bg-foreground" />
+            </>
+          ) : (
+            <View className="flex-1 rounded-full bg-foreground" />
+          )}
+        </View>
       ) : null}
     </View>
   );
@@ -208,6 +233,11 @@ function PoolWindowRow({
   const gt = useGT();
   const m = useMessages();
   const [barWidth, setBarWidth] = useState(0);
+  const [textSpans, setTextSpans] = useState<Readonly<Record<string, TextSpan>>>({});
+  const measureText = (id: string) => (event: LayoutChangeEvent) => {
+    const { x, width } = event.nativeEvent.layout;
+    setTextSpans((previous) => ({ ...previous, [id]: { start: x, end: x + width } }));
+  };
   // Each segment needs room for its account, percent and reset to label itself.
   const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
   const inlineLabels = wide && segmentWidth >= 96;
@@ -319,6 +349,10 @@ function PoolWindowRow({
         const timeLeft = paceRemainingPercent(window, now);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
         const resetsIn = resetLabels(window, now, m)?.compact;
+        const showReset = inlineReset && Boolean(resetsIn || credits);
+        const numberId = `number:${account.key}`;
+        const nameId = `name:${account.key}`;
+        const resetId = `reset:${account.key}`;
         return (
           <Pressable
             key={account.key}
@@ -338,6 +372,11 @@ function PoolWindowRow({
           >
             <PaceGap
               timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+              texts={
+                inlineLabels
+                  ? [textSpans[nameId], showReset ? textSpans[resetId] : undefined]
+                  : [textSpans[numberId]]
+              }
             >
               <View className="absolute inset-0 rounded-md bg-subtle" />
               <View className="absolute inset-0 overflow-hidden rounded-md">
@@ -353,7 +392,10 @@ function PoolWindowRow({
                 pointerEvents="none"
                 className="absolute inset-0 flex-row items-center justify-between gap-2 overflow-hidden rounded-md px-2"
               >
-                <View className="min-w-0 shrink flex-row items-center gap-1.5">
+                <View
+                  className="min-w-0 shrink flex-row items-center gap-1.5"
+                  onLayout={measureText(nameId)}
+                >
                   {account.email ? <AccountChip email={account.email} /> : null}
                   {account.email && !(account.displayName && inlineName) ? null : (
                     <Text
@@ -367,8 +409,11 @@ function PoolWindowRow({
                     {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
                   </Text>
                 </View>
-                {inlineReset && (resetsIn || credits) ? (
-                  <View className="shrink-0 flex-row items-center gap-1 rounded bg-grouped-card/85 px-1.5 py-0.5">
+                {showReset ? (
+                  <View
+                    className="shrink-0 flex-row items-center gap-1 rounded bg-grouped-card/85 px-1.5 py-0.5"
+                    onLayout={measureText(resetId)}
+                  >
                     {resetsIn ? (
                       <>
                         <SymbolView
@@ -400,6 +445,7 @@ function PoolWindowRow({
                 <Text
                   numberOfLines={1}
                   className="max-w-full shrink text-xs font-t3-medium tabular-nums text-foreground"
+                  onLayout={measureText(numberId)}
                 >
                   {index + 1}
                 </Text>

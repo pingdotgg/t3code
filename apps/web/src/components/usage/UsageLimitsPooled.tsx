@@ -413,7 +413,7 @@ function SegmentTriggers({
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef, paceMark] = usePaceMark(
+  const [segmentRef, paceMark, paceCrossesText] = usePaceMark(
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
   );
   const m = useMessages();
@@ -499,17 +499,32 @@ function SegmentTriggers({
         {paceMark ? (
           <span
             aria-hidden
-            className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+            className={cn(
+              "absolute inset-y-0.5 w-0.5 -translate-x-1/2",
+              paceCrossesText ? "flex flex-col justify-between" : "rounded-full bg-foreground",
+            )}
             style={paceMark.tick}
-          />
+          >
+            {/* Only the ends show where the line would run through the text. */}
+            {paceCrossesText ? (
+              <>
+                <span className="h-0.75 rounded-full bg-foreground @2xl/pool:h-1" />
+                <span className="h-0.75 rounded-full bg-foreground @2xl/pool:h-1" />
+              </>
+            ) : null}
+          </span>
         ) : null}
         <span
           aria-hidden
+          data-pace-labels
           className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"
         >
-          {index}
+          <span>{index}</span>
         </span>
-        <div className="relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs @2xl/pool:flex">
+        <div
+          data-pace-labels
+          className="relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs @2xl/pool:flex"
+        >
           {showAccountName ? (
             <AccountName
               account={account}
