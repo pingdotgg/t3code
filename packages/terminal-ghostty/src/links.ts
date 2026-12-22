@@ -36,7 +36,7 @@ const URL_PATTERN = new RegExp(
   String.raw`https?://(?:[${WORD}\-.~:/?#@!$&*+,;=%]|\([^\s()]*\)|\[[^\s[\]]*\])+(?<![.,:;!?*])`,
   "giu",
 );
-// `/(home)/` and `report(1).pdf` are names. A group that ends the URL is not: `a.cs(3,7)` is a position.
+// `/(home)/` and `report(1).pdf` are names. A group that ends the URL is left to the position after it.
 const FILE_URL_PATTERN = new RegExp(
   String.raw`file://(?:[^\s"'\x60<>()]|\([^\s"'\x60<>()]*\)(?=[${WORD}%/\\\-]|\.[${WORD}]))+(?<![.,:;!?*])`,
   "giu",
@@ -72,8 +72,11 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     links.push({ kind: "url", text, start, end: start + text.length });
   for (const { 0: url, index: start } of line.matchAll(FILE_URL_PATTERN)) {
     const end = start + url.length;
-    const [, row, column, lineRow] =
+    const [suffix = "", row, column, lineRow] =
       (!/#|:\d+$/u.test(url) && POSITION_AFTER_PATH_PATTERN.exec(line.slice(end))) || [];
+    // `a.cs(3,7)` may itself be the file's name, so that reading comes first.
+    if (/^\(\S+$/u.test(suffix))
+      links.push({ kind: "path", text: url + suffix, start, end: end + suffix.length });
     const position = (row ?? lineRow) ? `:${row ?? lineRow}${column ? `:${column}` : ""}` : "";
     const text = `${url}${position}`.replace(
       /:(\d+)(?::(\d+))?$/u,
