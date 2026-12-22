@@ -4,23 +4,28 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import type { HttpClientError } from "effect/http";
 import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
+import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
+import { UNTRUSTED_CERTIFICATE_CODES } from "../httpClientErrors.ts";
 import { expandHomePath } from "../os-jank.ts";
 import type { SpeechModel } from "./model.ts";
 
 /** `filename` is the path inside the Hugging Face repository; `url` replaces that source. */
-export type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256"> & {
+export type ModelFile = Pick<
+  SpeechModel,
+  "id" | "filename" | "revision" | "size" | "sha256" | "superseded"
+> & {
   readonly url?: string;
 };
 
@@ -35,6 +40,73 @@ class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadErr
   override get message(): string {
     return `Speech model download failed: ${this.reason}${this.status === undefined ? "" : ` ${this.status}`}.`;
   }
+}
+
+const isSpeechModelDownloadError = Schema.is(SpeechModelDownloadError);
+
+// Node's fetch wraps TLS and socket error codes inside generic TypeErrors.
+function nodeErrorCode(cause: unknown): string | undefined {
+  let current = cause;
+  for (let depth = 0; depth < 4 && current !== undefined && current !== null; depth += 1) {
+    if (
+      Predicate.hasProperty(current, "code") &&
+      typeof current.code === "string" &&
+      /^[A-Z0-9_]{1,64}$/.test(current.code)
+    ) {
+      return current.code;
+    }
+    current = Predicate.hasProperty(current, "cause") ? current.cause : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Bounded user-facing detail for a model download failure. Keeps URLs, headers,
+ * paths, and raw defect text out of HTTP error responses.
+ */
+export function describeSpeechModelDownloadFailure(error: unknown): string | undefined {
+  if (isSpeechModelDownloadError(error)) {
+    switch (error.reason) {
+      case "status":
+        return error.status === undefined
+          ? "The model download server rejected the request."
+          : `The model download server answered with HTTP ${error.status}.`;
+      case "verification":
+        return "The downloaded model failed integrity verification. Try downloading it again.";
+      case "size":
+      case "range":
+        return "The model download returned unexpected data. Try downloading it again.";
+    }
+  }
+  if (HttpClientError.isHttpClientError(error)) {
+    const reason = error.reason;
+    if (reason._tag === "StatusCodeError") {
+      return `The model download server answered with HTTP ${reason.response.status}.`;
+    }
+    if (reason._tag === "TransportError") {
+      const code = nodeErrorCode(reason.cause);
+      if (code !== undefined && UNTRUSTED_CERTIFICATE_CODES.has(code)) {
+        return `The model download's TLS certificate is not trusted (${code}). If this environment uses a proxy or private CA, set NODE_USE_SYSTEM_CA=1 or add the CA to NODE_EXTRA_CA_CERTS and restart.`;
+      }
+      if (code !== undefined) return `Could not reach the model download server (${code}).`;
+      return "Could not reach the model download server. Check this environment's connection and try again.";
+    }
+    if (reason._tag === "DecodeError") {
+      const code = nodeErrorCode(reason.cause);
+      return code === undefined
+        ? "The model download connection was interrupted. Try downloading it again."
+        : `The model download connection was interrupted (${code}). Try downloading it again.`;
+    }
+  }
+  if (PlatformError.isPlatformError(error) && error.reason.module === "FileSystem") {
+    const code = nodeErrorCode(error.reason.cause);
+    if (code === "ENOSPC") return "Not enough disk space on this environment to save the model.";
+    if (code === "EROFS") return "The model directory on this environment is read-only.";
+    if (code === "EACCES" || code === "EPERM" || error.reason._tag === "PermissionDenied") {
+      return "This environment does not have permission to write the model file.";
+    }
+  }
+  return undefined;
 }
 
 type SpeechModelDownloadProgress = {
@@ -55,7 +127,7 @@ export class SpeechModelStore extends Context.Service<
       progress?: SpeechModelDownloadProgress,
     ) => Effect.Effect<
       string,
-      SpeechModelDownloadError | PlatformError | HttpClientError.HttpClientError
+      SpeechModelDownloadError | PlatformError.PlatformError | HttpClientError.HttpClientError
     >;
     /**
      * Installs catalog files already on this machine as symlinks, never copies.
@@ -64,11 +136,11 @@ export class SpeechModelStore extends Context.Service<
     readonly link: (
       models: ReadonlyArray<ModelFile>,
       source: string,
-    ) => Effect.Effect<ReadonlyArray<ModelFile>, PlatformError>;
+    ) => Effect.Effect<ReadonlyArray<ModelFile>, PlatformError.PlatformError>;
     /** The outside file a linked model points at. */
     readonly linkedFrom: (model: ModelFile) => Effect.Effect<string | undefined>;
     /** Removes T3 Code's file or link; a linked file itself is left in place. */
-    readonly remove: (model: ModelFile) => Effect.Effect<void, PlatformError>;
+    readonly remove: (model: ModelFile) => Effect.Effect<void, PlatformError.PlatformError>;
   }
 >()("t3/speech/SpeechModelStore") {}
 
@@ -120,9 +192,13 @@ const make = Effect.gen(function* () {
   // Files whose digest failed, by identity, so status polls stop calling them ready.
   const corrupt = new Map<string, string>();
 
+  // An installed file may be the current one or one an earlier catalog shipped; its size tells which.
+  const fileVersion = (model: ModelFile, size: number) =>
+    [model, ...(model.superseded ?? [])].find((version) => version.size === size);
+
   const identity = (model: ModelFile, info: FileSystem.File.Info) =>
     [
-      model.sha256,
+      fileVersion(model, Number(info.size))?.sha256,
       info.size,
       Option.getOrUndefined(info.mtime)?.getTime(),
       info.dev,
@@ -134,17 +210,17 @@ const make = Effect.gen(function* () {
   const expectedFile = (model: ModelFile, file: string) =>
     statFile(file).pipe(
       Effect.map((info) =>
-        info?.type === "File" && Number(info.size) === model.size ? info : undefined,
+        info?.type === "File" && fileVersion(model, Number(info.size)) ? info : undefined,
       ),
     );
 
   const digestMatches = Effect.fn("SpeechModelStore.digest")(
-    function* (model: ModelFile, file: string) {
+    function* (sha256: string, file: string) {
       const hash = NodeCrypto.createHash("sha256");
       yield* fs
         .stream(file)
         .pipe(Stream.runForEach((chunk) => Effect.sync(() => void hash.update(chunk))));
-      return hash.digest("hex") === model.sha256;
+      return hash.digest("hex") === sha256;
     },
     Effect.orElseSucceed(() => false),
   );
@@ -164,7 +240,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => undefined));
     if (recorded === marker) return file;
     onVerificationStart?.();
-    const valid = yield* digestMatches(model, file);
+    const valid = yield* digestMatches(fileVersion(model, Number(info.size))!.sha256, file);
     if (!valid) corrupt.set(file, marker);
     const current = yield* expectedFile(model, file);
     if (!valid || !current || identity(model, current) !== marker) return undefined;
@@ -264,7 +340,7 @@ const make = Effect.gen(function* () {
           if ((yield* realPath(file)) === (yield* realPath(finalPath))) continue;
           if (yield* verifiedPath(model, finalPath)) continue;
           const hashed = yield* expectedFile(model, file);
-          if (!hashed || !(yield* digestMatches(model, file))) continue;
+          if (!hashed || !(yield* digestMatches(model.sha256, file))) continue;
           // Staged then renamed, so a failed link never removes the file already installed.
           const staged = `${finalPath}.${yield* random.uuidV4()}.part`;
           // Windows grants symlinks only to privileged accounts; a hard link also shares the bytes.
@@ -316,6 +392,10 @@ const make = Effect.gen(function* () {
         for (let failures = 0; ;) {
           const offset = Number((yield* statFile(partialPath))?.size ?? 0);
           if (offset === model.size) break;
+          if (offset > model.size) {
+            yield* fs.remove(partialPath, { force: true });
+            continue;
+          }
           const downloaded = yield* fetchInto(
             model,
             url,
@@ -337,7 +417,7 @@ const make = Effect.gen(function* () {
         }
         progress.onVerificationStart?.();
         const complete = yield* expectedFile(model, partialPath);
-        if (!complete || !(yield* digestMatches(model, partialPath)))
+        if (!complete || !(yield* digestMatches(model.sha256, partialPath)))
           return yield* new SpeechModelDownloadError({ modelId: model.id, reason: "verification" });
         yield* fs.rename(partialPath, finalPath);
         yield* fs.remove(`${finalPath}.source`, { force: true }).pipe(Effect.ignore);

@@ -159,7 +159,7 @@ const make = Effect.gen(function* () {
   ) {
     const checkoutParent =
       worktreeSettings.worktreePlacement === "project"
-        ? siblingWorktreesDirectory(workspaceRoot, paths)
+        ? yield* siblingWorktreesDirectory(workspaceRoot, fileSystem, paths)
         : resolveWorktreesDirectory(
             worktreeSettings.worktreesDirectory,
             config.worktreesDir,

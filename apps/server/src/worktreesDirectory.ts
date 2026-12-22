@@ -1,6 +1,5 @@
 import type { WorktreePlacement } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isWslSharePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -24,26 +23,55 @@ export function resolveWorktreesDirectory(
   return isFilesystemRoot(resolved, path) ? null : resolved;
 }
 
-export function siblingWorktreesDirectory(workspaceRoot: string, path: Path.Path): string {
-  return `${path.resolve(workspaceRoot)}.worktrees`;
-}
+/** The folder beside the project's repository: a subfolder project's own sibling would dirty that repository. */
+export const siblingWorktreesDirectory = Effect.fnUntraced(function* (
+  workspaceRoot: string,
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+) {
+  const root = path.resolve(workspaceRoot);
+  let directory = root;
+  while (!isFilesystemRoot(directory, path)) {
+    const isRepository = yield* fileSystem
+      .exists(path.join(directory, ".git"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (isRepository) return `${directory}.worktrees`;
+    directory = path.dirname(directory);
+  }
+  return `${root}.worktrees`;
+});
+
+/** Null when the folder is a link: an enclosing repository could commit one that points anywhere. */
+export const trustedSiblingWorktreesDirectory = Effect.fnUntraced(function* (
+  workspaceRoot: string,
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+) {
+  const directory = yield* siblingWorktreesDirectory(workspaceRoot, fileSystem, path);
+  const isLink = yield* fileSystem.readLink(directory).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+  return isLink ? null : directory;
+});
 
 /** The folder that holds a project's new worktrees; null when a shared worktrees setting is unusable. */
-export function resolveWorktreeContainer(
+export const resolveWorktreeContainer = Effect.fnUntraced(function* (
   settings: {
     readonly worktreePlacement: WorktreePlacement;
     readonly worktreesDirectory: string;
   },
   workspaceRoot: string,
   defaultDir: string,
+  fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   home: string,
-): string | null {
+) {
   if (settings.worktreePlacement === "project")
-    return siblingWorktreesDirectory(workspaceRoot, path);
+    return yield* siblingWorktreesDirectory(workspaceRoot, fileSystem, path);
   const parent = resolveWorktreesDirectory(settings.worktreesDirectory, defaultDir, path, home);
   return parent === null ? null : path.join(parent, path.basename(path.resolve(workspaceRoot)));
-}
+});
 
 /** Callers re-check after resolving symlinks: a link can point at a root. */
 export function isFilesystemRoot(directory: string, path: Path.Path): boolean {
@@ -58,22 +86,16 @@ export function managedWorktreesDirectories(
   defaultDir: string,
   path: Path.Path,
   home: string,
-  workspaceRoots: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> {
   const directories = new Set([defaultDir]);
   for (const setting of [settings.worktreesDirectory, ...settings.previousWorktreesDirectories]) {
     const directory = resolveWorktreesDirectory(setting, defaultDir, path, home);
     if (directory !== null) directories.add(directory);
   }
-  for (const workspaceRoot of workspaceRoots) {
-    // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
-    if (!isWslSharePath(workspaceRoot))
-      directories.add(siblingWorktreesDirectory(workspaceRoot, path));
-  }
   return [...directories];
 }
 
-// Client paths/branches are untrusted; recreate only real paths matching managed-folder/repo/branch or <project>.worktrees/branch.
+// Client paths/branches are untrusted; recreate only real paths matching managed-folder/repo/branch or <repository>.worktrees/branch.
 export const makeIsManagedWorktreePath = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -115,9 +137,8 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       realLocation,
     );
     const candidate = yield* realLocation(worktreePath);
-    const siblingRoot = yield* realLocation(siblingWorktreesDirectory(workspaceRoot, path));
-    if (!isFilesystemRoot(siblingRoot, path) && path.dirname(candidate) === siblingRoot)
-      return true;
+    const sibling = yield* trustedSiblingWorktreesDirectory(workspaceRoot, fileSystem, path);
+    if (sibling !== null && path.dirname(candidate) === (yield* realLocation(sibling))) return true;
     return roots.some((root) => {
       if (isFilesystemRoot(root, path)) return false;
       const relative = path.relative(root, candidate);

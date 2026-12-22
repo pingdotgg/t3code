@@ -77,13 +77,13 @@ export const testLayer = (options?: TestProviderHost.TestProviderHostOptions) =>
 export type TestServices = Layer.Success<ReturnType<typeof testLayer>>;
 
 export type TurnTerminalEvent = Extract<
-  ProviderAdapter.ProviderAdapterV2Event,
+  ProviderAdapter.ProviderAdapterEvent,
   { readonly type: "turn.terminal" }
 >;
 
 const runtimePolicy = (
-  overrides: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = {},
-): ProviderAdapter.ProviderAdapterV2RuntimePolicy => ({
+  overrides: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy> = {},
+): ProviderAdapter.ProviderAdapterRuntimePolicy => ({
   runtimeMode: "approval-required",
   interactionMode: "default",
   cwd: process.cwd(),
@@ -92,8 +92,8 @@ const runtimePolicy = (
 
 export const turnMessage = (
   text: string,
-  overrides: Partial<ProviderAdapter.ProviderAdapterV2TurnMessage> = {},
-): ProviderAdapter.ProviderAdapterV2TurnMessage => ({
+  overrides: Partial<ProviderAdapter.ProviderAdapterTurnMessage> = {},
+): ProviderAdapter.ProviderAdapterTurnMessage => ({
   messageId: overrides.messageId ?? MessageId.make("message:adapter-harness:1"),
   text,
   attachments: overrides.attachments ?? [],
@@ -147,7 +147,7 @@ export const appThread = (input: {
 });
 
 function summarizeAdapterEvents(
-  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+  events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
 ): string {
   if (events.length === 0) return "  (none)";
   return events
@@ -186,10 +186,11 @@ export interface OpenHarnessOptions {
   readonly cwd?: string;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
-  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
+  readonly initialTurnAllowsPromptSuggestions?: boolean;
   readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
-  readonly resumeFromSession?: ProviderAdapter.ProviderAdapterV2OpenSessionInput["resumeFromSession"];
+  readonly resumeFromSession?: ProviderAdapter.ProviderAdapterOpenSessionInput["resumeFromSession"];
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
 }
@@ -201,14 +202,14 @@ export interface StartTurnOptions {
   readonly messageId?: MessageId;
   readonly runOrdinal?: number;
   readonly providerTurnOrdinal?: number;
-  readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnMessage["attachments"];
-  readonly createdBy?: ProviderAdapter.ProviderAdapterV2TurnMessage["createdBy"];
-  readonly creationSource?: ProviderAdapter.ProviderAdapterV2TurnMessage["creationSource"];
-  readonly scheduledTaskId?: ProviderAdapter.ProviderAdapterV2TurnMessage["scheduledTaskId"];
-  readonly senderThreadId?: ProviderAdapter.ProviderAdapterV2TurnMessage["senderThreadId"];
+  readonly attachments?: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
+  readonly createdBy?: ProviderAdapter.ProviderAdapterTurnMessage["createdBy"];
+  readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
+  readonly scheduledTaskId?: ProviderAdapter.ProviderAdapterTurnMessage["scheduledTaskId"];
+  readonly senderThreadId?: ProviderAdapter.ProviderAdapterTurnMessage["senderThreadId"];
   readonly modelSelection?: ModelSelection;
-  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
-  readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
+  readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
   readonly inlineContextLength?: number;
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
@@ -224,7 +225,7 @@ export interface TurnHandle {
   readonly runOrdinal: number;
   readonly providerTurnOrdinal: number;
   readonly providerThread: OrchestrationV2ProviderThread;
-  readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   /** Resolves the adapter's `ProviderTurnId` once emitted on `provider_turn.updated` or `turn.terminal`. */
   readonly providerTurnId: Effect.Effect<ProviderTurnId | undefined>;
   /** Waits until the adapter emits `provider_turn.updated` for this turn attempt. */
@@ -233,22 +234,23 @@ export interface TurnHandle {
   readonly interrupt: (options?: {
     readonly providerTurnId?: ProviderTurnId;
     readonly requestRuntimeRestart?: boolean;
-  }) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error | AdapterHarnessWaitError>;
+  }) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError | AdapterHarnessWaitError>;
   readonly steer: (
     text: string,
     options?: {
       readonly messageId?: MessageId;
+      readonly requeuedIfUnread?: boolean;
       readonly providerTurnId?: ProviderTurnId;
       readonly modelSelection?: ModelSelection;
-      readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+      readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
     },
-  ) => Effect.Effect<MessageId, ProviderAdapter.ProviderAdapterV2Error | AdapterHarnessWaitError>;
+  ) => Effect.Effect<MessageId, ProviderAdapter.ProviderAdapterError | AdapterHarnessWaitError>;
   readonly awaitRequest: (
     predicate?: (request: OrchestrationV2RuntimeRequest) => boolean,
   ) => Effect.Effect<OrchestrationV2RuntimeRequest, AdapterHarnessWaitError>;
   readonly respond: (
-    response: ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput,
-  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
+    response: ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput,
+  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
 }
 
 export interface ThreadHandle {
@@ -258,70 +260,68 @@ export interface ThreadHandle {
   readonly startTurn: (
     text: string,
     options?: StartTurnOptions,
-  ) => Effect.Effect<TurnHandle, ProviderAdapter.ProviderAdapterV2Error>;
+  ) => Effect.Effect<TurnHandle, ProviderAdapter.ProviderAdapterError>;
   /** Starts a turn and waits for its `turn.terminal` event. */
   readonly turn: (
     text: string,
     options?: StartTurnOptions,
   ) => Effect.Effect<
     { readonly turn: TurnHandle; readonly terminal: TurnTerminalEvent },
-    ProviderAdapter.ProviderAdapterV2Error | AdapterHarnessWaitError
+    ProviderAdapter.ProviderAdapterError | AdapterHarnessWaitError
   >;
   readonly resume: (options?: {
     readonly modelSelection?: ModelSelection;
-    readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+    readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly importedNativeSession?: boolean;
     readonly restartContinuationRunId?: RunId;
-  }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterV2Error>;
+  }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>;
   readonly rollback: (
-    target?: ProviderAdapter.ProviderAdapterV2RollbackTarget,
+    target?: ProviderAdapter.ProviderAdapterRollbackTarget,
     providerThreadTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>,
   ) => Effect.Effect<
-    ProviderAdapter.ProviderAdapterV2ThreadSnapshot,
-    ProviderAdapter.ProviderAdapterV2Error
+    ProviderAdapter.ProviderAdapterThreadSnapshot,
+    ProviderAdapter.ProviderAdapterError
   >;
   readonly fork: (options?: {
     readonly targetThreadId?: ThreadId;
     readonly providerTurnId?: ProviderTurnId;
     readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
     readonly modelSelection?: ModelSelection;
-    readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
-  }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterV2Error>;
+    readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
+  }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>;
   readonly applyModel: (
     model: string | ModelSelection,
-  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
-  readonly applyTitle: (
-    title: string,
-  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
+  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+  readonly applyTitle: (title: string) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
   readonly compact: (
     text?: string,
     options?: StartTurnOptions,
-  ) => Effect.Effect<TurnHandle, ProviderAdapter.ProviderAdapterV2Error>;
+  ) => Effect.Effect<TurnHandle, ProviderAdapter.ProviderAdapterError>;
   readonly readSnapshot: () => Effect.Effect<
-    ProviderAdapter.ProviderAdapterV2ThreadSnapshot,
-    ProviderAdapter.ProviderAdapterV2Error
+    ProviderAdapter.ProviderAdapterThreadSnapshot,
+    ProviderAdapter.ProviderAdapterError
   >;
 }
 
 export interface AdapterHarness {
-  readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
-  readonly session: ProviderAdapter.ProviderAdapterV2SessionRuntime;
-  readonly capabilities: ProviderAdapter.ProviderAdapterV2SessionRuntime["providerSession"]["capabilities"];
+  readonly adapter: ProviderAdapter.ProviderAdapter["Service"];
+  readonly session: ProviderAdapter.ProviderAdapterSessionRuntime;
+  readonly capabilities: ProviderAdapter.ProviderAdapterSessionRuntime["providerSession"]["capabilities"];
   readonly defaultThreadId: ThreadId;
   readonly defaultModelSelection: ModelSelection;
-  readonly defaultRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly defaultRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly ensureThread: (options?: {
     readonly threadId?: ThreadId;
     readonly title?: string;
     readonly modelSelection?: ModelSelection;
-    readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+    readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly existingProviderThread?: OrchestrationV2ProviderThread;
     readonly forceNewNativeThread?: boolean;
-  }) => Effect.Effect<ThreadHandle, ProviderAdapter.ProviderAdapterV2Error>;
-  readonly events: () => ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
-  readonly eventsOf: <Type extends ProviderAdapter.ProviderAdapterV2Event["type"]>(
+  }) => Effect.Effect<ThreadHandle, ProviderAdapter.ProviderAdapterError>;
+  readonly events: () => ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
+  readonly eventsOf: <Type extends ProviderAdapter.ProviderAdapterEvent["type"]>(
     type: Type,
-  ) => ReadonlyArray<Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: Type }>>;
+  ) => ReadonlyArray<Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: Type }>>;
   readonly assistantText: (turn?: Pick<TurnHandle, "runId" | "threadId">) => string;
   readonly turnItems: (
     turn?: Pick<TurnHandle, "runId" | "threadId">,
@@ -331,25 +331,25 @@ export interface AdapterHarness {
   readonly terminals: () => ReadonlyArray<TurnTerminalEvent>;
   readonly providerTurns: () => ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly awaitEvent: <
-    A extends ProviderAdapter.ProviderAdapterV2Event = ProviderAdapter.ProviderAdapterV2Event,
+    A extends ProviderAdapter.ProviderAdapterEvent = ProviderAdapter.ProviderAdapterEvent,
   >(
-    predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => event is A,
+    predicate: (event: ProviderAdapter.ProviderAdapterEvent) => event is A,
     label?: string,
   ) => Effect.Effect<A, AdapterHarnessWaitError>;
-  readonly awaitEventOf: <Type extends ProviderAdapter.ProviderAdapterV2Event["type"]>(
+  readonly awaitEventOf: <Type extends ProviderAdapter.ProviderAdapterEvent["type"]>(
     type: Type,
     predicate?: (
-      event: Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: Type }>,
+      event: Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: Type }>,
     ) => boolean,
     label?: string,
   ) => Effect.Effect<
-    Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: Type }>,
+    Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: Type }>,
     AdapterHarnessWaitError
   >;
   readonly awaitMatchingEvent: (
-    predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+    predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
     label?: string,
-  ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2Event, AdapterHarnessWaitError>;
+  ) => Effect.Effect<ProviderAdapter.ProviderAdapterEvent, AdapterHarnessWaitError>;
   readonly awaitTerminal: (
     turn: Pick<TurnHandle, "runOrdinal" | "providerThread">,
   ) => Effect.Effect<TurnTerminalEvent, AdapterHarnessWaitError>;
@@ -357,7 +357,7 @@ export interface AdapterHarness {
     predicate?: (request: OrchestrationV2RuntimeRequest) => boolean,
   ) => Effect.Effect<OrchestrationV2RuntimeRequest, AdapterHarnessWaitError>;
   readonly awaitStreamExit: () => Effect.Effect<
-    Exit.Exit<void, ProviderAdapter.ProviderAdapterV2Error>
+    Exit.Exit<void, ProviderAdapter.ProviderAdapterError>
   >;
   readonly assertCanonicalInvariants: (options?: {
     readonly allowUnsettledRequests?: boolean;
@@ -367,9 +367,9 @@ export interface AdapterHarness {
 
 interface PendingWaiter {
   readonly label: string;
-  readonly predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean;
+  readonly predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean;
   readonly deferred: Deferred.Deferred<
-    ProviderAdapter.ProviderAdapterV2Event,
+    ProviderAdapter.ProviderAdapterEvent,
     AdapterHarnessWaitError
   >;
 }
@@ -380,9 +380,9 @@ interface PendingWaiter {
  * canonical contract invariant checks.
  */
 export const open = Effect.fn("AdapterHarness.open")(function* (
-  adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+  adapter: ProviderAdapter.ProviderAdapter["Service"],
   options: OpenHarnessOptions = {},
-): Effect.fn.Return<AdapterHarness, ProviderAdapter.ProviderAdapterV2Error, Scope.Scope> {
+): Effect.fn.Return<AdapterHarness, ProviderAdapter.ProviderAdapterError, Scope.Scope> {
   const now = yield* DateTime.now;
   const defaultThreadId = options.threadId ?? ThreadId.make(`thread:harness:${adapter.driver}`);
   const providerSessionId =
@@ -403,6 +403,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     providerSessionId,
     modelSelection: defaultModelSelection,
     runtimePolicy: defaultRuntimePolicy,
+    initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions === true,
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),
@@ -420,13 +421,13 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       : { initialProviderItemIdentityVersion: options.initialProviderItemIdentityVersion }),
   });
 
-  const recorded: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+  const recorded: Array<ProviderAdapter.ProviderAdapterEvent> = [];
   const waiters: Array<PendingWaiter> = [];
   const streamExitDeferred =
-    yield* Deferred.make<Exit.Exit<void, ProviderAdapter.ProviderAdapterV2Error>>();
-  let streamExit: Exit.Exit<void, ProviderAdapter.ProviderAdapterV2Error> | undefined;
+    yield* Deferred.make<Exit.Exit<void, ProviderAdapter.ProviderAdapterError>>();
+  let streamExit: Exit.Exit<void, ProviderAdapter.ProviderAdapterError> | undefined;
 
-  const notifyWaiters = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+  const notifyWaiters = (event: ProviderAdapter.ProviderAdapterEvent) =>
     Effect.suspend(() => {
       const remaining: Array<PendingWaiter> = [];
       const matched: Array<PendingWaiter> = [];
@@ -444,7 +445,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       });
     });
 
-  const failPendingWaiters = (exit: Exit.Exit<void, ProviderAdapter.ProviderAdapterV2Error>) =>
+  const failPendingWaiters = (exit: Exit.Exit<void, ProviderAdapter.ProviderAdapterError>) =>
     Effect.suspend(() => {
       const pending = waiters.splice(0, waiters.length);
       const reason = Exit.isFailure(exit)
@@ -475,7 +476,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
   const respondedRequestIds = new Set<string>();
   let derivedSyncedCount = 0;
 
-  const applyDerivedEvent = (event: ProviderAdapter.ProviderAdapterV2Event) => {
+  const applyDerivedEvent = (event: ProviderAdapter.ProviderAdapterEvent) => {
     switch (event.type) {
       case "provider_thread.updated":
         latestProviderThreadById.set(event.providerThread.id, event.providerThread);
@@ -506,6 +507,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     Effect.sync(() => {
       recorded.push(event);
       syncDerivedMaps();
+      if (event.type === "turn_item.updated") session.onTurnItemDelivered?.(event.turnItem);
     }).pipe(Effect.andThen(notifyWaiters(event))),
   ).pipe(
     Effect.exit,
@@ -523,7 +525,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
   yield* Effect.addFinalizer(() => Fiber.interrupt(collectorFiber));
 
   const streamEndedError = (
-    exit: Exit.Exit<void, ProviderAdapter.ProviderAdapterV2Error>,
+    exit: Exit.Exit<void, ProviderAdapter.ProviderAdapterError>,
     label: string,
   ): AdapterHarnessWaitError =>
     new AdapterHarnessWaitError({
@@ -536,16 +538,16 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     });
 
   const awaitMatchingEvent = (
-    predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+    predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
     label = "matching adapter event",
-  ): Effect.Effect<ProviderAdapter.ProviderAdapterV2Event, AdapterHarnessWaitError> =>
+  ): Effect.Effect<ProviderAdapter.ProviderAdapterEvent, AdapterHarnessWaitError> =>
     Effect.suspend(() => {
       const existing = recorded.find(predicate);
       if (existing !== undefined) return Effect.succeed(existing);
       if (streamExit !== undefined) {
         return Effect.fail(streamEndedError(streamExit, label));
       }
-      return Deferred.make<ProviderAdapter.ProviderAdapterV2Event, AdapterHarnessWaitError>().pipe(
+      return Deferred.make<ProviderAdapter.ProviderAdapterEvent, AdapterHarnessWaitError>().pipe(
         Effect.flatMap((deferred) => {
           const raced = recorded.find(predicate);
           if (raced !== undefined) return Effect.succeed(raced);
@@ -559,28 +561,28 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     });
 
   const awaitEvent = <
-    A extends ProviderAdapter.ProviderAdapterV2Event = ProviderAdapter.ProviderAdapterV2Event,
+    A extends ProviderAdapter.ProviderAdapterEvent = ProviderAdapter.ProviderAdapterEvent,
   >(
-    predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => event is A,
+    predicate: (event: ProviderAdapter.ProviderAdapterEvent) => event is A,
     label?: string,
   ): Effect.Effect<A, AdapterHarnessWaitError> =>
     awaitMatchingEvent(predicate, label) as Effect.Effect<A, AdapterHarnessWaitError>;
 
   const awaitEventOf: AdapterHarness["awaitEventOf"] = <
-    Type extends ProviderAdapter.ProviderAdapterV2Event["type"],
+    Type extends ProviderAdapter.ProviderAdapterEvent["type"],
   >(
     type: Type,
     predicate?: (
-      event: Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: Type }>,
+      event: Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: Type }>,
     ) => boolean,
     label?: string,
   ) =>
     awaitEvent(
-      (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: Type }> =>
+      (event): event is Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: Type }> =>
         event.type === type &&
         (predicate === undefined ||
           predicate(
-            event as Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: Type }>,
+            event as Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: Type }>,
           )),
       label ?? type,
     );
@@ -606,7 +608,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       (
         event,
       ): event is Extract<
-        ProviderAdapter.ProviderAdapterV2Event,
+        ProviderAdapter.ProviderAdapterEvent,
         { readonly type: "runtime_request.updated" }
       > =>
         event.type === "runtime_request.updated" &&
@@ -615,11 +617,11 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       "pending runtime_request.updated",
     ).pipe(Effect.map((event) => event.runtimeRequest));
 
-  const eventsOf = <Type extends ProviderAdapter.ProviderAdapterV2Event["type"]>(
+  const eventsOf = <Type extends ProviderAdapter.ProviderAdapterEvent["type"]>(
     type: Type,
-  ): ReadonlyArray<Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: Type }>> =>
+  ): ReadonlyArray<Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: Type }>> =>
     recorded.filter(
-      (event): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: Type }> =>
+      (event): event is Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: Type }> =>
         event.type === type,
     );
 
@@ -710,7 +712,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         text: string,
         turnOptions: StartTurnOptions = {},
       ): {
-        readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+        readonly input: ProviderAdapter.ProviderAdapterTurnInput;
         readonly runOrdinal: number;
         readonly providerTurnOrdinal: number;
       } => {
@@ -727,7 +729,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         const messageId = turnOptions.messageId ?? MessageId.make(`message:${threadId}:${ordinal}`);
         const turnModel = turnOptions.modelSelection ?? modelSelection;
         const turnPolicy = runtimePolicy({ ...policy, ...turnOptions.runtimePolicy });
-        const input: ProviderAdapter.ProviderAdapterV2TurnInput = {
+        const input: ProviderAdapter.ProviderAdapterTurnInput = {
           appThread: thread,
           threadId,
           runId,
@@ -772,7 +774,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       };
 
       const makeTurnHandle = (
-        input: ProviderAdapter.ProviderAdapterV2TurnInput,
+        input: ProviderAdapter.ProviderAdapterTurnInput,
         runOrdinal: number,
         providerTurnOrdinal: number,
       ): TurnHandle => {
@@ -806,7 +808,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             (
               event,
             ): event is Extract<
-              ProviderAdapter.ProviderAdapterV2Event,
+              ProviderAdapter.ProviderAdapterEvent,
               { readonly type: "provider_turn.updated" }
             > =>
               event.type === "provider_turn.updated" &&
@@ -865,6 +867,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
                     providerThread: refreshProviderThread(),
                     providerTurnId,
                     message: turnMessage(steerText, { messageId }),
+                    ...(steerOptions.requeuedIfUnread === undefined
+                      ? {}
+                      : { requeuedIfUnread: steerOptions.requeuedIfUnread }),
                     ...(steerOptions.modelSelection === undefined
                       ? {}
                       : { modelSelection: steerOptions.modelSelection }),
