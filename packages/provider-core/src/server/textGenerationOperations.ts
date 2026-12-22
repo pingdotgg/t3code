@@ -38,6 +38,8 @@ export interface Request<S extends Schema.Top> {
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
   readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+  /** Completes once something waits for the answer. The timeout does not cut it off before that. */
+  readonly responseNeeded?: Effect.Effect<void> | undefined;
   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
   readonly investigate?:
     | {
@@ -68,22 +70,26 @@ export const withoutInvestigation =
       : run(request);
 
 export const timeoutResponse =
-  (request: Pick<Request<Schema.Top>, "operation" | "responseTimeout">) =>
+  (request: Pick<Request<Schema.Top>, "operation" | "responseTimeout" | "responseNeeded">) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | TextGenerationError, R> => {
     const duration = request.responseTimeout;
     return duration === undefined
       ? effect
       : effect.pipe(
-          Effect.timeoutOrElse({
-            duration,
-            orElse: () =>
-              Effect.fail(
-                new TextGenerationError({
-                  operation: request.operation,
-                  detail: `Timed out after ${duration}.`,
-                }),
+          // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- timeoutOrElse interrupts the request before its fallback could wait for `responseNeeded`.
+          Effect.raceFirst(
+            Effect.sleep(duration).pipe(
+              Effect.andThen(request.responseNeeded ?? Effect.void),
+              Effect.andThen(
+                Effect.fail(
+                  new TextGenerationError({
+                    operation: request.operation,
+                    detail: `Timed out after ${duration}.`,
+                  }),
+                ),
               ),
-          }),
+            ),
+          ),
         );
   };
 
@@ -186,6 +192,7 @@ export function fromRunner(
       modelSelection: input.modelSelection,
       attachments: input.attachments,
       responseTimeout: input.responseTimeout,
+      responseNeeded: input.responseNeeded,
       ...buildBranchNamePrompt({
         message: input.message,
         attachments: input.attachments,

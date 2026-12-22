@@ -69,33 +69,6 @@ export function branchNameFromTitle(title: string): string | null {
     .slice(0, BRANCH_FROM_TITLE_MAX_LENGTH);
 }
 
-const FALLBACK_BRANCH_WORDS = 6;
-const FALLBACK_BRANCH_MAX_LENGTH = 48;
-
-/**
- * A branch name taken from the request's own words, for when generating one fails. Leading
- * sender headers such as an agent's `[from: … | role: …]` are skipped. Null when the text has
- * no usable words or custom naming rules apply, which a plain slug cannot follow.
- */
-export function fallbackBranchNameFromText(
-  text: string,
-  naming?: BranchNamingOptions,
-): string | null {
-  if (naming?.mode === "custom") return null;
-  const content = text.replace(/^(?:\s*\[from:[^\]\r\n]*\])+/, "");
-  const words: string[] = [];
-  for (const [word] of foldLatinDiacritics(content)
-    .toLowerCase()
-    .matchAll(/[a-z0-9]+/g)) {
-    words.push(word);
-    if (words.length === FALLBACK_BRANCH_WORDS) break;
-  }
-  const slug = words.join("-").slice(0, FALLBACK_BRANCH_MAX_LENGTH).replace(/-+$/, "");
-  if (slug.length === 0) return null;
-  const branch = formatGeneratedBranchName(slug, naming);
-  return isTemporaryWorktreeBranch(branch) ? `${branch}-branch` : branch;
-}
-
 export function sanitizeFeatureBranchName(raw: string): string {
   const sanitized = sanitizeBranchFragment(raw);
   return sanitized.includes("/") ? sanitized : `feature/${sanitized}`;

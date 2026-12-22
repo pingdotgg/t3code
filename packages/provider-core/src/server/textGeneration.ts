@@ -58,6 +58,8 @@ export interface BranchNameGenerationInput {
   projectId?: ProjectId | null | undefined;
   /** How long to wait for the model's answer once the provider is ready, not for it to start. */
   responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+  /** Completes once something waits for the answer. The timeout does not cut it off before that. */
+  responseNeeded?: Effect.Effect<void> | undefined;
 }
 
 export interface BranchNameGenerationResult {

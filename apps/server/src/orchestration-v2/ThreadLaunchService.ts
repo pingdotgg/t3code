@@ -30,13 +30,13 @@ import {
   type ScheduledTaskId,
   type GitCommandError,
   TaskFolderError,
-  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -53,7 +53,6 @@ import * as Stream from "effect/Stream";
 import {
   branchNameFromTitle,
   buildTemporaryWorktreeBranchName,
-  fallbackBranchNameFromText,
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
@@ -742,6 +741,7 @@ const make = Effect.gen(function* () {
     const projectCommandsNow = projectCommandsFor(input, threadId);
     yield* Effect.gen(function* () {
       const initialMessage = input.initialMessage;
+      const checkoutReady = yield* Deferred.make<void>();
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
           const settings = resolveProjectSettings(
@@ -776,34 +776,40 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration.generateBranchName({
-            naming: {
-              mode: settings.branchNamingMode,
-              prefix: settings.branchNamePrefix,
-              instructions: settings.branchNameInstructions,
-            },
-            cwd,
-            message: message.text,
-            attachments: message.attachments,
-            ...(message.context ? { context: message.context } : {}),
-            modelSelection,
-            projectId: input.projectId,
-          });
+          const naming = {
+            mode: settings.branchNamingMode,
+            prefix: settings.branchNamePrefix,
+            instructions: settings.branchNameInstructions,
+          };
+          return yield* textGeneration
+            .generateBranchName({
+              naming,
+              cwd,
+              message: message.text,
+              attachments: message.attachments,
+              ...(message.context ? { context: message.context } : {}),
+              modelSelection,
+              projectId: input.projectId,
+              responseTimeout: BRANCH_NAME_TIMEOUT,
+              responseNeeded: Deferred.await(checkoutReady),
+            })
+            .pipe(
+              Effect.catch((error) => {
+                // A plain slug cannot follow custom naming instructions.
+                const name =
+                  naming.mode === "custom"
+                    ? null
+                    : branchNameFromTitle(message.text.trim().split("\n", 1)[0]!);
+                return name === null
+                  ? Effect.fail(error)
+                  : Effect.logWarning("Branch name generation failed; naming it from the request", {
+                      threadId,
+                      cause: error,
+                    }).pipe(Effect.as({ branch: formatGeneratedBranchName(name, naming) }));
+              }),
+            );
         },
       );
-      const fallbackBranchNameFor = (message: ThreadLaunchInitialMessage) =>
-        serverSettings.getSettings.pipe(
-          Effect.map((settings) => {
-            const { branchNamingMode, branchNamePrefix, branchNameInstructions } =
-              resolveProjectSettings(settings, input.projectId).settings;
-            return fallbackBranchNameFromText(message.text, {
-              mode: branchNamingMode,
-              prefix: branchNamePrefix,
-              instructions: branchNameInstructions,
-            });
-          }),
-          Effect.orElseSucceed(() => null),
-        );
 
       const requestedBranch = input.workspaceStrategy.branch;
       const generatedTemporaryBranch =
@@ -1119,41 +1125,11 @@ const make = Effect.gen(function* () {
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
-        // The timeout starts once the checkout exists: until then a slow name costs nothing, and
-        // creating a large worktree can take far longer than a cold provider CLI.
-        const generatedName = (
+        yield* Deferred.succeed(checkoutReady, undefined);
+        const generatedName =
           branchName === null
             ? generateBranchNameFor(worktreeCwd, initialMessage)
-            : Fiber.join(branchName)
-        ).pipe(
-          Effect.timeoutOrElse({
-            duration: BRANCH_NAME_TIMEOUT,
-            orElse: () =>
-              stopBranchName.pipe(
-                Effect.andThen(
-                  Effect.fail(
-                    new TextGenerationError({
-                      operation: "generateBranchName",
-                      detail: `Timed out after ${BRANCH_NAME_TIMEOUT}.`,
-                    }),
-                  ),
-                ),
-              ),
-          }),
-          Effect.catch((error) =>
-            fallbackBranchNameFor(initialMessage).pipe(
-              Effect.flatMap((fallback) =>
-                fallback === null
-                  ? Effect.fail(error)
-                  : Effect.logWarning("Branch name generation failed; using a fallback name", {
-                      threadId,
-                      fallback,
-                      cause: error,
-                    }).pipe(Effect.as({ branch: fallback })),
-              ),
-            ),
-          ),
-        );
+            : Fiber.join(branchName);
         branchRename = yield* generatedName.pipe(
           Effect.flatMap(({ branch: newBranch }) =>
             Effect.gen(function* () {
