@@ -118,6 +118,7 @@ interface Batch {
  * Kept jobs stay in stream order, and entities first appear in the same order as before.
  */
 function coalesce(jobs: ReadonlyArray<Job>): Array<Unit> {
+  if (jobs.length === 1) return [{ job: jobs[0]!, superseded: [] }];
   const firstSeen = new Map<string, number>();
   jobs.forEach((job, index) => {
     if (!firstSeen.has(job.key)) firstSeen.set(job.key, index);
@@ -138,7 +139,10 @@ function coalesce(jobs: ReadonlyArray<Job>): Array<Unit> {
   const superseded = new Map<number, Array<Job>>();
   jobs.forEach((job, index) => {
     const kept = survivor[index]!;
-    if (kept !== index) superseded.set(kept, [...(superseded.get(kept) ?? []), job]);
+    if (kept === index) return;
+    const previous = superseded.get(kept);
+    if (previous) previous.push(job);
+    else superseded.set(kept, [job]);
   });
   return jobs.flatMap((job, index) =>
     survivor[index] === index ? [{ job, superseded: superseded.get(index) ?? [] }] : [],
@@ -185,7 +189,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     skipped: A,
   ) {
     const caller = yield* Effect.context<R>();
-    const reply = yield* Deferred.make<A, E | CommitBatchError>();
+    const reply = Deferred.makeUnsafe<A, E | CommitBatchError>();
     let ownFailure: Cause.Cause<E> | undefined;
     let result: A;
     const release = () => {
@@ -255,7 +259,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         pending.add(job);
         stream.unsettled++;
         stream.jobs.push(job);
-        yield* Queue.offer(wake, undefined);
+        if (stream.jobs.length === 1) Queue.offerUnsafe(wake, undefined);
       }),
     );
     return Deferred.await(reply);
@@ -281,6 +285,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   // Viewed streams first, then main threads, then subagents; within a tier, streams finishing a
   // control first, then the stream served longest ago.
   const nextBatch = (now: number): Batch | undefined => {
+    if (pending.size === 0) return undefined;
     const ready = Array.from(streams, (stream) =>
       stream.jobs.length === 0 ? [] : [{ stream, rank: rank(stream, now) }],
     )
@@ -363,7 +368,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         const exit = yield* restore(
           commit(work).pipe(Effect.provideService(CurrentWorker, yield* Effect.fiberId)),
         ).pipe(Effect.exit);
-        const committed = taken === 0 ? units : units.slice(0, taken);
+        const committed = taken === 0 || taken === units.length ? units : units.slice(0, taken);
         const jobs = committed.flatMap((unit) => [unit.job, ...unit.superseded]);
         yield* Effect.annotateCurrentSpan({
           ...(Exit.isSuccess(exit) && reason === "ready" && committed.length === 1
@@ -417,7 +422,16 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         }
         yield* backlog.release(released);
       }),
-    ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
+    ).pipe(
+      Effect.ensuring(shutdown),
+      // SQL, batching and tracing together install more than eight services. Keep those
+      // overlays on this worker so each transaction avoids copying the server context.
+      Effect.updateContext((services: Context.Context<never>) =>
+        Context.makeUnsafe(services.mapUnsafe, { maxDepth: 16 }),
+      ),
+      withoutParentSpan,
+      Effect.forkScoped,
+    );
   }
   /**
    * Runs `effect` after queued snapshots for `threadIds` commit; omitted, after every queued
@@ -484,59 +498,51 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       Stream.catchCause((cause) => Stream.succeed({ _tag: "Failure" as const, cause })),
       Stream.concat(Stream.succeed({ _tag: "End" as const })),
     );
-    let resume: Effect.Effect<void> = Effect.void;
+    let resume: Deferred.Deferred<void> | undefined;
     // Replies run in order, so EOF, failures and controls follow this stream's earlier snapshots
     // without waiting for other streams' work.
     yield* signals.pipe(
       Stream.mapEffect((signal) =>
         Effect.gen(function* () {
-          yield* resume;
-          const processed = yield* Deferred.make<void>();
-          let reply: Effect.Effect<boolean, E | E2 | CommitBatchError, R2>;
-          let check = false;
-          const snapshot =
-            signal._tag === "Event" && isSnapshot(signal.event) && (yield* batches(signal.event))
-              ? signal.event
-              : undefined;
-          if (snapshot !== undefined) {
-            const bytes = estimateSerializedBytes(snapshot);
-            reply = yield* enqueue(
+          if (resume) {
+            yield* Deferred.await(resume);
+            resume = undefined;
+          }
+          if (
+            signal._tag === "Event" &&
+            isSnapshot(signal.event) &&
+            (yield* batches(signal.event))
+          ) {
+            const snapshot = signal.event;
+            return yield* enqueue(
               process(snapshot).pipe(Effect.as(false)),
               stream,
               snapshotEntity(snapshot),
-              bytes,
+              estimateSerializedBytes(snapshot),
               false,
             );
-          } else {
-            if (stream.unsettled > 0) stream.finishing = true;
-            if (signal._tag === "End") reply = Effect.succeed(true);
-            else if (signal._tag === "Failure") reply = Effect.failCause(signal.cause);
-            else {
-              const event = signal.event;
-              reply = Effect.sync(() => {
-                stream.finishing = false;
-              }).pipe(Effect.andThen(process(event)), Effect.as(false));
-              check = true;
-              resume = Deferred.await(processed);
-            }
           }
-          return { reply, processed, check };
+          if (stream.unsettled > 0) stream.finishing = true;
+          if (signal._tag === "End") return Effect.succeed(true);
+          if (signal._tag === "Failure") return Effect.failCause(signal.cause);
+          const processed = Deferred.makeUnsafe<void>();
+          resume = processed;
+          return Effect.sync(() => {
+            stream.finishing = false;
+          }).pipe(
+            Effect.andThen(process(signal.event)),
+            Effect.andThen(after),
+            Effect.tap((stop) =>
+              Effect.sync(() => {
+                if (stop) stream.owner.active = false;
+              }),
+            ),
+            Effect.ensuring(Deferred.succeed(processed, undefined)),
+          );
         }),
       ),
       Stream.buffer({ capacity: MAX_EVENTS }),
-      Stream.mapEffect(({ reply, processed, check }) =>
-        reply.pipe(
-          Effect.flatMap((end) =>
-            end ? Effect.succeed(true) : check ? after : Effect.succeed(false),
-          ),
-          Effect.tap((stop) =>
-            Effect.sync(() => {
-              if (stop) stream.owner.active = false;
-            }),
-          ),
-          Effect.ensuring(Deferred.succeed(processed, undefined)),
-        ),
-      ),
+      Stream.flattenEffect,
       Stream.takeUntil(Boolean),
       Stream.runDrain,
       Effect.ensuring(
