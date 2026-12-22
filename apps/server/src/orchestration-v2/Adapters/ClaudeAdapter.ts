@@ -15370,9 +15370,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (toolName === "ExitPlanMode") {
             const markdown = claudeProposedPlan(nativeToolInput);
-            // Claude's own call waits for its turn's run. A subagent's call has been read already.
+            // A turn Claude started waits unread for its run, with any agent it started. The calls of
+            // an agent T3 knows have been read, so nothing later would show a plan held for them.
             const callUnread =
-              (session !== undefined && callbackOptions.agentID === undefined) ||
+              (session !== undefined && session.subagent === undefined) ||
               heldToolUseIds(context).has(nativeRequestId);
             if (markdown !== null && callUnread) {
               heldProposedPlansByToolUseId.set(nativeRequestId, markdown);
