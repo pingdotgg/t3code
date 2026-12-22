@@ -23990,9 +23990,12 @@
   "455a2f9c01261a0f": "Claude session",
   "facff231d4d9d4a0": "Claude weekly",
   "55430006d26c2ca4": "Det gick inte att skicka utkastet",
+  "39e6e43d2d6c5724": ["Skicka markerade (", ["count"], ")"],
   "3eea4e6948951420": "Kasserat utkast",
   "7c7850e1ecc368df": ["Kasserat utkast · ", ["label"]],
   "8e317cbc49cac659": "Ångra",
+  "d6bba8ec19bf35e1": ["Markera utkast för ", ["label"]],
+  "b84826f030ac0422": "Markera utkast",
   "c01ae36f9f3c53f5": "Utkast",
   "a5537c6f1624081f": "Skickat",
   "9de2ed8fdeaab3be": "Redigerat",
@@ -24002,5 +24005,5 @@
   "4e87d6dc34d45032": "Kassera",
   "92f004903063d712": "Skicka",
   "6e99f22ef270c5b7": "Redigerbara utkast",
-  "df1b86c1ec28832d": "När en agent avslutar med ett utkast till ett Slack-svar, en granskningskommentar eller ett annat meddelande visas det som ett kort som du kan redigera direkt. Tryck på Skicka eller ⌘↵ (Ctrl+Enter på andra system) så publicerar agenten det precis som det står, Esc för att ångra dina ändringar eller Kassera för att dölja kortet."
+  "8879892acdd57ceb": "Redigera ett utkast i chatten och tryck på Skicka eller ⌘↵ (Ctrl+Enter på andra system) så publicerar agenten det som det står. Tryck på Esc för att ångra ändringarna eller på Kassera för att dölja utkastet. Om ett svar innehåller flera utkast markerar du de du vill ha och klickar på Skicka markerade för att skicka dem i samma tur."
 }

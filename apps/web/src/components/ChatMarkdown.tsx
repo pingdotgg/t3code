@@ -2310,7 +2310,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const draftFence = parseDraftFence(language, extractPreCodeMeta(node));
     if (draftFence) {
       return (
-        <ForkDraftCardFence label={draftFence.label} code={codeBlock.code}>
+        <ForkDraftCardFence
+          label={draftFence.label}
+          code={codeBlock.code}
+          offset={Number(node?.properties.dataSpeechStart ?? node?.position?.start.offset)}
+        >
           <MarkdownCodeBlock
             code={codeBlock.code}
             language={language}

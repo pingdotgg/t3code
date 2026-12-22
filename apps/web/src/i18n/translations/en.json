@@ -23850,9 +23850,12 @@
   "455a2f9c01261a0f": "Claude session",
   "facff231d4d9d4a0": "Claude weekly",
   "55430006d26c2ca4": "Could not send the draft",
+  "39e6e43d2d6c5724": ["Send selected (", ["count"], ")"],
   "3eea4e6948951420": "Discarded draft",
   "7c7850e1ecc368df": ["Discarded draft · ", ["label"]],
   "8e317cbc49cac659": "Undo",
+  "d6bba8ec19bf35e1": ["Select draft for ", ["label"]],
+  "b84826f030ac0422": "Select draft",
   "c01ae36f9f3c53f5": "Draft",
   "a5537c6f1624081f": "Sent",
   "9de2ed8fdeaab3be": "Edited",
@@ -23862,5 +23865,5 @@
   "4e87d6dc34d45032": "Discard",
   "92f004903063d712": "Send",
   "6e99f22ef270c5b7": "Editable drafts",
-  "df1b86c1ec28832d": "When an agent ends with a draft of a Slack reply, review comment or other message, it shows as a card you can edit in place. Press Send or ⌘↵ (Ctrl+Enter elsewhere) to have the agent post it exactly as written, Esc to undo your edits, or Discard to hide the card."
+  "8879892acdd57ceb": "Edit a draft in chat, then press Send or ⌘↵ (Ctrl+Enter elsewhere) to have the agent post it as written. Press Esc to undo edits or Discard to hide it. For multiple drafts in one reply, check the ones you want and click Send selected to send them in one turn."
 }

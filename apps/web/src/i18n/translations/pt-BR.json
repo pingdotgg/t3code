@@ -24166,9 +24166,12 @@
   "455a2f9c01261a0f": "Claude session",
   "facff231d4d9d4a0": "Claude weekly",
   "55430006d26c2ca4": "Não foi possível enviar o rascunho",
+  "39e6e43d2d6c5724": ["Enviar selecionados (", ["count"], ")"],
   "3eea4e6948951420": "Rascunho descartado",
   "7c7850e1ecc368df": ["Rascunho descartado · ", ["label"]],
   "8e317cbc49cac659": "Desfazer",
+  "d6bba8ec19bf35e1": ["Selecionar rascunho para ", ["label"]],
+  "b84826f030ac0422": "Selecionar rascunho",
   "c01ae36f9f3c53f5": "Rascunho",
   "a5537c6f1624081f": "Enviado",
   "9de2ed8fdeaab3be": "Editado",
@@ -24178,5 +24181,5 @@
   "4e87d6dc34d45032": "Descartar",
   "92f004903063d712": "Enviar",
   "6e99f22ef270c5b7": "Rascunhos editáveis",
-  "df1b86c1ec28832d": "Quando um agente termina com o rascunho de uma resposta no Slack, um comentário de revisão ou outra mensagem, ele aparece como um cartão que você pode editar no lugar. Pressione Enviar ou ⌘↵ (Ctrl+Enter em outros sistemas) para que o agente o publique exatamente como está, Esc para desfazer suas edições ou Descartar para ocultar o cartão."
+  "8879892acdd57ceb": "Edite o rascunho no chat e pressione Enviar ou ⌘↵ (Ctrl+Enter nos demais sistemas) para o agente publicá-lo como está. Pressione Esc para desfazer as edições ou Descartar para ocultá-lo. Se uma resposta tiver vários rascunhos, marque os que deseja e clique em Enviar selecionados para enviá-los em um único turno."
 }

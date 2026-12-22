@@ -25850,9 +25850,12 @@
   "455a2f9c01261a0f": "Claude session",
   "facff231d4d9d4a0": "Claude weekly",
   "55430006d26c2ca4": "Nie udało się wysłać szkicu",
+  "39e6e43d2d6c5724": ["Wyślij wybrane (", ["count"], ")"],
   "3eea4e6948951420": "Odrzucony szkic",
   "7c7850e1ecc368df": ["Odrzucony szkic · ", ["label"]],
   "8e317cbc49cac659": "Cofnij",
+  "d6bba8ec19bf35e1": ["Wybierz szkic dla ", ["label"]],
+  "b84826f030ac0422": "Wybierz szkic",
   "c01ae36f9f3c53f5": "Szkic",
   "a5537c6f1624081f": "Wysłano",
   "9de2ed8fdeaab3be": "Edytowano",
@@ -25862,5 +25865,5 @@
   "4e87d6dc34d45032": "Odrzuć",
   "92f004903063d712": "Wyślij",
   "6e99f22ef270c5b7": "Edytowalne szkice",
-  "df1b86c1ec28832d": "Gdy agent kończy szkicem odpowiedzi w Slacku, komentarza do recenzji lub innej wiadomości, pojawia się on jako karta, którą możesz edytować na miejscu. Naciśnij Wyślij lub ⌘↵ (gdzie indziej Ctrl+Enter), aby agent opublikował go dokładnie w tej postaci, Esc, aby cofnąć zmiany, lub Odrzuć, aby ukryć kartę."
+  "8879892acdd57ceb": "Edytuj szkic na czacie i naciśnij Wyślij lub ⌘↵ (na innych systemach Ctrl+Enter), aby agent opublikował go bez zmian. Esc cofa zmiany, a Odrzuć ukrywa szkic. Jeśli odpowiedź zawiera kilka szkiców, zaznacz wybrane i kliknij Wyślij wybrane, aby wysłać je w jednej turze."
 }

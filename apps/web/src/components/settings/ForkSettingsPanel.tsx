@@ -195,7 +195,7 @@ const FORK_FEATURES = [
   {
     title: msg("Editable drafts"),
     description: msg(
-      "When an agent ends with a draft of a Slack reply, review comment or other message, it shows as a card you can edit in place. Press Send or ⌘↵ (Ctrl+Enter elsewhere) to have the agent post it exactly as written, Esc to undo your edits, or Discard to hide the card.",
+      "Edit a draft in chat, then press Send or ⌘↵ (Ctrl+Enter elsewhere) to have the agent post it as written. Press Esc to undo edits or Discard to hide it. For multiple drafts in one reply, check the ones you want and click Send selected to send them in one turn.",
     ),
   },
   {

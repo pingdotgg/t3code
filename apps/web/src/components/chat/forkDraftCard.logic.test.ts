@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "../../markdown/wordsHast";
 import {
+  buildDraftBatchText,
   buildDraftSendText,
   findSentDraftText,
   parseDraftFence,
@@ -71,6 +72,26 @@ describe("draft send text", () => {
     expect(parseDraftSendText("Post this draft please")).toBeNull();
   });
 
+  it("restores only the selected edits, even for repeated targets and fenced text", () => {
+    const body = "Example:\n```ts\nconst ok = true;\n```";
+    const text = buildDraftBatchText([
+      { original: "Original", offset: 80, id: "b", label: "Slack", body: "Second reply" },
+      { original: "Original", offset: 10, id: "a", label: "Slack", body },
+    ]);
+    expect(text.indexOf(body)).toBeLessThan(text.indexOf("Second reply"));
+    const find = (id: string) =>
+      findSentDraftText({
+        id,
+        label: "Slack",
+        original: "Original",
+        sameLabelCount: 3,
+        laterUserTexts: [text],
+      });
+    expect(find("a")).toBe(body);
+    expect(find("b")).toBe("Second reply");
+    expect(find("c")).toBeNull();
+  });
+
   it("matches a later send by its exact text, then by label when the label is unique", () => {
     const later = [
       "unrelated",
@@ -78,7 +99,7 @@ describe("draft send text", () => {
       buildDraftSendText("GitHub", "Approving."),
     ];
     const find = (label: string, original: string, sameLabelCount = 1) =>
-      findSentDraftText({ label, original, sameLabelCount, laterUserTexts: later });
+      findSentDraftText({ id: "abc", label, original, sameLabelCount, laterUserTexts: later });
     expect(find("GitHub", "Approving.\n")).toBe("Approving.");
     expect(find("Slack", "Original reply")).toBe("Edited reply");
     expect(find("Slack", "Original reply", 2)).toBeNull();

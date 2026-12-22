@@ -1,82 +1,72 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
+import * as Hash from "effect/Hash";
 import { useGT } from "gt-react";
 import { CheckIcon, PencilLineIcon } from "lucide-react";
 import { createContext, type ReactNode, use, useRef, useState } from "react";
 
-import { useQuietThreadVisibleTurnItems } from "../../state/entities";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Textarea } from "../ui/textarea";
-import { toastManager } from "../ui/toast";
-import {
-  buildDraftSendText,
-  findSentDraftText,
-  normalizeDraftText,
-  scanDraftFenceLabels,
-} from "./forkDraftCard.logic";
+import { type SelectedDraft, normalizeDraftText } from "./forkDraftCard.logic";
 
 export interface DraftCardScope {
   readonly messageId: string;
-  readonly itemId: string | undefined;
-  readonly text: string;
+  readonly multiple: boolean;
   readonly streaming: boolean;
-  readonly threadRef: ScopedThreadRef | null;
-  readonly send: ((text: string) => Promise<void>) | null;
+  readonly send: ((draft?: SelectedDraft) => void) | null;
+  readonly selected: readonly SelectedDraft[];
+  readonly select: (draft: SelectedDraft, checked: boolean) => void;
+  readonly sending: boolean;
+  readonly sentText: (draft: Pick<SelectedDraft, "id" | "label" | "original">) => string | null;
 }
 
 export const DraftCardScopeContext = createContext<DraftCardScope | null>(null);
 
-const locallySentDrafts = new Map<string, string>();
 const discardedDrafts = new Set<string>();
 
 export function ForkDraftCardFence({
   label,
   code,
+  offset,
   children,
 }: {
   label: string | null;
   code: string;
+  offset: number;
   children: ReactNode;
 }) {
   const scope = use(DraftCardScopeContext);
   if (!scope || scope.streaming) return children;
   const original = normalizeDraftText(code);
-  return <DraftCard key={original} scope={scope} label={label} original={original} />;
-}
-
-function useThreadSentDraft(scope: DraftCardScope, label: string | null, original: string) {
-  const items = useQuietThreadVisibleTurnItems(scope.threadRef);
-  const index =
-    scope.itemId === undefined ? -1 : items.findIndex((entry) => entry.item.id === scope.itemId);
-  if (index < 0) return null;
-  return findSentDraftText({
-    label,
-    original,
-    sameLabelCount: scanDraftFenceLabels(scope.text).filter((other) => other === label).length,
-    laterUserTexts: items
-      .slice(index + 1)
-      .flatMap((entry) => (entry.item.type === "user_message" ? [entry.item.text] : [])),
-  });
+  // The absolute fence position stays the same when a streamed reply remounts as one block.
+  const id = (
+    Hash.string(JSON.stringify([scope.messageId, offset, label, original])) >>> 0
+  ).toString(36);
+  return (
+    <DraftCard key={id} id={id} offset={offset} scope={scope} label={label} original={original} />
+  );
 }
 
 function DraftCard({
+  id,
+  offset,
   scope,
   label,
   original,
 }: {
+  id: string;
+  offset: number;
   scope: DraftCardScope;
   label: string | null;
   original: string;
 }) {
   const gt = useGT();
-  const key = `${scope.messageId}\u0000${label ?? ""}\u0000${original}`;
-  const [text, setText] = useState(original);
-  const [sending, setSending] = useState(false);
-  const [localSent, setLocalSent] = useState(() => locallySentDrafts.get(key) ?? null);
-  const [discarded, setDiscarded] = useState(() => discardedDrafts.has(key));
-  const threadSent = useThreadSentDraft(scope, label, original);
-  const sent = localSent ?? threadSent;
+  const selected = scope.selected.find((draft) => draft.id === id);
+  const [text, setText] = useState(selected?.body ?? original);
+  const [discarded, setDiscarded] = useState(() => discardedDrafts.has(id));
+  const sent = scope.sentText({ id, label, original });
+  const sending = scope.sending;
   const edited = text !== original;
   const mac = isMacPlatform(navigator.platform);
   const sendShortcut = mac ? "⌘↵" : "Ctrl+Enter";
@@ -84,31 +74,23 @@ function DraftCard({
   const rootRef = useRef<HTMLDivElement>(null);
   const keepFocus = () => {
     const root = rootRef.current;
-    if (root?.contains(document.activeElement)) root.focus({ preventScroll: true });
+    if (root?.contains(root.ownerDocument.activeElement)) root.focus({ preventScroll: true });
   };
 
+  const draft = { id, label, body, offset, original };
+  const edit = (value: string) => {
+    setText(value);
+    if (selected) scope.select({ ...draft, body: normalizeDraftText(value) }, true);
+  };
   const send = () => {
-    const sendDraft = scope.send;
-    if (!sendDraft || sending || body.length === 0) return;
-    setSending(true);
-    void sendDraft(buildDraftSendText(label, body))
-      .then(() => {
-        locallySentDrafts.set(key, body);
-        keepFocus();
-        setLocalSent(body);
-      })
-      .catch((cause: unknown) => {
-        toastManager.add({
-          type: "error",
-          title: gt`Could not send the draft`,
-          ...(cause instanceof Error ? { description: cause.message } : {}),
-        });
-      })
-      .finally(() => setSending(false));
+    if (!scope.send || sending || !body) return;
+    keepFocus();
+    scope.send(draft);
   };
   const setDiscardedState = (next: boolean) => {
-    if (next) discardedDrafts.add(key);
-    else discardedDrafts.delete(key);
+    if (next && selected) scope.select(draft, false);
+    if (next) discardedDrafts.add(id);
+    else discardedDrafts.delete(id);
     keepFocus();
     setDiscarded(next);
   };
@@ -127,7 +109,16 @@ function DraftCard({
       ) : (
         <div className="my-[0.65rem] overflow-hidden rounded-lg border border-border bg-card text-start has-focus-visible:border-ring">
           <div className="flex min-h-8 items-center gap-2 border-b border-border px-3 py-1 text-xs">
-            <PencilLineIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            {scope.send && scope.multiple && sent === null && Number.isFinite(offset) ? (
+              <Checkbox
+                aria-label={label ? gt`Select draft for ${{ label }}` : gt`Select draft`}
+                checked={Boolean(selected)}
+                disabled={sending || (!selected && !body)}
+                onCheckedChange={(checked) => scope.select(draft, checked)}
+              />
+            ) : (
+              <PencilLineIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
             <span className="min-w-0 flex-1 truncate font-medium">
               {label ??
                 gt({ context: "noun, a message the agent wrote for the user to send" })`Draft`}
@@ -153,12 +144,13 @@ function DraftCard({
                 aria-label={gt`Draft text`}
                 value={text}
                 readOnly={sending}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => edit(event.target.value)}
                 onKeyDown={(event) => {
+                  if (sending) return;
                   if (event.key === "Escape" && edited) {
                     event.preventDefault();
                     event.stopPropagation();
-                    setText(original);
+                    edit(original);
                   } else if (
                     event.key === "Enter" &&
                     (mac ? event.metaKey : event.ctrlKey) &&
@@ -174,11 +166,21 @@ function DraftCard({
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground max-sm:invisible">
                   {scope.send ? gt`${{ sendShortcut }} to send · Esc to revert` : gt`Esc to revert`}
                 </span>
-                <Button size="xs" variant="ghost" onClick={() => setDiscardedState(true)}>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={sending}
+                  onClick={() => setDiscardedState(true)}
+                >
                   {gt({ context: "verb, hides a draft" })`Discard`}
                 </Button>
                 {scope.send ? (
-                  <Button size="xs" disabled={sending || body.length === 0} onClick={send}>
+                  <Button
+                    size="xs"
+                    variant={scope.selected.length ? "outline" : "default"}
+                    disabled={sending || body.length === 0}
+                    onClick={send}
+                  >
                     {gt({ context: "verb, sends a draft" })`Send`}
                   </Button>
                 ) : null}

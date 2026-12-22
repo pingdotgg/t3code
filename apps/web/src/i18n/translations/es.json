@@ -24157,9 +24157,12 @@
   "455a2f9c01261a0f": "Claude session",
   "facff231d4d9d4a0": "Claude weekly",
   "55430006d26c2ca4": "No se pudo enviar el borrador",
+  "39e6e43d2d6c5724": ["Enviar selección (", ["count"], ")"],
   "3eea4e6948951420": "Borrador descartado",
   "7c7850e1ecc368df": ["Borrador descartado · ", ["label"]],
   "8e317cbc49cac659": "Deshacer",
+  "d6bba8ec19bf35e1": ["Seleccionar borrador para ", ["label"]],
+  "b84826f030ac0422": "Seleccionar borrador",
   "c01ae36f9f3c53f5": "Borrador",
   "a5537c6f1624081f": "Enviado",
   "9de2ed8fdeaab3be": "Editado",
@@ -24169,5 +24172,5 @@
   "4e87d6dc34d45032": "Descartar",
   "92f004903063d712": "Enviar",
   "6e99f22ef270c5b7": "Borradores editables",
-  "df1b86c1ec28832d": "Cuando un agente termina con el borrador de una respuesta de Slack, un comentario de revisión u otro mensaje, aparece como una tarjeta que puedes editar en el sitio. Pulsa Enviar o ⌘↵ (Ctrl+Enter en otros sistemas) para que el agente lo publique tal cual, Esc para deshacer tus cambios o Descartar para ocultar la tarjeta."
+  "8879892acdd57ceb": "Edita un borrador en el chat y pulsa Enviar o ⌘↵ (Ctrl+Enter en otros sistemas) para que el agente lo publique tal cual. Pulsa Esc para deshacer los cambios o Descartar para ocultarlo. Si hay varios borradores en una respuesta, marca los que quieras y pulsa Enviar selección para enviarlos en un solo turno."
 }

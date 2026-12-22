@@ -24265,9 +24265,12 @@
   "455a2f9c01261a0f": "Claude session",
   "facff231d4d9d4a0": "Claude weekly",
   "55430006d26c2ca4": "Impossible d’envoyer le brouillon",
+  "39e6e43d2d6c5724": ["Envoyer la sélection (", ["count"], ")"],
   "3eea4e6948951420": "Brouillon ignoré",
   "7c7850e1ecc368df": ["Brouillon ignoré · ", ["label"]],
   "8e317cbc49cac659": "Annuler",
+  "d6bba8ec19bf35e1": ["Sélectionner le brouillon pour ", ["label"]],
+  "b84826f030ac0422": "Sélectionner le brouillon",
   "c01ae36f9f3c53f5": "Brouillon",
   "a5537c6f1624081f": "Envoyé",
   "9de2ed8fdeaab3be": "Modifié",
@@ -24277,5 +24280,5 @@
   "4e87d6dc34d45032": "Ignorer",
   "92f004903063d712": "Envoyer",
   "6e99f22ef270c5b7": "Brouillons modifiables",
-  "df1b86c1ec28832d": "Quand un agent termine par le brouillon d’une réponse Slack, d’un commentaire de revue ou d’un autre message, il s’affiche sous forme de carte modifiable sur place. Appuyez sur Envoyer ou ⌘↵ (Ctrl+Entrée ailleurs) pour que l’agent le publie tel quel, sur Échap pour annuler vos modifications, ou sur Ignorer pour masquer la carte."
+  "8879892acdd57ceb": "Modifiez un brouillon dans le chat et appuyez sur Envoyer ou ⌘↵ (Ctrl+Entrée ailleurs) pour que l’agent le publie tel quel. Appuyez sur Échap pour annuler les modifications ou sur Ignorer pour le masquer. Si une réponse contient plusieurs brouillons, cochez ceux à envoyer et cliquez sur Envoyer la sélection pour les envoyer en un seul tour."
 }
