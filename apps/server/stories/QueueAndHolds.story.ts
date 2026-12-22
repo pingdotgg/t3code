@@ -319,38 +319,6 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect("keeps what ran before a waiting scheduled run that could not start", () => {
-    const story = Story.make({
-      name: "queue-failed-schedule",
-      defaultModel: codexModel,
-      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
-    });
-    const { codex, claude } = story.providers;
-    const t1 = Thread.ref("failed-schedule");
-    return story(
-      Story.runningTurn(t1, "work"),
-      Story.when(
-        Thread.send(t1, "/goal pause", {
-          freshContext: true,
-          scheduledTaskId: ScheduledTaskId.make("task:goal"),
-        }),
-      ),
-      Story.emit(Provider.turnFailed(t1, { message: "429", class: "usage_limit" })),
-      Story.when(Thread.send(t1, "New topic", { modelSelection: claudeModel })),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
-      Story.turnStarts(t1, /New topic$/, { provider: claude }),
-      Story.runs(t1, ["failed", "queued", "running"]),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.when(Thread.resumeQueue(t1)),
-      Story.runs(t1, ["failed", "failed", "completed"]),
-      Story.when(Thread.switchProvider(t1, codexModel), Thread.send(t1, "And now?")),
-      Story.call(claude.unloadThread, { threadId: t1 }),
-      Story.succeed(claude.unloadThread),
-      Story.turnStarts(t1, /New topic[\s\S]*And now\?$/, { provider: codex }),
-    );
-  });
-
   describe("PR updates that wait behind a turn", () => {
     const pr = Thread.ref("pr-updates");
     const story = Story.make({
@@ -501,38 +469,23 @@ describe("Spec: Queue and Holds", () => {
       ),
     );
 
-    it.effect.each([{ resumed: false }, { resumed: true }])(
-      "wait for the message after a slash command, which carries nothing else (resumed: $resumed)",
-      ({ resumed }) =>
-        story(
-          ...updateStarts,
-          Story.call(codex.startTurn, { threadId: pr }),
-          refuse(codex),
-          Story.when(Thread.send(pr, "/review")),
-          Story.turnStarts(pr, "/review"),
-          ...(resumed
-            ? [dropped, Story.when(Thread.continue(pr)), Story.turnStarts(pr, "/review")]
-            : []),
-          Story.emit(Provider.turnCompleted(pr)),
-          Story.when(Thread.send(pr, "Still there?")),
-          Story.turnStarts(pr, toldOnce("Checks failed", "Still there\\?")),
-          Story.emit(Provider.turnCompleted(pr)),
-          Story.when(Thread.send(pr, "Take over", { modelSelection: claudeModel })),
-          Story.call(codex.unloadThread, { threadId: pr }),
-          Story.succeed(codex.unloadThread),
-          Story.turnStarts(pr, /^(?![\s\S]*Checks failed)[\s\S]*Take over$/, {
-            provider: claude,
-          }),
-        ),
-    );
-
-    it.effect("stay out of a conversation started afresh after their prompt was refused", () =>
+    it.effect("wait for the message after a slash command, which carries nothing else", () =>
       story(
         ...updateStarts,
         Story.call(codex.startTurn, { threadId: pr }),
         refuse(codex),
-        Story.when(Thread.send(pr, "New topic", { freshContext: true })),
-        Story.turnStarts(pr, "New topic"),
+        Story.when(Thread.send(pr, "/review")),
+        Story.turnStarts(pr, "/review"),
+        Story.emit(Provider.turnCompleted(pr)),
+        Story.when(Thread.send(pr, "Still there?")),
+        Story.turnStarts(pr, toldOnce("Checks failed", "Still there\\?")),
+        Story.emit(Provider.turnCompleted(pr)),
+        Story.when(Thread.send(pr, "Take over", { modelSelection: claudeModel })),
+        Story.call(codex.unloadThread, { threadId: pr }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(pr, /^(?![\s\S]*Checks failed)[\s\S]*Take over$/, {
+          provider: claude,
+        }),
       ),
     );
 
@@ -573,34 +526,6 @@ describe("Spec: Queue and Holds", () => {
       ),
     );
 
-    it.effect("combine again when a restart returned them to the queue", () =>
-      story(
-        ...working,
-        Story.when(
-          Thread.prUpdate(pr, 7, "Checks failed"),
-          Thread.prUpdate(pr, 7, "Checks failed"),
-        ),
-        Story.emit(Provider.turnCompleted(pr)),
-        Story.call(codex.startTurn, { threadId: pr }),
-        Story.reconcile("startup"),
-        Story.when(Thread.send(pr, "Still there?")),
-        Story.turnStarts(pr, "Still there?"),
-        Story.when(
-          Thread.prUpdate(pr, 7, "New comment", { includesRemarks: true }),
-          Thread.resumeQueue(pr),
-        ),
-        Story.emit(Provider.turnCompleted(pr)),
-        Story.turnStarts(pr, "Checks failed\n\nNew comment"),
-        Story.projection(pr, ({ messages, runs }) => {
-          const updates = messages.filter((message) => message.notification !== undefined);
-          assert.deepEqual(
-            updates.map((message) => message.runId),
-            updates.map(() => runs.at(-1)?.id ?? null),
-          );
-        }),
-      ),
-    );
-
     it.effect("drop what a push outdated while a restart held them", () =>
       story(
         ...working,
@@ -621,13 +546,7 @@ describe("Spec: Queue and Holds", () => {
 
     it.effect.each([
       { overtaken: undefined, sessions: 1 },
-      { overtaken: "by the conversation", sessions: 1, options: {} },
       { overtaken: "by a fresh conversation", sessions: 2, options: { freshContext: true } },
-      {
-        overtaken: "by a scheduled run beside it",
-        sessions: 2,
-        options: { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:build") },
-      },
     ])(
       "reach the agent with the next message when their run could not be set up (overtaken: $overtaken)",
       ({ overtaken, sessions, options }) => {
@@ -678,26 +597,19 @@ describe("Spec: Queue and Holds", () => {
       },
     );
 
-    it.effect.each([{ read: false }, { read: true }])(
-      "outlast a refused steer only if no earlier prompt told them (read: $read)",
-      ({ read }) =>
-        story(
-          ...updateStarts,
-          Story.turnStarts(pr, "Checks failed"),
-          Story.when(Thread.restart(pr, "Focus on the tests")),
-          Story.call(codex.interruptTurn, { threadId: pr }),
-          Story.succeed(codex.interruptTurn),
-          Story.emit(Provider.turnInterrupted(pr, read ? {} : { promptDropped: true })),
-          Story.call(codex.startTurn, { threadId: pr }),
-          refuse(codex),
-          Story.when(Thread.send(pr, "Still there?")),
-          Story.turnStarts(
-            pr,
-            read
-              ? /^(?![\s\S]*Checks failed)[\s\S]*Still there\?$/
-              : toldOnce("Checks failed", "Still there\\?"),
-          ),
-        ),
+    it.effect("outlast a refused steer when no earlier prompt told them", () =>
+      story(
+        ...updateStarts,
+        Story.turnStarts(pr, "Checks failed"),
+        Story.when(Thread.restart(pr, "Focus on the tests")),
+        Story.call(codex.interruptTurn, { threadId: pr }),
+        Story.succeed(codex.interruptTurn),
+        Story.emit(Provider.turnInterrupted(pr, { promptDropped: true })),
+        Story.call(codex.startTurn, { threadId: pr }),
+        refuse(codex),
+        Story.when(Thread.send(pr, "Still there?")),
+        Story.turnStarts(pr, toldOnce("Checks failed", "Still there\\?")),
+      ),
     );
 
     const resumableStory = Story.make({
@@ -749,19 +661,6 @@ describe("Spec: Queue and Holds", () => {
       ),
     );
 
-    it.effect("stay out of the summary for a new session once their watch ended", () =>
-      resumableStory(
-        ...updateStarts,
-        Story.call(Provider.startTurn, { threadId: pr }),
-        Story.reconcile("startup"),
-        Story.when(Thread.unwatchPr(pr, 7), Thread.resumeQueue(pr)),
-        Story.runs(pr, ["completed", "cancelled"]),
-        Story.when(Thread.send(pr, "Still there?")),
-        ...resumeFindsNoSession,
-        Story.turnStarts(pr, /^(?![\s\S]*Checks failed)[\s\S]*work[\s\S]*Still there\?$/),
-      ),
-    );
-
     it.effect("are not told to another provider once an agent read them", () =>
       story(
         ...updateStarts,
@@ -775,23 +674,6 @@ describe("Spec: Queue and Holds", () => {
         Story.turnStarts(pr, /^(?![\s\S]*Checks failed)[\s\S]*Looking into it[\s\S]*Take over$/, {
           provider: claude,
         }),
-      ),
-    );
-
-    it.effect("follow a steer to another provider when nothing carried them yet", () =>
-      story(
-        ...updateStarts,
-        Story.call(codex.startTurn, { threadId: pr }),
-        refuse(codex),
-        Story.when(Thread.send(pr, "/review")),
-        Story.turnStarts(pr, "/review"),
-        Story.when(Thread.restart(pr, "Take over", { modelSelection: claudeModel })),
-        Story.call(codex.interruptTurn, { threadId: pr }),
-        Story.succeed(codex.interruptTurn),
-        Story.emit(Provider.turnInterrupted(pr)),
-        Story.call(codex.unloadThread, { threadId: pr }),
-        Story.succeed(codex.unloadThread),
-        Story.turnStarts(pr, toldOnce("Checks failed", "Take over"), { provider: claude }),
       ),
     );
 

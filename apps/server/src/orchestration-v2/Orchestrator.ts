@@ -1282,7 +1282,8 @@ function queuedRunModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
 ): ModelSelection {
-  return followsCurrentConversation(promptMessage(projection, run))
+  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  return followsCurrentConversation(message)
     ? projection.thread.modelSelection
     : run.modelSelection;
 }
@@ -1293,7 +1294,10 @@ function queueTailModelSelection(
 ): ModelSelection {
   return (
     queuedRunsInDeliveryOrder(projection).findLast(
-      (run) => !followsCurrentConversation(promptMessage(projection, run)),
+      (run) =>
+        !followsCurrentConversation(
+          projection.messages.find((message) => message.id === run.userMessageId),
+        ),
     )?.modelSelection ?? projection.thread.modelSelection
   );
 }
@@ -2968,7 +2972,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
     for (const run of projection.runs) {
       if (run.status !== "queued") continue;
-      const message = promptMessage(projection, run);
+      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       if (
         message === undefined ||
         !(yield* isStaleQuestionWake(projection, message.id, message.notification).pipe(
@@ -3145,7 +3149,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           worktreeMissing || instanceDisabled
             ? []
             : queuedRunsInDeliveryOrder(projection).filter((run) => {
-                const message = promptMessage(projection, run);
+                const message = projection.messages.find(
+                  (candidate) => candidate.id === run.userMessageId,
+                );
                 return (
                   run.queueHeld !== true &&
                   message !== undefined &&
@@ -7814,7 +7820,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "Commands must run as a separate turn. Queue it or wait for the active turn to finish.",
       });
     }
-    const targetMessage = promptMessage(input.projection, targetRun);
+    const targetMessage = input.projection.messages.find(
+      (message) => message.id === targetRun.userMessageId,
+    );
     if (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) {
       return yield* new OrchestratorDispatchError({
         commandId: input.command.commandId,
@@ -9222,7 +9230,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const goal = projection.providerThreads.find(
           (candidate) => candidate.id === target.providerThreadId,
         )?.goal;
-        const targetMessage = promptMessage(projection, target);
+        const targetMessage = projection.messages.find(
+          (message) => message.id === target.userMessageId,
+        );
         if (
           !unattended &&
           isLiveRun(target) &&
@@ -14209,7 +14219,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queuedRun.activeAttemptId === null
         ? undefined
         : projection.attempts.find((candidate) => candidate.id === queuedRun.activeAttemptId);
-    const queuedMessage = promptMessage(projection, queuedRun);
+    const queuedMessage = projection.messages.find(
+      (candidate) => candidate.id === queuedRun.userMessageId,
+    );
     if (
       queuedRootNode === undefined ||
       queuedAttempt === undefined ||
@@ -14504,7 +14516,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${command.runId} is not queued.`,
       });
     }
-    const movingMessage = promptMessage(projection, moving);
+    const movingMessage = projection.messages.find(
+      (candidate) => candidate.id === moving.userMessageId,
+    );
     if (
       movingMessage?.delegatedCompletion !== undefined ||
       movingMessage?.notification !== undefined
@@ -14597,7 +14611,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${command.runId} is not queued.`,
       });
     }
-    const queuedMessage = promptMessage(projection, queuedRun);
+    const queuedMessage = projection.messages.find(
+      (candidate) => candidate.id === queuedRun.userMessageId,
+    );
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
       yield* disposeDelegatedCompletionCohort({
@@ -14716,7 +14732,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${command.runId} is not queued.`,
       });
     }
-    const queuedMessage = promptMessage(projection, queuedRun);
+    const queuedMessage = projection.messages.find(
+      (candidate) => candidate.id === queuedRun.userMessageId,
+    );
     if (queuedMessage === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -18455,7 +18473,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const deliveryRun = projection.runs.find((candidate) => candidate.id === runId);
     const deliveryMessage =
-      deliveryRun === undefined ? undefined : promptMessage(projection, deliveryRun);
+      deliveryRun === undefined
+        ? undefined
+        : projection.messages.find((candidate) => candidate.id === deliveryRun.userMessageId);
     const messageOwnership = deliveryMessage?.delegatedCompletion;
     if (deliveryRun === undefined || messageOwnership === undefined) {
       return;
