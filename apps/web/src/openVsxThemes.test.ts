@@ -248,7 +248,9 @@ describe("Open VSX themes", () => {
       `{
         "colors": {
           "editor.background": "#181818",
-          "editor.foreground": "#eeeeee"
+          "editor.foreground": "#eeeeee",
+          "button.background": "#3b82f6",
+          "button.hoverBackground": "#60a5fa"
         }
       }`,
     );
@@ -344,7 +346,9 @@ describe("Open VSX themes", () => {
     expect(themeColorToHex(paired.colors.searchMatchBackground)).toBe("#bbddff");
     expect(themeColorToHex(paired.colors.searchMatchForeground)).toBe("#112233");
 
-    expect(themes.find((theme) => theme.id !== paired.id)!.label).toBe("Demo 2");
+    const solo = themes.find((theme) => theme.id !== paired.id)!;
+    expect(solo.label).toBe("Demo 2");
+    expect(themeColorToHex(solo.colors.messageActionHover)).toBe("#60a5fa");
     packagedManifest.contributes.themes.push({
       label: "Demo 2",
       uiTheme: "vs-dark",

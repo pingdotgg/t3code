@@ -467,8 +467,8 @@ let standardDarkThemeColors: ThemeColors | undefined;
 
 const THEME_LIGHT_FOREGROUND: ThemeRgbColor = { r: 255, g: 250, b: 255 };
 const THEME_DARK_FOREGROUND: ThemeRgbColor = { r: 36, g: 21, b: 35 };
-const THEME_WHITE_FOREGROUND: ThemeRgbColor = { r: 255, g: 255, b: 255 };
-const THEME_BLACK_FOREGROUND: ThemeRgbColor = { r: 0, g: 0, b: 0 };
+export const THEME_WHITE_FOREGROUND: ThemeRgbColor = { r: 255, g: 255, b: 255 };
+export const THEME_BLACK_FOREGROUND: ThemeRgbColor = { r: 0, g: 0, b: 0 };
 
 const convertToOklch = converter("oklch");
 
@@ -528,7 +528,7 @@ function parseThemeRgbColor(value: string, fallback: ThemeRgbColor): ThemeRgbCol
   return parsed ? themeOklchToRgb(parsed.color) : fallback;
 }
 
-function themeRgbToHexColor(color: ThemeRgbColor): string {
+export function themeRgbToHexColor(color: ThemeRgbColor): string {
   return `#${[color.r, color.g, color.b]
     .map((channel) =>
       Math.round(Math.min(255, Math.max(0, channel)))
@@ -577,7 +577,7 @@ function canonicalizeThemeDefinition(theme: ThemeDefinition): ThemeDefinition {
   };
 }
 
-function mixThemeRgbColors(
+export function mixThemeRgbColors(
   base: ThemeRgbColor,
   overlay: ThemeRgbColor,
   amount: number,
