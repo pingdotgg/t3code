@@ -9,6 +9,7 @@ import {
   type MigrationThreadShell,
   eligibleMigrationTargets,
   isAvailableForAuto,
+  optionLacksProject,
   pickMigrationTarget,
   selectAutoPlacedThreadsToMigrate,
   threadIsBusyForMigration,
@@ -23,9 +24,10 @@ export type MoveOutcome =
   | { readonly kind: "failed"; readonly message: string | null }
   /**
    * A turn started or the machine went away while the move was being prepared; it waits.
-   * `refused` when the server turned the move down for it, so retries back off.
+   * `refused` when the server turned the move down for it, so retries back off. `cloned` when
+   * its project was just cloned, so it moves right after.
    */
-  | { readonly kind: "deferred"; readonly refused?: true }
+  | { readonly kind: "deferred"; readonly refused?: true; readonly cloned?: true }
   /** Auto came back on for the machine, or the thread no longer needs to leave it. */
   | { readonly kind: "cancelled" };
 
@@ -80,6 +82,9 @@ export interface AutoPlacementMigrationDeps<Thread extends MigrationThreadShell>
     ref: ScopedThreadRef,
   ) => Promise<Result<ReadonlyArray<ThreadHandoffOption>>>;
   readonly canRunThread: (thread: Thread, option: ThreadHandoffOption) => boolean;
+  readonly canCloneProject: (thread: Thread, option: ThreadHandoffOption) => boolean;
+  /** Clones the thread's repository there; rejects with the reason when that fails. */
+  readonly cloneProject: (thread: Thread, option: ThreadHandoffOption) => Promise<void>;
   readonly readResources: (environmentIds: ReadonlyArray<EnvironmentId>) => Promise<
     ReadonlyMap<
       EnvironmentId,
@@ -110,8 +115,8 @@ interface QueueEntry {
   failures: number;
   /** No new attempt before this time; set after a move that did not start. */
   retryAt: number;
-  /** The user already heard this thread stays, so retries stay quiet. */
-  reported: boolean;
+  /** What the user already heard about this thread staying, so retries stay quiet. */
+  reported: "no-target" | "failed" | null;
 }
 
 const RETRY_BASE_MS = 10_000;
@@ -153,7 +158,7 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
 
   const enqueueRef = (ref: ScopedThreadRef) => {
     const key = deps.threadKey(ref);
-    if (!queue.has(key)) queue.set(key, { ref, failures: 0, retryAt: 0, reported: false });
+    if (!queue.has(key)) queue.set(key, { ref, failures: 0, retryAt: 0, reported: null });
     return key;
   };
   const enqueue = (thread: Thread) => enqueueRef(deps.threadRef(thread));
@@ -205,6 +210,7 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
       weights: beforeLookup.weights,
       isConnected: deps.isConnected,
       canRunThread: (option) => deps.canRunThread(beforeLookup.thread, option),
+      canCloneProject: (option) => deps.canCloneProject(beforeLookup.thread, option),
     });
     if (candidates.length === 0) return { kind: "no-target" };
     const resources = await deps.readResources(candidates.map((option) => option.environmentId));
@@ -218,10 +224,17 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
       weights: latest.weights,
       isConnected: deps.isConnected,
       canRunThread: (option) => deps.canRunThread(latest.thread, option),
+      canCloneProject: (option) => deps.canCloneProject(latest.thread, option),
       resources,
       now: deps.now(),
     });
     if (target === null) return { kind: "no-target" };
+    if (optionLacksProject(target)) {
+      // Much can change during a clone, so the next attempt lists and picks the machine anew.
+      await deps.cloneProject(latest.thread, target);
+      const afterClone = stillLeaving(ref);
+      return "kind" in afterClone ? afterClone : { kind: "deferred", cloned: true };
+    }
     const result = await deps.startMove(ref, target);
     if (result.ok) return { kind: "moving", target };
     if (result.refusal === "busy") return { kind: "deferred", refused: true };
@@ -269,8 +282,14 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
           case "failed":
             entry.failures += 1;
             entry.retryAt = deps.now() + retryDelay(entry.failures);
-            if (report && !entry.reported) deps.reportStays(entry.ref, outcome);
-            entry.reported = true;
+            // A failure has a reason to show, also after a warning that no machine could take it.
+            if (
+              entry.reported === null ||
+              (entry.reported === "no-target" && outcome.kind === "failed")
+            ) {
+              if (report) deps.reportStays(entry.ref, outcome);
+              entry.reported = outcome.kind;
+            }
             break;
         }
         reconcile();
@@ -397,11 +416,15 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
     });
     reconcile();
     const outcomes = await Promise.all(attempts);
+    const isMoving = (outcome: MoveOutcome) =>
+      outcome.kind === "moving" ||
+      outcome.kind === "already-moving" ||
+      (outcome.kind === "deferred" && outcome.cloned === true);
     deps.reportSummary(sourceEnvironmentId, {
-      moving: outcomes.filter(
-        (outcome) => outcome.kind === "moving" || outcome.kind === "already-moving",
-      ).length,
-      waiting: busy.length + outcomes.filter((outcome) => outcome.kind === "deferred").length,
+      moving: outcomes.filter(isMoving).length,
+      waiting:
+        busy.length +
+        outcomes.filter((outcome) => outcome.kind === "deferred" && !isMoving(outcome)).length,
       stranded: outcomes.filter((outcome) => outcome.kind === "no-target").length,
       failures: outcomes.flatMap((outcome) => (outcome.kind === "failed" ? [outcome.message] : [])),
     });

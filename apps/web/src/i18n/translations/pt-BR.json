@@ -23819,6 +23819,15 @@
     ]
   ],
   "a1a771c26098257d": ["Movendo threads automáticas de ", ["machine"]],
+  "5a6da10a20d290b7": "A clonagem está demorando demais.",
+  "c23239ac7f077205": [
+    "Não foi possível clonar ",
+    ["project"],
+    " em ",
+    ["target"],
+    ": ",
+    ["reason"]
+  ],
   "d78f8a5899b5fa86": ["Movendo ", ["thread"], " para ", ["target"]],
   "b7fd613d4c8484e4": [["thread"], " continua em ", ["machine"]],
   "867c76cfbe1c4f99": "Nenhuma outra máquina disponível para o Automático pode recebê-la.",
