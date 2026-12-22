@@ -3,8 +3,8 @@ import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
+  type HtmlRenderChase,
   htmlRenderFrameHeight,
-  htmlRenderHeightFollower,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
@@ -29,7 +29,7 @@ const measuredContentHeights = new Map<string, MeasuredContentHeight>();
 
 interface MeasuredContentHeight {
   readonly height: number;
-  readonly followHeight: ReturnType<typeof htmlRenderHeightFollower>;
+  readonly chase: HtmlRenderChase;
 }
 
 function rememberContentHeight(attachmentId: string, measured: MeasuredContentHeight) {
@@ -60,8 +60,8 @@ export function HtmlRenderFrame(props: {
   const [contentHeight, setContentHeight] = useState(
     () => measuredContentHeights.get(attachmentId)?.height,
   );
-  const [followHeight] = useState(
-    () => measuredContentHeights.get(attachmentId)?.followHeight ?? htmlRenderHeightFollower(),
+  const [chase] = useState<HtmlRenderChase>(
+    () => measuredContentHeights.get(attachmentId)?.chase ?? {},
   );
   const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
   const fileName = htmlRenderFileName(title);
@@ -103,9 +103,9 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
-            followHeight={followHeight}
+            chase={chase}
             onContentHeight={(height) => {
-              rememberContentHeight(attachmentId, { height, followHeight });
+              rememberContentHeight(attachmentId, { height, chase });
               setContentHeight(height);
             }}
             onFullscreenChange={onFullscreenChange}

@@ -309,43 +309,84 @@ export function readHtmlRenderContentHeight(data: unknown): number | undefined {
   return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
 }
 
+/** The height a chasing page's frame settled at, and the height the page keeps reporting there. */
+export interface HtmlRenderChase {
+  settled?: { readonly frame: number; readonly page: number } | undefined;
+}
+
 /**
  * A page that sizes itself from its frame can chase it forever. Repeated flips hold the frame for good.
- * Steady growth may be real (an accordion), so it only pauses: a chasing page then goes quiet, and
- * one that passes its last report is followed again.
+ * Steady growth may be real (an accordion), so it pauses until the page is quiet, then `resize` applies
+ * the last height. Only a page that answers three such resizes with more growth stays paused.
  */
-export function htmlRenderHeightFollower() {
+export function htmlRenderHeightFollower(
+  resize?: (height: number) => void,
+  chase: HtmlRenderChase = {},
+) {
   let previous: number | undefined;
   let direction = 0;
   let flips: number[] = [];
   let held: number | undefined;
-  let growths: number[] = [];
+  let growths = 0;
+  let lastGrowth = 0;
   let paused: { readonly frame: number; readonly page: number } | undefined;
-  return (reported: number, now: number): number => {
+  let probes = 0;
+  let awaitingAnswer = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const probeWhenQuiet = (page: number) => {
+    // Growing waits, so content that arrives at a steady pace breaks the quiet and is followed.
+    // oxlint-disable-next-line effecttsgo/global-timers -- runs in the client's message listener, outside Effect.
+    timer = setTimeout(
+      () => {
+        paused = undefined;
+        awaitingAnswer = true;
+        // oxlint-disable-next-line effecttsgo/global-timers -- runs in the client's message listener, outside Effect.
+        timer = setTimeout(() => (awaitingAnswer = false), 1000);
+        resize?.(page);
+      },
+      200 * 2 ** probes,
+    );
+    probes += 1;
+  };
+
+  const follow = (reported: number, now: number): number => {
     if (held !== undefined) return held;
     // Flips count as the frame shows them, so a page past the fit cap is never held.
     const height = fitHtmlRenderHeight(reported);
-    if (paused !== undefined && height >= paused.frame && height <= paused.page) {
-      return paused.frame;
-    }
+    const still = paused ?? chase.settled;
+    if (still?.page === height) return still.frame;
+    clearTimeout(timer);
     paused = undefined;
+    chase.settled = undefined;
     const next = previous === undefined ? 0 : Math.sign(height - previous);
+    const answered = awaitingAnswer && next > 0;
+    awaitingAnswer = false;
+    if (!answered) probes = 0;
     if (next !== 0 && next === -direction) {
       flips = [...flips.filter((at) => now - at < 1000), now];
       if (flips.length >= 4) held = Math.max(height, previous ?? height);
     }
-    if (next < 0) growths = [];
+    if (next < 0) growths = 0;
     if (next > 0) {
-      growths = [...growths.filter((at) => now - at < 1000), now];
-      if (growths.length >= 20) {
-        paused = { frame: previous ?? height, page: height };
-        growths = [];
+      growths = now - lastGrowth < 1000 ? growths + 1 : 1;
+      lastGrowth = now;
+    }
+    if (held === undefined && previous !== undefined && (answered || growths >= 20)) {
+      growths = 0;
+      const pause = { frame: previous, page: height };
+      if (probes === 3) {
+        chase.settled = pause;
+      } else {
+        paused = pause;
+        probeWhenQuiet(height);
       }
     }
     if (next !== 0) direction = next;
     previous = height;
-    return held ?? paused?.frame ?? height;
+    return held ?? (paused ?? chase.settled)?.frame ?? height;
   };
+  return Object.assign(follow, { stop: () => clearTimeout(timer) });
 }
 
 export function readHtmlRenderLinkRequest(data: unknown):

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   HTML_RENDER_MAX_FIT_HEIGHT,
@@ -37,6 +37,45 @@ describe("htmlRenderHeightFollower", () => {
     let frame = 600;
     for (let step = 0; step < 1300; step++) frame = follow(frame + 16, step * 16);
     expect(frame).toBeLessThan(HTML_RENDER_MAX_FIT_HEIGHT);
+  });
+
+  it("settles a page that answers every resize, however slowly, and keeps it settled on remount", () => {
+    vi.useFakeTimers();
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    const chase = {};
+    let frame = 600;
+    const mount = () => {
+      const follow = htmlRenderHeightFollower((height) => (frame = height), chase);
+      let laidOut = 0;
+      for (let now = 0; now < 60_000; now += 64) {
+        if (frame !== laidOut) {
+          laidOut = frame;
+          frame = follow(laidOut + 16, now);
+        }
+        vi.advanceTimersByTime(64);
+      }
+      return frame;
+    };
+    const settled = mount();
+    expect(settled).toBeLessThan(1100);
+    expect(mount()).toBe(settled);
+  });
+
+  it("shows the whole page when its own growth ends at any step", () => {
+    vi.useFakeTimers();
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    for (const spacing of [16, 40, 250, 300, 700]) {
+      for (let rows = 1; rows <= 70; rows++) {
+        let frame = 0;
+        const follow = htmlRenderHeightFollower((height) => (frame = height));
+        for (let row = 0; row <= rows; row++) {
+          frame = follow(200 + row * 40, row * spacing);
+          vi.advanceTimersByTime(spacing);
+        }
+        vi.advanceTimersByTime(5000);
+        expect([spacing, rows, frame]).toEqual([spacing, rows, 200 + rows * 40]);
+      }
+    }
   });
 });
 

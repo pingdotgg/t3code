@@ -16,6 +16,7 @@ import {
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  type HtmlRenderChase,
   htmlRenderHeightFollower,
   htmlRenderResult,
   readHtmlRenderContentHeight,
@@ -353,8 +354,8 @@ export function HtmlRenderDocument(props: {
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
-  /** Pass the same follower to a remounted page, so one that chases its frame stays paused. */
-  readonly followHeight?: ReturnType<typeof htmlRenderHeightFollower> | undefined;
+  /** Pass the same object to a remounted page, so one that chases its frame stays settled. */
+  readonly chase?: HtmlRenderChase | undefined;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
@@ -370,7 +371,6 @@ export function HtmlRenderDocument(props: {
   );
   const [loaded, setLoaded] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
-  const [followHeight] = useState(() => props.followHeight ?? htmlRenderHeightFollower());
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
@@ -463,15 +463,12 @@ export function HtmlRenderDocument(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
+  const { chase } = props;
+  const onContentHeight = useEffectEvent((height: number) => props.onContentHeight?.(height));
   // Links, keys and images require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
-    const height = readHtmlRenderContentHeight(event.data);
-    if (height !== undefined) {
-      props.onContentHeight?.(followHeight(height, event.timeStamp));
-      return;
-    }
     if (frame.ownerDocument.activeElement !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
@@ -505,14 +502,21 @@ export function HtmlRenderDocument(props: {
   useLayoutEffect(() => {
     const frame = frameRef.current;
     if (frame === null) return;
+    const followHeight = htmlRenderHeightFollower((height) => onContentHeight(height), chase);
     const onMessage = (event: MessageEvent) => {
-      if (event.source === frame.contentWindow) onFrameMessage(frame, event);
+      if (event.source !== frame.contentWindow) return;
+      const height = readHtmlRenderContentHeight(event.data);
+      if (height === undefined) onFrameMessage(frame, event);
+      else onContentHeight(followHeight(height, event.timeStamp));
     };
     // A frame in a thread pop-out posts to the pop-out's window.
     const view = frame.ownerDocument.defaultView ?? window;
     view.addEventListener("message", onMessage);
-    return () => view.removeEventListener("message", onMessage);
-  }, [frameRef]);
+    return () => {
+      followHeight.stop();
+      view.removeEventListener("message", onMessage);
+    };
+  }, [frameRef, chase]);
   return (
     <>
       <iframe

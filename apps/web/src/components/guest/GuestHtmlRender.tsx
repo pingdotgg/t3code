@@ -56,7 +56,7 @@ export function GuestHtmlRender({
   }, [theme]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window message listener for the iframe's height reports and link requests
   useEffect(() => {
-    const followHeight = htmlRenderHeightFollower();
+    const followHeight = htmlRenderHeightFollower(setContentHeight);
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current;
       if (frame === null || event.source !== frame.contentWindow) return;
@@ -78,7 +78,10 @@ export function GuestHtmlRender({
       frame.contentWindow?.postMessage(htmlRenderResult(link.id), "*");
     };
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    return () => {
+      followHeight.stop();
+      window.removeEventListener("message", onMessage);
+    };
   }, []);
 
   return (
