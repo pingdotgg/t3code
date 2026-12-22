@@ -480,11 +480,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       assert.equal(yield* resolve(undefined), "unrestricted");
       assert.equal(yield* resolve(undefined, true), "refused");
 
-      // A mistyped key in the pointer must not stop startup either.
+      // A mistyped key leaves the others working, and stops startup only if asked.
       const signed = yield* sign(admin);
-      const mistyped = [admin.publicKey, "not a key"] as const;
-      assert.equal(yield* resolve(signed, false, true, true, mistyped), "unrestricted");
-      assert.equal(yield* resolve(signed, true, true, true, mistyped), "refused");
+      const resolveWith = (required: boolean, ...keys: ManagedPolicyRemote["publicKeys"]) =>
+        resolve(signed, required, true, true, keys);
+      assert.deepEqual(yield* resolveWith(true, "not a key", admin.publicKey), strict);
+      assert.equal(yield* resolveWith(false, "not a key"), "unrestricted");
+      assert.equal(yield* resolveWith(true, "not a key"), "refused");
     }).pipe(Effect.scoped),
   );
 });

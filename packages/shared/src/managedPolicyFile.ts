@@ -227,16 +227,28 @@ export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
 ) {
   const { remote } = found.document;
   if (remote === undefined) return found;
-  const resolved = Effect.forEach(remote.publicKeys, (pem) => Jwk.importSpki(pem, "EdDSA")).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ManagedPolicyFileError({
-          path: found.source,
-          reason: "its publicKeys are not all Ed25519 public keys in PEM form",
-          cause,
-        }),
+  const resolved = Effect.partition(remote.publicKeys, (pem, index) =>
+    Jwk.importSpki(pem, "EdDSA").pipe(Effect.mapError(() => index + 1)),
+  ).pipe(
+    // A typo in a new key must not disable the one it will replace.
+    Effect.tap(([, unreadable]) =>
+      unreadable.length === 0
+        ? Effect.void
+        : Effect.logWarning("Ignoring managed policy keys that are not Ed25519 PEM public keys.", {
+            path: found.source,
+            positions: unreadable,
+          }),
     ),
-    Effect.flatMap((keys) => readRemotePolicy(remote, keys, check, save)),
+    Effect.flatMap(([keys]) =>
+      keys.length === 0
+        ? Effect.fail(
+            new ManagedPolicyFileError({
+              path: found.source,
+              reason: "none of its publicKeys is an Ed25519 public key in PEM form",
+            }),
+          )
+        : readRemotePolicy(remote, keys, check, save),
+    ),
     Effect.map((document) => ({ source: redactConfiguredUrl(remote.url), document })),
   );
   if (remote.required === true) return yield* resolved;
