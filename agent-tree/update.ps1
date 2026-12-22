@@ -29,7 +29,7 @@ Invoke-Checked { npx.cmd --yes $pnpm install --frozen-lockfile --filter '@t3tool
 Push-Location apps/web
 try {
   Invoke-Checked { npx.cmd --yes $pnpm exec vp test run src/components/chat/agentTree } 'The agent tree tests failed.'
-  Invoke-Checked { npx.cmd --yes $pnpm exec vp run typecheck | Select-String 'error TS' -Context 0, 6 } 'The agent tree does not compile on this release.'
+  Invoke-Checked { npx.cmd --yes $pnpm exec effect-tsgo tsrs --noEmit } 'The agent tree does not compile on this release.'
 } finally { Pop-Location }
 
 # The same public settings as the official build; without them T3 Connect stops working.
