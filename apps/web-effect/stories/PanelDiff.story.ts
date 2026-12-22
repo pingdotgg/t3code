@@ -2,7 +2,8 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +12,7 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
-import { makePlayApp } from "../testkit/PlayApp.ts";
+import { makePlayApp, type PlayAppOptions, PlayServers } from "../testkit/PlayApp.ts";
 import type { ReviewOptions } from "../testkit/server/Review.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
@@ -53,10 +54,12 @@ const diffApp = (
   review: ReviewOptions,
   url = "/local/thread-1",
   threadTimelines: Record<string, unknown> = timelines,
+  storage?: PlayAppOptions["storage"],
 ) =>
   Layer.mergeAll(
     makePlayApp({
       url,
+      ...(storage === undefined ? {} : { storage }),
       primary: {
         shell: {
           threads: [
@@ -247,4 +250,46 @@ it.effect("an edit's Open diff shows only that edit, named relative to the works
       }),
     ),
   ),
+);
+
+it.effect(
+  "a folded short list of a branch too big to send loads in one grouped read [#62390]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openDiff;
+      yield* play.expect(HtmlLocator.role("button", { name: "Expand src/grouped5.ts" })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Expand src/grouped5.ts" }));
+      yield* play.expect(region("src/grouped5.ts")).toHaveText(/patch of src\/grouped5\.ts/);
+      const reads = (yield* PlayServers).primary.review.previews.flatMap((input) =>
+        input.files === undefined && input.file === undefined
+          ? []
+          : [(input.files ?? [input.file!]).map((file) => file.path)],
+      );
+      assert.deepStrictEqual(reads, [
+        Array.from({ length: 6 }, (_, index) => `src/grouped${index}.ts`),
+      ]);
+    }).pipe(
+      Effect.provide(
+        diffApp(
+          {
+            branch: {
+              files: Array.from({ length: 6 }, (_, index) => ({
+                path: `src/grouped${index}.ts`,
+                hunks: hunk(`patch of src/grouped${index}.ts`),
+              })),
+            },
+          },
+          "/local/thread-2",
+          timelines,
+          {
+            local: {
+              "t3code:client-settings:v1": JSON.stringify({
+                ...DEFAULT_CLIENT_SETTINGS,
+                diffFilesCollapsed: true,
+              }),
+            },
+          },
+        ),
+      ),
+    ),
 );

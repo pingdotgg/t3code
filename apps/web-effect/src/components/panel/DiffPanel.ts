@@ -65,6 +65,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
+import { reviewFileGroupSize } from "@t3tools/client-runtime/state/review";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import { OpenFileInEditor } from "../files/fileActions.ts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -256,6 +257,8 @@ export const DiffPanelModel = Schema.Struct({
   openWithOpen: Schema.Boolean,
   editors: Schema.Array(EditorId),
   revealKind: Schema.NullOr(FileManagerRevealKind),
+  /** The server reads several files' patches at once, for about one file's cost. */
+  readsGroups: Schema.Boolean,
   /** How many of a lazy diff's files from the top have their patches read; opened ones always do. */
   patchLimit: Schema.Number,
   /** The selection whose diff last loaded; a kept diff of another one is not shown. */
@@ -366,6 +369,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   ChangedFileActions: {
     editors: Schema.Array(EditorId),
     revealKind: Schema.NullOr(FileManagerRevealKind),
+    readsGroups: Schema.Boolean,
   },
   FailedOpenInEditor: { message: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
@@ -800,7 +804,7 @@ const patchArgs = (
 ) => {
   const source = gitSourceOf(model.scope);
   if (diff === null || !diff.lazy || source === null || gitCwd === null) return [];
-  const asked = new Set(lazyPaths(model, diff).slice(0, model.patchLimit));
+  const asked = new Set(lazyPaths(model, diff).slice(0, patchLimitOf(model, diff)));
   return diff.files.flatMap((file) =>
     asked.has(file.path) || model.collapsed[`${model.scope}:${file.path}`] === false
       ? [
@@ -824,6 +828,24 @@ const patchArgs = (
   );
 };
 
+/** The lazy diff's files from `start` that one read of the next batch takes, as apps/web's. */
+const batchEnd = (model: DiffPanelModel, diff: ShownDiff, start: number) => {
+  const shown = new Set(lazyPaths(model, diff));
+  const rest = diff.files.filter((file) => shown.has(file.path)).slice(start);
+  return start + Math.max(INITIAL_PATCH_COUNT, model.readsGroups ? reviewFileGroupSize(rest) : 0);
+};
+
+/**
+ * How many files from the top are read. Folded files leave the end of a short list in view, so
+ * a list that fits one read loads all of it at once.
+ */
+const patchLimitOf = (model: DiffPanelModel, diff: ShownDiff) => {
+  const count = lazyPaths(model, diff).length;
+  return model.filesCollapsed && model.readsGroups && batchEnd(model, diff, 0) >= count
+    ? Math.max(model.patchLimit, count)
+    : model.patchLimit;
+};
+
 /** How many files from the top have settled, as apps/web's lazy review patches count them. */
 const settledPatchCount = (model: DiffPanelModel, diff: ShownDiff, patches: FilePatches) => {
   const paths = lazyPaths(model, diff);
@@ -839,9 +861,9 @@ const settledPatchCount = (model: DiffPanelModel, diff: ShownDiff, patches: File
 const nextPatchLimit = (model: DiffPanelModel, diff: ShownDiff | null, patches: FilePatches) => {
   if (diff === null || !diff.lazy) return model.patchLimit;
   const { paths, settled } = settledPatchCount(model, diff, patches);
-  return settled >= paths.length || settled < model.patchLimit
+  return settled >= paths.length || settled < patchLimitOf(model, diff)
     ? model.patchLimit
-    : settled + INITIAL_PATCH_COUNT;
+    : batchEnd(model, diff, settled);
 };
 
 const scopeLabel = (
@@ -1445,6 +1467,7 @@ export const DiffPanelNoDeps = Html.component({
       openWithOpen: false,
       editors: [],
       revealKind: null,
+      readsGroups: false,
       patchLimit: INITIAL_PATCH_COUNT,
       shownSelection: "",
       boundaryNear: false,
@@ -1851,7 +1874,8 @@ export const DiffPanelNoDeps = Html.component({
     DismissedHeaderMenu: ($) => $.evolve({ headerMenu: null, openWithOpen: false }),
     OpenedOpenWithMenu: ($) => $.evolve({ openWithOpen: true }),
     DismissedOpenWithMenu: ($) => $.evolve({ openWithOpen: false }),
-    ChangedFileActions: ($, { editors, revealKind }) => $.evolve({ editors, revealKind }),
+    ChangedFileActions: ($, { editors, revealKind, readsGroups }) =>
+      $.evolve({ editors, revealKind, readsGroups }),
     PickedHeaderMenuItem: ($, { value }) => {
       const menu = $.model.headerMenu;
       if (menu === null) return $;
@@ -1940,6 +1964,7 @@ export const DiffPanelNoDeps = Html.component({
                   ? (config.shellRevealInFileManagerKind ??
                     revealKindForOs(config.environment.platform.os))
                   : null,
+              readsGroups: config.environment.capabilities.reviewFileGroups === true,
             })),
             Stream.map((actions) => DiffPanelMessage.ChangedFileActions(actions)),
             Stream.catch(() => Stream.empty),

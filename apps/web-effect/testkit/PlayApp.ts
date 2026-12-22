@@ -141,6 +141,7 @@ export const DEFAULT_CAPABILITIES = {
   scheduledTaskSendMode: true,
   scheduledTaskGateScripts: true,
   npmReleaseLookup: true,
+  reviewFileGroups: true,
 } satisfies FakeHostOptions["capabilities"];
 
 export interface PlayAppOptions {
