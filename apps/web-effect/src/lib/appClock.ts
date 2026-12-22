@@ -32,7 +32,7 @@ const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString
  * unthrottled while a thread pop-out is open, so it reads as visible even when its window is
  * minimized or hidden; the desktop says when it is.
  */
-const appVisible = Stream.unwrap(
+export const appVisible = Stream.unwrap(
   Effect.map(Effect.service(DesktopBridgeRef), (bridge) =>
     Stream.callback<boolean>((queue) =>
       Effect.acquireRelease(

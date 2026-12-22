@@ -240,7 +240,7 @@ export const RelayQueryError = Schema.Struct({
 });
 export type RelayQueryError = typeof RelayQueryError.Type;
 
-const relayQueryError = (error: T3Connect.T3ConnectRequestError): RelayQueryError => ({
+export const relayQueryError = (error: T3Connect.T3ConnectRequestError): RelayQueryError => ({
   text: error.text,
   traceId: error.traceId,
 });

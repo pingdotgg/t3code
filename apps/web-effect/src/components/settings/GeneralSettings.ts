@@ -198,7 +198,7 @@ function navigationEntriesRow(
   });
 }
 
-function GeneralSettingsView(h: CoreFormH, { m, client, device, model }: CoreFormContext) {
+function GeneralSettingsView(h: CoreFormH, { m, client, device, model, desktop }: CoreFormContext) {
   const languageValue = SUPPORTED_LOCALES.includes(client.language)
     ? client.language
     : SYSTEM_LANGUAGE;
@@ -257,6 +257,24 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model }: CoreFor
             onToggle: CoreFormMessage.PressedInAppNotifications(),
           }),
         }),
+        desktop
+          ? Settings.Row(h, {
+              id: "host-request-notifications",
+              title: settingTitle("host-request-notifications", m),
+              description: m(
+                msg(
+                  "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
+                ),
+              ),
+              control: Switch(h, {
+                checked: client.hostRequestNotificationsEnabled,
+                label: m(msg("T3 Connect join requests")),
+                onToggle: setClient({
+                  hostRequestNotificationsEnabled: !client.hostRequestNotificationsEnabled,
+                }),
+              }),
+            })
+          : null,
       ],
     }),
     Settings.Section(h, {

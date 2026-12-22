@@ -376,3 +376,16 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "the desktop's General settings turn T3 Connect join request notifications off, as apps/web (#61647)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const toggle = HtmlLocator.role("switch", { name: "T3 Connect join requests" });
+      yield* play.expect(toggle).toHaveAttribute("aria-checked", "true");
+      yield* play.click(toggle);
+      // The switch shows the client setting, so it reads back what was saved.
+      yield* play.expect(toggle).toHaveAttribute("aria-checked", "false");
+    }).pipe(Effect.provide(desktopApp("/settings/general", {}))),
+);

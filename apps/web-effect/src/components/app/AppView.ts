@@ -256,6 +256,9 @@ const T3ConnectGlobalDialogs = Component.lazy("T3ConnectGlobalDialogs", () =>
 const ConnectDeviceNotices = Component.lazy("ConnectDeviceNotices", () =>
   import("./ConnectDeviceNotices.ts").then((module) => module.ConnectDeviceNotices),
 );
+const HostRequestNotice = Component.lazy("HostRequestNotice", () =>
+  import("../cloud/HostRequestNotice.ts").then((module) => module.HostRequestNotice),
+);
 
 type LinkedRows = typeof PaletteLinkedThreads.Type;
 /** The threads open in their own windows on `environmentId`, only while one is out. */
@@ -1122,6 +1125,10 @@ export function AppView(
           ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
           : null,
         ConnectDeviceNotices(h, { key: "connect-device-notices" }),
+        // apps/web's DesktopHostRequestNotice: join requests show on the desktop only.
+        isElectron && hasCloudPublicConfig()
+          ? HostRequestNotice(h, { key: "host-request-notice" })
+          : null,
         VoiceOwnerIndicator(h, {
           key: "voice-owner-indicator",
           props: {},

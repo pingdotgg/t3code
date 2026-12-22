@@ -42,6 +42,7 @@ import { DESKTOP_WINDOW, fakeDesktopBridge } from "./FakeDesktop.ts";
 import { VoiceOwners } from "../src/components/composer/voiceOwners.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
 import { ThreadShortcutContext } from "../src/components/threadShortcutContext.ts";
+import { HostRequestToastInbox } from "../src/components/cloud/hostRequestToast.ts";
 import { AppRoute } from "../src/routes.ts";
 import { HoverGroup } from "../src/ui/HoverGroup.ts";
 import { DEFAULT_LOCALE, loadLocale } from "../src/i18n/messages.ts";
@@ -324,6 +325,7 @@ const layerWindowReferences = Layer.mergeAll(
   Layer.sync(ReviewCommentInbox, () => ReviewCommentInbox.defaultValue()),
   Layer.sync(PreviewComposerInbox, () => PreviewComposerInbox.defaultValue()),
   Layer.sync(ThreadShortcutContext, () => ThreadShortcutContext.defaultValue()),
+  Layer.sync(HostRequestToastInbox, () => HostRequestToastInbox.defaultValue()),
   HoverGroup.layer,
 );
 
