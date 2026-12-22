@@ -281,8 +281,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const anchorPending =
     timelineAnchorMessageId !== null && laidOutAnchor !== timelineAnchorMessageId;
   const viewportRef = useRef<TimelineViewport | null>(null);
-  const releaseFollowForNavigation = () => {
-    const { before } = followStore.dispatch(visit, { type: "navigated" });
+  const awayFromEnd = () => resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false;
+  const releaseFollowForNavigation = (event: TimelineFollowEvent) => {
+    const { before } = followStore.dispatch(visit, event);
     if (before.mode === "following") viewportRef.current?.followReleased();
     const scroll = visitScroll();
     stopAnchorPositioning(scroll);
@@ -437,14 +438,39 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     if (grew && readCurrentFollow().mode === "following") scrollToEndStable();
   }, [composerTimelineInset, readCurrentFollow, scrollToEndStable]);
 
+  const updateScrollToBottom = () => {
+    const follow = readFollow();
+    const scroll = visitScroll();
+    if (follow.mode === "following" || follow.atEnd) {
+      scroll.showScrollDebouncer.cancel();
+      setShowScrollToBottom(false);
+    } else {
+      scroll.showScrollDebouncer.maybeExecute();
+    }
+  };
+  const applyEndChange = (event: TimelineFollowEvent) => {
+    const { before, after } = followStore.dispatch(visit, event);
+    if (after === before) return;
+    if (after.mode === "following") setTimelineAnchor(releaseChatTimelineAnchor);
+    updateScrollToBottom();
+  };
+  /** The view is the reader's again: at the end, they follow it. */
+  const leaveFindMatch = () => applyEndChange({ type: "leftFindMatch", atEnd: !awayFromEnd() });
+  const leaveFindMatchStable = useStableCallback(leaveFindMatch);
   const handleNavigation = (navigation: TimelineNavigation) => {
     cancelBoundaryScroll();
-    const awayFromEnd = () => resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false;
+    if (navigation.source === "find") {
+      // A match already in view moves nothing, so no scroll event would report where the view is.
+      releaseFollowForNavigation({ type: "showedFindMatch", atEnd: !awayFromEnd() });
+      updateScrollToBottom();
+      return;
+    }
     const releases = navigationReleasesFollow(navigation, {
       contentScrollsUp: timelineRealContentOverflowsViewport,
       awayFromEnd,
     });
-    if (releases) releaseFollowForNavigation();
+    if (releases) releaseFollowForNavigation({ type: "navigated" });
+    else if ("direction" in navigation && navigation.direction === "down") leaveFindMatch();
   };
   const handleNavigationStable = useStableCallback(handleNavigation);
   /**
@@ -572,17 +598,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       setShowScrollToBottom(false);
       return;
     }
-    const { before, after } = followStore.dispatch(visit, {
-      type: isAtEnd ? "reachedEnd" : "leftEnd",
-    });
-    if (after === before) return;
-    if (after.mode === "following") {
-      setTimelineAnchor(releaseChatTimelineAnchor);
-      scroll.showScrollDebouncer.cancel();
-      setShowScrollToBottom(false);
-    } else {
-      scroll.showScrollDebouncer.maybeExecute();
-    }
+    applyEndChange({ type: isAtEnd ? "reachedEnd" : "leftEnd" });
   };
   const onIsAtEndChangeStable = useStableCallback(onIsAtEndChange);
 
@@ -641,6 +657,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onTimelineFooterGrowStable,
     onIsAtEndChangeStable,
     anchorNewTurn,
+    leaveFindMatch: leaveFindMatchStable,
     attachTimelineViewport,
     attachComposerOverlay: followStore.attachComposerOverlay,
   };

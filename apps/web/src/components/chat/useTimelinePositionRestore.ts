@@ -1,7 +1,7 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { observeResize } from "~/lib/observeResize";
-import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import { resolveTimelineIsAtEnd, type MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
 
@@ -175,6 +175,9 @@ export function startTimelinePositionRestore({
       if (Math.abs(element.scrollTop - measuredEndOffset(element)) > 1) onLeftEnd();
       // Find moves to its result next; holding the message would pull the view back.
       if (!releaseForFind) onAnchored(target);
+    } else if (releaseForFind && resolveTimelineIsAtEnd(list.getState()) === false) {
+      // A list that mounts with find open starts at its top, and find's match may not be loaded yet.
+      onLeftEnd();
     }
     onPositioned(listIdentityKey);
   };

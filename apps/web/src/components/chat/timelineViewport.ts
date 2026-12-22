@@ -50,6 +50,7 @@ export type TimelineNavigation =
   | { readonly source: "pointer"; readonly onScrollbar: boolean }
   | { readonly source: "key"; readonly key: string; readonly direction: TimelineScrollDirection }
   | { readonly source: "scroll" }
+  | { readonly source: "find" }
   | { readonly source: "command"; readonly releasesFollow: boolean };
 
 export interface TimelineViewport {
@@ -57,6 +58,8 @@ export interface TimelineViewport {
   /** Every consumer hears the same navigation, in subscription order. */
   readonly subscribe: (listener: (navigation: TimelineNavigation) => void) => () => void;
   readonly navigate: (options: { readonly releasesFollow: boolean }) => void;
+  /** Find is about to show a match, wherever in the timeline that lands. */
+  readonly showFindMatch: () => void;
   /**
    * Marks our own scrolling (anchoring a turn, restoring a position) so the
    * upward scroll it causes is not read as the user's. Returns the release.
@@ -256,6 +259,7 @@ export function attachTimelineViewport(
       return () => listeners.delete(listener);
     },
     navigate: ({ releasesFollow }) => emit({ source: "command", releasesFollow }),
+    showFindMatch: () => emit({ source: "find" }),
     holdProgrammaticScroll: () => {
       programmaticHolds += 1;
       let released = false;
@@ -312,6 +316,7 @@ export function navigationReleasesFollow(
       // band within its first few events.
       return viewport.awayFromEnd();
     case "scroll":
+    case "find":
       return true;
     case "command":
       return navigation.releasesFollow;
@@ -319,17 +324,17 @@ export function navigationReleasesFollow(
 }
 
 /**
- * Whether the timeline keeps the live end in view. An anchored new turn is
- * following with an anchor present (the anchor lives with the thread's
- * timeline state). `atEnd` only matters once released: while following, the
- * list is at its end by definition.
+ * Whether the timeline keeps the live end in view, as it does for an anchored new turn too.
+ * `atFindMatch`: Find placed the view, so its being at the end is not the reader's doing.
  */
 export type TimelineFollow =
   | { readonly mode: "following" }
-  | { readonly mode: "released"; readonly atEnd: boolean };
+  | { readonly mode: "released"; readonly atEnd: boolean; readonly atFindMatch?: true };
 
 export type TimelineFollowEvent =
   | { readonly type: "navigated" }
+  | { readonly type: "showedFindMatch"; readonly atEnd: boolean }
+  | { readonly type: "leftFindMatch"; readonly atEnd: boolean }
   | { readonly type: "followEnd" }
   | { readonly type: "reachedEnd" }
   | { readonly type: "leftEnd" };
@@ -346,16 +351,23 @@ export function transitionTimelineFollow(
 ): TimelineFollow {
   switch (event.type) {
     case "navigated":
-      return state.mode === "released" ? state : { mode: "released", atEnd: true };
+      if (state.mode === "following") return { mode: "released", atEnd: true };
+      return state.atFindMatch ? { mode: "released", atEnd: state.atEnd } : state;
+    case "showedFindMatch":
+      return { mode: "released", atEnd: event.atEnd, atFindMatch: true };
+    case "leftFindMatch":
+      if (state.mode === "following" || !state.atFindMatch) return state;
+      return event.atEnd ? FOLLOWING : { mode: "released", atEnd: false };
     case "followEnd":
       return FOLLOWING;
     case "reachedEnd":
       // Navigating away while still at the end stays released until the list
       // reports leaving and returning, so a scroll key at the end cannot re-arm.
-      return state.mode === "released" && !state.atEnd ? FOLLOWING : state;
+      if (state.mode === "following" || state.atEnd) return state;
+      return state.atFindMatch ? { ...state, atEnd: true } : FOLLOWING;
     case "leftEnd":
       // While following, the list leaves the end band for a frame on every
       // streamed chunk before the follow scroll catches up.
-      return state.mode === "released" && state.atEnd ? { mode: "released", atEnd: false } : state;
+      return state.mode === "released" && state.atEnd ? { ...state, atEnd: false } : state;
   }
 }

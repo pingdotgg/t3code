@@ -41,9 +41,10 @@ function revealThreadFindMatch(
     readonly state: RevealState;
     readonly listRef: RefObject<LegendListRef | null>;
     readonly readInputs: () => RevealInputs;
+    readonly onShowMatch: () => void;
   },
 ): void {
-  const { state, listRef, readInputs } = context;
+  const { state, listRef, readInputs, onShowMatch } = context;
   const {
     matchKey,
     rowIndex,
@@ -107,6 +108,7 @@ function revealThreadFindMatch(
     const request = { key: matchKey, rowIndex, entries };
     state.positioning = request;
 
+    onShowMatch();
     void list
       .scrollToIndex({
         index: rowIndex,
@@ -171,6 +173,7 @@ function revealThreadFindMatch(
   state.positionedEntries = entries;
 
   state.revealedMatch = matchKey;
+  onShowMatch();
   if (historyLoading) state.pagingPosition = { key: matchKey, entries, top: rect.top - delta };
   if (Math.abs(delta) >= 1 && typeof scroll === "number") {
     list?.scrollToOffset({ offset: scroll + delta, animated: false });
@@ -199,6 +202,7 @@ export function useThreadFindNavigation({
   listReady,
   historyControls,
   deferredTurnKey = null,
+  onShowMatch,
 }: {
   container: HTMLElement | null;
   query: string;
@@ -219,6 +223,8 @@ export function useThreadFindNavigation({
       }
     | undefined;
   deferredTurnKey?: string | null;
+  /** Showing a match releases live follow, even when it lands at the end. */
+  onShowMatch: () => void;
 }) {
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
@@ -295,7 +301,12 @@ export function useThreadFindNavigation({
     historyControls.onLoadEarlier(match.entryId, match.runId);
   }, [deferredTurnKey, entries, historyControls, listReady, match, matchKey, rowIndex]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
-    revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
+    revealThreadFindMatch(range, inputs, {
+      state: stateRef.current,
+      listRef,
+      readInputs,
+      onShowMatch,
+    }),
   );
 
   useThreadFindHighlights({

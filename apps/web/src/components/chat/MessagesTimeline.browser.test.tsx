@@ -1450,10 +1450,12 @@ describe("MessagesTimeline citations", () => {
     entries,
     routeThreadKey,
     citationRequest,
+    find,
   }: {
     entries: Entry[];
     routeThreadKey: string;
     citationRequest: NonNullable<TimelineProps["citationRequest"]> | null;
+    find?: Pick<TimelineProps, "findQuery" | "activeFindMatch">;
   }) {
     const [staticProps] = useState(baseProps);
     const listRef = useRef<LegendListRef | null>(null);
@@ -1488,6 +1490,7 @@ describe("MessagesTimeline citations", () => {
           liveFollowEnabled={follow.timelineLiveFollowEnabled}
           onIsAtEndChange={follow.onIsAtEndChangeStable}
           onViewportAttach={follow.attachTimelineViewport}
+          {...(find ? { ...find, findOpen: true, findExpanded: true } : {})}
         />
         {follow.showScrollToBottom ? (
           <ScrollToEndButton
@@ -1499,6 +1502,112 @@ describe("MessagesTimeline citations", () => {
       </div>
     );
   }
+
+  it("keeps a find match near the end in place while the reply grows, until the reader scrolls down", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-find-end-${Math.random().toString(36).slice(2)}`;
+    rememberTimelinePosition(
+      routeThreadKey,
+      { rowId: "entry-find-user-4", offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
+      false,
+    );
+    const history = Array.from({ length: 16 }, (_, index) => [
+      message(`Question ${index}`, {}, `find-user-${index}`),
+      message(`Answer ${index} `.repeat(20), { role: "assistant" }, `find-assistant-${index}`),
+    ]).flat();
+    const timeline = (lines: number, finding = true) => (
+      <CitationFollowTimeline
+        entries={[
+          ...history,
+          message(
+            `Needle${"\n\nline".repeat(lines)}`,
+            { role: "assistant", streaming: true },
+            "find-reply",
+          ),
+        ]}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+        {...(finding
+          ? {
+              find: {
+                findQuery: "Needle",
+                activeFindMatch: { entryId: "entry-find-reply", runId: null, occurrence: 0 },
+              },
+            }
+          : {})}
+      />
+    );
+    await using screen = await renderElement(timeline(6, false));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    const expectMatchInView = () => {
+      const [match] = CSS.highlights.get("t3-thread-find-active") ?? [];
+      const top = (match as Range).getBoundingClientRect().top;
+      const bounds = viewport.getBoundingClientRect();
+      expect(top).toBeGreaterThanOrEqual(bounds.top);
+      expect(top).toBeLessThan(bounds.bottom);
+    };
+    const scrollToEnd = screen.getByRole("button", { name: "Scroll to end" });
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-find-user-4"]');
+      const top = row!.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      expect(Math.abs(top)).toBeLessThanOrEqual(2);
+      expect(screen.button("Next turn")).not.toBeDisabled();
+    });
+
+    await screen.rerender(timeline(6));
+    let settledAt = -1;
+    await vi.waitFor(() => {
+      const previous = settledAt;
+      settledAt = viewport.scrollTop;
+      expect(settledAt).toBe(previous);
+      expectMatchInView();
+    });
+    await screen.rerender(timeline(20));
+    await vi.waitFor(() => expect(viewport.textContent.match(/line/g)).toHaveLength(20));
+    await expect.element(scrollToEnd).toBeVisible();
+    expectMatchInView();
+
+    await userEvent.wheel(viewport, { delta: { y: 5_000 } });
+    await expect.element(scrollToEnd).not.toBeInTheDocument();
+    const reached = viewport.scrollHeight;
+    await screen.rerender(timeline(40));
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight).toBeGreaterThan(reached);
+      expect(distanceFromEnd()).toBeLessThanOrEqual(2);
+    });
+  });
+
+  it.each([
+    ["already in view", "entry-open-user-0"],
+    ["still loading", "entry-not-loaded"],
+  ])("shows Scroll to end when a thread opens with find on a match %s", async (_, entryId) => {
+    setup();
+    const entries = Array.from({ length: 12 }, (_, index) => [
+      message(index === 0 ? "Needle" : `Question ${index}`, {}, `open-user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `open-assistant-${index}`),
+    ]).flat();
+    await using screen = await renderElement(
+      <CitationFollowTimeline
+        entries={entries}
+        routeThreadKey={`environment-local:thread-open-find-${Math.random().toString(36).slice(2)}`}
+        citationRequest={null}
+        find={{
+          findQuery: "Needle",
+          activeFindMatch: { entryId, runId: null, occurrence: 0 },
+        }}
+      />,
+    );
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const scrollToEnd = screen.getByRole("button", { name: "Scroll to end" });
+    await expect.element(scrollToEnd).toBeVisible();
+    expect(viewport.scrollTop).toBe(0);
+
+    await userEvent.wheel(viewport, { delta: { y: 40 } });
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+    await expect.element(scrollToEnd).toBeVisible();
+  });
 
   it("releases follow when a diagonal wheel over the minimap scrolls the timeline up", async () => {
     setup();
