@@ -1,5 +1,6 @@
 import type { ThreadId } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { isNetworkPath } from "@t3tools/shared/path";
@@ -39,6 +40,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
+import { makeHtmlPhoneCopy } from "./htmlPhoneCopy.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
@@ -244,6 +246,8 @@ export class HtmlRender extends Context.Service<
       | HtmlRenderPrepareError
       | HtmlRenderStoreError
     >;
+    /** Waits for the copies that `publish` makes in the background. */
+    readonly phoneCopiesMade: Effect.Effect<void>;
     readonly preview: (
       input: HtmlRenderSource & {
         readonly threadId?: ThreadId | undefined;
@@ -547,6 +551,7 @@ const MIN_PREVIEW_WIDTH = 240;
 const MAX_PREVIEW_WIDTH = 1_600;
 const MAX_CONCURRENT_BROWSERS = 2;
 const MEASURE_TIMEOUT = "6 seconds";
+const PHONE_COPY_TIMEOUT = "2 minutes";
 
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
   htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
@@ -623,6 +628,30 @@ const make = Effect.gen(function* () {
       Effect.logWarning("Could not measure an HTML render; publishing it without heights.", {
         cause,
       }).pipe(Effect.as(undefined)),
+    ),
+  );
+
+  // One page at a time, and only its path waits, so a burst costs time instead of memory. It takes
+  // no permit: a page waiting behind it could miss its measuring deadline.
+  const phoneCopies = yield* makeDrainableWorker((pagePath: string) =>
+    makeHtmlPhoneCopy(pagePath, (images) =>
+      previewBrowser.installed.pipe(
+        Effect.flatMap((executable) =>
+          Option.isNone(executable)
+            ? Effect.undefined
+            : HeadlessChrome.shrinkImagesForPhone({
+                executable: executable.value,
+                noSandbox,
+                images,
+              }),
+        ),
+      ),
+    ).pipe(
+      Effect.provideContext(services),
+      Effect.timeout(PHONE_COPY_TIMEOUT),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not make a phone copy of an HTML render.", { cause }),
+      ),
     ),
   );
 
@@ -753,6 +782,7 @@ const make = Effect.gen(function* () {
           )
           .pipe(Effect.as(reference));
       }),
+      Effect.tap(() => phoneCopies.enqueue(filePath)),
       // An interrupted publish must leave neither an attachment nor a recoverable reference.
       Effect.onError(() =>
         Effect.all(
@@ -821,7 +851,7 @@ const make = Effect.gen(function* () {
     } satisfies HtmlPreview;
   });
 
-  return HtmlRender.of({ prepare, publish, preview });
+  return HtmlRender.of({ prepare, publish, preview, phoneCopiesMade: phoneCopies.drain });
 });
 
 export const layer = Layer.effect(HtmlRender, make);

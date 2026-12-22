@@ -19,6 +19,8 @@ import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_IMAGE_PARAM,
+  HTML_RENDER_PHONE_PARAM,
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
@@ -62,6 +64,7 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import { readHtmlPageImage } from "./htmlRender/htmlPhoneCopy.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -902,19 +905,47 @@ export const layerAssetRoute = HttpRouter.add(
         ),
       );
     }
-    return yield* assetFileResponse(
-      { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
-      request.method === "GET" ? request.headers.range : undefined,
-      request.headers["if-range"],
-      request.method === "HEAD" ? "HEAD" : "GET",
-      request.headers.origin === undefined &&
-        (request.headers["sec-fetch-mode"] ?? "navigate") === "navigate" &&
-        (request.headers["sec-fetch-dest"] ?? "iframe") === "iframe",
-      {
-        ifNoneMatch: request.headers["if-none-match"],
-        ifModifiedSince: request.headers["if-modified-since"],
-      },
-    ).pipe(
+    const phoneCopyPath = "phoneCopyPath" in asset ? asset.phoneCopyPath : undefined;
+    const imageNumber = url.value.searchParams.get(HTML_RENDER_IMAGE_PARAM);
+    if (imageNumber !== null && phoneCopyPath !== undefined) {
+      const image = yield* readHtmlPageImage(asset.path, Number(imageNumber)).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (image === null) return HttpServerResponse.text("Not Found", { status: 404 });
+      return bytesOrHeadResponse(
+        image.bytes,
+        assetResponseHeaders(asset.path, image),
+        request.method === "HEAD" ? "HEAD" : "GET",
+        image.mimeType,
+      );
+    }
+    const isFullscreen = url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM);
+    const respond = (filePath: string) =>
+      assetFileResponse(
+        {
+          ...asset,
+          path: filePath,
+          forwardHtmlEscape: isFullscreen,
+        },
+        request.method === "GET" ? request.headers.range : undefined,
+        request.headers["if-range"],
+        request.method === "HEAD" ? "HEAD" : "GET",
+        request.headers.origin === undefined &&
+          (request.headers["sec-fetch-mode"] ?? "navigate") === "navigate" &&
+          (request.headers["sec-fetch-dest"] ?? "iframe") === "iframe",
+        {
+          ifNoneMatch: request.headers["if-none-match"],
+          ifModifiedSince: request.headers["if-modified-since"],
+        },
+      );
+    const response =
+      phoneCopyPath !== undefined &&
+      !isFullscreen &&
+      url.value.searchParams.has(HTML_RENDER_PHONE_PARAM)
+        ? // Many pages have no copy, and one can be deleted at any time.
+          respond(phoneCopyPath).pipe(Effect.catch(() => respond(asset.path)))
+        : respond(asset.path);
+    return yield* response.pipe(
       Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
     );
   }),

@@ -47,6 +47,7 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
@@ -219,6 +220,8 @@ export type ResolvedAsset =
   | {
       readonly kind: "file";
       readonly path: string;
+      /** Where a published HTML page keeps its copy for phones, if it has one. */
+      readonly phoneCopyPath?: string;
       readonly download?: boolean;
       readonly fileName?: string;
       readonly mimeType?: string;
@@ -1049,10 +1052,13 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       claims.mcpAppDocumentId !== undefined
         ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
         : Option.none();
+    const phoneCopyPath = htmlPhoneCopyPath(attachmentPath);
     return {
       kind: "file",
       path: attachmentPath,
       ...(claims.download ? { download: true } : {}),
+      // Only a published page has one. A workspace file with a matching name must not get here.
+      ...(claims.download || phoneCopyPath === null ? {} : { phoneCopyPath }),
       ...(claims.fileName !== undefined ? { fileName: claims.fileName } : {}),
       ...(claims.mimeType !== undefined ? { mimeType: claims.mimeType } : {}),
       ...(claims.renderIntent === "mcp-app" ? { renderIntent: "mcp-app" as const } : {}),

@@ -11,13 +11,17 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as NodeCrypto from "node:crypto";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
+import * as NodeZlib from "node:zlib";
 
-import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
+import { removeAttachmentFiles, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
+import { readHtmlPageImage } from "./htmlPhoneCopy.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 
@@ -50,6 +54,32 @@ const layerHtmlRender = (
 const layerTest = layerHtmlRender();
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** A PNG of random pixels, which PNG cannot compress. */
+function noisyPng(width: number, height: number) {
+  const chunk = (type: string, data: Uint8Array) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const framed = Buffer.alloc(body.length + 8);
+    framed.writeUInt32BE(data.length);
+    body.copy(framed, 4);
+    framed.writeUInt32BE(NodeZlib.crc32(body), body.length + 4);
+    return framed;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2], 8);
+  // Each row starts with its filter byte, 0 for none.
+  const rows = NodeCrypto.randomBytes((width * 3 + 1) * height).map((byte, index) =>
+    index % (width * 3 + 1) === 0 ? 0 : byte,
+  );
+  return Buffer.concat([
+    PNG_BYTES,
+    chunk("IHDR", header),
+    chunk("IDAT", NodeZlib.deflateSync(rows)),
+    chunk("IEND", new Uint8Array()),
+  ]);
+}
 
 describe("HtmlRender", () => {
   it.effect("refuses to read an existing local image for a caller without local images", () =>
@@ -542,6 +572,38 @@ describe("HtmlRender", () => {
         expect(texts.join(" ")).not.toContain("abc123");
       }).pipe(Effect.scoped, Effect.provide(layerHtmlRender(executable)));
     }),
+  );
+
+  it.live("keeps a smaller copy of a page with large images for phones", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const image = `data:image/png;base64,${Buffer.from(noisyPng(1600, 100)).toString("base64")}`;
+        const { attachmentId } = yield* htmlRender.publish({
+          threadId: ThreadId.make("thread-phone"),
+          title: "Report",
+          height: 300,
+          localImages: false,
+          html: `<!doctype html><html><body><img src="${image}"><p>Text</p></body></html>`,
+        });
+        yield* htmlRender.phoneCopiesMade;
+        const page = path.join(attachmentsDir, `${attachmentId}.html`);
+        const copy = yield* fileSystem.readFileString(htmlPhoneCopyPath(page)!);
+        expect(copy).toContain('<img src="data:image/webp;t3-image=0;base64,');
+        const original = yield* readHtmlPageImage(page, 0);
+        expect(original?.mimeType).toBe("image/png");
+        expect(Buffer.from(original!.bytes).toString("base64")).toBe(image.split(",")[1]);
+        expect(copy).toContain("<p>Text</p>");
+        expect(copy.length).toBeLessThan((yield* fileSystem.readFileString(page)).length / 2);
+        yield* removeAttachmentFiles(fileSystem, page);
+        expect(yield* fileSystem.readDirectory(attachmentsDir)).toEqual([]);
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live("keeps the page off this machine's local network", (ctx) =>

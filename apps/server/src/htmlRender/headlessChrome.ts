@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type { ThemeAppearance } from "@t3tools/shared/themePalettes";
 import * as Deferred from "effect/Deferred";
@@ -53,6 +55,24 @@ const PAGE_ORIGIN = "http://t3-page.localhost";
 const PAGE_URL = `${PAGE_ORIGIN}/page.html`;
 const PAGE_NAME = "page.html";
 const MEASURE_CONCURRENCY = 3;
+// Three pixels per point on the widest phone. Text in screenshots stays sharp from quality 68.
+const PHONE_IMAGE_EXPRESSION = `async (url) => {
+  try {
+    const image = await createImageBitmap(await (await fetch(url)).blob());
+    const scale = Math.min(1, 1110 / image.width);
+    const canvas = new OffscreenCanvas(Math.round(image.width * scale), Math.max(1, Math.round(image.height * scale)));
+    const context = canvas.getContext("2d");
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    image.close();
+    const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.68 });
+    const reader = new FileReader();
+    await new Promise((resolve) => { reader.onload = resolve; reader.readAsDataURL(blob); });
+    return reader.result.length < url.length * 0.8 ? reader.result : null;
+  } catch {
+    return null;
+  }
+}`;
 
 const textEncoder = new TextEncoder();
 
@@ -177,6 +197,8 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
   readonly executable: string;
   readonly noSandbox: boolean;
   readonly profileDirectory: string;
+  /** Gives way to everything else on the machine. */
+  readonly background?: boolean;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const proxy = yield* publicProxy.pipe(
@@ -232,6 +254,14 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         ),
       ),
     );
+
+  if (input.background) {
+    yield* Effect.try({
+      try: () => NodeOS.setPriority(child.pid, NodeOS.constants.priority.PRIORITY_LOW),
+      catch: (cause) =>
+        new HtmlRenderBrowserError({ reason: "its priority could not be lowered", cause }),
+    }).pipe(Effect.ignore);
+  }
 
   let stderrTail = "";
   const stderrReader = yield* child.stderr.pipe(
@@ -522,6 +552,18 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         sessionId,
       ).pipe(Effect.map(({ data }) => data));
 
+    const phoneImage = (url: string) =>
+      send(
+        "Runtime.evaluate",
+        {
+          expression: `(${PHONE_IMAGE_EXPRESSION})(${JSON.stringify(url)})`,
+          awaitPromise: true,
+          returnByValue: true,
+        },
+        Schema.Struct({ result: Schema.Struct({ value: Schema.NullOr(Schema.String) }) }),
+        sessionId,
+      ).pipe(Effect.map(({ result }) => result.value));
+
     const consoleMessages = (): ReadonlyArray<ConsoleMessage> =>
       events.omittedConsoleMessages === 0
         ? [...events.consoleMessages]
@@ -538,7 +580,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.ignore,
     );
 
-    return { load, screenshot, consoleMessages, close };
+    return { load, screenshot, phoneImage, consoleMessages, close };
   });
 
   // Each capture opens one page per browser, so this note belongs to that page alone.
@@ -603,6 +645,28 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
         }),
       ),
   }),
+);
+
+/** Each image as WebP for a phone, in order. Null where that fails or saves too little. */
+export const shrinkImagesForPhone = Effect.fn("headlessChrome.shrinkImagesForPhone")(
+  function* (input: {
+    readonly executable: string;
+    readonly noSandbox: boolean;
+    readonly images: ReadonlyArray<string>;
+  }) {
+    const path = yield* Path.Path;
+    const directory = yield* scratchDirectory;
+    const browser = yield* launchBrowser({
+      executable: input.executable,
+      noSandbox: input.noSandbox,
+      profileDirectory: path.join(directory, "profile"),
+      background: true,
+    });
+    const page = yield* browser.openPage(1, "light");
+    yield* page.load(pageBody("<!doctype html>"), "");
+    return yield* Effect.forEach(input.images, page.phoneImage);
+  },
+  Effect.scoped,
 );
 
 /** Fresh load per width, since pages may lay out only at load. */

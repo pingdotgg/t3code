@@ -294,6 +294,35 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 ].join(" ");
 
 export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
+/** Asks for a page's copy with smaller images. The server sends the page itself when it has none. */
+export const HTML_RENDER_PHONE_PARAM = "t3-phone";
+/** Asks for one large image of a page, by its number, instead of the page. */
+export const HTML_RENDER_IMAGE_PARAM = "t3-image";
+
+// A smaller image saves less than a round trip on a slow line.
+const EMBEDDED_IMAGE = /data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=]{20000,}/g;
+
+/** A page with other versions of its large images. Each one carries the number of its original. */
+export function replaceHtmlRenderImages(
+  page: string,
+  replacements: ReadonlyMap<string, string>,
+): string {
+  const images = htmlRenderEmbeddedImages(page);
+  return page.replace(EMBEDDED_IMAGE, (image) => {
+    const replacement = replacements.get(image);
+    return replacement === undefined
+      ? image
+      : replacement.replace(
+          ";base64,",
+          `;${HTML_RENDER_IMAGE_PARAM}=${images.indexOf(image)};base64,`,
+        );
+  });
+}
+
+/** The large images a page carries inside itself, each one once. */
+export const htmlRenderEmbeddedImages = (page: string): ReadonlyArray<string> => [
+  ...new Set(page.match(EMBEDDED_IMAGE)),
+];
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
