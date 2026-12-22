@@ -18,6 +18,7 @@ import {
   type EnvironmentConnectionPresentation,
   type EnvironmentPresentation,
   type EnvironmentServerConfig,
+  type ThreadConnectionPhase,
 } from "../connection/presentation.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { hasRelayRoute } from "../connection/routes.ts";
@@ -77,7 +78,12 @@ function sameConnection(
   left: EnvironmentConnectionPresentation,
   right: EnvironmentConnectionPresentation,
 ): boolean {
-  return left.phase === right.phase && left.error === right.error && left.traceId === right.traceId;
+  return (
+    left.phase === right.phase &&
+    left.error === right.error &&
+    left.traceId === right.traceId &&
+    left.replaced === right.replaced
+  );
 }
 
 function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
@@ -163,6 +169,13 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     Atom.make((get) => get(presentationAtom(environmentId))?.connection.phase),
   );
 
+  const threadConnectionPhaseAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ThreadConnectionPhase | undefined => {
+      const connection = get(presentationAtom(environmentId))?.connection;
+      return connection?.replaced === true ? "replaced" : connection?.phase;
+    }),
+  );
+
   const connectionAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(presentationAtom(environmentId))?.connection ?? null),
   );
@@ -244,6 +257,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     presentationAtom,
     connectionAtom,
     connectionPhaseAtom,
+    threadConnectionPhaseAtom,
     presentationsAtom,
     serverConfigsAtom,
     providersByEnvironmentAtom,

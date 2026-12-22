@@ -962,6 +962,7 @@
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
   "b621c5f18bf15dbe": ["Zaktualizuj T3 Code na ", ["host"], " ręcznie; nie może zaktualizować się samodzielnie."],
   "eb5348123c451d7e": [["host"], " nie wrócił na zgodną wersję T3 Code."],
+  "34aee7a491f73282": [["name"], " pod tym adresem to nowa instalacja T3 Code. Usunąć stare ", ["name"], " i jego wątki z pamięci podręcznej tego urządzenia?"],
   "967e098b5f1cd486": "Dostępne",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Łączenie...",

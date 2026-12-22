@@ -3610,6 +3610,7 @@
   "3aebd53b885b54da": "Den sparade bearer-uppgiften är inte tillgänglig.",
   "b621c5f18bf15dbe": ["Uppdatera T3 Code på ", ["host"], " manuellt; det kan inte uppdatera sig självt."],
   "eb5348123c451d7e": [["host"], " kom inte tillbaka med en kompatibel version av T3 Code."],
+  "34aee7a491f73282": [["name"], " på den här adressen är en ny T3 Code-installation. Ta bort gamla ", ["name"], " och dess cachade trådar från den här enheten?"],
   "967e098b5f1cd486": "Tillgänglig",
   "e5178e2feb17b236": "Ansluter...",
   "fc6c336587b4276a": "Väntar på godkännande på värden",

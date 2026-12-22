@@ -2,12 +2,13 @@ import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-ru
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
+  replacedEnvironmentQuestion,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import { translatableDetail } from "@t3tools/client-runtime/errors";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +19,7 @@ import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 
+import * as Dialog from "../components/ui/Dialog";
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
@@ -136,6 +138,21 @@ const layerCapabilities = Layer.effectContext(
         ClientCapabilities.ClientPresentation,
         ClientCapabilities.ClientPresentation.of({
           metadata: authClientMetadata(Constants.expoConfig?.version),
+        }),
+      ),
+      Context.add(ClientCapabilities.ReplacedEnvironmentPrompt, (label) =>
+        Effect.promise(async () => {
+          const m = await getMessages();
+          return new Promise<boolean>((resolve) => {
+            void Dialog.confirm({
+              title: m(msg("Remove from this device?")),
+              message: m(replacedEnvironmentQuestion(label)),
+              confirmText: m(msg("Remove")),
+              destructive: true,
+              onConfirm: () => resolve(true),
+              onCancel: () => resolve(false),
+            });
+          });
         }),
       ),
       Context.add(

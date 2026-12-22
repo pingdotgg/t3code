@@ -55,6 +55,7 @@ import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import {
   connectionRouteId,
   connectionRoutes,
+  findReplacedEnvironment,
   isRelayLearnedRoute,
   routeEntry,
   signsInThroughConnect,
@@ -250,6 +251,24 @@ const registerPairingConnection = Effect.fn(
     .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
   return registration.target.environmentId;
 });
+
+const offerReplacement = Effect.fn("clientRuntime.connection.onboarding.offerReplacement")(
+  function* (
+    savedBefore: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+    environmentId: EnvironmentId,
+  ) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const added = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+    if (added === undefined) return;
+    const replaced = findReplacedEnvironment(savedBefore, added);
+    if (replaced === undefined) return;
+    const replacedId = replaced.target.environmentId;
+    // Connected over another route, so it is still there.
+    if ((yield* registry.state(replacedId)).phase === "connected") return;
+    const confirm = yield* ClientCapabilities.ReplacedEnvironmentPrompt;
+    if (yield* confirm(replaced.target.label)) yield* registry.remove(replacedId);
+  },
+);
 
 const DIRECT_PAIRING_REQUEST_TIMEOUT_MS = 8_000;
 
@@ -554,12 +573,41 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const replacedEnvironmentPrompt = yield* ClientCapabilities.ReplacedEnvironmentPrompt;
+  const scope = yield* Effect.scope;
+
+  // The question is asked after the environment is saved, so pairing does not wait for the answer.
+  const offeringReplacement = <E, R>(
+    expectedEnvironmentId: EnvironmentId | undefined,
+    register: Effect.Effect<EnvironmentId, E, R>,
+  ) =>
+    expectedEnvironmentId !== undefined
+      ? register
+      : Effect.gen(function* () {
+          const savedBefore = yield* SubscriptionRef.get(registry.entries);
+          const environmentId = yield* register;
+          if (!savedBefore.has(environmentId)) {
+            yield* offerReplacement(savedBefore, environmentId).pipe(
+              Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+              Effect.provideService(
+                ClientCapabilities.ReplacedEnvironmentPrompt,
+                replacedEnvironmentPrompt,
+              ),
+              Effect.ignore,
+              Effect.forkIn(scope),
+            );
+          }
+          return environmentId;
+        });
 
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
     registerPairing: Effect.fnUntraced(
       function* (input) {
-        return yield* registerPairingConnection(input);
+        return yield* offeringReplacement(
+          input.expectedEnvironmentId,
+          registerPairingConnection(input),
+        );
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
@@ -575,7 +623,10 @@ export const make = Effect.gen(function* () {
     ),
     registerSsh: Effect.fnUntraced(
       function* (input) {
-        return yield* registerSshConnection(input);
+        return yield* offeringReplacement(
+          input.expectedEnvironmentId,
+          registerSshConnection(input),
+        );
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.SshEnvironmentGateway, ssh),

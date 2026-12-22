@@ -18,6 +18,7 @@ import {
   credentialConnectionId,
   insertRoute,
   entryWithRoutes,
+  findReplacedEnvironment,
   mergeLearnedRoutes,
   isDirectUploadConnection,
   routeKeepsItsHost,
@@ -127,6 +128,29 @@ describe("connection routes", () => {
   it("puts a newly paired route ahead of saved routes of the same kind", () => {
     const pasted = direct("lan-2", "http://192.168.1.11:3773/");
     expect(upsertRoute([LAN, TAILNET], pasted)).toEqual([pasted, LAN, TAILNET]);
+  });
+
+  it("offers a saved environment for replacement only when it is the one with that name and address", () => {
+    const saved = (id: string, label: string, httpBaseUrl: string) => {
+      const environmentId = EnvironmentId.make(id);
+      const route = direct(id, httpBaseUrl);
+      const entry: ConnectionCatalogEntry = {
+        target: new BearerConnectionTarget({ environmentId, label, connectionId: id }),
+        profile: route.profile,
+        enabled: true,
+      };
+      return [environmentId, entry] as const;
+    };
+    const home = saved("home", "Desk", "http://192.168.1.10:3773/");
+    const office = saved("office", "Desk", "http://192.168.1.10:3773");
+    const elsewhere = saved("elsewhere", "Desk", "http://192.168.1.11:3773/");
+    const renamed = saved("renamed", "Laptop", "http://192.168.1.10:3773/");
+    const [, reinstalled] = saved("reinstalled", "Desk", "http://192.168.1.10:3773/");
+
+    expect(findReplacedEnvironment(new Map([home, elsewhere, renamed]), reinstalled)).toBe(home[1]);
+    expect(findReplacedEnvironment(new Map([elsewhere, renamed]), reinstalled)).toBeUndefined();
+    // Two saved machines share the name and address: nothing says which one was reinstalled.
+    expect(findReplacedEnvironment(new Map([home, office]), reinstalled)).toBeUndefined();
   });
 });
 

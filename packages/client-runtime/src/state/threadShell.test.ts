@@ -14,7 +14,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
-import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import type { ThreadConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
@@ -35,7 +35,7 @@ const otherProjectId = ProjectId.make("other-project");
 
 function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environmentId]) {
   const connectionPhaseAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<EnvironmentConnectionPhase>("connected"),
+    Atom.make<ThreadConnectionPhase>("connected"),
   );
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
@@ -257,6 +257,10 @@ describe("v2 thread shell lists", () => {
       ).toBe(other);
       expect(idleRow()).toBe(idleBefore);
     }
+    // Its address answers as another install: the finished rows are not that machine's either.
+    registry.set(connectionPhaseAtom(environmentId), "replaced");
+    expect(idleRow()?.connectionPhase).toBe("replaced");
+    expect(resolveThreadListStatus(idleRow()!)).toBe("offline");
     dispose();
     registry.dispose();
   });

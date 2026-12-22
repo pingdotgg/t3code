@@ -5,7 +5,7 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -246,6 +246,26 @@ export function findRouteToSameAddress(
 ): ConnectionRoute | undefined {
   const key = routeAddressKey(route);
   return key === null ? undefined : routes.find((existing) => routeAddressKey(existing) === key);
+}
+
+/**
+ * The one saved environment a newly saved one took the name and an address of. Two or more
+ * candidates cannot be told apart by name, so none is offered for removal.
+ */
+export function findReplacedEnvironment(
+  savedBefore: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+  added: ConnectionCatalogEntry,
+): ConnectionCatalogEntry | undefined {
+  const addedRoutes = connectionRoutes(added);
+  let found: ConnectionCatalogEntry | undefined;
+  for (const saved of savedBefore.values()) {
+    if (saved.target.label !== added.target.label) continue;
+    const routes = connectionRoutes(saved);
+    if (!addedRoutes.some((route) => findRouteToSameAddress(routes, route) !== undefined)) continue;
+    if (found !== undefined) return undefined;
+    found = saved;
+  }
+  return found;
 }
 
 function routeAddressKey(route: ConnectionRoute): string | null {

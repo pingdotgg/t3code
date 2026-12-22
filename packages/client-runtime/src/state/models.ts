@@ -25,7 +25,7 @@ import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
-import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import type { ThreadConnectionPhase } from "../connection/presentation.ts";
 
 export interface EnvironmentProject extends OrchestrationProjectShell {
   readonly environmentId: EnvironmentId;
@@ -155,6 +155,7 @@ export function resolveThreadConnectionStatus(
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   },
 ): "connecting" | "reconnecting" | "offline" | null {
+  if (thread.connectionPhase === "replaced") return "offline";
   if (!threadFollowsConnection(thread)) return null;
   switch (thread.connectionPhase) {
     case "connecting":
@@ -192,8 +193,11 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
-  /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */
-  readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
+  /**
+   * Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are.
+   * `replaced` is set on every row: the environment's address now runs another install.
+   */
+  readonly connectionPhase?: ThreadConnectionPhase | undefined;
   /** A task it delegated to a linked environment is at work while it has no state of its own. */
   readonly remoteWorking?: boolean | undefined;
   readonly id: ThreadId;

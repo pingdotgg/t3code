@@ -32,7 +32,7 @@ import {
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
-import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import type { ThreadConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import {
   arrayElementsEqual,
@@ -505,7 +505,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly connectionPhaseAtom: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
+  ) => Atom.Atom<ThreadConnectionPhase | undefined>;
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
@@ -535,7 +535,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentId: EnvironmentId,
     thread: OrchestrationV2ThreadShell,
     subagentRequests: ReadonlyMap<ThreadId, PendingSubagentRequest>,
-    connectionPhase: EnvironmentConnectionPhase | undefined,
+    connectionPhase: ThreadConnectionPhase | undefined,
     remoteWork?: ReadonlySet<string>,
   ) => {
     let byEnvironment = scopedThreads.get(thread);
@@ -562,7 +562,12 @@ export function createEnvironmentThreadShellAtoms(input: {
     }
     // A reconnect flips the phase of every environment at once. Idle rows keep their
     // identity, or each flip rebuilds every list holding them once per row.
-    if (connectionPhase === undefined || !threadFollowsConnection(value)) return value;
+    if (
+      connectionPhase === undefined ||
+      (connectionPhase !== "replaced" && !threadFollowsConnection(value))
+    ) {
+      return value;
+    }
     const phasedKey = `${key}:${connectionPhase}`;
     let phased = byEnvironment.get(phasedKey);
     if (phased === undefined) {

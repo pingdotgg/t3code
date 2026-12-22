@@ -3616,6 +3616,7 @@
   "3aebd53b885b54da": "A credencial bearer salva não está disponível.",
   "b621c5f18bf15dbe": ["Atualize o T3 Code em ", ["host"], " manualmente; ele não consegue se atualizar sozinho."],
   "eb5348123c451d7e": [["host"], " não voltou em uma versão compatível do T3 Code."],
+  "34aee7a491f73282": [["name"], " neste endereço é uma nova instalação do T3 Code. Remover o ", ["name"], " antigo e suas threads em cache deste dispositivo?"],
   "967e098b5f1cd486": "Disponível",
   "e5178e2feb17b236": "Conectando...",
   "fc6c336587b4276a": "Aguardando aprovação no host",

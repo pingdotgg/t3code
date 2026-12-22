@@ -17,6 +17,7 @@ import {
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
+  replacedEnvironmentQuestion,
   sshTargetKey,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
@@ -53,6 +54,7 @@ import {
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
+import { requestConfirmDialog } from "../confirmDialog";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
@@ -525,6 +527,15 @@ const layerCapabilities = Layer.effectContext(
       Context.add(ClientCapabilities.RelayDeviceIdentity, identity),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
+      Context.add(ClientCapabilities.ReplacedEnvironmentPrompt, (label) =>
+        Effect.promise(async () => {
+          const m = await getMessages();
+          const answer = requestConfirmDialog(m(replacedEnvironmentQuestion(label)), {
+            variant: "destructive",
+          });
+          return (await answer) ?? false;
+        }),
+      ),
     );
   }),
 );

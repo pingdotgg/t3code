@@ -1,5 +1,8 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import * as ClientCapabilities from "../src/platform/capabilities.ts";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -51,6 +54,61 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
           expectedHttpBaseUrl: "https://moved.example.test/",
           expectedWsBaseUrl: "wss://moved.example.test/",
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "asks to replace a saved environment whose name and address a new install took, and removes it only on yes",
+    () => {
+      const lost = Story.Host.define("env-lost", {
+        label: "devbox",
+        httpBaseUrl: "https://devbox.example.test",
+      });
+      // Later installs answering at the lost machine's address under its name.
+      const install = (id: string) =>
+        Story.Host.define(id, { label: "devbox", httpBaseUrl: "https://unused.example.test" });
+      const second = install("env-second");
+      const third = install("env-third");
+      const fourth = install("env-fourth");
+      const asked: Array<string> = [];
+      let answer = true;
+      const reinstallAs = (previous: typeof lost, next: typeof lost) => [
+        Auth.setIdentity(lost, next.environmentId),
+        Story.Host.dropSockets(lost),
+        Story.Client.awaitPhase(previous, "backoff"),
+        Story.Client.pair(lost, { pairingCode: `code-${next.environmentId}` }),
+        Story.settle(),
+        Connection.expectEntry(next, { present: true }),
+      ];
+
+      return Story.make({ name: "pairing-replaces-lost-environment", hosts: [lost] })(
+        Story.Client.pair(lost),
+        Story.Client.awaitConnected(lost, { minGeneration: 1 }),
+
+        ...reinstallAs(lost, second),
+        Connection.expectEntry(lost, { present: false }),
+
+        Story.do("answer no", () => Effect.sync(() => void (answer = false))),
+        ...reinstallAs(second, third),
+        Connection.expectEntry(second, { present: true }),
+        Story.do("asked each time", () =>
+          Effect.sync(() => expect(asked).toEqual(["devbox", "devbox"])),
+        ),
+
+        // Two saved entries share the name and address: nothing says which one this replaces.
+        Story.do("answer yes", () => Effect.sync(() => void (answer = true))),
+        ...reinstallAs(third, fourth),
+        Connection.expectEntry(second, { present: true }),
+        Connection.expectEntry(third, { present: true }),
+        Story.do("not asked again", () => Effect.sync(() => expect(asked).toHaveLength(2))),
+      ).pipe(
+        Effect.provideService(ClientCapabilities.ReplacedEnvironmentPrompt, (label) =>
+          Effect.sync(() => {
+            asked.push(label);
+            return answer;
+          }),
+        ),
       );
     },
   );

@@ -66,6 +66,16 @@ export class TimelineHistoryGaps extends Context.Reference<boolean>(
   { defaultValue: () => false },
 ) {}
 
+/**
+ * Asks whether a newly paired environment replaces the saved one of the same name and address,
+ * which is then removed from this device. The text is `replacedEnvironmentQuestion`.
+ */
+export class ReplacedEnvironmentPrompt extends Context.Reference<
+  (label: string) => Effect.Effect<boolean>
+>("@t3tools/client-runtime/platform/capabilities/ReplacedEnvironmentPrompt", {
+  defaultValue: () => () => Effect.succeed(false),
+}) {}
+
 export class ClientPresentation extends Context.Service<
   ClientPresentation,
   {

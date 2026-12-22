@@ -29,7 +29,12 @@ export interface EnvironmentConnectionPresentation {
    * says where to approve it and shows the code, and is not a failure.
    */
   readonly awaitingApproval?: true;
+  /** Its saved address now runs another install; see `ConnectionBlockedError.differentInstall`. */
+  readonly replaced?: true;
 }
+
+/** A thread row's phase: `replaced` marks every row of an environment whose address runs another install. */
+export type ThreadConnectionPhase = EnvironmentConnectionPhase | "replaced";
 
 /**
  * Provider statuses are pushed every few minutes with fresh `checkedAt` stamps, and every root
@@ -48,11 +53,14 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
+): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "replaced"> {
   return {
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
+    ...(failure?._tag === "ConnectionBlockedError" && failure.differentInstall === true
+      ? { replaced: true as const }
+      : {}),
   };
 }
 
@@ -92,6 +100,11 @@ export function presentConnectionState(
         ...failureError(state.lastFailure),
       };
   }
+}
+
+/** The question `ReplacedEnvironmentPrompt` asks; confirming removes the old environment. */
+export function replacedEnvironmentQuestion(name: string) {
+  return msg`${{ name }} at this address is a new T3 Code install. Remove the old ${{ name }} and its cached threads from this device?`;
 }
 
 /** The connection's error in the active language, or null when it has none. */

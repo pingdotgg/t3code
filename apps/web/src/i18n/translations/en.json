@@ -656,6 +656,7 @@
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
   "b621c5f18bf15dbe": ["Update T3 Code on ", ["host"], " manually; it cannot update itself."],
   "eb5348123c451d7e": [["host"], " did not come back on a compatible T3 Code version."],
+  "34aee7a491f73282": [["name"], " at this address is a new T3 Code install. Remove the old ", ["name"], " and its cached threads from this device?"],
   "967e098b5f1cd486": "Available",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Connecting...",

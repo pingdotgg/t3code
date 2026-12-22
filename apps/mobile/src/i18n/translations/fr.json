@@ -3609,6 +3609,7 @@
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
   "b621c5f18bf15dbe": ["Mettez à jour T3 Code sur ", ["host"], " manuellement ; il ne peut pas se mettre à jour seul."],
   "eb5348123c451d7e": [["host"], " n’est pas revenu sur une version compatible de T3 Code."],
+  "34aee7a491f73282": [["name"], " à cette adresse est une nouvelle installation de T3 Code. Supprimer l'ancien ", ["name"], " et ses conversations en cache de cet appareil ?"],
   "967e098b5f1cd486": "Disponible",
   "e5178e2feb17b236": "Connexion...",
   "fc6c336587b4276a": "En attente d’approbation sur l’hôte",

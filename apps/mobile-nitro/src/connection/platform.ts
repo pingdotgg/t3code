@@ -2,6 +2,7 @@ import {
   ConnectionBlockedError,
   ConnectionTransientError,
   Connectivity,
+  replacedEnvironmentQuestion,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
@@ -27,6 +28,7 @@ import {
   onNetworkPathChange,
 } from "../platform/deviceSignals.ts";
 import { appAtomRegistry } from "../state/registry.ts";
+import { confirmAlert } from "../ui/uikit.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
 import * as EnvironmentOwnedData from "./environmentOwnedData.ts";
@@ -174,6 +176,16 @@ const layerCapabilities = Layer.succeedContext(
       ClientCapabilities.PrimaryEnvironmentAuth.of({ bearerToken: Effect.succeedNone }),
     ),
     Context.add(ClientCapabilities.AnalyticsDevice, { id: Effect.succeedNone }),
+    Context.add(ClientCapabilities.ReplacedEnvironmentPrompt, (label) =>
+      Effect.promise(() =>
+        confirmAlert({
+          title: mNow(msg("Remove from this device?")),
+          message: mNow(replacedEnvironmentQuestion(label)),
+          confirmTitle: mNow(msg("Remove")),
+          destructive: true,
+        }),
+      ),
+    ),
     Context.add(
       ClientCapabilities.RelayDeviceIdentity,
       ClientCapabilities.RelayDeviceIdentity.of({ deviceId: Effect.succeedNone }),

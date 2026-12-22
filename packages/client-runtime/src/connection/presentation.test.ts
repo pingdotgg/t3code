@@ -7,6 +7,7 @@ import {
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
+import { environmentMismatchError } from "./errors.ts";
 import {
   BearerConnectionTarget,
   ConnectionTransientError,
@@ -92,6 +93,19 @@ describe("connection presentation", () => {
         relayHttpBaseUrl: "https://tunnel.example.test",
       }),
     ).toBe("https://tunnel.example.test/mcp");
+  });
+
+  it("marks an environment whose address answers as another install", () => {
+    const lastFailure = environmentMismatchError({
+      expected: EnvironmentId.make("environment-lost"),
+      actual: EnvironmentId.make("environment-reinstalled"),
+    });
+    expect(
+      presentConnectionState(supervisorState({ phase: "blocked", lastFailure })),
+    ).toMatchObject({ phase: "error", replaced: true });
+    expect(
+      presentConnectionState(supervisorState({ phase: "connecting", attempt: 2, lastFailure })),
+    ).toMatchObject({ phase: "reconnecting", replaced: true });
   });
 
   it("distinguishes initial connection, reconnect, and retry errors", () => {

@@ -137,6 +137,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    /** The saved address answered as another install, so this environment is not there any more. */
+    differentInstall: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
