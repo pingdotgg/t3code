@@ -701,18 +701,10 @@ export const make = Effect.gen(function* () {
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
-    const createsFile = input.createOnly === true;
-    const existsError = () =>
-      new WorkspaceFileExistsError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-        resolvedPath: realTargetPath,
-      });
-    const replaceable = createsFile ? (replacesFile ? [] : undefined) : input.ifRevisions;
-    if (replaceable !== undefined) {
-      // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
-      const accepted = [...replaceable, fileContentRevision(input.contents)];
-      const expected = yield* readTarget(
+    const createOnly = input.createOnly === true;
+    // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
+    const diskHolds = (revisions: ReadonlyArray<string>) =>
+      readTarget(
         { ...input, allowMissing: true },
         { ...target, outsideRoot: false },
         SAVE_COMPARE_MAX_BYTES,
@@ -721,21 +713,18 @@ export const make = Effect.gen(function* () {
           (disk: ProjectReadFileResult) =>
             disk.exists !== false &&
             !disk.truncated &&
-            accepted.includes(fileContentRevision(disk.contents)),
+            [...revisions, fileContentRevision(input.contents)].includes(
+              fileContentRevision(disk.contents),
+            ),
         ),
         Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
       );
-      if (!expected) {
-        return yield* createsFile
-          ? existsError()
-          : new WorkspaceFileChangedError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-            });
-      }
-      // The file already holds this text.
-      if (createsFile) return { relativePath: target.relativePath };
+    if (!createOnly && input.ifRevisions !== undefined && !(yield* diskHolds(input.ifRevisions))) {
+      return yield* new WorkspaceFileChangedError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+      });
     }
 
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
@@ -758,13 +747,17 @@ export const make = Effect.gen(function* () {
           flag:
             NodeFS.constants.O_WRONLY |
             NodeFS.constants.O_CREAT |
-            // Another process can create the file after the check above.
-            (createsFile ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
+            // Creating exclusively leaves no gap for another process between a check and the write.
+            (createOnly ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
             (NodeFS.constants.O_NOFOLLOW ?? 0),
         }),
       catch: (cause) =>
-        createsFile && (cause as NodeJS.ErrnoException).code === "EEXIST"
-          ? existsError()
+        createOnly && (cause as NodeJS.ErrnoException).code === "EEXIST"
+          ? new WorkspaceFileExistsError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+            })
           : new WorkspaceFileSystemOperationError({
               workspaceRoot: input.cwd,
               relativePath: input.relativePath,
@@ -774,7 +767,13 @@ export const make = Effect.gen(function* () {
               cause,
             }),
       // An interrupted write goes on in the OS, so the lock is kept until it is done.
-    }).pipe(Effect.uninterruptible);
+    }).pipe(
+      Effect.uninterruptible,
+      Effect.catchTags({
+        WorkspaceFileExistsError: (error) =>
+          diskHolds([]).pipe(Effect.flatMap((same) => (same ? Effect.void : Effect.fail(error)))),
+      }),
+    );
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.

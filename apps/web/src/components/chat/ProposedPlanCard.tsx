@@ -26,7 +26,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
-import { ensureLocalApi } from "~/localApi";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import {
@@ -63,6 +64,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const ownerWindow = useOwnerWindow();
   const [expanded, setExpanded] = useState(false);
   const expandKey =
     citationSource?.request?.citation.messageId === citationSource?.messageId
@@ -176,12 +178,14 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         if (isProjectFileAlreadyThere(error)) {
-          const confirmed = await ensureLocalApi().dialogs.confirm(
+          const confirmed = await requestConfirmDialog(
             [
               gt`Replace ${{ path: relativePath }}?`,
               gt`The workspace already has a file with other contents at this path. They will be lost.`,
             ].join("\n"),
             { variant: "destructive" },
+            // Focus can move to another window while the save runs.
+            ownerWindow,
           );
           if (confirmed) handleSaveToWorkspace(savePath, true);
           return;
