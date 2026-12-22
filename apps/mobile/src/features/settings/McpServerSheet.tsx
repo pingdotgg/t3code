@@ -21,7 +21,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, McpServerConfig } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import { Keyboard, Platform, ScrollView, View, type ScrollViewInstance } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -138,11 +138,6 @@ export function McpServerSheet(props: {
       variables: current.variables.filter((entry) => entry.id !== id || !isBlankVariable(entry)),
     }));
   };
-  const section = (id: FormSection, children: ReactNode) => (
-    <View onLayout={(event) => sectionTops.current.set(id, event.nativeEvent.layout.y)}>
-      {children}
-    </View>
-  );
   return (
     <Sheet
       title={
@@ -184,7 +179,7 @@ export function McpServerSheet(props: {
       }
       onClose={props.onClose}
     >
-      <FormScrollView scrollRef={scroll}>
+      <FormScrollView ref={scroll}>
         {mode.kind === "add" ? (
           <ListSection title={gt`How T3 Code reaches it`} separated>
             <ListChoiceRow
@@ -201,8 +196,11 @@ export function McpServerSheet(props: {
             />
           </ListSection>
         ) : null}
-        {section(
-          "server",
+        <View
+          onLayout={({ nativeEvent }) => {
+            sectionTops.current.set("server", nativeEvent.layout.y);
+          }}
+        >
           <ListSection
             separated
             problem={
@@ -249,8 +247,8 @@ export function McpServerSheet(props: {
                 onChangeText={(command) => update({ command })}
               />
             )}
-          </ListSection>,
-        )}
+          </ListSection>
+        </View>
         {http ? null : (
           <ListSection title={gt`Arguments`} footer={gt`One per line`}>
             <ListInputRow
@@ -263,8 +261,11 @@ export function McpServerSheet(props: {
             />
           </ListSection>
         )}
-        {section(
-          "variables",
+        <View
+          onLayout={({ nativeEvent }) => {
+            sectionTops.current.set("variables", nativeEvent.layout.y);
+          }}
+        >
           <ListSection
             title={http ? gt`Headers` : gt`Environment variables`}
             separated
@@ -293,80 +294,83 @@ export function McpServerSheet(props: {
                 setVariableId(added.id);
               }}
             />
-          </ListSection>,
-        )}
-        {http
-          ? section(
-              "client",
-              <ListSection
-                title={gt`Client registration`}
-                separated
-                problem={problemIn("client")}
-                footer={
-                  draft.oauth.manual
-                    ? [
-                        gt`Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.`,
-                        gt`Set the issuer only if it isn't the server itself, and the token endpoint only if it isn't on the issuer's address.`,
-                      ].join("\n")
-                    : gt`T3 Code registers a client itself when the server signs in with OAuth and allows it.`
-                }
-              >
-                <ListChoiceRow
-                  label={gt`Automatic`}
-                  selected={!draft.oauth.manual}
-                  disabled={saving}
-                  onPress={() => updateOauth({ manual: false })}
-                />
-                <ListChoiceRow
-                  label={gt`Manual`}
-                  selected={draft.oauth.manual}
-                  disabled={saving}
-                  onPress={() => updateOauth({ manual: true })}
-                />
-                {draft.oauth.manual
+          </ListSection>
+        </View>
+        {http ? (
+          <View
+            onLayout={({ nativeEvent }) => {
+              sectionTops.current.set("client", nativeEvent.layout.y);
+            }}
+          >
+            <ListSection
+              title={gt`Client registration`}
+              separated
+              problem={problemIn("client")}
+              footer={
+                draft.oauth.manual
                   ? [
-                      <ListInputRow
-                        key="client-id"
-                        label={gt`Client ID`}
-                        value={draft.oauth.clientId}
-                        keyboard="verbatim"
-                        disabled={saving}
-                        onChangeText={(clientId) => updateOauth({ clientId })}
-                      />,
-                      <ListInputRow
-                        key="client-secret"
-                        label={gt`Client secret`}
-                        secret
-                        stored={draft.oauth.secretSaved}
-                        placeholder={gt`Only if the client has one`}
-                        // iOS offers to save a masked field that leaves the screen with text in it.
-                        value={saving && Platform.OS === "ios" ? "" : draft.oauth.clientSecret}
-                        disabled={saving}
-                        onChangeText={(clientSecret) => updateOauth({ clientSecret })}
-                      />,
-                      <ListInputRow
-                        key="issuer"
-                        label={gt`Issuer`}
-                        value={draft.oauth.issuer}
-                        keyboard="url"
-                        disabled={saving}
-                        placeholder="https://"
-                        onChangeText={(issuer) => updateOauth({ issuer })}
-                      />,
-                      <ListInputRow
-                        key="token-endpoint"
-                        label={gt`Token endpoint`}
-                        value={draft.oauth.tokenEndpoint}
-                        keyboard="url"
-                        disabled={saving}
-                        placeholder="https://"
-                        onChangeText={(tokenEndpoint) => updateOauth({ tokenEndpoint })}
-                      />,
-                    ]
-                  : null}
-              </ListSection>,
-            )
-          : null}
+                      gt`Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.`,
+                      gt`Set the issuer only if it isn't the server itself, and the token endpoint only if it isn't on the issuer's address.`,
+                    ].join("\n")
+                  : gt`T3 Code registers a client itself when the server signs in with OAuth and allows it.`
+              }
+            >
+              <ListChoiceRow
+                label={gt`Automatic`}
+                selected={!draft.oauth.manual}
+                disabled={saving}
+                onPress={() => updateOauth({ manual: false })}
+              />
+              <ListChoiceRow
+                label={gt`Manual`}
+                selected={draft.oauth.manual}
+                disabled={saving}
+                onPress={() => updateOauth({ manual: true })}
+              />
+              {draft.oauth.manual
+                ? [
+                    <ListInputRow
+                      key="client-id"
+                      label={gt`Client ID`}
+                      value={draft.oauth.clientId}
+                      keyboard="verbatim"
+                      disabled={saving}
+                      onChangeText={(clientId) => updateOauth({ clientId })}
+                    />,
+                    <ListInputRow
+                      key="client-secret"
+                      label={gt`Client secret`}
+                      secret
+                      stored={draft.oauth.secretSaved}
+                      placeholder={gt`Only if the client has one`}
+                      // iOS offers to save a masked field that leaves the screen with text in it.
+                      value={saving && Platform.OS === "ios" ? "" : draft.oauth.clientSecret}
+                      disabled={saving}
+                      onChangeText={(clientSecret) => updateOauth({ clientSecret })}
+                    />,
+                    <ListInputRow
+                      key="issuer"
+                      label={gt`Issuer`}
+                      value={draft.oauth.issuer}
+                      keyboard="url"
+                      disabled={saving}
+                      placeholder="https://"
+                      onChangeText={(issuer) => updateOauth({ issuer })}
+                    />,
+                    <ListInputRow
+                      key="token-endpoint"
+                      label={gt`Token endpoint`}
+                      value={draft.oauth.tokenEndpoint}
+                      keyboard="url"
+                      disabled={saving}
+                      placeholder="https://"
+                      onChangeText={(tokenEndpoint) => updateOauth({ tokenEndpoint })}
+                    />,
+                  ]
+                : null}
+            </ListSection>
+          </View>
+        ) : null}
       </FormScrollView>
     </Sheet>
   );
@@ -375,14 +379,17 @@ export function McpServerSheet(props: {
 /** How far the iOS sheet's glass bar covers its content; Android draws the bar above it. */
 const SHEET_BAR_HEIGHT = Platform.OS === "ios" ? 64 : 0;
 
-function FormScrollView(props: {
-  readonly scrollRef?: React.RefObject<ScrollViewInstance | null>;
+function FormScrollView({
+  ref,
+  children,
+}: {
+  readonly ref?: Ref<ScrollViewInstance>;
   readonly children: ReactNode;
 }) {
   const paddingBottom = useSheetContentBottomInset();
   return (
     <ScrollView
-      ref={props.scrollRef}
+      ref={ref}
       className="flex-1 bg-sheet-solid"
       contentInsetAdjustmentBehavior="automatic"
       automaticallyAdjustKeyboardInsets
@@ -392,7 +399,7 @@ function FormScrollView(props: {
       contentContainerStyle={{ paddingBottom }}
       keyboardShouldPersistTaps="handled"
     >
-      {props.children}
+      {children}
     </ScrollView>
   );
 }
