@@ -617,8 +617,6 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
       }),
       provideServiceOverride(ProjectStore.ProjectStoreV2, {
         listShells: () => Effect.succeed([]),
-      }),
-      provideServiceOverride(ProjectService.ProjectService, {
         getShell: () => Effect.succeedSome(project),
       }),
       provideServiceOverride(ProjectEnrichment.ProjectEnrichmentService, {
@@ -788,8 +786,6 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
         }),
         provideServiceOverride(ProjectStore.ProjectStoreV2, {
           listShells: () => Effect.succeed([]),
-        }),
-        provideServiceOverride(ProjectService.ProjectService, {
           getShell: () => Effect.succeedSome(project),
         }),
         (effect) =>
@@ -983,8 +979,6 @@ it.effect(
           }),
           provideServiceOverride(ProjectStore.ProjectStoreV2, {
             listShells: () => Effect.succeed([]),
-          }),
-          provideServiceOverride(ProjectService.ProjectService, {
             getShell: () => Effect.succeedSome(project),
           }),
           (effect) =>
@@ -1101,11 +1095,9 @@ it.effect(
             }),
             provideServiceOverride(ProjectStore.ProjectStoreV2, {
               listShells: () => Effect.succeed([]),
-            }),
-            provideServiceOverride(ProjectService.ProjectService, {
               getShell: () =>
                 Effect.fail(
-                  new ProjectService.ProjectOperationError({
+                  new ProjectStore.ProjectStoreV2Error({
                     operation: "read-project",
                     cause: "project read failed",
                   }),

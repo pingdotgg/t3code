@@ -513,6 +513,7 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
           readonly projectIdentities?: string;
           readonly threads: ReadonlyArray<{ readonly id: string }>;
           readonly olderSettled?: { readonly counts: ReadonlyArray<unknown> };
+          readonly changes?: ReadonlyArray<{ readonly kind: string; readonly sequence: number }>;
         };
       });
 
@@ -531,6 +532,15 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     expect(yield* shell(`?resumeFrom=${full.snapshotSequence - 1}`)).toEqual({ resumable: true });
     for (const cursor of [full.snapshotSequence + 1, "x"]) {
       expect((yield* shell(`?omitOlderSettled=1&resumeFrom=${cursor}`)).threads).toHaveLength(26);
+    }
+
+    // A client whose socket is still opening gets the rows after its cursor and where they end.
+    const caughtUp = yield* shell(`/changes?after=${full.snapshotSequence - 1}`);
+    expect(caughtUp.changes?.map((item) => item.kind)).toEqual(["thread.updated", "cursor"]);
+    expect(caughtUp.changes?.at(-1)?.sequence).toBe(full.snapshotSequence);
+    expect(yield* shell(`/changes?after=${full.snapshotSequence}`)).toEqual({ changes: [] });
+    for (const cursor of [full.snapshotSequence + 1, "x"]) {
+      expect(yield* shell(`/changes?after=${cursor}`)).toEqual({ changes: null });
     }
 
     const readText = (query: string) =>

@@ -1807,7 +1807,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projects = yield* ProjectStore.ProjectStoreV2;
-    const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     let subagentThreadIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
@@ -1865,8 +1864,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           projectId: stored.aggregateId,
         };
       }
-      const project = yield* projectService.getShell(stored.aggregateId);
-      return Option.match(project, {
+      const project = yield* projects.getShell(stored.aggregateId);
+      const enriched = yield* enrichProjectShells(Option.toArray(project));
+      return Option.match(Option.fromNullishOr(enriched.projects[0]), {
         onNone: () => ({
           kind: "project.removed" as const,
           sequence: stored.sequence,

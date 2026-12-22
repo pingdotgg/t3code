@@ -3,11 +3,13 @@ import {
   EnvironmentHttpApi,
   OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationProjectShell,
+  type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
 import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -27,6 +29,7 @@ import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import { subscribeOrchestrationV2Shell } from "../ws.ts";
 import {
   buildBoundedThreadProjection,
   decodeThreadHistoryCursor,
@@ -76,6 +79,8 @@ export const layer = HttpApiBuilder.group(
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     const digest = yield* Digest.Digest;
+    const shellServices =
+      yield* Effect.context<Effect.Services<ReturnType<typeof subscribeOrchestrationV2Shell>>>();
 
     const enrichProjectShells = Effect.fn("http.orchestration.enrichProjectShells")(
       (projects: ReadonlyArray<OrchestrationProjectShell>) =>
@@ -143,6 +148,45 @@ export const layer = HttpApiBuilder.group(
         }),
       });
     });
+
+    // The socket's own replay, cut where it has caught up.
+    const loadShellChanges = Effect.fn("http.orchestration.loadShellChanges")(
+      function* (input: Parameters<typeof subscribeOrchestrationV2Shell>[0]) {
+        const replay = yield* subscribeOrchestrationV2Shell({
+          ...input,
+          httpSnapshotFallback: true,
+          requestCompletionMarker: true,
+          acceptShellDeltas: true,
+        });
+        const changes: Array<OrchestrationV2ShellStreamItem> = [];
+        let resumable = true;
+        yield* replay.pipe(
+          Stream.takeUntil(
+            (item) => item.kind === "synchronized" || item.kind === "snapshot-required",
+          ),
+          Stream.runForEach((item) =>
+            Effect.sync(() => {
+              if (item.kind === "snapshot-required") resumable = false;
+              else if (item.kind === "synchronized") {
+                if (item.throughSequence !== undefined) {
+                  changes.push({ kind: "cursor", sequence: item.throughSequence });
+                }
+              }
+              // The socket sends repository identities again; early on, only rows matter.
+              else if (
+                item.kind !== "snapshot" ||
+                item.resolvedRepositoryIdentityRoots === undefined
+              ) {
+                changes.push(item);
+              }
+            }),
+          ),
+        );
+        return { changes: resumable ? changes : null };
+      },
+      Effect.scoped,
+      Effect.provideContext(shellServices),
+    );
 
     const loadThreadSnapshot = Effect.fn("http.orchestration.loadThreadSnapshot")(function* (
       threadId: Parameters<typeof threadManagement.getThreadSnapshot>[0],
@@ -217,6 +261,27 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* answerShellSnapshot(args.query).pipe(
+            traceLocalHandlerWork,
+            Effect.catch((cause) =>
+              failEnvironmentInternal("orchestration_snapshot_failed", cause),
+            ),
+          );
+        }),
+      )
+      .handle(
+        "shellChanges",
+        Effect.fn("environment.orchestration.shellChanges")(function* ({ endpoint, query }) {
+          yield* annotateEnvironmentRequest(endpoint.identifier);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const after = Number(query.after);
+          if (!Number.isSafeInteger(after) || after < 0) return { changes: null };
+          return yield* loadShellChanges({
+            afterSequence: after,
+            omitIdleSubagents: query.omitIdleSubagents === "1",
+            omitOlderSettled: query.omitOlderSettled === "1",
+            compactShell: query.compactShell === "1",
+            compactIds: query.compactIds === "1",
+          }).pipe(
             traceLocalHandlerWork,
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_snapshot_failed", cause),

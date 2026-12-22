@@ -3099,6 +3099,15 @@ export const OrchestrationV2ShellStreamItem = withCompactShellStreamItemWire(
 );
 export type OrchestrationV2ShellStreamItem = typeof OrchestrationV2ShellStreamItem.Type;
 
+/**
+ * What the socket would replay after a cursor, ending in a `cursor`, for a client whose socket is
+ * still opening. Null when the server cannot replay from it; the socket then reloads as usual.
+ */
+export const OrchestrationV2ShellChanges = Schema.Struct({
+  changes: Schema.NullOr(Schema.Array(OrchestrationV2ShellStreamItem)),
+});
+export type OrchestrationV2ShellChanges = typeof OrchestrationV2ShellChanges.Type;
+
 export const OrchestrationV2StoredEvent = Schema.Struct({
   sequence: NonNegativeInt,
   commandId: Schema.NullOr(CommandId),
