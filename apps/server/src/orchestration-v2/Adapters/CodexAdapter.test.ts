@@ -4396,6 +4396,16 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       expectedClass: "transport_error" as const,
     },
     {
+      name: "exhausted-stream-other",
+      notification: {
+        message: "Connection lost.",
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+      },
+      error: { message: "Connection lost.", codexErrorInfo: "other" },
+      expectedClass: "transport_error" as const,
+      expectedCode: "responseStreamDisconnected",
+    },
+    {
       name: "http-503-provider",
       error: {
         message: "Service unavailable",
