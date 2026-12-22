@@ -151,6 +151,7 @@ vi.mock("./videoAudioSession", () => ({
   useFullscreenVideoOpen: () => false,
 }));
 vi.mock("../state/assets", () => ({
+  useNewSession() {},
   useRefreshAssetUrl: () => audio.refresh,
   useRefreshAssetUrlSuccess: () => async () => {
     const url = await audio.refresh();
@@ -641,6 +642,7 @@ describe("ThreadInlineFilePreview playback", () => {
                   })
                 : createElement(AudioFilePreview, {
                     uri: "https://example.com/sound.mp3",
+                    environmentId: null,
                     onRetry() {},
                   })
               : null,
@@ -766,6 +768,7 @@ describe("ThreadInlineFilePreview playback", () => {
               })
             : createElement(AudioFilePreview, {
                 uri: "https://example.com/sound.mp3",
+                environmentId: null,
                 onRetry() {},
               }),
         ),
@@ -796,7 +799,11 @@ describe("ThreadInlineFilePreview playback", () => {
     root = createRoot(container);
     const openViewer = () =>
       root!.render(
-        createElement(AudioFilePreview, { uri: "https://example.com/sound.mp3", onRetry() {} }),
+        createElement(AudioFilePreview, {
+          uri: "https://example.com/sound.mp3",
+          environmentId: null,
+          onRetry() {},
+        }),
       );
     await act(async () =>
       root!.render(
@@ -845,7 +852,11 @@ describe("ThreadInlineFilePreview playback", () => {
       root = createRoot(container);
       await act(async () =>
         root!.render(
-          createElement(AudioFilePreview, { uri: "https://example.com/sound.mp3", onRetry() {} }),
+          createElement(AudioFilePreview, {
+            uri: "https://example.com/sound.mp3",
+            environmentId: null,
+            onRetry() {},
+          }),
         ),
       );
       const play = [...container.querySelectorAll("button")].find(
@@ -882,6 +893,7 @@ describe("ThreadInlineFilePreview playback", () => {
         root!.render(
           createElement(AudioFilePreview, {
             uri: "https://example.com/sound.mp3",
+            environmentId: null,
             onRetry() {},
           }),
         );
@@ -931,6 +943,7 @@ describe("ThreadInlineFilePreview playback", () => {
         root!.render(
           createElement(AudioFilePreview, {
             uri: "https://example.com/sound.mp3",
+            environmentId: null,
             onRetry() {},
           }),
         );

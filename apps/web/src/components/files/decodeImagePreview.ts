@@ -4,7 +4,7 @@ import { m } from "~/i18n/messages";
 
 import type { PreviewFailure } from "./previewFailure";
 import { previewFailureText } from "./previewFailureMessages";
-import { readBinaryPreview } from "./readBinaryPreview";
+import { readBoundedDocument } from "./readBoundedDocument";
 
 export async function decodeImagePreview(src: string, heif: boolean, signal: AbortSignal) {
   const worker = new Worker(new URL("./imageDecode.worker.ts", import.meta.url), {
@@ -28,7 +28,7 @@ export async function decodeImagePreview(src: string, heif: boolean, signal: Abo
           else fail(m(msg("Could not decode this image.")));
         },
       );
-      void readBinaryPreview(src, controller.signal).then(
+      void readBoundedDocument(src, controller.signal).then(
         (bytes) => worker.postMessage({ bytes, heif }, [bytes]),
         reject,
       );

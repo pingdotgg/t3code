@@ -287,6 +287,31 @@ it("jumps to the first hit while still counting and keeps later manual navigatio
   }
 });
 
+it("loads a PDF that had not loaded from its new URL once the connection is back", async () => {
+  const url = URL.createObjectURL(testPdf());
+  const fetch = vi.spyOn(window, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
+  const viewer = (src: string, reconnects: number) => (
+    <div className="flex h-[300px] w-[320px]">
+      <PdfViewer src={src} title="Cut PDF" reconnects={reconnects} />
+    </div>
+  );
+  try {
+    await using screen = await render(viewer("/gone.pdf", 0));
+    const failure = screen.getByText("The file could not be loaded. Close it and try again.");
+    await expect.element(failure).toBeVisible();
+    fetch.mockRestore();
+    await screen.rerender(viewer(url, 0));
+    await expect.element(failure).toBeVisible();
+    await screen.rerender(viewer(url, 1));
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
+    await screen.rerender(viewer("/gone.pdf", 2));
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
+  } finally {
+    fetch.mockRestore();
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("restores page, within-page offset and zoom after a remount", async () => {
   const url = URL.createObjectURL(testPdf());
   const viewer = (mount: number, positionKey: string) => (

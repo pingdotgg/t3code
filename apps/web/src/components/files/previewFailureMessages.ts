@@ -10,10 +10,6 @@ import { isPreviewError, type PreviewFailure } from "./previewFailure";
 const PREVIEW_FAILURE_MESSAGES = {
   ...ZIP_ERROR_MESSAGES,
   "file-load-failed": msg("The file could not be loaded. Close it and try again."),
-  "file-unavailable": msg("The file is unavailable."),
-  "document-unavailable": msg("This file is unavailable."),
-  "document-unavailable-or-too-large": msg("This file is unavailable or too large to preview."),
-  "document-too-large": msg("This file is too large to preview."),
   "preview-failed": msg("Could not preview this file."),
   "read-failed": msg("Could not read this file."),
   "parse-failed": msg("Could not parse this file."),

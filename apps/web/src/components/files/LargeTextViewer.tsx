@@ -1,5 +1,12 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
@@ -78,6 +85,8 @@ export default function LargeTextViewer(props: {
   readonly truncated?: boolean;
   readonly sizeBytes?: number;
   readonly onRetry?: () => void;
+  readonly onLoad?: () => void;
+  readonly onDownloadError?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
   readonly delimiter: "," | "\t" | null;
   readonly revealLine?: number | null;
@@ -88,6 +97,8 @@ export default function LargeTextViewer(props: {
   const gt = useGT();
   const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const messages = useMessages();
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
+  const handleDownloadError = useEffectEvent(() => props.onDownloadError?.());
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
     return cached ? firstScreenState(cached.text, props.delimiter, cached.complete) : null;
@@ -139,10 +150,18 @@ export default function LargeTextViewer(props: {
           copyPending.current?.reject(new Error(previewFailureText(result)));
           copyPending.current = null;
           if (result.operation !== "copy") setError(previewFailureText(result));
+          if (
+            result.operation === "open" &&
+            (result.code === undefined ||
+              result.code === "file-load-failed" ||
+              result.code === "text-download-incomplete")
+          )
+            handleDownloadError();
         } else if (result.type === "meta") {
           indexed = true;
           if (result.complete && !workerReady.current) {
             workerReady.current = true;
+            handleLoad();
             if (copyPending.current?.waitingForIndex) engine.postMessage({ type: "copy" }, []);
           }
           if (prefetched) {

@@ -1,18 +1,30 @@
-import { PreviewError } from "./previewFailure";
+import { downloadError, downloadWithRetry } from "@t3tools/client-runtime/file-preview";
 
-export async function readBoundedDocument(
+import { OFFICE_PREVIEW_MAX_BYTES } from "./officePreviewProtocol";
+import { isPreviewError, PreviewError } from "./previewFailure";
+
+export function readBoundedDocument(
   src: string,
   signal: AbortSignal,
-  limit: number,
   cache: RequestCache = "default",
 ) {
+  return downloadWithRetry((_, isRetry) => readOnce(src, signal, isRetry ? "reload" : cache), {
+    signal,
+    canRetry: (cause) =>
+      !src.startsWith("blob:") && (!isPreviewError(cause) || cause.code !== "file-too-large"),
+  });
+}
+
+async function readOnce(src: string, signal: AbortSignal, cache: RequestCache) {
   const response = await fetch(src, { signal, cache });
-  if (!response.ok || Number(response.headers.get("content-length")) > limit) {
+  const isTooLarge = Number(response.headers.get("content-length")) > OFFICE_PREVIEW_MAX_BYTES;
+  if (!response.ok || !response.body || isTooLarge) {
     void response.body?.cancel().catch(() => undefined);
-    throw new PreviewError({ code: "document-unavailable-or-too-large" });
+    throw response.ok && isTooLarge
+      ? new PreviewError({ code: "file-too-large" })
+      : downloadError(response, new PreviewError({ code: "file-load-failed" }));
   }
-  const reader = response.body?.getReader();
-  if (!reader) throw new PreviewError({ code: "document-unavailable" });
+  const reader = response.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
   try {
@@ -20,7 +32,7 @@ export async function readBoundedDocument(
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > limit) throw new PreviewError({ code: "document-too-large" });
+      if (size > OFFICE_PREVIEW_MAX_BYTES) throw new PreviewError({ code: "file-too-large" });
       chunks.push(value);
     }
   } finally {
