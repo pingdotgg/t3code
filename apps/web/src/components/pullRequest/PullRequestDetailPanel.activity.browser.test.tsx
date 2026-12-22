@@ -244,15 +244,17 @@ it("reads the comments after a return no more often than a panel that polled on"
   using _timers = fakeTimers();
   const now = Date.parse("2026-09-02T00:00:00Z");
   vi.setSystemTime(now);
-  // Closed for 200 seconds, so the polls that it missed were due 135, 70 and 5 seconds ago.
-  for (const [number, changedAgo, readsAfterNextPoll] of [
-    [3, 2_000, 2],
-    [4, 10_000, 1],
+  // After 200 seconds, the polls that it missed were due 135, 70 and 5 seconds ago. After 30, it
+  // missed none, so a detail that is read again comes from a refresh.
+  for (const [number, closedFor, changedAgo, readsAfterAnswer, readsAfterNextPoll] of [
+    [3, 200_000, 2_000, 1, 2],
+    [4, 200_000, 10_000, 1, 1],
+    [5, 30_000, 2_000, 2, 2],
   ] as const) {
     let reads = 0;
     const detail = makeDetail(number);
     const detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
-      AsyncResult.success(detail, { timestamp: now - 200_000, waiting: true }),
+      AsyncResult.success(detail, { timestamp: now - closedFor, waiting: true }),
     );
     harness.detailAtoms.set(number, detailAtom);
     harness.activityAtoms.set(
@@ -278,7 +280,7 @@ it("reads the comments after a return no more often than a panel that polled on"
         appAtomRegistry.set(detailAtom, AsyncResult.success(changed, { timestamp }));
       });
     await answer(now + 1_000);
-    expect(reads).toBe(1);
+    expect(reads).toBe(readsAfterAnswer);
     await answer(now + 66_000);
     expect(reads).toBe(readsAfterNextPoll);
   }

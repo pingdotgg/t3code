@@ -86,6 +86,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import {
   pullRequestEnvironment,
+  pullRequestObservationReference,
   usePullRequestTurnRefresh,
   useSavedPullRequestUpdatedAt,
 } from "~/state/pullRequests";
@@ -865,12 +866,15 @@ export function PullRequestDetailPanel({
   // the host far more, and a return must not cost more than polling on: a change that a missed poll
   // would have had is skipped, and a newer one waits for the next poll or for the thread's link.
   const [reopened, setReopened] = useState(() => {
-    if (!detailQuery.isPending || activityQuery.isPending || activityQuery.data === null)
-      return null;
+    if (!detailQuery.isPending || detailQuery.data === null) return null;
+    if (activityQuery.isPending || activityQuery.data === null) return null;
     const now = Date.now();
-    const sinceMissedPoll = (now - detailQuery.dataUpdatedAt) % PULL_REQUEST_DETAIL_POLL_MS;
+    const heldFor = now - detailQuery.dataUpdatedAt;
+    // No poll was missed yet, so this is a refresh, or the clock went back.
+    if (heldFor < PULL_REQUEST_DETAIL_POLL_MS) return null;
+    const missedPollAt = now - (heldFor % PULL_REQUEST_DETAIL_POLL_MS);
     return {
-      missedPollAt: toServerClock(environmentId, now - sinceMissedPoll),
+      missedPollAt: toServerClock(environmentId, missedPollAt),
       answeredAt: null as number | null,
     };
   });
@@ -878,7 +882,10 @@ export function PullRequestDetailPanel({
   if (reopened !== null && answeredAt !== null && answeredAt !== reopened.answeredAt) {
     setReopened(reopened.answeredAt === null ? { ...reopened, answeredAt } : null);
   }
-  const linkUpdatedAt = useSavedPullRequestUpdatedAt(environmentId, reference);
+  const linkUpdatedAt = useSavedPullRequestUpdatedAt(
+    environmentId,
+    pullRequestObservationReference(reference, repositoryIdentity),
+  );
   const coreUpdatedAt = coreDetail?.updatedAt ?? null;
   if (
     loadActivity &&
