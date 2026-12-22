@@ -2048,6 +2048,10 @@ const decodePullRequestThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PullRequestThread),
 );
 
+const decodeSubagentThreadIds = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ThreadId)),
+);
+
 const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
@@ -14164,16 +14168,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const listActiveSubagentThreadIds = Effect.fn("ProjectionStore.listActiveSubagentThreadIds")(
       function* () {
-        const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id
-        FROM orchestration_v2_projection_threads t
-        WHERE deleted_at IS NULL
-          AND archived_at IS NULL
-          AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
-        -- This order lets SQLite read the relationship from the active shell index without parsing each payload.
-        ORDER BY updated_at
-      `;
-        return rows.map((row) => ThreadId.make(row.thread_id));
+        // A shell resume can have thousands of children. Send one string from the SQLite
+        // worker and keep the inner scan ordered by the active shell index.
+        const [row] = yield* sql<{ readonly ids: string }>`
+          SELECT json_group_array(thread_id) AS ids FROM (
+            SELECT thread_id
+            FROM orchestration_v2_projection_threads t
+            WHERE deleted_at IS NULL
+              AND archived_at IS NULL
+              AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+            ORDER BY updated_at
+          )
+        `;
+        return yield* decodeSubagentThreadIds(row?.ids ?? "[]");
       },
       Effect.mapError(shellSnapshotReadError),
     );
