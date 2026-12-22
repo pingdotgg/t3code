@@ -308,6 +308,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
             challenge,
             environmentId: "env_123",
             scopes: ["agent_activity_notifications"],
+            mintKeyAlgorithms: ["EdDSA", "ML-DSA-65"],
           });
         }).pipe(provideReleaseHarness({ store, applyConfigCalls: [], requests: [] }));
       });
@@ -677,6 +678,43 @@ describe("releaseManagedTunnelOnShutdown", () => {
           }),
       }),
     );
+  });
+
+  it.effect("a relink that fails partway leaves the machine unlinked, not half replaced", () => {
+    const { store, values } = makeMemorySecretStore([
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+    ]);
+    let storageFails = true;
+    const failingStore = ServerSecretStore.ServerSecretStore.of({
+      ...store,
+      set: (name, value) =>
+        storageFails && name === RELAY_ENVIRONMENT_CREDENTIAL_SECRET
+          ? Effect.fail(
+              new ServerSecretStore.SecretStorePersistError({ resource: name, cause: "disk full" }),
+            )
+          : store.set(name, value),
+    });
+    const config = {
+      relayUrl: "https://other-relay.example.test",
+      cloudUserId: "user-123",
+      environmentCredential: "fresh-credential",
+      cloudMintPublicKey:
+        "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
+      endpointRuntime: null,
+    };
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      yield* Effect.flip(link.applyRelayConfig(config));
+      expect(yield* link.linkState()).toMatchObject({ linked: false });
+      // The old credential must not outlive the URL it belonged to.
+      expect(values.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)).toBe(false);
+
+      storageFails = false;
+      yield* link.applyRelayConfig(config);
+      expect(yield* link.linkState()).toMatchObject({ linked: true, relayUrl: config.relayUrl });
+    }).pipe(provideReleaseHarness({ store: failingStore, applyConfigCalls: [], requests: [] }));
   });
 
   it.effect(

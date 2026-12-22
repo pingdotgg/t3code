@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import { signRelayJwt } from "@t3tools/shared/relayJwt";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Digest from "effect/crypto/Digest";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -44,6 +45,7 @@ const layer = RelayTokens.layer.pipe(
   Layer.provide(RelayConfiguration.layer(config)),
   Layer.provideMerge(Signature.layerWebCrypto),
   Layer.provide(SecureRandom.layerWebCrypto),
+  Layer.provide(Digest.layerWebCrypto),
 );
 
 describe("RelayTokens", () => {
