@@ -735,7 +735,8 @@ export const make = Effect.gen(function* () {
         cause,
       });
 
-    let readTimedOut = false;
+    let readActive = false;
+    let releaseRequested = false;
     yield* Effect.acquireUseRelease(
       Effect.tryPromise({
         // Open without O_TRUNC so a renamed replacement is never truncated before the check.
@@ -761,60 +762,63 @@ export const make = Effect.gen(function* () {
       }),
       (handle) =>
         Effect.gen(function* () {
-          const readHandle = Effect.gen(function* () {
-            const openedStat = yield* Effect.tryPromise({
-              try: () => handle.stat({ bigint: true }),
-              catch: (cause) => operationError("stat", cause),
-            });
-            if (!openedStat.isFile()) {
-              return yield* new WorkspacePathNotFileError({
-                workspaceRoot: input.cwd,
-                relativePath: input.relativePath,
-                resolvedPath: realTargetPath,
+          const readHandle = Effect.suspend(() => {
+            if (releaseRequested) return Effect.fail(changedError());
+            readActive = true;
+            return Effect.gen(function* () {
+              const openedStat = yield* Effect.tryPromise({
+                try: () => handle.stat({ bigint: true }),
+                catch: (cause) => operationError("stat", cause),
               });
-            }
-            if (openedStat.size > BigInt(SAVE_COMPARE_MAX_BYTES)) {
-              return yield* changedError();
-            }
-            const bytesToRead = Number(openedStat.size);
-            const buffer = Buffer.alloc(bytesToRead);
-            let offset = 0;
-            while (offset < bytesToRead) {
-              const { bytesRead } = yield* Effect.tryPromise({
-                try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
-                catch: (cause) => operationError("read", cause),
+              if (!openedStat.isFile()) {
+                return yield* new WorkspacePathNotFileError({
+                  workspaceRoot: input.cwd,
+                  relativePath: input.relativePath,
+                  resolvedPath: realTargetPath,
+                });
+              }
+              if (openedStat.size > BigInt(SAVE_COMPARE_MAX_BYTES)) {
+                return yield* changedError();
+              }
+              const bytesToRead = Number(openedStat.size);
+              const buffer = Buffer.alloc(bytesToRead);
+              let offset = 0;
+              while (offset < bytesToRead) {
+                const { bytesRead } = yield* Effect.tryPromise({
+                  try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
+                  catch: (cause) => operationError("read", cause),
+                });
+                if (bytesRead <= 0) break;
+                offset += bytesRead;
+              }
+              const fileBytes = buffer.subarray(0, offset);
+              if (fileBytes.includes(0)) return yield* changedError();
+              const diskContents = yield* Effect.try({
+                try: () => new TextDecoder("utf-8", { fatal: true }).decode(fileBytes),
+                catch: changedError,
               });
-              if (bytesRead <= 0) break;
-              offset += bytesRead;
-            }
-            const fileBytes = buffer.subarray(0, offset);
-            if (fileBytes.includes(0)) return yield* changedError();
-            const diskContents = yield* Effect.try({
-              try: () => new TextDecoder("utf-8", { fatal: true }).decode(fileBytes),
-              catch: changedError,
+              // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
+              const accepted = [...ifRevisions, fileContentRevision(input.contents)];
+              if (!accepted.includes(fileContentRevision(diskContents))) {
+                return yield* changedError();
+              }
+              return { openedStat, hasBom: hasUtf8BomBytes(fileBytes) };
             });
-            // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
-            const accepted = [...ifRevisions, fileContentRevision(input.contents)];
-            if (!accepted.includes(fileContentRevision(diskContents))) {
-              return yield* changedError();
-            }
-            return { openedStat, hasBom: hasUtf8BomBytes(fileBytes) };
           }).pipe(
             Effect.ensuring(
-              Effect.suspend(() =>
-                readTimedOut
+              Effect.suspend(() => {
+                if (!readActive) return Effect.void;
+                readActive = false;
+                return releaseRequested
                   ? Effect.promise(() => handle.close().catch(() => undefined))
-                  : Effect.void,
-              ),
+                  : Effect.void;
+              }),
             ),
           );
 
           const { openedStat, hasBom } = yield* inReadLane(readHandle).pipe(
             Effect.catchTags({
-              TimeoutError: (cause) => {
-                readTimedOut = true;
-                return Effect.fail(operationError("read", cause));
-              },
+              TimeoutError: (cause) => Effect.fail(operationError("read", cause)),
             }),
           );
 
@@ -854,12 +858,15 @@ export const make = Effect.gen(function* () {
           }
         }),
       (handle) =>
-        readTimedOut
-          ? Effect.void
-          : Effect.tryPromise({
-              try: () => handle.close(),
-              catch: (cause) => operationError("close", cause),
-            }),
+        Effect.suspend(() => {
+          releaseRequested = true;
+          return readActive
+            ? Effect.void
+            : Effect.tryPromise({
+                try: () => handle.close(),
+                catch: (cause) => operationError("close", cause),
+              });
+        }),
     );
     return { relativePath: target.relativePath };
   });
