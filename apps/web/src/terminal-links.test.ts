@@ -1613,6 +1613,11 @@ describe("extractTerminalLinks", () => {
     expect(link?.inner).toMatchObject([{ text: "lib/my dir/x.ex:3", start: 19, end: 36 }]);
   });
 
+  it("offers few paths to look up on a row of parenthesised groups", () => {
+    const [link] = extractTerminalLinks(`${"() ".repeat(1000)}lib/my dir/x.ex:3`);
+    expect(innerTexts(link!).length).toBeLessThan(5);
+  });
+
   it.each([
     ["deploy.sh:2: command not found: foo_missing_cmd", "deploy.sh:2"],
     ["build.zsh:2: parse error near `\\n'", "build.zsh:2"],

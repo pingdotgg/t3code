@@ -809,7 +809,7 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
 // In "build my dir/a.ts:3", the first word might be a build label. Try the
 // spaced folder before falling back to "dir/a.ts:3". Bound the extra metadata
 // lookups even if a process prints a whole sentence before the path.
-function addSpacedAlternatives(match: TerminalLinkMatch, name: string) {
+function addSpacedAlternatives(match: TerminalLinkMatch, name: string, afterNote = false) {
   if (ROOT.test(match.text)) return;
   const from = (offset: number, inner?: TerminalLinkMatch): TerminalLinkMatch => ({
     kind: match.kind,
@@ -822,12 +822,13 @@ function addSpacedAlternatives(match: TerminalLinkMatch, name: string) {
     ...(inner ? { inner: [inner] } : {}),
   });
   // Leading parentheses hold either a note or part of a folder's name; the filesystem decides.
-  const note = /^\([^()]*\) (?=\S)/u.exec(name)?.[0].length;
+  // Only the first group is read, so a row of them adds one lookup.
+  const note = afterNote ? undefined : /^\([^()]*\) (?=\S)/u.exec(name)?.[0].length;
   if (note && name.includes(" ", note)) {
     const rest = from(note);
     const inner = match.inner?.filter((path) => path.start >= rest.start);
     if (inner?.length) rest.inner = inner;
-    addSpacedAlternatives(rest, name.slice(note));
+    addSpacedAlternatives(rest, name.slice(note), true);
     match.inner = [...(match.inner ?? []).filter((path) => path.start < rest.start), rest];
     return;
   }
