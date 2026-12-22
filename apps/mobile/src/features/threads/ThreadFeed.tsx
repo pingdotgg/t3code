@@ -79,6 +79,7 @@ import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
+  resolveUserMessageDelivery,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
@@ -2744,13 +2745,15 @@ function renderFeedEntry(
         />
       );
     }
-    const messageStatus = message.projectedItem?.item.status;
-    const intentBadge =
-      entry.userMessageGrouping.continuesSteer &&
-      messageStatus !== "cancelled" &&
-      messageStatus !== "failed"
-        ? null
-        : resolveUserMessageIntentBadge(message.inputIntent, messageStatus, props.m);
+    const intentBadge = resolveUserMessageIntentBadge(
+      message.inputIntent,
+      resolveUserMessageDelivery({
+        intent: message.inputIntent,
+        status: message.projectedItem?.item.status,
+        continuesSteer: entry.userMessageGrouping.continuesSteer,
+      }),
+      props.m,
+    );
     const deliveryBadge = intentBadge ? (
       <View
         accessible

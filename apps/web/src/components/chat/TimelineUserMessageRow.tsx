@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
@@ -1364,13 +1365,15 @@ const ACTIONS_REVEAL_CLASS_NAME =
 function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();
   const intent = row.message.inputIntent;
-  const status = row.projectedItem?.item.status;
-  const isSteer = intent === "steer" || intent === "promoted_queued_to_steer";
-  // A queued message whose turn could not start is failed.
-  const failed = status === "failed";
-  const cancelled = isSteer && status === "cancelled";
-  const unread = isSteer && status === "pending";
-  if (!failed && !cancelled && (!isSteer || row.continuesSteer)) return null;
+  const delivery = resolveUserMessageDelivery({
+    intent,
+    status: row.projectedItem?.item.status,
+    continuesSteer: row.continuesSteer === true,
+  });
+  if (delivery === null) return null;
+  const failed = delivery.state === "failed";
+  const cancelled = delivery.state === "cancelled";
+  const unread = delivery.state === "unread";
   const className =
     "me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground";
   const problem = failed ? (
@@ -1378,7 +1381,7 @@ function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: 
   ) : cancelled ? (
     <span className="text-destructive">{gt({ context: "steer status" })`Cancelled`}</span>
   ) : null;
-  if (!isSteer) return <div className={className}>{problem}</div>;
+  if (!delivery.isSteer) return <div className={className}>{problem}</div>;
   return (
     <SharedTooltipTrigger
       render={<div className={className} data-user-message-intent={intent} />}
