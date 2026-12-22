@@ -25,7 +25,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { useQuietThreadShell } from "../../state/entities";
-import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
+import { useEnvironmentDisplayIdentities, useEnvironmentMachines } from "../../state/environments";
 import { environmentThreadShells } from "../../state/threads";
 import {
   buildThreadRouteParams,
@@ -275,7 +275,10 @@ function RecentThreadList(props: {
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const environmentMachineById = useEnvironmentMachines();
   const environmentLabelById = new Map(
-    useEnvironmentIdentities().map((environment) => [environment.environmentId, environment.label]),
+    useEnvironmentDisplayIdentities().map((environment) => [
+      environment.environmentId,
+      environment.label,
+    ]),
   );
 
   return (

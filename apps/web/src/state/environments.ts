@@ -29,6 +29,7 @@ import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
   readonly environmentId: EnvironmentId;
+  /** For display: it can carry the replaced mark. Save or send `entry.target.label`. */
   readonly label: string;
   readonly displayUrl: string | null;
   readonly relayManaged: boolean;
@@ -134,18 +135,13 @@ export function useEnvironmentSaved(environmentId: EnvironmentId | null): boolea
 
 /** The environment's label, or null when this client has no such environment. Connection changes do not re-render. */
 export function useEnvironmentLabel(environmentId: EnvironmentId | null): string | null {
-  const m = useMessages();
-  const replaced = useReplacedEnvironments();
-  const label = useAtomValue(
+  return useAtomValue(
     environmentId === null ? NO_ENVIRONMENT_CATALOG_ATOM : environmentCatalog.catalogValueAtom,
     (catalog) =>
       environmentId === null || catalog === null
         ? null
         : (catalog.entries.get(environmentId)?.target.label ?? null),
   );
-  return environmentId === null || label === null
-    ? null
-    : environmentDisplayLabel(label, replaced.has(environmentId), m);
 }
 
 /** Whether `environmentId` is connected. Unrelated config updates do not re-render. */
@@ -209,9 +205,14 @@ export function useEnvironmentCatalogReady() {
 }
 
 export function useEnvironmentIdentities() {
+  return useAtomValue(environmentSummaries.identitiesAtom);
+}
+
+/** `useEnvironmentIdentities` for lists, where a machine that may be replaced is marked. */
+export function useEnvironmentDisplayIdentities() {
   const m = useMessages();
   const replaced = useReplacedEnvironments();
-  const identities = useAtomValue(environmentSummaries.identitiesAtom);
+  const identities = useEnvironmentIdentities();
   if (replaced.size === 0) return identities;
   return identities.map(({ environmentId, label }) => ({
     environmentId,

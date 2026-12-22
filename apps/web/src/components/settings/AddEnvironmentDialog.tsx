@@ -483,7 +483,7 @@ export function AddEnvironmentDialog({
       new RelayConnectionRegistration({
         target: new RelayConnectionTarget({
           environmentId: relayRouteOffer.environmentId,
-          label: routeTarget.label,
+          label: routeTarget.entry.target.label,
         }),
       }),
     );

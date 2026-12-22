@@ -60,7 +60,8 @@ export function useMentionableEnvironments(): ReadonlyArray<ComposerEnvironmentC
   const { environments } = useEnvironments();
   return environments.map((environment) => ({
     environmentId: environment.environmentId,
-    label: environment.label,
+    // The message keeps this name.
+    label: environment.entry.target.label,
     machine: resolveEnvironmentMachineKind(environment.serverConfig),
   }));
 }

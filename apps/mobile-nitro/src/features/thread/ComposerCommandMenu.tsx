@@ -87,7 +87,7 @@ import {
   readComposerDraft,
   setFreshSessionPending,
 } from "../../state/composerDrafts.ts";
-import { environmentPresentations, useEnvironmentLabels } from "../../state/environments.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -786,11 +786,10 @@ function MenuPopover(props: {
       ? environmentPresentations.presentationsAtom
       : NO_PRESENTATIONS,
   );
-  const labelOf = useEnvironmentLabels();
   const environments: ComposerEnvironmentCandidate[] = [...presentations].map(
     ([candidateId, presentation]) => ({
       environmentId: candidateId,
-      label: labelOf(presentation.entry.target),
+      label: presentation.entry.target.label,
       machine: resolveEnvironmentMachineKind(presentation.serverConfig),
     }),
   );

@@ -8,6 +8,7 @@ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePull
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { readRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 
+import { environmentDisplayLabel } from "@t3tools/client-runtime/connection";
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import {
   findNamedThreadPullRequest,
@@ -33,6 +34,7 @@ import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   useEnvironmentLabel,
+  useReplacedEnvironments,
   useEnvironmentMachineKind,
   usePrimaryEnvironmentId,
 } from "../state/environments";
@@ -1356,8 +1358,11 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
   const remoteEnvLabel = useEnvironmentLabel(isRemoteThread ? thread.environmentId : null);
+  const replaced = useReplacedEnvironments();
   const threadEnvironmentLabel = isRemoteThread
-    ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
+    ? remoteEnvLabel === null
+      ? gt({ context: "machine location" })`Remote`
+      : environmentDisplayLabel(remoteEnvLabel, replaced.has(thread.environmentId), m)
     : null;
   const remoteMachine = useEnvironmentMachineKind(isRemoteThread ? thread.environmentId : null);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);

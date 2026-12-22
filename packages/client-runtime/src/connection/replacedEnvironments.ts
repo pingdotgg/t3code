@@ -28,10 +28,9 @@ export function tookOverEnvironment(
 }
 
 /**
- * Saved environments whose machine is gone, each with the environment that took over its name and
- * paired addresses: a reinstalled server has a new environment id. One that is connected is not
- * gone. When neither is, the one saved later is the replacement. After several reinstalls each maps
- * to the install that came next, not to the last one.
+ * Saved environments that may be gone, each with the next one saved at its name and paired
+ * addresses. Only a guess: a reinstalled server gets a new environment id, but two machines on
+ * separate networks can also share a name and a private address. A connected one is not gone.
  */
 export function findReplacedEnvironments(
   entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
@@ -60,20 +59,22 @@ export function findReplacedEnvironments(
   return replaced;
 }
 
-/** The name to show. The mark comes first because narrow rows cut the end off. */
+/** The name to show, never to save or send. The mark comes first because narrow rows cut the end off. */
 export function environmentDisplayLabel(
   label: string,
   replaced: boolean,
   resolve: M = mSource,
 ): string {
-  return replaced ? resolve(msg`Replaced: ${{ environment: label }}`) : label;
+  return replaced ? resolve(msg`Maybe replaced: ${{ environment: label }}`) : label;
 }
 
 export function replaceEnvironmentQuestion(label: string, resolve: M = mSource) {
   return {
     title: resolve(msg`Replace the previous ${{ environment: label }}?`),
     message: resolve(
-      msg`This address now runs a new T3 Code install. Replacing the old one forgets it and its cached threads on this device.`,
+      msg(
+        "Another saved environment has this name and address. If this is that machine after a reinstall, replace it to forget the old one and its cached threads on this device. If they are different machines, keep it.",
+      ),
     ),
   };
 }

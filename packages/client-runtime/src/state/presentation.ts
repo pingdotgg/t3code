@@ -172,7 +172,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     Atom.make((get) => get(presentationAtom(environmentId))?.connection ?? null),
   );
 
-  /** Saved environments a reinstalled machine took over; see `findReplacedEnvironments`. */
+  /** Saved environments a reinstalled machine may have taken over; see `findReplacedEnvironments`. */
   const replacedEnvironmentsAtom = Atom.make((get) => {
     const next = findReplacedEnvironments(
       get(input.catalogValueAtom).entries,
