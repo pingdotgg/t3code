@@ -41,7 +41,7 @@ import {
   baseSshArgs,
   buildSshHostSpecEffect,
   controlMasterArgs,
-  findLiveControlPath,
+  findLiveControlMaster,
   getLastNonEmptyOutputLine,
   remoteStateKey,
   resolveSshCommand,
@@ -1796,6 +1796,8 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   readonly authOptions: SshAuth.SshAuthOptions;
   /** Forward through this live ControlMaster instead of signing in again. */
   readonly controlPath: string | null;
+  /** Extra ssh options for a direct login. */
+  readonly loginArgs: ReadonlyArray<string>;
   readonly remoteServerKind: "external" | "managed" | null;
   readonly scope: Scope.Closeable;
 }): Effect.fn.Return<
@@ -1845,6 +1847,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "ServerAliveInterval=15",
     "-o",
     "ServerAliveCountMax=3",
+    ...input.loginArgs,
     "-n",
     "-N",
     "-L",
@@ -2316,7 +2319,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       operation: (authOptions) => {
         // Each attempt owns its scope: a failed one must release its ssh process and the
         // forward it left on the master before the next attempt binds the same local port.
-        const start = (controlPath: string | null) =>
+        const start = (controlPath: string | null, loginArgs: ReadonlyArray<string> = []) =>
           Scope.make("sequential").pipe(
             Effect.flatMap((scope) =>
               startSshTunnel({
@@ -2329,28 +2332,36 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
                 wsBaseUrl,
                 authOptions,
                 controlPath,
+                loginArgs,
                 remoteServerKind: remoteLaunch.remoteServerKind,
                 scope,
               }).pipe(Effect.onError(() => Scope.close(scope, Exit.void).pipe(Effect.ignore))),
             ),
           );
-        // The user's signed-in ControlMaster goes first: a fresh login asks a hardware key for
-        // a touch or stalls on a second factor such as Duo that the master has already passed.
-        return findLiveControlPath(input.resolvedTarget).pipe(
-          Effect.flatMap((controlPath) =>
-            controlPath === null
+        const throughMaster = (controlPath: string) =>
+          start(controlPath).pipe(
+            Effect.catchTags({
+              SshCommandError: () => start(null),
+              // The master may be barred from forwarding where a full login is not. If that
+              // login cannot sign in either, the master's failure is the one to report.
+              SshReadinessError: (error) =>
+                start(null).pipe(
+                  Effect.mapError((directError) =>
+                    SshAuth.isSshAuthFailure(directError) ? error : directError,
+                  ),
+                ),
+            }),
+          );
+        // A tunnel of its own outlives the user's terminal, so a fresh login goes first. Next
+        // to a signed-in ControlMaster it leaves security keys out: asking one to sign waits
+        // for a touch, and the master has already passed that and any second factor such as Duo.
+        return findLiveControlMaster(input.resolvedTarget).pipe(
+          Effect.flatMap((master) =>
+            master === null
               ? start(null)
-              : start(controlPath).pipe(
+              : start(null, master.withoutHardwareKeys).pipe(
                   Effect.catchTags({
-                    SshCommandError: () => start(null),
-                    // The master may be barred from forwarding where a fresh login is not. If
-                    // that login cannot sign in either, the master's failure is the one to report.
-                    SshReadinessError: (error) =>
-                      start(null).pipe(
-                        Effect.mapError((directError) =>
-                          SshAuth.isSshAuthFailure(directError) ? error : directError,
-                        ),
-                      ),
+                    SshCommandError: () => throughMaster(master.controlPath),
                   }),
                 ),
           ),

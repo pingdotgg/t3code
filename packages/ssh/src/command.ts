@@ -454,25 +454,42 @@ export const resolveSshTarget = Effect.fn("ssh/command.resolveSshTarget")(functi
   );
 });
 
-/** The control path of the user's signed-in ControlMaster for `target`, or null when none is live. */
-export const findLiveControlPath = Effect.fn("ssh/command.findLiveControlPath")(function* (
+/**
+ * The user's signed-in ControlMaster for `target`, or null when none is live. `withoutHardwareKeys`
+ * are the ssh options for a login that never asks a security key to sign.
+ */
+export const findLiveControlMaster = Effect.fn("ssh/command.findLiveControlMaster")(function* (
   target: DesktopSshEnvironmentTarget,
 ): Effect.fn.Return<
-  string | null,
+  { readonly controlPath: string; readonly withoutHardwareKeys: ReadonlyArray<string> } | null,
   never,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const resolved = yield* runSshCommand(target, { preHostArgs: ["-G"] }).pipe(Effect.option);
-  const controlPath = Option.isSome(resolved)
-    ? parseSshConfigOutput(resolved.value.stdout).get("controlpath")
-    : undefined;
+  const config = Option.isSome(resolved)
+    ? parseSshConfigOutput(resolved.value.stdout)
+    : new Map<string, string>();
+  const controlPath = config.get("controlpath");
   if (controlPath === undefined || controlPath === "none") {
     return null;
   }
+  // Filtering the resolved list keeps what the user's config added or removed. An ssh too old
+  // to print it has no security keys to leave out.
+  const algorithms = config.get("pubkeyacceptedalgorithms");
+  const withoutHardwareKeys =
+    algorithms === undefined
+      ? []
+      : [
+          "-o",
+          `PubkeyAcceptedAlgorithms=${algorithms
+            .split(",")
+            .filter((algorithm) => !/(?:^|-)sk-/u.test(algorithm))
+            .join(",")}`,
+        ];
   return yield* runSshCommand(target, {
     preHostArgs: [...controlMasterArgs(controlPath), "-O", "check"],
   }).pipe(
-    Effect.as(controlPath),
+    Effect.as({ controlPath, withoutHardwareKeys }),
     Effect.orElseSucceed(() => null),
   );
 });
