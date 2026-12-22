@@ -10744,7 +10744,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ];
     const sideChatInheritedItems =
       sideChatWithoutSource && sourceProjection !== null
-        ? yield* readInheritedItems(sourceProjection.thread)
+        ? yield* readInheritedHandoffItems(
+            // The digest's lines are short enough to fit more tool rows than a handoff does.
+            { ...projectionStore, getBoundedHandoffItems: projectionStore.getHandoffItems },
+            sourceProjection.thread,
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
+            ),
+          )
         : [];
     const sideChatDigest =
       !sideChatFork || sourceProjection === null
