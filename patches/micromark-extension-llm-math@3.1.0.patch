@@ -342,16 +342,25 @@ diff --git a/dev/lib/math-tex-text.js b/dev/lib/math-tex-text.js
 diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 --- a/dev/lib/math-text.js
 +++ b/dev/lib/math-text.js
-@@ -10,1 +10,1 @@
+@@ -7,7 +7,7 @@
+ // This has to be coordinated together with `mdast-util-math`.
+ 
+ import {ok as assert} from 'devlop'
 -import {markdownLineEnding} from 'micromark-util-character'
-+import {markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character'
-@@ -19,3 +19,5 @@
++import {asciiAlpha, markdownLineEnding, markdownLineEndingOrSpace, markdownSpace} from 'micromark-util-character'
+ import {codes, types} from 'micromark-util-symbol'
+ 
+ /**
+@@ -17,6 +17,8 @@
+  *   Construct.
+  */
  export function mathText(options) {
 +  const labelScans = new WeakMap()
 +  const noTail = new WeakMap()
    const options_ = options || {}
    let single = options_.singleDollarTextMath
-@@ -42,6 +44,17 @@
+ 
+@@ -42,6 +44,21 @@
      let size
      /** @type {Token} */
      let token
@@ -366,10 +375,14 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +    let brackets = 0
 +    let destination = 0
 +    let labelEnd = false
++    let depth = 0
++    let outerBracket = false
++    let outerParenthesis = false
++    let spacedPipe = false
  
      return start
  
-@@ -89,6 +102,16 @@
+@@ -89,6 +106,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -386,7 +399,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +126,14 @@
+@@ -103,13 +130,14 @@
       * @type {State}
       */
      function between(code) {
@@ -402,7 +415,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +168,31 @@
+@@ -144,6 +172,40 @@
       * @type {State}
       */
      function data(code) {
@@ -427,6 +440,15 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +          if (destination && code === codes.rightParenthesis) destination--
 +        }
 +        labelEnd = code === codes.rightSquareBracket
++        // Either bracket closes the other, as in $[0,1) \cup (1,2]$.
++        if (code === codes.leftParenthesis || code === codes.leftSquareBracket) depth++
++        else if (code === codes.rightParenthesis || code === codes.rightSquareBracket) {
++          if (depth) depth--
++          else if (code === codes.rightParenthesis) outerParenthesis = true
++          else outerBracket = true
++        } else if (!depth && previousData === codes.verticalBar && markdownSpace(beforeData) && markdownSpace(code)) {
++          spacedPipe = true
++        }
 +      }
 +      beforeData = previousData
 +      previousData = code
@@ -434,7 +456,10 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -161,3 +210,72 @@
+@@ -158,6 +220,75 @@
+       return data
+     }
+ 
 +    function finish(code) {
 +      effects.exit('mathTextSequence')
 +      effects.exit('mathText')
@@ -507,7 +532,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
      /**
       * In closing sequence.
       *
-@@ -179,9 +297,30 @@
+@@ -179,9 +310,37 @@
  
        // Done!
        if (size === sizeOpen) {
@@ -532,6 +557,13 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +          (charBeforeClose === codes.comma && openWhitespace)
 +        if (openWhitespace === closeWhitespace) {
 +          if (destination) return nok(code)
++          // Two dollar units are not math. In `($M) to ($M)` the text between
++          // closes a parenthesis from before it and leaves another open.
++          // `]0,1[` is an interval, so brackets, and a lone ` | ` as in
++          // `US$M | US$B`, also need a unit after the second dollar.
++          const unit = asciiAlpha(code) || code === codes.slash
++          if (spacedPipe && unit) return nok(code)
++          if (depth && (outerParenthesis || (outerBracket && (spacedPipe || unit)))) return nok(code)
 +          // A price before [routes/$id](...) must not consume the label.
 +          if (brackets && !inLabel()) return effects.check({tokenize: labelTail, partial: true}, nok, finish)(code)
 +          return finish(code)

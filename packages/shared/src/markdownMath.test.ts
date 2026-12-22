@@ -316,23 +316,31 @@ describe("math in GFM tables", () => {
     },
   );
 
-  it("tells dollar units in two cells from a formula with a pipe", () => {
-    const source = [
-      "| Region | Q3 ($M) | Q4 ($M) |",
-      "|---|--:|--:|",
-      "| x ($M) | y ($M) | z |",
-      "| US$M | US$B | z |",
-      "| short | $P(A|B)$ |",
-      "| short | \\(P(A|B)\\) |",
-      "| short | $[0,1) | (0,1]$ |",
-    ].join("\n");
-    const table = parseMarkdownWithMath(source).children[0];
-    if (table?.type !== "table") throw new Error("Missing table");
-    expect(table.children.map((row) => row.children.length)).toEqual([3, 3, 3, 2, 2, 2]);
+  it("tells dollar units from a formula with a pipe", () => {
+    const rows = (source: string) => {
+      const table = parseMarkdownWithMath(source).children[0];
+      return table?.type === "table" ? table.children.map((row) => row.children.length) : [];
+    };
+    for (const [a, b] of [
+      ["($M)", "($M)"],
+      ["($)", "($/mo)"],
+      ["[$M]", "[$M]"],
+      ["Q3/$M", "Q4/$M"],
+      ["**$M**", "**$B**"],
+      ["US$M", "US$B"],
+    ]) {
+      const source = `| Region | ${a} | ${b} |\n|---|--:|--:|\n| x | ${a} | ${b} |`;
+      expect(rows(source)).toEqual([3, 3]);
+      expect(formulas(source)).toEqual([]);
+    }
+    expect(formulas("Q3 ($M) to Q4 ($M) again, ($) or ($/mo).")).toEqual([]);
+    const source =
+      "| a | b | c |\n|-|-|-|\n| x | $P(A|B)$ |\n| x | $[0,1) | (0,1]$ |\n| x | a$|x|$b | y |";
+    expect(rows(source)).toEqual([3, 2, 2, 3]);
     expect(formulas(source)).toEqual([
       ["inline", "P(A|B)"],
-      ["inline", "P(A|B)"],
       ["inline", "[0,1) | (0,1]"],
+      ["inline", "|x|"],
     ]);
   });
 });
