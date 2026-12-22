@@ -223,7 +223,6 @@
     "./review-guide-tour": "./src/reviewGuideTour.ts",
     "./state/query-persistence": "./src/state/queryPersistence.ts",
     "./pull-request-markdown": "./src/pullRequestMarkdown.ts",
-    "./pull-request-native-markdown": "./src/pullRequestNativeMarkdown.ts",
     "./pull-request-checks": "./src/pullRequestChecks.ts",
     "./pull-request-actions": "./src/pullRequestActions.ts",
     "./pull-request-editing": "./src/pullRequestEditing.ts",
@@ -299,16 +298,16 @@
     "gt-i18n": "12.0.0",
     "jszip": "3.10.1",
     "lucide": "0.564.0",
-    "remark-gfm": "catalog:",
-    "remark-parse": "catalog:",
     "three": "0.180.0",
-    "unbash": "^5.0.0",
-    "unified": "catalog:"
+    "unbash": "^5.0.0"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
+    "remark-gfm": "catalog:",
+    "remark-parse": "catalog:",
+    "unified": "catalog:",
     "vite-plus": "catalog:"
   }
 }

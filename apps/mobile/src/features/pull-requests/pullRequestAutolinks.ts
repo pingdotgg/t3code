@@ -1,12 +1,14 @@
+import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import { githubEmojiAliases } from "./pullRequestMarkdown.ts";
-import type { ReferenceAutolinker } from "./pullRequestReferences.ts";
+import { splitLeadingBom } from "../../lib/markdownDocument";
 
 type MarkdownNode = {
   readonly type: string;
+  readonly referenceType?: string | undefined;
   readonly position?:
     | {
         readonly start: { readonly offset?: number | undefined };
@@ -43,27 +45,36 @@ export function nativePullRequestMarkdown(
   autolinks: ReferenceAutolinker | null,
   githubEmoji: boolean,
 ): { readonly markdown: string; readonly sourceOffset: (offset: number) => number } {
-  // remark-parse omits one initial BOM from its source offsets.
-  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const source = markdown.slice(bom.length);
+  const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
   const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
-  const mayExpand =
-    githubEmoji && /:[^:\s]+:/u.test(source) && githubEmojiAliases(source).length > 0;
-  if (!mayLink && !mayExpand) return unchanged;
+  if (
+    !mayLink &&
+    !(githubEmoji && /:[^:\s]+:/u.test(source) && githubEmojiAliases(source).length > 0)
+  )
+    return unchanged;
   const edits: { start: number; end: number; value: string }[] = [];
-  const visit = (node: MarkdownNode, inLink: boolean) => {
-    // Only a bracketed label is prose; an autolink's text is its destination.
-    const labelled = source[node.position?.start.offset ?? -1] === "[";
-    if (node.type === "link" && labelled && !inLink) {
-      node.children?.forEach((child) => visit(child, true));
-      return;
-    }
-    if (UNLINKED_TYPES.has(node.type)) return;
+  // Most comments are plain prose, and a parse for each would slow scrolling through them.
+  const root: MarkdownNode =
+    mayLink || MAY_HOLD_LITERAL.test(source)
+      ? parser.parse(markdown)
+      : { type: "text", position: { start: { offset: 0 }, end: { offset: source.length } } };
+  // A loop, not recursion: quotes can nest deeper than the call stack.
+  const pending = [{ node: root, inLink: false }];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const { node } = next;
+    // Only a bracketed label is prose: an autolink's text is its destination, and the label of
+    // `[docs]` or `[docs][]` names its definition.
+    const labelled =
+      node.type === "link"
+        ? source[node.position?.start.offset ?? -1] === "["
+        : node.referenceType === "full" && node.type === "linkReference";
+    if (!labelled && UNLINKED_TYPES.has(node.type)) continue;
+    const inLink = next.inLink || labelled;
     if (node.type === "text") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-      if (start === undefined || end === undefined) return;
+      if (start === undefined || end === undefined) continue;
       const text = source.slice(start, end);
       const found: { start: number; end: number; value: string }[] = [];
       for (const link of inLink ? [] : (autolinks?.(text) ?? [])) {
@@ -87,6 +98,7 @@ export function nativePullRequestMarkdown(
         if (edit.start >= (edits.at(-1)?.end ?? 0)) edits.push(edit);
       }
     } else if (node.children !== undefined) {
+      const visible: typeof pending = [];
       let protectedHtmlDepth = 0;
       for (const child of node.children) {
         if (child.type === "html" && !HTML_BLOCK_PARENTS.has(node.type)) {
@@ -97,16 +109,11 @@ export function nativePullRequestMarkdown(
           if (match) {
             protectedHtmlDepth = Math.max(0, protectedHtmlDepth + (match[1] ? -1 : 1));
           }
-        } else if (protectedHtmlDepth === 0) visit(child, inLink);
+        } else if (protectedHtmlDepth === 0) visible.push({ node: child, inLink });
       }
+      while (visible.length > 0) pending.push(visible.pop()!);
     }
-  };
-  // Most comments are plain prose, and a parse for each would slow scrolling through them.
-  const prose: MarkdownNode = {
-    type: "text",
-    position: { start: { offset: 0 }, end: { offset: source.length } },
-  };
-  visit(mayLink || MAY_HOLD_LITERAL.test(source) ? parser.parse(markdown) : prose, false);
+  }
   if (edits.length === 0) return unchanged;
   let rewritten = "";
   let cursor = 0;

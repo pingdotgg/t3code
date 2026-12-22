@@ -730,3 +730,16 @@ export function expandGithubEmojiAliases(text: string): string {
   }
   return start === 0 ? text : expanded + text.slice(start);
 }
+
+const WEB_ADDRESS = /https?:\/\/[^\s<>"'`()[\]|*\u0080-\uffff]+/giu;
+
+/** `expandGithubEmojiAliases` for unparsed Markdown, where a web address keeps its spelling. */
+export function expandMarkdownGithubEmoji(markdown: string): string {
+  let expanded = "";
+  let start = 0;
+  for (const address of markdown.matchAll(WEB_ADDRESS)) {
+    expanded += expandGithubEmojiAliases(markdown.slice(start, address.index)) + address[0];
+    start = address.index + address[0].length;
+  }
+  return expanded + expandGithubEmojiAliases(markdown.slice(start));
+}

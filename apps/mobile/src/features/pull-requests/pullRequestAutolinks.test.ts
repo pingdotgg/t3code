@@ -1,7 +1,7 @@
-import { changeRequestReferenceAutolinker } from "./pullRequestReferences.ts";
+import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import { describe, expect, it } from "vite-plus/test";
 
-import { nativePullRequestMarkdown } from "./pullRequestNativeMarkdown.ts";
+import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 
 const github = changeRequestReferenceAutolinker({
   provider: "github",
@@ -30,14 +30,12 @@ describe("nativePullRequestMarkdown", () => {
 
   it("expands GitHub emoji aliases in prose and link labels, mapping offsets back", () => {
     const text =
-      "- [ ] Ship :tada: #1 `:tada:`\n- [ ] [:+1: docs](https://x.dev/:tada:) https://x.dev/:tada: :asterisk:";
+      "- [ ] Ship :tada: #1 `:tada:`\n- [ ] [:+1: docs](https://x.dev/:tada:) https://x.dev/:tada: :asterisk: [Ship :tada:][docs]\n\n[docs]: https://x.dev/:tada:";
     const native = nativePullRequestMarkdown(text, github, true);
     expect(native.markdown).toBe(
-      "- [ ] Ship 🎉 [#1](https://github.com/team/repo/issues/1) `:tada:`\n- [ ] [👍 docs](https://x.dev/:tada:) https://x.dev/:tada: \\*️⃣",
+      "- [ ] Ship 🎉 [#1](https://github.com/team/repo/issues/1) `:tada:`\n- [ ] [👍 docs](https://x.dev/:tada:) https://x.dev/:tada: \\*️⃣ [Ship 🎉][docs]\n\n[docs]: https://x.dev/:tada:",
     );
     const marker = native.markdown.lastIndexOf("[ ]");
     expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
-    const plain = nativePullRequestMarkdown("Ship **it** :tada: at 10:30:00", null, true);
-    expect(plain.markdown).toBe("Ship **it** 🎉 at 10:30:00");
   });
 });

@@ -2,11 +2,11 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
+  expandMarkdownGithubEmoji,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
-import { nativePullRequestMarkdown } from "@t3tools/client-runtime/pull-request-native-markdown";
 import {
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
@@ -338,10 +338,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     [navigation, environmentId, projectId, props.artifactUrl, resolveUrl],
   );
 
-  const expanded = useMemo(
-    () => nativePullRequestMarkdown(props.text, null, true).markdown,
-    [props.text],
-  );
+  const expanded = useMemo(() => expandMarkdownGithubEmoji(props.text), [props.text]);
   const segments = useMemo(
     () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
     [expanded, resolveUrl],
