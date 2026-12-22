@@ -12,6 +12,7 @@ import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-vers
 import { teamRelayBuildDefines } from "../../scripts/lib/team-relay-build-defaults.ts";
 import { extensionSlotPlugin } from "../../scripts/lib/extension-slot.ts";
 import { installIdentityBrandingTransform } from "../../scripts/lib/install-identity-branding.ts";
+import { brandText } from "../../packages/shared/src/installIdentity.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
@@ -31,7 +32,8 @@ const serverAssets = Object.fromEntries(
     .sort()
     .map((file) => [
       file.replaceAll("\\", "/"),
-      NodeFS.readFileSync(NodePath.join(sourceDir, file), "utf8"),
+      // Embedded as text, so the branding transform never sees them.
+      brandText(NodeFS.readFileSync(NodePath.join(sourceDir, file), "utf8")),
     ]),
 );
 
@@ -198,9 +200,11 @@ export default mergeConfig(
       define: {
         __T3CODE_SERVER_ASSETS__: JSON.stringify(serverAssets),
         __T3CODE_PI_MCP_EXTENSION__: JSON.stringify(
-          NodeFS.readFileSync(
-            new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),
-            "utf8",
+          brandText(
+            NodeFS.readFileSync(
+              new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),
+              "utf8",
+            ),
           ),
         ),
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),

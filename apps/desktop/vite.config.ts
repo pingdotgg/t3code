@@ -9,6 +9,7 @@ import { addonPublicKeyFromEnv } from "../../scripts/lib/addon-public-key.ts";
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { resolveExtensionSlot } from "../../scripts/lib/extension-slot.ts";
 import { withInstallIdentityBranding } from "../../scripts/lib/install-identity-branding.ts";
+import { brandText } from "../../packages/shared/src/installIdentity.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 const repoEnv = loadRepoEnv();
@@ -50,7 +51,9 @@ const rawAssets: Rolldown.Plugin = {
     if (!id.endsWith("?raw")) return null;
     const file = id.slice(0, -4);
     this.addWatchFile(file);
-    return { code: await this.fs.readFile(file, { encoding: "utf8" }), moduleType: "text" };
+    // Loaded as text, so the branding transform never sees it.
+    const code = brandText(await this.fs.readFile(file, { encoding: "utf8" }));
+    return { code, moduleType: "text" };
   },
 };
 
