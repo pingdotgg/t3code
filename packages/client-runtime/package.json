@@ -96,6 +96,10 @@
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"
     },
+    "./mcp-server-form": {
+      "types": "./src/mcpServerForm.ts",
+      "default": "./src/mcpServerForm.ts"
+    },
     "./tools-settings": {
       "types": "./src/toolsSettings.ts",
       "default": "./src/toolsSettings.ts"
