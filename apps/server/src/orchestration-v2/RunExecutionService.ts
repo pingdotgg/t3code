@@ -30,6 +30,7 @@ import {
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -702,6 +703,53 @@ export const RunExecutionServiceV2Error = Schema.Union([
 ]);
 export type RunExecutionServiceV2Error = typeof RunExecutionServiceV2Error.Type;
 
+type InitialSteerItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
+
+type InitialSteerUpdate =
+  | {
+      readonly status: "completed";
+      readonly items: ReadonlyArray<InitialSteerItem>;
+      readonly providerTurnId: ProviderTurnId;
+    }
+  | {
+      readonly status: "pending";
+      readonly items: ReadonlyArray<InitialSteerItem>;
+    };
+
+const buildInitialSteerEvents = <E, R>(input: {
+  readonly run: Pick<OrchestrationV2Run, "id" | "threadId" | "providerInstanceId">;
+  readonly update: InitialSteerUpdate;
+  readonly occurredAt: DateTime.Utc;
+  readonly allocateEventId: () => Effect.Effect<EventId, E, R>;
+}) =>
+  Effect.forEach(input.update.items, (item) =>
+    Effect.map(input.allocateEventId(), (id): OrchestrationV2DomainEvent => ({
+      id,
+      type: "turn-item.updated",
+      threadId: input.run.threadId,
+      runId: input.run.id,
+      ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+      providerInstanceId: input.run.providerInstanceId,
+      occurredAt: input.occurredAt,
+      payload:
+        input.update.status === "completed"
+          ? {
+              ...item,
+              status: "completed",
+              providerTurnId: input.update.providerTurnId,
+              completedAt: input.occurredAt,
+              updatedAt: input.occurredAt,
+            }
+          : {
+              ...item,
+              status: "pending",
+              providerTurnId: null,
+              completedAt: null,
+              updatedAt: input.occurredAt,
+            },
+    })),
+  );
+
 export interface RunExecutionServiceV2StartRootRunInput {
   readonly commandId: CommandId;
   readonly appThread: OrchestrationV2AppThread;
@@ -755,9 +803,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterError
   >;
   /** Folded setup-time steers sent in the first prompt; completed on provider acceptance. */
-  readonly initialSteers?: ReadonlyArray<
-    Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
-  >;
+  readonly initialSteers?: ReadonlyArray<InitialSteerItem>;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
@@ -861,15 +907,7 @@ export const layer: Layer.Layer<
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
-        readonly completedInitialSteers?: {
-          readonly items: ReadonlyArray<
-            Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
-          >;
-          readonly providerTurnId: ProviderTurnId;
-        };
-        readonly restoredInitialSteers?: ReadonlyArray<
-          Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
-        >;
+        readonly initialSteerUpdate?: InitialSteerUpdate;
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
@@ -900,50 +938,6 @@ export const layer: Layer.Layer<
                   providerInstanceId: input.run.providerInstanceId,
                   occurredAt: completedAt,
                   payload: { ...handoff, updatedAt: completedAt },
-                })),
-              )
-            : Effect.succeed([]);
-        const buildCompletedInitialSteerEvents = () => {
-          const completedInitialSteers = input.completedInitialSteers;
-          return completedInitialSteers !== undefined && completedInitialSteers.items.length > 0
-            ? Effect.forEach(completedInitialSteers.items, (item) =>
-                Effect.map(allocateEventId(), (id) => ({
-                  id,
-                  type: "turn-item.updated" as const,
-                  threadId: input.run.threadId,
-                  runId: input.run.id,
-                  ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-                  providerInstanceId: input.run.providerInstanceId,
-                  occurredAt: completedAt,
-                  payload: {
-                    ...item,
-                    status: "completed" as const,
-                    providerTurnId: completedInitialSteers.providerTurnId,
-                    completedAt,
-                    updatedAt: completedAt,
-                  },
-                })),
-              )
-            : Effect.succeed([]);
-        };
-        const buildRestoredInitialSteerEvents = () =>
-          input.restoredInitialSteers !== undefined && input.restoredInitialSteers.length > 0
-            ? Effect.forEach(input.restoredInitialSteers, (item) =>
-                Effect.map(allocateEventId(), (id) => ({
-                  id,
-                  type: "turn-item.updated" as const,
-                  threadId: input.run.threadId,
-                  runId: input.run.id,
-                  ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-                  providerInstanceId: input.run.providerInstanceId,
-                  occurredAt: completedAt,
-                  payload: {
-                    ...item,
-                    status: "pending" as const,
-                    providerTurnId: null,
-                    completedAt: null,
-                    updatedAt: completedAt,
-                  },
                 })),
               )
             : Effect.succeed([]);
@@ -1044,8 +1038,15 @@ export const layer: Layer.Layer<
           updatedAt: completedAt,
         };
         const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
-        const completedInitialSteerEvents = yield* buildCompletedInitialSteerEvents();
-        const restoredInitialSteerEvents = yield* buildRestoredInitialSteerEvents();
+        const initialSteerEvents =
+          input.initialSteerUpdate !== undefined && input.initialSteerUpdate.items.length > 0
+            ? yield* buildInitialSteerEvents({
+                run: input.run,
+                update: input.initialSteerUpdate,
+                occurredAt: completedAt,
+                allocateEventId,
+              })
+            : [];
         const runEventId = yield* allocateEventId();
         const nodeEventId = yield* allocateEventId();
         const providerThreadEventId = yield* allocateEventId();
@@ -1185,8 +1186,7 @@ export const layer: Layer.Layer<
                   },
                 ]
               : []),
-            ...completedInitialSteerEvents,
-            ...restoredInitialSteerEvents,
+            ...initialSteerEvents,
             {
               id: runEventId,
               type: "run.updated",
@@ -1497,10 +1497,22 @@ export const layer: Layer.Layer<
         let rootTurnOwnershipChecked = false;
         // Adapters can emit an optimistic running snapshot before startTurn resolves; wait for both.
         const initialSteerLock = yield* Semaphore.make(1);
+        const startTurnSettled = yield* Deferred.make<boolean>();
+        const rootFinalizationDone = yield* Deferred.make<void>();
         let startTurnAccepted = false;
         let acceptedRootProviderTurnId: ProviderTurnId | undefined;
         let initialSteersCompleted = false;
         let initialSteerFinalizing = false;
+        const logInitialSteerFailure = (stage: string) =>
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("orchestration V2 failed to complete folded initial steers", {
+                runId: input.run.id,
+                stage,
+                cause,
+              }),
+          );
         const completeInitialSteersUnlocked = Effect.fnUntraced(function* (
           providerTurnId: ProviderTurnId,
         ) {
@@ -1508,27 +1520,12 @@ export const layer: Layer.Layer<
             return;
           }
           const completedAt = yield* DateTime.now;
-          const events = yield* Effect.forEach(input.initialSteers, (item) =>
-            Effect.map(
-              idAllocator.allocate.event({ threadId: input.run.threadId }),
-              (id): OrchestrationV2DomainEvent => ({
-                id,
-                type: "turn-item.updated",
-                threadId: input.run.threadId,
-                runId: input.run.id,
-                ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-                providerInstanceId: input.run.providerInstanceId,
-                occurredAt: completedAt,
-                payload: {
-                  ...item,
-                  status: "completed",
-                  providerTurnId,
-                  completedAt,
-                  updatedAt: completedAt,
-                },
-              }),
-            ),
-          );
+          const events = yield* buildInitialSteerEvents({
+            run: input.run,
+            update: { status: "completed", items: input.initialSteers, providerTurnId },
+            occurredAt: completedAt,
+            allocateEventId: () => idAllocator.allocate.event({ threadId: input.run.threadId }),
+          });
           const written = yield* eventSink.writeIfRunCurrent({
             threadId: input.run.threadId,
             runId: input.run.id,
@@ -1540,28 +1537,84 @@ export const layer: Layer.Layer<
         });
         const noteDeliveredRootTurn = Effect.fnUntraced(function* (providerTurnId: ProviderTurnId) {
           if (!input.initialSteers?.length) return;
-          yield* initialSteerLock.withPermits(1)(
-            Effect.gen(function* () {
-              acceptedRootProviderTurnId = providerTurnId;
-              if (startTurnAccepted) {
-                yield* completeInitialSteersUnlocked(providerTurnId);
-              }
-            }),
-          );
+          yield* initialSteerLock
+            .withPermits(1)(
+              Effect.gen(function* () {
+                acceptedRootProviderTurnId = providerTurnId;
+                if (startTurnAccepted) {
+                  yield* completeInitialSteersUnlocked(providerTurnId);
+                }
+              }),
+            )
+            .pipe(logInitialSteerFailure("turn delivery"));
         });
-        const beginInitialSteerFinalization = Effect.fnUntraced(function* () {
+        const beginInitialSteerFinalization = Effect.fnUntraced(function* (
+          droppedPrompt: boolean,
+          terminalStatus?: ProviderTerminalEvent["status"],
+        ) {
           if (!input.initialSteers?.length) {
-            return { completed: false, acceptedProviderTurnId: undefined };
+            return {
+              completed: false,
+              startTurnAccepted: false,
+              acceptedProviderTurnId: undefined,
+            };
+          }
+          if (!droppedPrompt && terminalStatus !== "completed" && !initialSteersCompleted) {
+            yield* Deferred.await(startTurnSettled).pipe(
+              Effect.timeoutOption("5 seconds"),
+              Effect.asVoid,
+            );
           }
           return yield* initialSteerLock.withPermits(1)(
             Effect.sync(() => {
               initialSteerFinalizing = true;
               return {
                 completed: initialSteersCompleted,
+                startTurnAccepted,
                 acceptedProviderTurnId: startTurnAccepted ? acceptedRootProviderTurnId : undefined,
               };
             }),
           );
+        });
+        const selectInitialSteerUpdate = (
+          state: {
+            readonly completed: boolean;
+            readonly startTurnAccepted: boolean;
+            readonly acceptedProviderTurnId: ProviderTurnId | undefined;
+          },
+          settledTerminal: {
+            readonly status: ProviderTerminalEvent["status"];
+            readonly providerTurnId: ProviderTurnId;
+          } | null,
+          droppedPrompt: boolean,
+        ): InitialSteerUpdate | undefined => {
+          if (!input.initialSteers?.length) return undefined;
+          if (droppedPrompt) {
+            return state.completed ? { status: "pending", items: input.initialSteers } : undefined;
+          }
+          if (state.completed) return undefined;
+          const providerTurnId =
+            state.acceptedProviderTurnId ??
+            (settledTerminal !== null &&
+            (settledTerminal.status === "completed" || state.startTurnAccepted)
+              ? settledTerminal.providerTurnId
+              : undefined);
+          return providerTurnId === undefined
+            ? undefined
+            : { status: "completed", items: input.initialSteers, providerTurnId };
+        };
+        const recordStartTurnExit = Effect.fnUntraced(function* (
+          exit: Exit.Exit<unknown, unknown>,
+        ) {
+          const accepted = Exit.isSuccess(exit);
+          if (accepted && input.initialSteers?.length) {
+            yield* initialSteerLock.withPermits(1)(
+              Effect.sync(() => {
+                startTurnAccepted = true;
+              }),
+            );
+          }
+          yield* Deferred.succeed(startTurnSettled, accepted);
         });
         const markStartTurnAccepted = Effect.fnUntraced(function* () {
           if (!input.initialSteers?.length) return;
@@ -1582,16 +1635,7 @@ export const layer: Layer.Layer<
             input.shouldStartProviderTurn !== undefined
               ? threadCommands.withLock(input.run.threadId, completeIfDelivered)
               : completeIfDelivered
-          ).pipe(
-            Effect.catchCauseIf(
-              (cause) => !Cause.hasInterruptsOnly(cause),
-              (cause) =>
-                Effect.logWarning(
-                  "orchestration V2 failed to complete folded initial steers on turn acceptance",
-                  { runId: input.run.id, cause },
-                ),
-            ),
-          );
+          ).pipe(logInitialSteerFailure("turn acceptance"));
         });
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
@@ -1612,7 +1656,10 @@ export const layer: Layer.Layer<
           if (yield* Ref.get(rootRunFinalized)) {
             return;
           }
-          const initialSteerState = yield* beginInitialSteerFinalization();
+          const initialSteerState = yield* beginInitialSteerFinalization(
+            terminal.promptDropped === true,
+            terminal.status,
+          );
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
           const writeTerminal = Effect.fnUntraced(
@@ -1622,22 +1669,11 @@ export const layer: Layer.Layer<
                 input.loadDroppedInlineHandoffs !== undefined
                   ? yield* input.loadDroppedInlineHandoffs()
                   : undefined;
-              const restoredInitialSteers =
-                settledTerminal.promptDropped === true && initialSteerState.completed
-                  ? input.initialSteers
-                  : undefined;
-              const completedInitialSteerTurnId =
-                settledTerminal.promptDropped !== true && !initialSteerState.completed
-                  ? (initialSteerState.acceptedProviderTurnId ??
-                    (terminal.status === "completed" ? terminal.providerTurnId : undefined))
-                  : undefined;
-              const completedInitialSteers =
-                completedInitialSteerTurnId !== undefined && input.initialSteers !== undefined
-                  ? {
-                      items: input.initialSteers,
-                      providerTurnId: completedInitialSteerTurnId,
-                    }
-                  : undefined;
+              const initialSteerUpdate = selectInitialSteerUpdate(
+                initialSteerState,
+                settledTerminal,
+                settledTerminal.promptDropped === true,
+              );
               return yield* writeFinalRunEvents({
                 run: input.run,
                 rootNode: input.rootNode,
@@ -1668,8 +1704,7 @@ export const layer: Layer.Layer<
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
-                ...(completedInitialSteers === undefined ? {} : { completedInitialSteers }),
-                ...(restoredInitialSteers === undefined ? {} : { restoredInitialSteers }),
+                ...(initialSteerUpdate === undefined ? {} : { initialSteerUpdate }),
                 terminal: settledTerminal,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
@@ -2487,7 +2522,9 @@ export const layer: Layer.Layer<
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
             yield* launches.finish(input.attempt.id, event.status === "completed");
-            yield* finalizeRootRun(event);
+            yield* finalizeRootRun(event).pipe(
+              Effect.ensuring(Deferred.succeed(rootFinalizationDone, undefined)),
+            );
           }
           if (event.type === "background_work.updated") {
             if (event.pending) {
@@ -2696,21 +2733,15 @@ export const layer: Layer.Layer<
                     droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
                       ? yield* input.loadDroppedInlineHandoffs()
                       : undefined;
-                  const initialSteerState = yield* beginInitialSteerFinalization();
-                  const recoveredInitialSteers =
-                    droppedPrompt && initialSteerState.completed ? input.initialSteers : undefined;
-                  const completedInitialSteerTurnId =
-                    !droppedPrompt && !initialSteerState.completed
-                      ? (initialSteerState.acceptedProviderTurnId ??
-                        (terminal?.status === "completed" ? terminal.providerTurnId : undefined))
-                      : undefined;
-                  const completedInitialSteers =
-                    completedInitialSteerTurnId !== undefined && input.initialSteers !== undefined
-                      ? {
-                          items: input.initialSteers,
-                          providerTurnId: completedInitialSteerTurnId,
-                        }
-                      : undefined;
+                  const initialSteerState = yield* beginInitialSteerFinalization(
+                    droppedPrompt,
+                    terminal?.status,
+                  );
+                  const initialSteerUpdate = selectInitialSteerUpdate(
+                    initialSteerState,
+                    terminal,
+                    droppedPrompt,
+                  );
                   const lostToolCalls = runtimeLost
                     ? yield* loadLostRootToolCalls.pipe(
                         Effect.catchCauseIf(
@@ -2740,10 +2771,7 @@ export const layer: Layer.Layer<
                       ...(recoveredHandoffs === undefined
                         ? {}
                         : { restoredHandoffs: recoveredHandoffs }),
-                      ...(completedInitialSteers === undefined ? {} : { completedInitialSteers }),
-                      ...(recoveredInitialSteers === undefined
-                        ? {}
-                        : { restoredInitialSteers: recoveredInitialSteers }),
+                      ...(initialSteerUpdate === undefined ? {} : { initialSteerUpdate }),
                       lostToolCalls,
                       completedAt,
                       terminal: {
@@ -2926,6 +2954,7 @@ export const layer: Layer.Layer<
                   ),
                 );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          Effect.onExit(recordStartTurnExit),
           Effect.tap(() => launches.accepted(input.attempt.id)),
           Effect.tap(markStartTurnAccepted),
           // Wait for acceptance so abandoned startup cannot leave a refresher
@@ -2942,41 +2971,48 @@ export const layer: Layer.Layer<
               cause,
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
+              Effect.andThen(
+                input.initialSteers?.length
+                  ? Ref.get(rootTerminalSeen).pipe(
+                      Effect.flatMap((seen) =>
+                        seen
+                          ? Deferred.await(rootFinalizationDone).pipe(
+                              Effect.timeoutOption("5 seconds"),
+                              Effect.asVoid,
+                            )
+                          : Effect.void,
+                      ),
+                    )
+                  : Effect.void,
+              ),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(beginInitialSteerFinalization()),
-              Effect.flatMap((initialSteerState) =>
-                Ref.get(latestProviderThread).pipe(
-                  Effect.flatMap((providerThread) =>
-                    Ref.get(latestTurnItemOrdinal).pipe(
-                      Effect.flatMap((latestItemOrdinal) =>
-                        Ref.get(openRunOwnedSubagents).pipe(
-                          Effect.flatMap((openSubagents) =>
-                            writeFinalRunEvents({
-                              run: input.run,
-                              rootNode: input.rootNode,
-                              checkpointScope: input.checkpointScope,
-                              providerThread,
-                              attempt: input.attempt,
-                              writeIfRunCurrent: {
-                                activeAttemptId: input.attempt.id,
-                                expectedStatus: "running",
-                              },
-                              openRunOwnedSubagents: openSubagents,
-                              ...(initialSteerState.completed && input.initialSteers !== undefined
-                                ? { restoredInitialSteers: input.initialSteers }
-                                : {}),
-                              terminal: makeFailedTerminalEvent(
-                                makeProviderFailure({
-                                  cause: Cause.squash(cause),
-                                  class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                                }),
-                                latestItemOrdinal + 1,
-                              ),
-                              failureItemPersisted: false,
-                              refreshAfterTurn,
+              Effect.andThen(Ref.get(latestProviderThread)),
+              Effect.flatMap((providerThread) =>
+                Ref.get(latestTurnItemOrdinal).pipe(
+                  Effect.flatMap((latestItemOrdinal) =>
+                    Ref.get(openRunOwnedSubagents).pipe(
+                      Effect.flatMap((openSubagents) =>
+                        writeFinalRunEvents({
+                          run: input.run,
+                          rootNode: input.rootNode,
+                          checkpointScope: input.checkpointScope,
+                          providerThread,
+                          attempt: input.attempt,
+                          writeIfRunCurrent: {
+                            activeAttemptId: input.attempt.id,
+                            expectedStatus: "running",
+                          },
+                          openRunOwnedSubagents: openSubagents,
+                          terminal: makeFailedTerminalEvent(
+                            makeProviderFailure({
+                              cause: Cause.squash(cause),
+                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
                             }),
+                            latestItemOrdinal + 1,
                           ),
-                        ),
+                          failureItemPersisted: false,
+                          refreshAfterTurn,
+                        }),
                       ),
                     ),
                   ),
