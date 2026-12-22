@@ -692,6 +692,20 @@ function splitBodyAt(
   flushMarkdown();
   return segments;
 }
+
+/** A Kramdown attribute list right after a link or image, which Bitbucket's own pages hide. */
+export const LEADING_ATTRIBUTE_LIST = /^\{:[ \t][^{}\r\n]*\}/u;
+const CODE_OR_LINK_ATTRIBUTE_LIST =
+  /(^ {0,3}```[\s\S]*?^ {0,3}```|`[^`\n]+`)|(\]\((?:\\.|[^()\\\s]|\([^()\\\s]*\))*\))\{:[ \t][^{}\r\n]*\}/gmu;
+
+/** Markdown without the attribute lists after its inline links and images; code keeps them. */
+export function withoutAttributeLists(markdown: string): string {
+  return markdown.replace(
+    CODE_OR_LINK_ATTRIBUTE_LIST,
+    (_, code: string | undefined, link: string) => code ?? link,
+  );
+}
+
 let githubEmojiByAlias: ReadonlyMap<string, string> | undefined;
 const githubEmojiAlias = /:([a-z\d_+-]+)(?=:)/gu;
 

@@ -10,7 +10,10 @@ import { find, html as htmlSchema, svg as svgSchema } from "property-information
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
-import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  expandGithubEmojiAliases,
+  LEADING_ATTRIBUTE_LIST,
+} from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
@@ -62,6 +65,8 @@ export interface MarkdownExtensions {
   readonly mediaPage?: { readonly provider: string; readonly url: string };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
+  /** Hide the `{: … }` attribute lists Bitbucket writes after links and images. */
+  readonly attributeLists?: boolean;
   /**
    * Chunked Markdown footnote rendering mode:
    * - `"omit"` hides the per-chunk `<section data-footnotes>`.
@@ -990,7 +995,18 @@ function expandChildren(children: ElementContent[]) {
   };
 }
 
+/** Removes the attribute lists that follow a link or image among `node`'s children. */
+export function dropAttributeLists(node: Root | Element) {
+  node.children.forEach((child, index) => {
+    const before = node.children[index - 1];
+    if (child.type === "text" && before && (isElement(before, "a") || isElement(before, "img"))) {
+      child.value = child.value.replace(LEADING_ATTRIBUTE_LIST, "");
+    }
+  });
+}
+
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
+  if (walk.options.extensions.attributeLists) dropAttributeLists(node);
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
   const children = node.children as ElementContent[];

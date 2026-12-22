@@ -375,6 +375,8 @@ export interface SourceControlDefinition {
   readonly hardLineBreaks?: boolean;
   /** True when the host renders GitHub's `:alias:` emoji in change request text. */
   readonly githubEmoji?: boolean;
+  /** True when the host writes hidden `{: data-inline-card='' }` lists after links and images. */
+  readonly attributeLists?: boolean;
   /**
    * True for a root-relative path in change request text that the host resolves against the
    * repository's web URL rather than its origin.

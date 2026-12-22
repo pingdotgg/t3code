@@ -48,6 +48,7 @@ const AutolinksContext = createContext<((text: string) => ReadonlyArray<Referenc
 );
 const LineBreaksContext = createContext(false);
 const GithubEmojiContext = createContext(false);
+const AttributeListsContext = createContext(false);
 export const ChangeRequestContext = createContext<{
   readonly provider: string;
   readonly url: string;
@@ -78,13 +79,15 @@ export function PullRequestMarkdownRepository(props: {
   return (
     <AutolinksContext value={autolinks}>
       <GithubEmojiContext value={host?.githubEmoji ?? false}>
-        <LineBreaksContext value={host?.hardLineBreaks ?? false}>
-          <ChangeRequestContext
-            value={provider === undefined || url === undefined ? null : { provider, url }}
-          >
-            <PullRequestMediaContext value={media}>{props.children}</PullRequestMediaContext>
-          </ChangeRequestContext>
-        </LineBreaksContext>
+        <AttributeListsContext value={host?.attributeLists ?? false}>
+          <LineBreaksContext value={host?.hardLineBreaks ?? false}>
+            <ChangeRequestContext
+              value={provider === undefined || url === undefined ? null : { provider, url }}
+            >
+              <PullRequestMediaContext value={media}>{props.children}</PullRequestMediaContext>
+            </ChangeRequestContext>
+          </LineBreaksContext>
+        </AttributeListsContext>
       </GithubEmojiContext>
     </AutolinksContext>
   );
@@ -191,8 +194,9 @@ function PullRequestBodySegmentView(props: {
   const { segment, onTaskListChange } = props;
   const autolinks = useContext(AutolinksContext);
   const githubEmoji = useContext(GithubEmojiContext);
+  const attributeLists = useContext(AttributeListsContext);
   if (segment.kind === "markdown") {
-    const prose = nativePullRequestMarkdown(segment.text, autolinks, githubEmoji);
+    const prose = nativePullRequestMarkdown(segment.text, autolinks, githubEmoji, attributeLists);
     return (
       <PullRequestMarkdownContent
         key={props.undoneTicks}

@@ -22,6 +22,7 @@ import {
   isEscapedAlertQuote,
   isMarkdownHardBreak,
   markdownHtmlComments,
+  dropAttributeLists,
   markdownTree,
 } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
@@ -29,6 +30,7 @@ import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
+  type SourceControlDefinition,
 } from "@t3tools/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
 import type { AsyncResult } from "effect/reactivity";
@@ -739,7 +741,7 @@ const LINK_EXCERPT_LENGTH = 280;
 /** The words of a markdown body, without markup, HTML tags or images, for a short preview. */
 function markdownExcerpt(
   body: string,
-  githubEmoji: boolean,
+  definition: Pick<SourceControlDefinition, "githubEmoji" | "attributeLists"> | undefined,
 ): { readonly excerpt: string | null; readonly direction: TextDirection | undefined } {
   const words: string[] = [];
   // The same words with inline code masked to non-letters of equal length, so the direction is
@@ -762,7 +764,7 @@ function markdownExcerpt(
         words.push(node.value);
         prose.push(node.value.replace(/\S/g, "·"));
       } else {
-        const value = githubEmoji ? expandGithubEmojiAliases(node.value) : node.value;
+        const value = definition?.githubEmoji ? expandGithubEmojiAliases(node.value) : node.value;
         words.push(value);
         prose.push(value);
       }
@@ -820,6 +822,9 @@ function markdownExcerpt(
           first.value = first.value.slice(marker[0].length);
         }
       }
+    }
+    if (definition?.attributeLists && (node.type === "root" || node.type === "element")) {
+      dropAttributeLists(node);
     }
     const code = inCode || (node.type === "element" && node.tagName === "code");
     if (block) pending.push(" ");
@@ -880,10 +885,7 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    ...markdownExcerpt(
-      found.body,
-      sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,
-    ),
+    ...markdownExcerpt(found.body, sourceControlClients.parseChangeRequestUrl(url)?.definition),
   };
 }
 

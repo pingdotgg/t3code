@@ -148,6 +148,7 @@ export const definition = defineSourceControl({
   repositoryUrlFromPage: (url) =>
     isBitbucketHost(url.hostname) ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
   changeRequestUrlFromReferenceAutolink: () => null,
+  attributeLists: true,
   // No endpoint reopens a declined pull request, and nothing documented moves one in or out of
   // draft, so neither is offered rather than failing when pressed.
   changeRequestActions: new Set(["merge", "close"] as const),

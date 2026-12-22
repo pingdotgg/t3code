@@ -5,12 +5,14 @@ import {
   expandGithubEmojiAliases,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
+  withoutAttributeLists,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import {
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
 } from "@t3tools/client-runtime/pull-request-references";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
@@ -338,7 +340,12 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     [navigation, environmentId, projectId, props.artifactUrl, resolveUrl],
   );
 
-  const expanded = useMemo(() => expandGithubEmojiAliases(props.text), [props.text]);
+  const attributeLists =
+    sourceControlClients.find(changeRequest?.provider ?? "")?.attributeLists ?? false;
+  const expanded = useMemo(
+    () => expandGithubEmojiAliases(attributeLists ? withoutAttributeLists(props.text) : props.text),
+    [props.text, attributeLists],
+  );
   const segments = useMemo(
     () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
     [expanded, resolveUrl],

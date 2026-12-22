@@ -1,4 +1,7 @@
-import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  githubEmojiAliases,
+  LEADING_ATTRIBUTE_LIST,
+} from "@t3tools/client-runtime/pull-request-markdown";
 import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -34,17 +37,19 @@ const UNLINKED_TYPES = new Set([
  * Rewrites the references `autolinks` finds in the markdown's prose as markdown links, and GitHub's
  * `:alias:` emoji as the emoji, because the native renderer takes markdown text. Text is searched
  * as written, escapes included. The result drops a leading BOM, which the native parser would read
- * as text. `sourceOffset` maps an offset in the result back to `markdown`.
+ * as text, and the attribute lists Bitbucket writes after links. `sourceOffset` maps an offset in the result back to `markdown`.
  */
 export function nativePullRequestMarkdown(
   markdown: string,
   autolinks: ReferenceAutolinker | null,
   githubEmoji: boolean,
+  attributeLists = false,
 ): { readonly markdown: string; readonly sourceOffset: (offset: number) => number } {
   const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
   const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
-  if (!mayLink && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
+  const mayExpand = githubEmoji && /:[^:\s]+:/u.test(source);
+  if (!mayLink && !mayExpand && !(attributeLists && source.includes("{:"))) return unchanged;
   const edits: { start: number; end: number; value: string }[] = [];
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
@@ -82,9 +87,14 @@ export function nativePullRequestMarkdown(
       }
     } else if (node.children !== undefined) {
       let protectedHtmlDepth = 0;
-      for (const child of node.children) {
+      for (const [index, child] of node.children.entries()) {
+        const start = child.position?.start.offset;
+        const before = node.children[index - 1]?.type;
+        if (attributeLists && start !== undefined && (before === "link" || before === "image")) {
+          const list = LEADING_ATTRIBUTE_LIST.exec(source.slice(start, child.position?.end.offset));
+          if (list) edits.push({ start, end: start + list[0].length, value: "" });
+        }
         if (child.type === "html" && !HTML_BLOCK_PARENTS.has(node.type)) {
-          const start = child.position?.start.offset;
           const end = child.position?.end.offset;
           const tag = start === undefined || end === undefined ? "" : source.slice(start, end);
           const match = /^<(\/)?(?:a|code|pre|script|style)(?=[\s>])/iu.exec(tag);
