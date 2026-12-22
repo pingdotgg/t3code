@@ -6298,6 +6298,20 @@ describe("OrchestratorMcpService thread list", () => {
       ],
     },
   ];
+  const activePage =
+    (
+      threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+    ): ThreadManagementService.ThreadManagementService["Service"]["listActiveThreadPage"] =>
+    ({ projectId, cursor, limit }) => {
+      const active = threads.filter(
+        (thread) =>
+          thread.archivedAt === null && (projectId === null || thread.projectId === projectId),
+      );
+      return Effect.succeed({
+        total: active.length,
+        threads: active.slice(cursor, cursor + limit),
+      });
+    };
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorService.pipe(
     Layer.provide(
@@ -6305,6 +6319,7 @@ describe("OrchestratorMcpService thread list", () => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          listActiveThreadPage: activePage(shells),
           listProjectThreads: (input) =>
             Effect.succeed(
               shells.filter(
@@ -6483,7 +6498,7 @@ describe("OrchestratorMcpService thread list", () => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
-            listProjectThreads: () => Effect.succeed(threads),
+            listActiveThreadPage: activePage(threads),
             getShellSnapshot: (options) => {
               const threadIds = options?.threadIds ?? [];
               return Effect.succeed({
