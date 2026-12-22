@@ -365,9 +365,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const threadId = ThreadId.make(commandId);
       const messageId = MessageId.make(commandId);
       const attachments = input.attachments ?? [];
-      // A blank message is no message: clients that fill every optional field send "".
-      const hasMessage = Boolean(input.message?.trim()) || attachments.length > 0;
-      if (input.generateTitle === true && !hasMessage)
+      if (input.generateTitle === true && !input.message?.trim() && attachments.length === 0)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "Title generation requires a message or attachments. No thread was created.",
@@ -470,10 +468,12 @@ const launchesThread = McpToolAccess.startsThreads(
             baseRef: requestedBase,
           };
         } else if (replaying) {
-          // The launch service restores the base a run recorded. A thread without a message has no
-          // run, so until it has a worktree its retry resolves the project base again.
+          // The launch service restores the base a run recorded. A thread with no run and no
+          // worktree yet has none, so its retry resolves the project base again.
           const retrySettings =
-            hasMessage || launched?.worktreePath !== null ? undefined : yield* readProjectSettings;
+            launched?.latestRunId === null && launched.worktreePath === null
+              ? yield* readProjectSettings
+              : undefined;
           workspaceStrategy =
             retrySettings?.defaultWorktreeBaseBranch == null
               ? { ...input.workspaceStrategy, baseRef: GitRefName.make("HEAD") }
@@ -671,7 +671,8 @@ const launchesThread = McpToolAccess.startsThreads(
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
         workspaceStrategy: strategy ?? { type: "root" },
-        ...(!hasMessage
+        // A blank message is no message: clients that fill every optional field send "".
+        ...(!input.message?.trim() && attachments.length === 0
           ? {}
           : {
               initialMessage: {
