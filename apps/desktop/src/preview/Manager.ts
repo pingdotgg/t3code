@@ -824,6 +824,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           return [undefined, sessions] as const;
         }
         if (consumer === "recording") {
+          const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
+          if (serverTab) browserHost.setRecording(serverTab, false);
           yield* Effect.forEach(current.unthrottledWebContentsIds, (id) =>
             attempt({ operation: "recording.cursor", tabId, webContentsId: id }, () => {
               const contents = webContents.fromId(id);
@@ -3562,6 +3564,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           return yield* new PreviewMainWindowClosedError({ tabId });
         }
         const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
+        if (tab?.serverTab) browserHost.setRecording(tab.serverTab, true);
         yield* attempt({ operation: "recording.cursor", tabId, webContentsId: wc.id }, () =>
           wc.send(RECORDING_CURSOR_CHANNEL, true, options, tab?.controller),
         );

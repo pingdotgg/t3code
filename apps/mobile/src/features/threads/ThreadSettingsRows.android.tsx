@@ -5,7 +5,7 @@ export function ModelRow(props: ModelRowProps) {
   return (
     <ModelRowContent
       {...props}
-      labelNumberOfLines={2}
+      subtitleNumberOfLines={2}
       minimumHeight={56}
       leadingSelection={<RadioIndicator selected={props.selected} />}
     />
