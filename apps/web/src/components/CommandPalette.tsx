@@ -107,6 +107,7 @@ import {
 } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
+import { useStore } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
@@ -283,6 +284,7 @@ import {
 } from "./CommandPalettePortForwardItems";
 import {
   CommandPaletteVirtualizedResults,
+  createPaletteHighlight,
   scrollCommandPaletteRowIntoView,
 } from "./CommandPaletteResults";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -531,7 +533,8 @@ function OpenCommandPaletteDialog(props: {
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
   const deferredQuery = useDeferredValue(query);
   const isActionsOnly = deferredQuery.startsWith(">");
-  const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+  const [highlight] = useState(createPaletteHighlight);
+  const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
@@ -673,6 +676,11 @@ function OpenCommandPaletteDialog(props: {
       setInteractedSearchQuery(null);
     }
   }
+  const markSearchInteracted = () => {
+    if (threadSearchQuery.length > 0 && interactedSearchQuery !== threadSearchQuery) {
+      setInteractedSearchQuery(threadSearchQuery);
+    }
+  };
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
   const [pendingBrowseItemValue, setPendingBrowseItemValue] = useState<string | null>(null);
@@ -3116,7 +3124,11 @@ function OpenCommandPaletteDialog(props: {
     return true;
   });
   useImperativeHandle(props.submenuEscapeRef, () => handleSubmenuEscape, [handleSubmenuEscape]);
-  const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
+  // Subscribe only to what the input and footer show, so an ordinary move renders just its rows.
+  const hasHighlightedBrowseItem = useStore(
+    highlight,
+    ({ value }) => value?.startsWith("browse:") ?? false,
+  );
   const canWriteSourceControl = useEnvironmentScope(
     addProjectCloneFlow?.environmentId ?? null,
     AuthSourceControlWriteScope,
@@ -3155,7 +3167,14 @@ function OpenCommandPaletteDialog(props: {
           ? gt`Create & Add`
           : gt`Add`;
   const addShortcutLabel = hasHighlightedBrowseItem ? `${submitModifierLabel} Enter` : "Enter";
-  const hasHighlightedNewProjectItem = newProjectFlow !== null && highlightedItemValue !== null;
+  const hasHighlightedNewProjectItem = useStore(
+    highlight,
+    ({ value }) => newProjectFlow !== null && value !== null,
+  );
+  const isPublishToggleHighlighted = useStore(
+    highlight,
+    ({ value }) => newProjectFlow !== null && value === newProjectPublishToggleValue,
+  );
   const createShortcutLabel = hasHighlightedNewProjectItem
     ? `${submitModifierLabel} Enter`
     : "Enter";
@@ -3212,6 +3231,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+    const highlightedItemValue = highlight.getState().value;
     if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
       // Confirming an IME candidate must not submit a path or select a row.
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
@@ -3381,9 +3401,7 @@ function OpenCommandPaletteDialog(props: {
       event.preventDefault();
       highlightClearedRef.current = false;
       highlightItem(firstItemValue);
-      if (threadSearchQuery.length > 0) {
-        setInteractedSearchQuery(threadSearchQuery);
-      }
+      markSearchInteracted();
       scrollCommandPaletteRowIntoView(
         resultListRef.current,
         resultRows.rowIndexByItemIndex[0] ?? 0,
@@ -3651,9 +3669,9 @@ function OpenCommandPaletteDialog(props: {
 
   const footerActionLabel =
     newProjectFlow !== null
-      ? highlightedItemValue === null
+      ? !hasHighlightedNewProjectItem
         ? gt`Create`
-        : highlightedItemValue === newProjectPublishToggleValue
+        : isPublishToggleHighlighted
           ? gt`Toggle`
           : gt`Select`
       : addProjectCloneFlow?.step === "repository"
@@ -3730,11 +3748,8 @@ function OpenCommandPaletteDialog(props: {
         if (eventDetails.reason === "none" && highlightClearedRef.current) return;
         highlightClearedRef.current = false;
         highlightItem(typeof value === "string" ? value : null);
-        if (
-          (eventDetails.reason === "keyboard" || eventDetails.reason === "pointer") &&
-          threadSearchQuery.length > 0
-        ) {
-          setInteractedSearchQuery(threadSearchQuery);
+        if (eventDetails.reason === "keyboard" || eventDetails.reason === "pointer") {
+          markSearchInteracted();
         }
         const rowIndex = resultRows.rowIndexByItemIndex[eventDetails.index];
         if (eventDetails.reason === "keyboard" && rowIndex !== undefined) {
@@ -3786,7 +3801,7 @@ function OpenCommandPaletteDialog(props: {
         <CommandPaletteVirtualizedResults
           rows={resultRows.rows}
           listRef={resultListRef}
-          highlightedItemValue={highlightedItemValue}
+          highlight={highlight}
           pendingItemValue={pendingBrowseItemValue}
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}
@@ -3795,7 +3810,7 @@ function OpenCommandPaletteDialog(props: {
             if (!highlightClearedRef.current) return;
             highlightClearedRef.current = false;
             highlightItem(value);
-            if (threadSearchQuery.length > 0) setInteractedSearchQuery(threadSearchQuery);
+            markSearchInteracted();
           }}
           {...(addProjectCloneFlow?.step === "repository"
             ? {
