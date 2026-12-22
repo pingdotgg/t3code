@@ -1344,7 +1344,8 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       const commandId = CommandId.make("command:outbox-cap");
       const effectId = (index: number) => `effect:outbox-cap-${String(index).padStart(2, "0")}`;
       const threadIdAt = (index: number) => ThreadId.make(`thread:outbox-cap-${index}`);
-      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
       const delegate = 14;
       yield* sql`INSERT INTO orchestration_v2_projection_threads
         (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -1360,6 +1361,8 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
             type: "provider-runtime.continue" as const,
             sourceRunId: RunId.make(`run:outbox-cap-${index}`),
           },
+          // The delegate comes due once every place is taken.
+          ...(index === delegate ? { availableAt: DateTime.add(now, { seconds: 90 }) } : {}),
         })),
       );
 
@@ -1385,8 +1388,14 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'
           WHERE run_id = ${`resumed:${effectId(index)}`}`;
 
-      const firstTwelve = Array.from({ length: 12 }, (_, index) => effectId(index));
-      assert.deepEqual(yield* claimAll, [...firstTwelve, effectId(delegate)]);
+      const batch = (start: number) => [0, 1, 2, 3].map((index) => effectId(start + index));
+      assert.deepEqual(yield* claimAll, batch(0));
+      yield* TestClock.adjust("30 seconds");
+      assert.deepEqual(yield* claimAll, batch(4));
+      yield* TestClock.adjust("30 seconds");
+      assert.deepEqual(yield* claimAll, batch(8));
+      yield* TestClock.adjust("30 seconds");
+      assert.deepEqual(yield* claimAll, [effectId(delegate)]);
       // An overdue deadline here would make every idle worker poll without a pause.
       assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt({ lane: "turns" })));
 
@@ -1422,6 +1431,19 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       assert.deepEqual(yield* claimAll, []);
       yield* TestClock.adjust("50 minutes");
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+      // One that is only now due shares the batch with those held past their time.
+      late.push(effectId(25));
+      yield* outbox.enqueue([
+        {
+          id: effectId(25),
+          commandId,
+          threadId: threadIdAt(25),
+          request: {
+            type: "provider-runtime.continue",
+            sourceRunId: RunId.make("run:outbox-cap-25"),
+          },
+        },
+      ]);
       assert.deepEqual(yield* claimAll, late.slice(0, 4));
       // Turns that end within seconds still used up their batch.
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;

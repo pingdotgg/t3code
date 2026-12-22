@@ -173,6 +173,8 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
 
 const RESTART_CONTINUATION_BATCH_SIZE = 4;
 const RESTART_CONTINUATION_BATCH_INTERVAL = Duration.seconds(30);
+// Shorter than the interval, so a batch that starts seconds late does not push back the next one.
+const RESTART_CONTINUATION_PACE_WINDOW = Duration.seconds(25);
 // Resumed turns often run for an hour, so staggered starts alone still end up all working at once.
 const MAX_ACTIVE_RESTART_CONTINUATIONS = 12;
 
@@ -483,7 +485,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       delegateFilter?: ClaimOptions["delegateFilter"],
     ) => {
       const batchStart = DateTime.formatIso(
-        DateTime.subtractDuration(now, RESTART_CONTINUATION_BATCH_INTERVAL),
+        DateTime.subtractDuration(now, RESTART_CONTINUATION_PACE_WINDOW),
       );
       return sql`
         ${
@@ -579,28 +581,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             -- Reconciliation spaces the first deadlines. Continuations held past theirs would
             -- otherwise all start when several places open together.
             AND (
-              candidate.available_at > ${batchStart}
-              OR (
-                SELECT COUNT(*) FROM orchestration_v2_effect_outbox started
-                WHERE started.effect_type = 'provider-runtime.continue'
-                  AND (
-                    started.status = 'running'
-                    OR (
-                      -- Repeats the prune index's condition so SQLite can use it.
-                      started.status IN ('succeeded', 'cancelled')
-                      AND started.status = 'succeeded'
-                      AND started.completed_at > ${batchStart}
-                      AND EXISTS (
-                        SELECT 1 FROM orchestration_v2_projection_runs resumed
-                        WHERE resumed.thread_id = started.thread_id
-                          AND json_valid(resumed.payload_json)
-                          AND json_extract(resumed.payload_json, '$.restartContinuationOfRunId') =
-                            json_extract(started.payload_json, '$.sourceRunId')
-                      )
+              SELECT COUNT(*) FROM orchestration_v2_effect_outbox started
+              WHERE started.effect_type = 'provider-runtime.continue'
+                AND (
+                  started.status = 'running'
+                  OR (
+                    -- Repeats the prune index's condition so SQLite can use it.
+                    started.status IN ('succeeded', 'cancelled')
+                    AND started.status = 'succeeded'
+                    AND started.completed_at > ${batchStart}
+                    AND EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs resumed
+                      WHERE resumed.thread_id = started.thread_id
+                        AND json_valid(resumed.payload_json)
+                        AND json_extract(resumed.payload_json, '$.restartContinuationOfRunId') =
+                          json_extract(started.payload_json, '$.sourceRunId')
                     )
                   )
-              ) < ${RESTART_CONTINUATION_BATCH_SIZE}
-            )
+                )
+            ) < ${RESTART_CONTINUATION_BATCH_SIZE}
           )
           OR ${supersededContinuation}
         )

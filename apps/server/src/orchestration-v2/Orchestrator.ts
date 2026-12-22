@@ -15936,20 +15936,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    if (
-      command.worktreePath === undefined ||
-      !(yield* effectOutbox
-        .hasUnsettledContinuation(command.threadId)
-        .pipe(mapDispatchError(command)))
-    )
-      return;
+    if (command.worktreePath === undefined) return;
     const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
       turnItemTypes: [],
     });
     if (command.worktreePath === thread.worktreePath) return;
     const now = yield* DateTime.now;
     for (const run of runs) {
-      if (!(yield* awaitsRestartContinuation(run).pipe(mapDispatchError(command)))) continue;
+      if (
+        run.status !== "cancelled" &&
+        (run.status !== "failed" || run.restartContinuationOfRunId === undefined)
+      )
+        continue;
+      // Also covers a failed start whose retry is not queued yet.
+      if (!(yield* restartBlocksAutoSettlement(run).pipe(mapDispatchError(command)))) continue;
       yield* markStoppedRun({
         command: {
           type: "thread.stop",
