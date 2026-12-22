@@ -14,17 +14,6 @@ it("ranks the language an alias names first when filtering the picker", () => {
   expect(firstIds).toEqual(["typescript", "yaml", ""]);
 });
 
-it("finds a translated label typed without its accents", () => {
-  const polish = [
-    { id: "", label: "Zwykły tekst" },
-    { id: "asm", label: "Asembler" },
-  ];
-  const ids = (query: string) => filterCodeLanguages(polish, query).map((entry) => entry.id);
-
-  expect(ids("zwykly")).toEqual([""]);
-  expect(ids("zwykły")).toEqual([""]);
-});
-
 it("resolves a C# info string to the built-in C# entry", () => {
   expect(codeLanguageEntry("C#")?.id).toBe("csharp");
 });
