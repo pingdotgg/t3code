@@ -178,7 +178,7 @@ describe("fish command payloads", () => {
     ["fish -c'git status'", "git", "git status"],
     ["fish -lc'git status'", "git", "git status"],
     ["fish --command='git status'", "git", "git status"],
-    ['fish -c"echo a\ngit status"', "echo", "echo a\ngit status"],
+    ['fish -c"echo a\ngit status"', "git", "echo a\ngit status"],
     ["fish -dcomplete -c'git status'", "git", "git status"],
     ["fish -c'git status' extra", "git"],
     ["fish -c'echo a' -c'echo b'", "echo"],

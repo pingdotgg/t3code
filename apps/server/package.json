@@ -34,7 +34,10 @@
     "generate:expo-schema": "node scripts/fetch-expo-schema.ts"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.321",
+    "@anthropic-ai/claude-agent-sdk": "0.3.326",
+    "@betteroffice/docx": "0.7.1",
+    "@betteroffice/pptx": "0.7.1",
+    "@betteroffice/xlsx": "0.7.1",
     "@breezystack/lamejs": "1.2.7",
     "@cursor/sdk": "1.5.5",
     "@effect/platform-node": "catalog:",
@@ -76,7 +79,6 @@
     "onnxruntime-node": "1.31.1",
     "playwright-core": "1.64.1",
     "proper-lockfile": "4.1.2",
-    "saxes": "6.0.0",
     "smol-toml": "1.9.1",
     "speech-rule-engine": "4.1.5",
     "stream-chain": "^4.2.5",
