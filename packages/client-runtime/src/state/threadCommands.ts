@@ -177,6 +177,14 @@ export function createThreadEnvironmentAtoms<R, E>(
     });
   });
 
+  const loadFirstLooks = Effect.fn("ThreadCommands.loadFirstLooks")(function* (input: {
+    readonly threadIds: ReadonlyArray<ThreadId>;
+  }) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    yield* threads.loadFirstLooks(supervisor.target.environmentId, input.threadIds);
+  });
+
   // Runs whether or not the server accepted the interrupt, so a stale cached item still
   // settles when Stop had nothing to interrupt; the interrupt's own failure still surfaces.
   // The repair is detached: its lookups must not hold the thread's serial command key, and
@@ -330,6 +338,16 @@ export function createThreadEnvironmentAtoms<R, E>(
       concurrency: {
         mode: "serial",
         key: ({ environmentId }) => `latest-page:${environmentId}`,
+      },
+    }),
+    // Beside the pages, not in their queue: no page waits for the first looks.
+    loadFirstLooks: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:load-first-looks",
+      execute: loadFirstLooks,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }) => `first-looks:${environmentId}`,
       },
     }),
     loadEarlierHistory: createEnvironmentCommand(runtime, {

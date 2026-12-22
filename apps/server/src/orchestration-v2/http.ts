@@ -43,6 +43,7 @@ import {
   loadSubscriberShellSnapshot,
   projectIdentitiesDigest,
 } from "./ShellStream.ts";
+import { loadThreadFirstLooks } from "./ThreadFirstLook.ts";
 import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
 import { boundedSnapshotResponseFields } from "./ThreadStream.ts";
 import { compactHistoryPageForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
@@ -331,6 +332,17 @@ export const layer = HttpApiBuilder.group(
               "cache-control": "private, no-cache",
             },
           });
+        }),
+      )
+      .handle(
+        "threadFirstLooks",
+        Effect.fn("environment.orchestration.threadFirstLooks")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const looks = yield* loadThreadFirstLooks(threadManagement, args.query.threadIds).pipe(
+            traceLocalHandlerWork,
+          );
+          return { looks };
         }),
       )
       .handle(

@@ -799,6 +799,13 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   historyGap: Schema.optionalKey(Schema.String),
 });
 
+export const MAX_THREAD_FIRST_LOOKS = 12;
+
+export const EnvironmentOrchestrationThreadFirstLooksQuery = Schema.Struct({
+  /** Repeated once per thread. */
+  threadIds: Schema.ArrayEnsure(ThreadId).check(Schema.isMaxLength(MAX_THREAD_FIRST_LOOKS)),
+});
+
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   cursor: TrimmedNonEmptyString,
   throughEntryId: Schema.optional(TrimmedNonEmptyString),
@@ -857,6 +864,20 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
       params: EnvironmentOrchestrationThreadSnapshotParams,
       query: EnvironmentOrchestrationThreadBoundedSnapshotQuery,
       success: OrchestrationV2ThreadBoundedSnapshot,
+      error: EnvironmentOrchestrationThreadSnapshotErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    /**
+     * A small bounded snapshot of the end of each named thread in one answer, in the order asked,
+     * so a client can draw several finished threads before their full pages load. A thread that
+     * is missing, or does not fit the answer, is left out. Ask only servers whose descriptor has
+     * `threadFirstLooks`.
+     */
+    HttpApiEndpoint.get("threadFirstLooks", "/api/orchestration/first-looks", {
+      headers: OrchestrationProtocolHeaders,
+      query: EnvironmentOrchestrationThreadFirstLooksQuery,
+      success: Schema.Struct({ looks: Schema.Array(OrchestrationV2ThreadBoundedSnapshot) }),
       error: EnvironmentOrchestrationThreadSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

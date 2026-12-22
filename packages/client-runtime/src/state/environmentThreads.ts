@@ -3,6 +3,7 @@ import type { M } from "gt-i18n";
 import {
   EnvironmentAuthorizationError,
   isOrchestrationV2WorkActive,
+  MAX_THREAD_FIRST_LOOKS,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   type OrchestrationV2ThreadDetailSnapshot,
@@ -357,6 +358,8 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  /** Hands over the thread's first look, if one is held: this open is its only use. */
+  takeFirstLook?: () => OrchestrationV2ThreadDetailSnapshot | undefined,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
@@ -405,10 +408,29 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         )
       : Option.none<OrchestrationV2ThreadDetailSnapshot>();
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
-  const cached = Option.filter(
+  const saved = Option.filter(
     loaded,
     (snapshot) => !hasMissingPendingQuestionCard(snapshot.projection),
   );
+  // A first look shows less history than the saved copy and only a snapshot can replace it, so
+  // it is left alone offline, where the saved copy is all the history there is.
+  const firstLook =
+    retained === undefined && Option.isSome(yield* SubscriptionRef.get(supervisor.session))
+      ? Option.fromUndefinedOr(takeFirstLook?.()).pipe(
+          Option.filter(
+            (look) =>
+              !hasMissingPendingQuestionCard(look.projection) &&
+              Option.match(saved, {
+                onNone: () => true,
+                onSome: (snapshot) => snapshot.snapshotSequence < look.snapshotSequence,
+              }),
+          ),
+        )
+      : Option.none<OrchestrationV2ThreadDetailSnapshot>();
+  // Until a snapshot replaces the first look, this state is neither saved nor kept for a resume:
+  // its window is smaller than a page, and it would replace the longer copy an offline open reads.
+  let showsFirstLook = Option.isSome(firstLook);
+  const cached = Option.orElse(firstLook, () => saved);
   const cachedThread = Option.map(cached, (snapshot) =>
     restoreCachedProjectionVisibility(snapshot.projection),
   );
@@ -439,7 +461,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     persisted: retained?.persisted ?? Option.isSome(cached),
     acceptsBoundedSnapshots: canLoadHistory,
   };
-  if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+  if (resumeCache?.owner === owner && !showsFirstLook) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
   const applyLock = yield* Semaphore.make(1);
   // Save only completed data/cursor updates. A canceled scope must not cache
@@ -469,11 +491,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
     if (resumeCache?.owner === owner) {
-      resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
+      resumeCache.snapshot =
+        (yield* isEnvironmentRegistered) && !showsFirstLook ? committed : undefined;
     }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
-  let queuedSnapshot = Option.getOrUndefined(cached);
+  let queuedSnapshot = Option.getOrUndefined(saved);
   let savedSnapshot = queuedSnapshot;
   const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
     Effect.suspend(() => {
@@ -485,6 +508,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     snapshot: OrchestrationV2ThreadDetailSnapshot,
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
+    if (showsFirstLook) return;
     if (!(yield* isEnvironmentRegistered)) return;
     if (committed.state.status === "deleted") return;
     if (
@@ -1115,6 +1139,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
+      showsFirstLook = false;
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -1724,9 +1749,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A subagent can settle on the server without an event a replay would carry, so a cached
   // live subagent opens with a snapshot rather than resuming from the saved cursor.
   const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
-      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-    ),
+    showsFirstLook ||
+      Option.exists(cachedThread, (thread) =>
+        thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+      ),
   );
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
@@ -1973,6 +1999,16 @@ export class EnvironmentThreads extends Context.Service<
      * without a sequence check when it leaves. Failures are logged.
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
+    /**
+     * Loads the end of each thread this client holds no state for, all in one request, and holds
+     * them in memory until the thread opens, so it paints its new text before its page arrives.
+     * Nothing is saved: the saved copy stays the longer page. A server without `threadFirstLooks`
+     * is not asked.
+     */
+    readonly loadFirstLooks: (
+      environmentId: EnvironmentIdType,
+      threadIds: ReadonlyArray<ThreadIdType>,
+    ) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
@@ -1986,6 +2022,17 @@ const make = Effect.gen(function* () {
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
+  // A resume entry outlives its readers by the idle TTL, so it covers both.
+  const isUnheld = (ref: ScopedThreadRef) =>
+    activeResumes.get(ref.environmentId)?.has(threadKey(ref)) !== true &&
+    SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
+  // One update's worth, oldest out first, so threads nobody opens cannot pile up.
+  const firstLooks = new Map<string, OrchestrationV2ThreadDetailSnapshot>();
+  const takeFirstLook = (key: string) => {
+    const look = firstLooks.get(key);
+    firstLooks.delete(key);
+    return look;
+  };
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2022,6 +2069,9 @@ const make = Effect.gen(function* () {
           cache.snapshot = undefined;
           cache.owner = undefined;
         }
+        for (const key of firstLooks.keys()) {
+          if (parseThreadKey(key).environmentId === environmentId) firstLooks.delete(key);
+        }
       }),
     ),
     Effect.forkScoped,
@@ -2044,7 +2094,9 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume, () => takeFirstLook(key)).pipe(
+            Effect.map(SubscriptionRef.changes),
+          ),
         ),
         {
           onRemoved: Stream.fromEffect(
@@ -2094,11 +2146,7 @@ const make = Effect.gen(function* () {
       yield* historyController.value.reconcilePendingWork(ref.environmentId, ref.threadId);
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
-      const key = threadKey(ref);
-      // A resume entry outlives its readers by the idle TTL, so it covers both.
-      const unheld = () =>
-        activeResumes.get(ref.environmentId)?.has(key) !== true &&
-        SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
+      const unheld = () => isUnheld(ref);
       // Without the history controller a client cannot page past a saved bounded window.
       if (Option.isNone(historyController) || !unheld()) return;
       yield* registry
@@ -2114,6 +2162,41 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
+    loadFirstLooks: Effect.fn("EnvironmentThreads.loadFirstLooks")(
+      function* (environmentId, threadIds) {
+        // Without the history controller a client cannot page past a bounded window.
+        if (Option.isNone(historyController)) return;
+        const wanted = threadIds.filter((threadId) => isUnheld({ environmentId, threadId }));
+        if (wanted.length === 0) return;
+        yield* registry
+          .run(
+            environmentId,
+            Effect.gen(function* () {
+              const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+              const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+              if (
+                Option.isNone(prepared) ||
+                prepared.value.descriptor?.capabilities.threadFirstLooks !== true
+              ) {
+                return;
+              }
+              const looks = yield* snapshotLoader.loadFirstLooks(prepared.value, wanted);
+              for (const look of looks) {
+                const ref = { environmentId, threadId: look.projection.thread.id };
+                if (!isUnheld(ref)) continue;
+                const key = threadKey(ref);
+                firstLooks.delete(key);
+                firstLooks.set(key, look);
+              }
+              for (const key of firstLooks.keys()) {
+                if (firstLooks.size <= MAX_THREAD_FIRST_LOOKS) break;
+                firstLooks.delete(key);
+              }
+            }),
+          )
+          .pipe(Effect.ignore);
+      },
+    ),
   });
 });
 

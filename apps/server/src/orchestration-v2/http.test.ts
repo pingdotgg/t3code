@@ -556,6 +556,7 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
   }),
 );
 
+const decodeTurnItemSync = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const decodeBoundedThreadSnapshot = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot),
 );
@@ -637,6 +638,118 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread s
       "if-none-match": updated.headers.get("etag")!,
     });
     expect(forbidden.status).toBe(403);
+  }),
+);
+
+it.effect("answers the end of each named thread in one response", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
+    const seed = (id: string, turns: number) => {
+      const threadId = ThreadId.make(id);
+      const event = { threadId, occurredAt: now };
+      const item = (runId: RunId, ordinal: number, fields: object) => ({
+        ...event,
+        id: EventId.make(`${id}:item:${ordinal}`),
+        type: "turn-item.updated" as const,
+        payload: decodeTurnItemSync({
+          id: `${id}:item:${ordinal}`,
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          ...fields,
+        }),
+      });
+      return [
+        {
+          ...event,
+          id: EventId.make(`${id}:created`),
+          type: "thread.created" as const,
+          payload: {
+            ...thread,
+            id: threadId,
+            lineage: { ...thread.lineage, rootThreadId: threadId },
+          },
+        },
+        ...Array.from({ length: turns }, (_, turn) => {
+          const runId = RunId.make(`${id}:run:${turn}`);
+          return [
+            {
+              ...event,
+              id: EventId.make(`${runId}:created`),
+              type: "run.created" as const,
+              payload: {
+                ...rolledBackRun,
+                id: runId,
+                threadId,
+                ordinal: turn + 1,
+                userMessageId: MessageId.make(`${runId}:prompt`),
+                status: "completed" as const,
+                completedAt: now,
+              },
+            },
+            item(runId, turn * 10, {
+              type: "user_message",
+              messageId: `${runId}:prompt`,
+              inputIntent: "turn_start",
+              text: `Prompt ${turn}`,
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            }),
+            item(runId, turn * 10 + 1, {
+              type: "command_execution",
+              input: "cat notes.md",
+              output: "Done",
+            }),
+            item(runId, turn * 10 + 2, {
+              type: "assistant_message",
+              messageId: `${runId}:reply`,
+              text: `Reply ${turn}`,
+              streaming: false,
+            }),
+          ];
+        }).flat(),
+      ];
+    };
+    yield* eventSink.write({ events: [...seed("long", 9), ...seed("short", 1)] });
+
+    const request = Effect.promise(() =>
+      handler(
+        new Request(
+          "http://localhost/api/orchestration/first-looks?threadIds=long&threadIds=missing&threadIds=short",
+          { headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT } },
+        ),
+      ),
+    );
+    const response = yield* request;
+    expect(response.status).toBe(200);
+    const body = (yield* Effect.promise(() => response.json())) as { looks: Array<unknown> };
+    const [long, short] = body.looks.map((look) => decodeBoundedThreadSnapshot(look));
+    expect(body.looks).toHaveLength(2);
+    expect(short!.projection.thread.id).toBe("short");
+    expect(short!.hasMoreHistory).toBe(false);
+
+    // Whole turns from the end, and a cursor for the rest.
+    const rows = long!.projection.visibleTurnItems.map((row) => row.item);
+    expect(rows.at(-1)).toMatchObject({ type: "assistant_message", text: "Reply 8" });
+    expect(rows[0]!.type).toBe("user_message");
+    expect(rows.length).toBeLessThanOrEqual(12);
+    expect(long!.hasMoreHistory).toBe(true);
+    expect(long!.historyCursor).not.toBeNull();
+
+    allowed = false;
+    expect((yield* request).status).toBe(403);
   }),
 );
 

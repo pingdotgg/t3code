@@ -498,4 +498,11 @@ export const installIdleThreadPages = () =>
         { environmentId, input: { threadId } },
         { reportFailure: false },
       ),
+    loadFirstLooks: (environmentId, threadIds) =>
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.loadFirstLooks,
+        { environmentId, input: { threadIds } },
+        { reportFailure: false },
+      ),
   });
