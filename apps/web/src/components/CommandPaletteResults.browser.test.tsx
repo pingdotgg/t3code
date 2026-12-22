@@ -110,4 +110,59 @@ describe("CommandPaletteResults", () => {
     };
     expect(leftOf("New thread in")).toBeLessThan(leftOf(rtlProjectName));
   });
+
+  it("cuts off a nested row's prefix that is wider than the row", async () => {
+    await page.viewport(300, 600);
+    const items = buildNestedSearchItems(
+      [
+        {
+          kind: "submenu",
+          value: "action:change-appearance",
+          title: "Изменить оформление",
+          searchTerms: [],
+          icon: null,
+          addonIcon: null,
+          groups: [
+            {
+              value: "appearance",
+              label: "Оформление",
+              items: [
+                {
+                  kind: "action",
+                  value: "appearance:system",
+                  title: "Системная",
+                  searchTerms: [],
+                  icon: null,
+                  titleTrailingContent: <span className="w-40 shrink-0">Текущая</span>,
+                  run: async () => {},
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      "Системная",
+    );
+    const groups = [{ value: "actions", label: "Actions", items }];
+    await using _screen = await render(
+      <CommandDialog open>
+        <CommandDialogPopup aria-label="Command palette">
+          <CommandPaletteContent items={groups} inputProps={{}}>
+            <CommandPaletteResults
+              groups={groups}
+              isActionsOnly={false}
+              keybindings={[]}
+              onExecuteItem={() => {}}
+            />
+          </CommandPaletteContent>
+        </CommandDialogPopup>
+      </CommandDialog>,
+    );
+
+    const prefix = page.getByText("Изменить оформление:");
+    await expect.element(prefix).toBeVisible();
+    expect(prefix.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      page.getByText("Текущая").element().getBoundingClientRect().left,
+    );
+  });
 });

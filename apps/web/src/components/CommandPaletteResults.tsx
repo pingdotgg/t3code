@@ -232,7 +232,7 @@ function ThreadRowContext({
 function PrefixedTitle({ prefix, name }: { prefix: string; name: string }) {
   return (
     <span className="flex min-w-0" dir={textDirection(prefix)}>
-      <span className="shrink-0 whitespace-pre">{prefix}</span>
+      <span className="max-w-full shrink-0 truncate whitespace-pre">{prefix}</span>
       <bdi className="truncate" dir={textDirection(name)}>
         {name}
       </bdi>
