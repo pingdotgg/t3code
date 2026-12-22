@@ -658,6 +658,7 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const jumpHintByKey = useThreadJumpShortcuts(
     threadListItems,
+    props.visible && tabActive,
     selectThread,
     props.onSelectPendingTask,
   );

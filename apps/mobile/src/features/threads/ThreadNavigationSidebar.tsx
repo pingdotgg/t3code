@@ -514,6 +514,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   });
   const jumpHintByKey = useThreadJumpShortcuts(
     threadListItems,
+    listActive,
     handleSelectThread,
     props.onOpenPendingTask,
   );

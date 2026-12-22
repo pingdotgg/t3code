@@ -46,13 +46,15 @@ export function threadJumpTarget(
  */
 export function useThreadJumpShortcuts(
   items: ReadonlyArray<ThreadShortcutListItem>,
+  listVisible: boolean,
   onSelectThread: (thread: EnvironmentThreadShell) => void,
   onSelectPendingTask: (pendingTask: PendingNewTask) => void,
 ): ReadonlyMap<string, string> | null {
   const jumpToThread = (command: HardwareKeyboardCommand) => {
     const target = threadJumpTarget(items, command);
-    if (target?.type === "list-thread") onSelectThread(target.item.thread);
-    if (target?.type === "list-pending") onSelectPendingTask(target.pendingTask);
+    if (!target) return false;
+    if (target.type === "list-thread") onSelectThread(target.item.thread);
+    else onSelectPendingTask(target.pendingTask);
     return true;
   };
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, jumpToThread);
@@ -61,7 +63,8 @@ export function useThreadJumpShortcuts(
     threadJumpHints.getSnapshot,
     threadJumpHints.getSnapshot,
   );
-  if (!hintsVisible) return null;
+  // A thread can cover the active list and still accept jumps. Only a visible list sets the badges.
+  if (!listVisible || !hintsVisible) return null;
   return threadJumpHintLabels(
     threadJumpHints.order(threadJumpItems(items).map((item) => item.key)),
     process.env.EXPO_OS === "ios" ? "ios" : "android",

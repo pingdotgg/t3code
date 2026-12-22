@@ -1580,16 +1580,12 @@ function ChatsContent() {
     const changed =
       rows.itemCount !== next.length ||
       next.some((item, index) => !sameListItem(rows.getItem(index), item));
-    if (!changed) {
-      if (includesThread) markFirstThreadRowsSubmitted();
-      return;
-    }
     const submit = () => {
-      rows.replaceData(next);
+      if (changed) rows.replaceData(next);
       submittedJumpOrder.current = jumpHintByKey ? [...jumpHintByKey.keys()] : null;
       if (includesThread) markFirstThreadRowsSubmitted();
     };
-    if (rows.itemCount > 0 && isListScrolling()) {
+    if (changed && rows.itemCount > 0 && isListScrolling()) {
       let cancelled = false;
       void waitForScrollIdle().then(() => {
         if (!cancelled) submit();
