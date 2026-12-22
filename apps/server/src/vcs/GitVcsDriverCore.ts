@@ -4952,7 +4952,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   const hasIncludedConfig = (contents: string) =>
-    /^[ \t]*\[[ \t]*include(?:if)?(?=[ \t"\]]|$)/imu.test(contents);
+    /^\uFEFF?[ \t]*\[[ \t]*include(?:if)?(?=[ \t"\]]|$)/imu.test(contents);
 
   const readStatusConfigStamp = Effect.fn("readStatusConfigStamp")(function* (
     cwd: string,
@@ -5068,7 +5068,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "config",
         "--null",
         "--get-regexp",
-        "^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache))$",
+        "^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache|worktree))$",
       ],
       { allowNonZeroExit: true, env: configEnv },
     ).pipe(Effect.orElseSucceed(() => null));
@@ -5158,8 +5158,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       /^true$/i.test(configValues.get("core.trustctime")?.trim() ?? "true") &&
       /^default$/i.test(configValues.get("core.checkstat")?.trim() ?? "default");
     // Only a successful absolute path set is structural; errors and unborn branches stay fresh.
+    // A configured core.worktree can name a symlink that is later retargeted, so skip those.
     if (
       !reuseCachedPaths &&
+      configLookupOk &&
+      !configValues.has("core.worktree") &&
       gitEntry !== null &&
       index !== undefined &&
       commonDir !== undefined &&
