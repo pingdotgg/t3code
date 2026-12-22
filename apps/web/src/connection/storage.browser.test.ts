@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeThreadProjectionFixture } from "../test-fixtures";
+import { makeBrowserSavedThreadReaders } from "./savedThreadReaders";
 import * as ConnectionStorage from "./storage";
 
 describe("IndexedDB query cache", () => {
@@ -70,5 +71,21 @@ describe("IndexedDB thread cache", () => {
       yield* cache.removeThread(environmentId, threadId);
       expect(yield* cache.listThreads(environmentId)).toEqual([]);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+});
+
+describe("saved thread readers without Web Locks", () => {
+  it.live("lets a tab claim only the threads that no other tab reads", () =>
+    Effect.gen(function* () {
+      const reading = makeBrowserSavedThreadReaders(null);
+      const trimming = makeBrowserSavedThreadReaders(null);
+      const ref = (id: string) => ({
+        environmentId: EnvironmentId.make("plain-http"),
+        threadId: ThreadId.make(id),
+      });
+      yield* reading.hold(ref("read"));
+      const claims = ["read", "unread"].map((id) => Effect.scoped(trimming.claim(ref(id))));
+      expect(yield* Effect.all(claims, { concurrency: "unbounded" })).toEqual([false, true]);
+    }),
   );
 });

@@ -15,11 +15,11 @@ const MAX_SAVED_THREADS = 200;
  * while connected, so an environment that is off keeps them all.
  */
 export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(function* ({
-  held,
+  unheld,
   connection,
 }: {
-  /** The threads whose page must stay, or null once the environment was removed. */
-  readonly held: (environmentId: EnvironmentId) => ReadonlySet<ThreadId> | null;
+  /** Whether nothing here reads the thread and its environment is still registered. */
+  readonly unheld: (ref: ScopedThreadRef) => boolean;
   /** Whether the environment is connected, answered at once for as long as a pass runs. */
   readonly connection: (environmentId: EnvironmentId) => Effect.Effect<() => boolean>;
 }) {
@@ -85,11 +85,11 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
       for (const { threadId } of oldestFirst) {
         if (left.size <= MAX_SAVED_THREADS) break;
         // The next save starts over.
-        if (!isConnected() || held(environmentId) === null) return;
-        const mayRemove = () =>
-          isConnected() && held(environmentId)?.has(threadId) === false && !saved.has(threadId);
+        if (!isConnected()) return;
+        const ref = { environmentId, threadId };
+        const mayRemove = () => isConnected() && unheld(ref) && !saved.has(threadId);
         if (!mayRemove()) continue;
-        if (!(yield* removeUnlessRead({ environmentId, threadId }, mayRemove))) continue;
+        if (!(yield* removeUnlessRead(ref, mayRemove))) continue;
         left.delete(threadId);
         yield* Effect.sleep("100 millis");
       }
@@ -103,7 +103,7 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
       yield* Effect.sleep("10 seconds");
       requested.delete(environmentId);
       counted.delete(environmentId);
-      if (held(environmentId) !== null) yield* trim(environmentId);
+      yield* trim(environmentId);
     },
     (effect, environmentId) =>
       effect.pipe(

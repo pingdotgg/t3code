@@ -50,7 +50,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
-import { browserSavedThreadReaders } from "./savedThreadReaders";
+import { makeBrowserSavedThreadReaders } from "./savedThreadReaders";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
@@ -1342,7 +1342,7 @@ export const layer = Layer.effectContext(
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),
       Context.add(TokenStore.RemoteDpopAccessTokenStore, remoteTokenStore),
       Context.add(Persistence.EnvironmentCacheStore, cacheStore),
-      Context.add(Persistence.SavedThreadReaders, browserSavedThreadReaders),
+      Context.add(Persistence.SavedThreadReaders, makeBrowserSavedThreadReaders()),
       Context.add(ThreadTriageOutboxStore, browserThreadTriageOutboxStore),
       Context.add(EnvironmentQueryStore, queryStore),
     );

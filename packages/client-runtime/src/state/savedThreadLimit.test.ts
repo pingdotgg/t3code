@@ -45,7 +45,7 @@ function setup() {
   } as unknown as Persistence.EnvironmentCacheStore["Service"];
   const open = (held: ReadonlySet<ThreadId> = new Set()) =>
     makeLimitedThreadCache({
-      held: () => held,
+      unheld: ({ threadId }) => !held.has(threadId),
       connection: () => Effect.succeed(() => state.connected),
     }).pipe(
       Effect.map(

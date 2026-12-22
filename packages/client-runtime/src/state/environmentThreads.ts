@@ -1985,17 +1985,14 @@ const make = Effect.gen(function* () {
   const readers = yield* Persistence.SavedThreadReaders;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
+  const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
+  // A resume entry outlives its readers by the idle TTL, so it covers both.
+  const unheld = (ref: ScopedThreadRef) =>
+    activeResumes.get(ref.environmentId)?.has(threadKey(ref)) !== true &&
+    SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
   // Made before `states`, whose readers save as they leave, so that it closes after them.
   const cache = yield* makeLimitedThreadCache({
-    held: (environmentId) =>
-      SubscriptionRef.getUnsafe(registry.entries).has(environmentId)
-        ? new Set(
-            Array.from(
-              activeResumes.get(environmentId)?.keys() ?? [],
-              (key) => parseThreadKey(key).threadId,
-            ),
-          )
-        : null,
+    unheld,
     connection: (environmentId) =>
       registry.run(environmentId, EnvironmentSupervisor.EnvironmentSupervisor).pipe(
         Effect.map(
@@ -2006,7 +2003,6 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => () => false),
       ),
   });
-  const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
@@ -2119,17 +2115,16 @@ const make = Effect.gen(function* () {
       yield* historyController.value.reconcilePendingWork(ref.environmentId, ref.threadId);
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
-      const key = threadKey(ref);
-      // A resume entry outlives its readers by the idle TTL, so it covers both.
-      const unheld = () =>
-        activeResumes.get(ref.environmentId)?.has(key) !== true &&
-        SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
       // Without the history controller a client cannot page past a saved bounded window.
-      if (Option.isNone(historyController) || !unheld()) return;
+      if (Option.isNone(historyController) || !unheld(ref)) return;
       yield* registry
         .run(
           ref.environmentId,
-          saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
+          saveLatestThreadPage(ref.threadId, () => unheld(ref), {
+            cache,
+            snapshotLoader,
+            historyGap,
+          }),
         )
         .pipe(
           Effect.catch((error) =>
