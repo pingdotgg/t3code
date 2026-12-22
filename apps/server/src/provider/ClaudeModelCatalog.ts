@@ -259,6 +259,19 @@ export function claudeReportedModels(
   return { models, hasNonCatalogModels };
 }
 
+/** True while Claude Code lists only its built-in family rows, not the account's own models. */
+export function reportsOnlyClaudeFamilyAliases(
+  reported: ReadonlyArray<Pick<ClaudeModelInfo, "value">>,
+): boolean {
+  return (
+    reported.length > 0 &&
+    reported.every(({ value }) => {
+      const id = stripClaudeContextWindowSuffix(value.trim()).toLowerCase();
+      return id === "default" || CLAUDE_CODE_FAMILY_ALIASES.has(id);
+    })
+  );
+}
+
 export function resolveClaudeCatalogModel(
   catalog: ClaudeModelCatalog,
   slugOrAlias: string | null | undefined,

@@ -851,7 +851,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   );
 
   const makeClaudeCacheFixture = Effect.fnUntraced(function* (
-    state: "signed-out" | "usage-failed",
+    state: "signed-out" | "usage-failed" | "aliases-only",
   ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -866,8 +866,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           enabled: true,
           environment: [
             {
-              name:
-                state === "signed-out" ? "T3_CLAUDE_LOGIN_MARKER" : "T3_CLAUDE_USAGE_FAILS_UNTIL",
+              name: {
+                "signed-out": "T3_CLAUDE_LOGIN_MARKER",
+                "usage-failed": "T3_CLAUDE_USAGE_FAILS_UNTIL",
+                "aliases-only": "T3_CLAUDE_MODELS_MARKER",
+              }[state],
               value: recovered,
               sensitive: false,
             },
@@ -913,6 +916,17 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         }).pipe(Effect.provide(layerTest)),
     );
   }
+
+  it.effect.skipIf(windowsHost)(
+    "lists the account's models when Claude Code first reports only its aliases",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeClaudeCacheFixture("aliases-only");
+        const snapshot = yield* fixture.refresh;
+        expect(snapshot.modelsIncomplete).toBeUndefined();
+        expect(snapshot.models.map((model) => model.slug)).toContain("claude-mythos-5-2");
+      }).pipe(Effect.provide(layerTest)),
+  );
 
   it.effect(
     "shadows instances whose driver is not registered in this build without failing boot",

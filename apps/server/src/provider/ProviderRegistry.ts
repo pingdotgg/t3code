@@ -33,6 +33,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { isDifferentProviderAccount } from "@t3tools/provider-core/server/managedProvider";
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
@@ -293,10 +294,13 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
   }
 
   if (provider.driver === ProviderDriverKind.make("claudeAgent")) {
-    // Claude Code keeps one gateway model cache per Claude home, for one base URL at a time, so a
-    // ready probe can omit this instance's gateway models after another instance or a terminal
-    // `claude` on a different gateway rewrote that cache.
-    return provider.status !== "ready" || provider.modelsIncomplete === true;
+    // Claude Code keeps one model cache per Claude home, for one gateway or account at a time, so a
+    // ready probe can omit this instance's models after another instance or a terminal `claude` on
+    // a different gateway or account rewrote that cache.
+    return (
+      provider.auth.status !== "unauthenticated" &&
+      (provider.status !== "ready" || provider.modelsIncomplete === true)
+    );
   }
 
   const isAntigravity = provider.driver === ProviderDriverKind.make("antigravity");
@@ -445,7 +449,14 @@ export const mergeProviderSnapshot = (
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  const switchedClaudeAccount =
+    nextProvider.driver === ProviderDriverKind.make("claudeAgent") &&
+    isDifferentProviderAccount(previousProvider.auth, nextProvider.auth);
+  const models = mergeProviderModels(
+    nextProvider,
+    switchedClaudeAccount ? [] : previousProvider.models,
+    nextProvider.models,
+  );
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots

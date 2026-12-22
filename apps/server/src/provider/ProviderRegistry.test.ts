@@ -3606,6 +3606,63 @@ it.layer(
       ),
     );
 
+    it.effect("keeps account models when Claude Code reports only its built-in aliases", () =>
+      Effect.gen(function* () {
+        const row = (value: string) => ({ value, displayName: value, description: "" });
+        const builtIn = ["default", "opus[1m]", "fable", "sonnet", "haiku"].map(row);
+        const check = (models: typeof builtIn, email = "a@example.com") =>
+          checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            claudeCapabilities({
+              email,
+              subscriptionType: "team",
+              apiProvider: "firstParty",
+              models,
+            }),
+            { ANTHROPIC_BASE_URL: "" },
+          ).pipe(
+            Effect.map((draft) => ({
+              ...draft,
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              driver: ProviderDriverKind.make("claudeAgent"),
+            })),
+          );
+        const listsMythos = (provider: ServerProvider) =>
+          provider.models.some((model) => model.slug === "claude-mythos-5-2");
+
+        const full = yield* check([...builtIn, row("claude-opus-5"), row("claude-mythos-5-2")]);
+        const afterReset = ProviderRegistry.mergeProviderSnapshot(full, yield* check(builtIn));
+        assert.isTrue(listsMythos(afterReset));
+
+        const afterSwitch = ProviderRegistry.mergeProviderSnapshot(
+          afterReset,
+          yield* check(builtIn, "b@example.com"),
+        );
+        assert.isFalse(listsMythos(afterSwitch));
+
+        const afterSignOut = ProviderRegistry.mergeProviderSnapshot(afterReset, {
+          ...(yield* check(builtIn)),
+          status: "error",
+          auth: { status: "unauthenticated" },
+        });
+        assert.isFalse(listsMythos(afterSignOut));
+
+        const afterRevoke = ProviderRegistry.mergeProviderSnapshot(
+          afterReset,
+          yield* check([...builtIn, row("claude-opus-5")]),
+        );
+        assert.isFalse(listsMythos(afterRevoke));
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
     it.effect("reports a logged-out CLI as unauthenticated", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(

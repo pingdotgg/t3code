@@ -41,9 +41,13 @@ import {
   probeClaudeWorkspaceSnapshot,
   type ClaudeCapabilitiesProbe,
 } from "../ClaudeProvider.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  isDifferentProviderAccount,
+  makeManagedServerProvider,
+} from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
+  reportsOnlyClaudeFamilyAliases,
   resolveClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
 } from "../ClaudeModelCatalog.ts";
@@ -240,9 +244,25 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
     const lastGoodCapabilities = yield* Ref.make<ClaudeCapabilitiesProbe | undefined>(undefined);
+    const probeCapabilities = Effect.suspend(() =>
+      probeClaudeCapabilities(effectiveConfig, processEnv, stateDir),
+    );
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
-        probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
+        Effect.gen(function* () {
+          const capabilities = yield* probeCapabilities;
+          const known = yield* Ref.get(lastGoodCapabilities);
+          const isNewAccount =
+            known?.subscriptionType === undefined ||
+            isDifferentProviderAccount(capabilities, known);
+          // Claude Code reloads an account's own models only after it answered, so a second probe
+          // finds them. Later short lists keep the known models instead (see ProviderRegistry).
+          return isNewAccount &&
+            capabilities.subscriptionType !== undefined &&
+            reportsOnlyClaudeFamilyAliases(capabilities.models ?? [])
+            ? yield* probeCapabilities.pipe(Effect.orElseSucceed(() => capabilities))
+            : capabilities;
+        }).pipe(
           Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
             _tag: "fresh" as const,
             capabilities:
@@ -367,14 +387,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               ...(workspaceId ? { workspaceId } : {}),
             }
           : undefined;
-      const switchedAccount =
-        (capabilities.email !== undefined &&
-          current?.auth.email !== undefined &&
-          capabilities.email.toLowerCase() !== current.auth.email.toLowerCase()) ||
-        (workspaceId !== undefined &&
-          current?.auth.workspaceId !== undefined &&
-          workspaceId !== current.auth.workspaceId);
-      if (switchedAccount) {
+      if (current && auth && isDifferentProviderAccount(auth, current.auth)) {
         yield* Ref.set(lastGoodCapabilities, undefined);
         yield* Cache.invalidateAll(capabilitiesProbeCache);
       }

@@ -50,6 +50,17 @@ function withUsageLimits(
   return usageLimits ? { ...rest, usageLimits } : rest;
 }
 
+type ProviderAccount = Pick<ServerProvider["auth"], "email" | "workspaceId">;
+
+/** True only when both sides name an account, so a failed or signed-out probe is not a switch. */
+export function isDifferentProviderAccount(a: ProviderAccount, b: ProviderAccount): boolean {
+  const differs = (x: string | undefined, y: string | undefined) =>
+    x !== undefined && y !== undefined && x !== y;
+  return (
+    differs(a.email?.toLowerCase(), b.email?.toLowerCase()) || differs(a.workspaceId, b.workspaceId)
+  );
+}
+
 // A probe cannot know the latest version, so until enrichment looks it up again, keep the last
 // answer for the same installed version. Otherwise known updates blink out on every recheck.
 function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider): ServerProvider {
@@ -362,11 +373,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             : state.enrichmentGeneration;
           // Failed reads retain limits only for the same account and original workspace.
           const previous = state.snapshot.auth;
-          const differs = (a: string | undefined, b: string | undefined) =>
-            a !== undefined && b !== undefined && a !== b;
-          const switchedAccount =
-            differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
-            differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
+          const switchedAccount = isDifferentProviderAccount(probedSnapshot.auth, previous);
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
             : probedSnapshot.usageLimits === undefined &&

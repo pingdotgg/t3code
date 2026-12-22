@@ -14,6 +14,13 @@ const loginMarker = process.env.T3_CLAUDE_LOGIN_MARKER;
 const signedOut = loginMarker !== undefined && !NodeFS.existsSync(loginMarker);
 if (process.env.T3_CLAUDE_PROBE_LOG)
   NodeFS.appendFileSync(process.env.T3_CLAUDE_PROBE_LOG, "probe\n");
+// Like Claude Code, a launch that lists only the aliases leaves the full list for the next one.
+const modelsMarker = process.env.T3_CLAUDE_MODELS_MARKER;
+const listsAccountModels = modelsMarker !== undefined && NodeFS.existsSync(modelsMarker);
+if (modelsMarker) NodeFS.writeFileSync(modelsMarker, "");
+const models = modelsMarker
+  ? ["default", "opus[1m]", "haiku", ...(listsAccountModels ? ["claude-mythos-5-2"] : [])]
+  : [];
 const lines = NodeReadline.createInterface({ input: process.stdin });
 lines.on("line", (line) => {
   const message = JSON.parse(line);
@@ -112,7 +119,7 @@ lines.on("line", (line) => {
         response: {
           commands: [],
           agents: [],
-          models: [],
+          models: models.map((value) => ({ value, displayName: value, description: "" })),
           output_style: "default",
           available_output_styles: ["default"],
           account: signedOut
