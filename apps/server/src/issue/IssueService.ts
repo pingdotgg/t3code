@@ -157,8 +157,9 @@ function listCursorKey(project: ProjectTrackerBinding): string {
     : `${project.host} ${project.accountId}/${scope}`;
 }
 
-function viewerKey(project: ProjectTrackerBinding): string {
-  return project.accountId === null ? project.host : `${project.host} ${project.accountId}`;
+/** One signed-in account: servers on two ports of one host each have their own. */
+function viewerKey(project: ProjectTrackerBinding, server = project.address): string {
+  return project.accountId === null ? server : `${server} ${project.accountId}`;
 }
 
 function isTrackerUnusable(error: IssueTrackerError): boolean {
@@ -494,9 +495,12 @@ const make = Effect.gen(function* () {
       const key = viewerKey(project);
       if (viewerRequests.has(key)) continue;
       const request = yield* Effect.cached(
-        project.api
-          .getViewer({ cwd: project.project.workspaceRoot, host: project.address })
-          .pipe(Effect.tap((viewer) => Effect.sync(() => viewers.set(key, viewer)))),
+        project.api.getViewer({ cwd: project.project.workspaceRoot, host: project.address }).pipe(
+          Effect.tap((viewer) =>
+            // Clients know a tracker by its host alone.
+            Effect.sync(() => viewers.set(viewerKey(project, project.host), viewer)),
+          ),
+        ),
       );
       viewerRequests.set(key, request);
     }

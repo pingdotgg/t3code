@@ -9,6 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as GitLabCli from "./GitLabCli.ts";
+import * as GitLabCredentials from "./GitLabCredentials.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import { make } from "./GitLabPullRequestProvider.ts";
 
@@ -21,10 +22,13 @@ it.effect.each(["merge"] as const)(
       const readHosts: string[] = [];
       const mergedHosts: string[] = [];
       const native = yield* GitLabCli.make.pipe(
+        Effect.provideServiceEffect(GitLabCredentials.GitLabCredentials, GitLabCredentials.make),
         Effect.provide(
           TestSourceControlHost.layer({
             process: {
               run: (input) => {
+                if (input.args[0] === "config" || input.args[0] === "auth")
+                  return Effect.succeed(TestSourceControlHost.processOutput(""));
                 // glab prefers a remote named `gitlab` to `origin`. The checkout's
                 // selected repository must still own every request and mutation.
                 const host = input.env?.GITLAB_HOST ?? otherHost;

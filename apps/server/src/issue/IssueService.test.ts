@@ -477,6 +477,38 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("lists each GitLab port's authored issues as the account signed in there", () =>
+    Effect.gen(function* () {
+      const viewers = new Map<string, string>();
+      const service = yield* makeService({
+        projects: ["gitlab.example.com:8080", "gitlab.example.com"].map((host, index) =>
+          project({
+            id: `p${index}`,
+            repository: `group/p${index}`,
+            provider: "gitlab",
+            host,
+            protocol: "http",
+          }),
+        ),
+        trackers: [
+          fakeTracker({
+            kind: IssueTrackerKind.make("gitlab"),
+            getViewer: ({ host }) => Effect.succeed(host.endsWith(":8080") ? "alice" : "bob"),
+            listIssues: (input) => {
+              if (input.involvement !== "all") viewers.set(input.host, input.viewer);
+              return Effect.succeed({ items: [], nextCursor: null });
+            },
+          }),
+        ],
+      });
+      yield* service.list({ state: "open", involvement: "authored" });
+      expect(Object.fromEntries(viewers)).toEqual({
+        "gitlab.example.com:8080": "alice",
+        "gitlab.example.com": "bob",
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;

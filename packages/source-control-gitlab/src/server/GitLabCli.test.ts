@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
+import * as GitLabCredentials from "./GitLabCredentials.ts";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
 const layer = it.layer(
@@ -327,6 +328,72 @@ layer("GitLabCli.layer", (it) => {
   );
 
   it.effect.each([
+    {
+      name: "the login named for it, ahead of another that reaches it",
+      logins: { "gitlab.example.com": "gitlab.example.com:8080", "gitlab.example.com:8080": null },
+      environment: {},
+      expected: "gitlab.example.com:8080",
+    },
+    {
+      name: "a portless login whose api_host is it",
+      logins: {
+        "ssh.example.com": "gitlab.example.com:8080",
+        "gitlab.example.com": "gitlab.example.com:8080",
+      },
+      environment: {},
+      expected: "gitlab.example.com",
+    },
+    {
+      name: "itself when the portless login is another server's",
+      logins: { "gitlab.example.com": "gitlab.example.com" },
+      environment: {},
+      expected: "gitlab.example.com:8080",
+    },
+    {
+      name: "the environment's host when GITLAB_API_HOST is it",
+      logins: {},
+      environment: {
+        GITLAB_HOST: "gitlab.example.com",
+        GITLAB_API_HOST: "gitlab.example.com:8080",
+      },
+      expected: "gitlab.example.com",
+    },
+  ])("reaches a server on a custom port through $name", ({ logins, environment, expected }) =>
+    Effect.gen(function* () {
+      const hosts: Array<string | undefined> = [];
+      const glab = yield* GitLabCli.make.pipe(
+        Effect.provideServiceEffect(GitLabCredentials.GitLabCredentials, GitLabCredentials.make),
+        Effect.provide(
+          TestSourceControlHost.layer({
+            process: {
+              run: (input) => {
+                if (input.args[0] === "config") return Effect.succeed(processOutput(""));
+                if (input.args[0] === "auth")
+                  return Effect.succeed(
+                    processOutput(
+                      Object.entries(logins)
+                        .map(
+                          ([name, api]) =>
+                            `${name}\n  ✓ REST API Endpoint: http://${api ?? name}/api/v4/\n`,
+                        )
+                        .join(""),
+                    ),
+                  );
+                hosts.push(input.env?.GITLAB_HOST);
+                return Effect.succeed(processOutput("{}"));
+              },
+            },
+          }),
+        ),
+        Effect.provideService(HostProcess.Environment, environment),
+      );
+      yield* glab.execute({ cwd: "/repo", host: "gitlab.example.com:8080", args: ["api", "user"] });
+
+      assert.deepStrictEqual(hosts, [expected]);
+    }),
+  );
+
+  it.effect.each([
     { remote: "git@gitlab.com:group/project.git", reference: "42", withheld: {} },
     {
       remote: "https://gitlab.example.com/group/project.git",
@@ -344,6 +411,7 @@ layer("GitLabCli.layer", (it) => {
       Effect.gen(function* () {
         const environments: Array<unknown> = [];
         const glab = yield* GitLabCli.make.pipe(
+          Effect.provideServiceEffect(GitLabCredentials.GitLabCredentials, GitLabCredentials.make),
           Effect.provide(
             TestSourceControlHost.layer({
               process: {

@@ -28,6 +28,7 @@ import {
   withSourceProjectPath,
 } from "./gitLabMergeRequests.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as GitLabCredentials from "./GitLabCredentials.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
@@ -529,6 +530,20 @@ export const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const defaultGitLabHost = defaultHost(environment);
   const defaultHostname = defaultGitLabHost.replace(/:\d+$/, "");
+  const credentials = yield* GitLabCredentials.GitLabCredentials;
+
+  // glab finds a login by its name alone, and a server on a custom port may be signed in under a
+  // name without it, with the port in `api_host`.
+  const loginHost = (host: string) => {
+    const address = hostOf(host);
+    if (!/:\d+$/.test(address)) return Effect.succeed(host);
+    if (
+      address === hostOf(environment.GITLAB_API_HOST ?? "") &&
+      address.replace(/:\d+$/, "") === defaultGitLabHost
+    )
+      return Effect.succeed(defaultGitLabHost);
+    return credentials.login(address).pipe(Effect.map(Option.getOrElse(() => host)));
+  };
 
   // With no host named, glab picks one from the checkout's remotes.
   const checkoutHasOtherHost = (cwd: string) =>
@@ -555,7 +570,8 @@ export const make = Effect.gen(function* () {
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
   ) {
-    const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
+    const host = input.host === undefined ? undefined : yield* loginHost(input.host);
+    const namedHosts = [host, input.callerNamedHost].filter((host) => host !== undefined);
     const withholdToken =
       namedHosts.length > 0
         ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
@@ -568,7 +584,7 @@ export const make = Effect.gen(function* () {
         cwd: input.cwd,
         env: {
           // glab may otherwise prefer a different checkout remote.
-          ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
+          ...(host === undefined ? {} : { GITLAB_HOST: host }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
         classifyFailure: classifyGlabFailure,
@@ -948,4 +964,4 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(GitLabCli, make);
+export const layer = Layer.effect(GitLabCli, make).pipe(Layer.provide(GitLabCredentials.layer));
