@@ -58,6 +58,10 @@ function antigravityModelPool(provider: ServerProvider, model: string) {
   return family === undefined ? undefined : family === "gemini" ? "gemini" : "3p";
 }
 
+function latestResetFirst(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow) {
+  return (resetMillis(b) ?? 0) - (resetMillis(a) ?? 0);
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -86,7 +90,7 @@ export function exhaustedUsageWindow(
   if (model === null) {
     const limits = exhausted
       .filter((window) => !window.modelIds && !window.providerIds)
-      .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
+      .sort(latestResetFirst);
     switch (provider?.driver) {
       case "claudeAgent": {
         // Extra spend is a fallback when the subscription includes rolling allowances.
@@ -125,7 +129,7 @@ export function exhaustedUsageWindow(
     }
     case "antigravity": {
       const modelPool = antigravityModelPool(provider, model);
-      return exhausted.find((window) => {
+      return exhausted.sort(latestResetFirst).find((window) => {
         const pool = window.id.match(/^(gemini|3p)-/)?.[1];
         return pool === undefined || modelPool === undefined || pool === modelPool;
       });
@@ -148,20 +152,21 @@ export function modelCooldownWindow(
 ) {
   const windows = provider.usageLimits?.windows;
   if (provider.driver === "antigravity") {
-    if (
-      antigravityModelPool(provider, model) !== "3p" ||
-      exhaustedUsageWindow(provider, now, model)
-    )
-      return;
+    if (antigravityModelPool(provider, model) !== "3p") return;
+    const exhausted = exhaustedUsageWindow(provider, now, model);
+    // A different exhausted window can extend the hold but cannot shorten it.
+    if (exhausted) return (resetMillis(exhausted) ?? 0) > reset ? exhausted : undefined;
+
     const thirdParty = windows?.filter(({ id }) => id.startsWith("3p-")) ?? [];
     // "Resets in" is timed locally, while agy usage reports whole seconds.
     // If both allowances have room, we don't need to identify which one ran out.
     const bothAvailable =
       thirdParty.some(({ kind }) => kind === "session") &&
       thirdParty.some(({ kind }) => kind === "weekly");
-    return thirdParty.find(
-      ({ resetsAt }) => bothAvailable || Math.abs(Date.parse(resetsAt ?? "") - reset) < 1_000,
-    );
+    return thirdParty.find((window) => {
+      const at = resetMillis(window);
+      return bothAvailable || (at !== null && Math.abs(at - reset) < 1_000);
+    });
   }
   return windows?.find(
     (window) => !windowLimitsModel(window, null) && windowLimitsModel(window, model),

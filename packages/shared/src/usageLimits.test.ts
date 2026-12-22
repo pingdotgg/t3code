@@ -55,7 +55,7 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
   };
 }
 
-it("recognizes a third-party refill when Antigravity reports a relative reset", () => {
+it("reconciles a relative Antigravity reset against third-party allowances", () => {
   const weekly = {
     id: "3p-weekly",
     kind: "weekly",
@@ -66,7 +66,7 @@ it("recognizes a third-party refill when Antigravity reports a relative reset", 
   const session = { ...window, id: "3p-5h", resetsAt: "2026-09-03T13:00:00.000Z" };
   // The relative delay is observed partway through the second reported by agy usage.
   const reset = Date.parse("2026-09-03T14:00:00.743Z");
-  const refill = (windows: readonly ServerProviderUsageWindow[], model = "claude-opus-5-5") =>
+  const cooldown = (windows: readonly ServerProviderUsageWindow[], model = "claude-opus-5-5") =>
     modelCooldownWindow(
       provider({
         driver: ProviderDriverKind.make("antigravity"),
@@ -77,14 +77,19 @@ it("recognizes a third-party refill when Antigravity reports a relative reset", 
       reset,
     );
 
-  expect(refill([{ ...weekly, id: "gemini-weekly" }, session])).toBeUndefined();
-  expect(refill([weekly, session], "gemini-4-carbon")).toBeUndefined();
-  expect(refill([weekly, { ...session, usedPercent: 100 }])).toBeUndefined();
-  expect(refill([weekly])).toEqual(weekly);
+  const spentSession = { ...session, usedPercent: 100 };
+  expect(cooldown([{ ...weekly, id: "gemini-weekly" }, session])).toBeUndefined();
+  expect(cooldown([weekly, session], "gemini-4-carbon")).toBeUndefined();
+  expect(cooldown([weekly, spentSession])).toBeUndefined();
+  expect(cooldown([weekly])).toEqual(weekly);
 
   const shifted = { ...weekly, resetsAt: "2026-09-03T14:03:00.000Z" };
-  expect(refill([shifted])).toBeUndefined();
-  expect(refill([session, shifted])).toBeDefined();
+  expect(cooldown([shifted])).toBeUndefined();
+  expect(cooldown([session, shifted])).toBeDefined();
+
+  const spentWeekly = { ...shifted, usedPercent: 100 };
+  const gemini = { ...spentWeekly, id: "gemini-weekly", resetsAt: "2026-09-04T00:00:00.000Z" };
+  expect(cooldown([spentSession, spentWeekly, gemini])).toEqual(spentWeekly);
 });
 
 describe("new thread model fallback", () => {
