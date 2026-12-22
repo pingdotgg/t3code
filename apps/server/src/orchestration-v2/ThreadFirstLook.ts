@@ -1,5 +1,6 @@
 import { ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -29,7 +30,8 @@ const FIRST_LOOK_POLICY = {
 
 /**
  * The end of a thread, with finished work folded to its header. It is a bounded snapshot without
- * the records its rows do not name, so a client can draw it but must not apply events to it.
+ * the records that only events need, so a client can draw it but must not apply events to it.
+ * Subagent records stay whole: clients count a turn's agents from them, not from its rows.
  */
 const buildThreadFirstLook = Effect.fn("ThreadFirstLook.build")(function* (threadId: ThreadId) {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -92,9 +94,10 @@ const buildThreadFirstLook = Effect.fn("ThreadFirstLook.build")(function* (threa
  * The index walk stops at the limit. With fewer matches it reads every thread changed since then.
  */
 const finishedThreadIds = Effect.fn("ThreadFirstLook.finishedThreadIds")(function* (
-  updatedAfter: string,
+  updatedAfter: DateTime.Utc,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const after = DateTime.formatIso(updatedAfter);
   const field = (path: string) =>
     sql`CASE WHEN json_valid(thread.payload_json) THEN json_extract(thread.payload_json, ${sql.literal(`'${path}'`)}) END`;
   const rows = yield* sql<{ readonly thread_id: string }>`
@@ -110,12 +113,12 @@ const finishedThreadIds = Effect.fn("ThreadFirstLook.finishedThreadIds")(functio
       LIMIT 1
     )
     WHERE thread.deleted_at IS NULL AND thread.archived_at IS NULL
-      AND thread.updated_at > ${updatedAfter}
+      AND thread.updated_at > ${after}
       AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
       AND ${field("$.lineage.sideChat")} IS NOT 1
       AND ${field("$.settledOverride")} IS NOT 'settled'
       AND ${field("$.lineage.workflowStep")} IS NOT 1
-      AND (latest.completed_at > ${updatedAfter} OR latest.status = 'waiting')
+      AND (latest.completed_at > ${after} OR latest.status = 'waiting')
     ORDER BY thread.updated_at DESC
     LIMIT ${MAX_THREAD_FIRST_LOOKS}
   `;
@@ -127,7 +130,7 @@ const finishedThreadIds = Effect.fn("ThreadFirstLook.finishedThreadIds")(functio
  * server answers with the ones it built in time: the client's full pages wait for this answer.
  */
 export const loadThreadFirstLooks = Effect.fn("ThreadFirstLook.load")(function* (
-  updatedAfter: string,
+  updatedAfter: DateTime.Utc,
 ) {
   const looks: Array<Effect.Success<ReturnType<typeof buildThreadFirstLook>>> = [];
   let bytes = 0;
@@ -144,8 +147,10 @@ export const loadThreadFirstLooks = Effect.fn("ThreadFirstLook.load")(function* 
       ),
     );
     if (look === null) continue;
-    bytes += estimateSerializedBytes(look);
-    if (looks.length > 0 && bytes > MAX_FIRST_LOOKS_BYTES) break;
+    // One huge message must not hold back the other threads: its thread waits for its full page.
+    const size = estimateSerializedBytes(look);
+    if (bytes + size > MAX_FIRST_LOOKS_BYTES) continue;
+    bytes += size;
     looks.push(look);
   }
   return looks;

@@ -6881,6 +6881,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             rowLimit: window.rowLimit,
             userTurnLimit: window.userTurnLimit,
             deferWork: window.deferWork,
+            inlineWorkItemLimit: window.inlineWorkItemLimit,
             requiredRunId: forkedFrom.runId,
             forkRunIdsJson: yield* encodeForkRunIds(inheritedRunIds),
             suppressLocal: anchor === undefined || anchorIsInDescendant,

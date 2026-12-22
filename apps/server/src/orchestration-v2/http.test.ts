@@ -737,6 +737,13 @@ it.effect("answers a first look for each listed thread that finished after a tim
       events: [
         ...seed("finished-first", 10, 1),
         ...seed("finished-last", 30, 9),
+        ...seed("finished-fork", 20, 1, {
+          forkedFrom: {
+            type: "run",
+            threadId: ThreadId.make("finished-last"),
+            runId: RunId.make("finished-last:run:8"),
+          },
+        }),
         ...seed("finished-before", 4, 1),
         ...seed("running", null, 2),
         ...seed("settled", 20, 1, { settledOverride: "settled", settledAt: at(20) }),
@@ -747,7 +754,8 @@ it.effect("answers a first look for each listed thread that finished after a tim
     const request = Effect.promise(() =>
       handler(
         new Request(
-          `http://localhost/api/orchestration/first-looks?updatedAfter=${encodeURIComponent(DateTime.formatIso(at(5)))}`,
+          // Minute 5 as another time zone writes it, so comparing it as text would match nothing.
+          `http://localhost/api/orchestration/first-looks?updatedAfter=${encodeURIComponent("2026-09-30T02:05:00+02:00")}`,
           { headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT } },
         ),
       ),
@@ -758,10 +766,11 @@ it.effect("answers a first look for each listed thread that finished after a tim
     const looks = body.looks.map((look) => decodeBoundedThreadSnapshot(look));
     expect(looks.map((look) => look.projection.thread.id)).toEqual([
       "finished-last",
+      "finished-fork",
       "finished-first",
     ]);
 
-    const [last] = looks;
+    const [last, fork] = looks;
     const rows = last!.projection.visibleTurnItems.map((row) => row.item);
     // Whole turns from the end, each one its prompt, one header for its work, and its reply.
     expect(rows.slice(-3).map((item) => [item.type, item.deferredWork?.itemCount])).toEqual([
@@ -774,6 +783,17 @@ it.effect("answers a first look for each listed thread that finished after a tim
     expect(last!.hasMoreHistory).toBe(true);
     expect(last!.historyCursor).not.toBeNull();
     expect(last!.projection.runs.length).toBeLessThan(9);
+    // The turns a fork inherits fold like its own.
+    const inherited = fork!.projection.visibleTurnItems.filter(
+      (row) => row.visibility === "inherited",
+    );
+    expect(
+      inherited.slice(-3).map((row) => [row.item.type, row.item.deferredWork?.itemCount]),
+    ).toEqual([
+      ["user_message", undefined],
+      ["command_execution", 3],
+      ["assistant_message", undefined],
+    ]);
 
     allowed = false;
     expect((yield* request).status).toBe(403);

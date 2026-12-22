@@ -65,7 +65,6 @@ import {
   DpopFailureReason,
   AuthSessionId,
   ForwardCompatibleOptional,
-  IsoDateTime,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -802,7 +801,7 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
 
 export const EnvironmentOrchestrationThreadFirstLooksQuery = Schema.Struct({
   /** The newest `updatedAt` among the client's rows, by the server's clock. */
-  updatedAfter: IsoDateTime,
+  updatedAfter: Schema.DateTimeUtcFromString,
 });
 
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
