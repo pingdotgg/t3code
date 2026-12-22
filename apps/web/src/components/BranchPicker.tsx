@@ -109,6 +109,7 @@ export function BranchPicker({
       {children}
       <ComboboxPopup {...popupProps}>
         <ComboboxSearchInput
+          dir="ltr"
           pending={isLoadingRefs || isFetchingNextPage}
           placeholder={gt`Search refs...`}
           value={query}

@@ -372,6 +372,7 @@ export default function ProjectScriptsControl({
               {...(isPanel ? { className: THREAD_DETAILS_PANEL_ICON_CLASS } : {})}
             />
             <span
+              dir="auto"
               className={cn(
                 "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
                 isPanel &&

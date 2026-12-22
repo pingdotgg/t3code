@@ -1,3 +1,4 @@
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg } from "gt-i18n";
 import type {
   EnvironmentId,
@@ -191,7 +192,7 @@ export function ThreadFilesInspectorPane(props: {
       environmentId={props.environmentId}
       threadId={props.threadId}
       initialDirectory={props.initialDirectory ?? ""}
-      selectedPath={props.selectedPath ?? null}
+      selectedPath={props.selectedPath ? projectEntryPath(props.selectedPath) : null}
       onOpenFile={(path) => {
         if (inspectorPane?.presentedInSheet) {
           inspectorPane.closeAndRun(() => props.onSelectFile(path));
@@ -413,7 +414,7 @@ function ThreadFilesBrowser(props: {
         return { ...current, expandedPaths: next };
       });
     },
-    onOpenFile: props.onOpenFile,
+    onOpenFile: (path) => props.onOpenFile(projectPanelPath(path)),
   };
 
   // The native List owns its rows outside React.

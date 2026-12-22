@@ -324,7 +324,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     layout.defaultHintTextColor = ColorStateList.valueOf(menu.muted)
     layout.hintTextColor = ColorStateList.valueOf(colors.cursor)
     layout.placeholderTextColor = ColorStateList.valueOf(colors.placeholder)
-    layout.cursorColor = ColorStateList.valueOf(colors.cursor)
+    // Material's setter calls EditText.getTextCursorDrawable, which API 26-28 lack.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      layout.cursorColor = ColorStateList.valueOf(colors.cursor)
+    }
     layout.setEndIconTintList(ColorStateList.valueOf(menu.muted))
     edit.setTextColor(colors.text)
     edit.highlightColor = colors.selection
