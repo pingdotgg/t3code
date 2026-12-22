@@ -2693,7 +2693,9 @@ function renderFeedEntry(
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
     const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
     const showAssistantMeta =
-      entry.terminalAssistant && message.runId !== props.unsettledTurnId && !message.streaming;
+      entry.terminalAssistant &&
+      !(props.unsettledTurnId !== null && message.runId === props.unsettledTurnId) &&
+      !message.streaming;
     const modelSwitch =
       message.projectedItem?.item.type === "user_message"
         ? message.projectedItem.item.modelSwitch

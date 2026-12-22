@@ -1695,12 +1695,22 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun, feedCache);
-    const lastAnswerByRun = new Map<RunId, string>();
+    const lastAnswerByResponse = new Map<string, string>();
+    let nullRunResponseIndex = 0;
     for (const entry of feed) {
-      if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId)
-        lastAnswerByRun.set(entry.message.runId, entry.message.id);
+      if (entry.type !== "message") continue;
+      if (entry.message.role === "user") {
+        nullRunResponseIndex += 1;
+        continue;
+      }
+      if (entry.message.role === "assistant") {
+        const key = entry.message.runId
+          ? `run:${entry.message.runId}`
+          : `unkeyed:${nullRunResponseIndex}`;
+        lastAnswerByResponse.set(key, entry.message.id);
+      }
     }
-    const terminalAnswers = new Set(lastAnswerByRun.values());
+    const terminalAnswers = new Set(lastAnswerByResponse.values());
     const showSetupFoldChip =
       worktreeSetupProps !== null &&
       worktreeSetupHandedOff(worktreeSetupProps) &&
