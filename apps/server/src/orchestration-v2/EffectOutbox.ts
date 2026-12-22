@@ -310,8 +310,9 @@ export interface EffectOutboxV2Shape {
   readonly hasUnsettledContinuation: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
-  readonly listUnsettledCheckpointCaptureEffectIds: (
+  readonly listUnsettledEffectIds: (
     threadId: ThreadId,
+    effectType: "checkpoint.capture" | "provider-runtime.continue",
   ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   /** With a message id, only the steers that deliver that message. */
   readonly listUnsettledSteerEffectIds: (
@@ -758,16 +759,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
-      listUnsettledCheckpointCaptureEffectIds: Effect.fn(
-        "EffectOutbox.listUnsettledCheckpointCaptureEffectIds",
-      )(
-        (threadId) =>
+      listUnsettledEffectIds: Effect.fn("EffectOutbox.listUnsettledEffectIds")(
+        (threadId, effectType) =>
           sql<{ readonly effect_id: string }>`
             SELECT effect_id
             FROM orchestration_v2_effect_outbox
             WHERE thread_id = ${threadId}
               AND status IN ('pending', 'running')
-              AND effect_type = 'checkpoint.capture'
+              AND effect_type = ${effectType}
             ORDER BY created_at ASC, effect_id ASC
           `,
         (effect) =>
@@ -775,8 +774,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             NodeSqliteClient.readOnly,
             Effect.map((rows) => rows.map(({ effect_id }) => effect_id)),
             Effect.mapError(
-              (cause) =>
-                new EffectOutboxError({ operation: "list-unsettled-checkpoint-captures", cause }),
+              (cause) => new EffectOutboxError({ operation: "list-unsettled-effects", cause }),
             ),
           ),
       ),
