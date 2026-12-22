@@ -737,9 +737,20 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     access: "allowed" | "unasked" = "allowed",
   ) {
-    const entries = Object.entries(settings.providerInstances).filter(
-      ([, instance]) => instance.driver === driver.driverKind,
-    );
+    const entries = Object.entries(settings.providerInstances).filter(([, instance]) => {
+      if (instance.driver !== driver.driverKind) return false;
+      if (driver.usage?.provider !== "dsh") return true;
+      const config = instance.config;
+      return (
+        typeof config === "object" &&
+        config !== null &&
+        "source" in config &&
+        config.source === "local" &&
+        "commandPath" in config &&
+        typeof config.commandPath === "string" &&
+        /(?:^|[\\/])dsh(?:-acp)?(?:\.exe)?$/i.test(config.commandPath)
+      );
+    });
     const defaultId = defaultInstanceIdForDriver(driver.driverKind);
     if (
       driver.metadata.hasDefaultInstance !== false &&

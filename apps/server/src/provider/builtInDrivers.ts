@@ -1,3 +1,5 @@
+import type * as SqlClient from "effect/sql/SqlClient";
+import { recordedAcpUsage } from "../usage/recordedAcpUsage.ts";
 import {
   AcpRegistryDriver,
   type AcpRegistryDriverEnv,
@@ -42,6 +44,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
 ];
 
 export type BuiltInUsageReadersEnv =
+  | SqlClient.SqlClient
   | ProviderUsageReaderEnv<typeof ClaudeDriver>
   | ProviderUsageReaderEnv<typeof CodexDriver>
   | ProviderUsageReaderEnv<typeof OpenCodeDriver>
@@ -61,4 +64,5 @@ export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
   MuseDriver,
   AntigravityDriver,
   CursorDriver,
+  { ...AcpRegistryDriver, usage: recordedAcpUsage },
 ];

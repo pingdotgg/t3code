@@ -15,6 +15,7 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "antigravity",
   "pi",
   "muse",
+  "dsh",
 ];
 
 export function usageProviderKind(driver: string): UsageProviderKind | null {
@@ -31,6 +32,7 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   antigravity: "Antigravity",
   pi: "Pi",
   muse: "Muse Code",
+  dsh: "dsh",
 };
 
 export function useProviderColors(): Record<UsageProviderKind, string> {
