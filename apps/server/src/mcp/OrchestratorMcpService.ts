@@ -3856,6 +3856,8 @@ const make = Effect.gen(function* () {
                   interactionMode,
                   branch: parent.thread.branch,
                   worktreePath: parent.thread.worktreePath,
+                  // It shares the parent's checkout, so its edits wait for a move of its own too.
+                  ...(parent.thread.autoWorktree === true ? { autoWorktree: true } : {}),
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),
