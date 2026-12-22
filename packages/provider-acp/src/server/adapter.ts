@@ -3131,6 +3131,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? undefined
             : flavor.extractSubagentUpdate?.(tool);
         let turnAttached = yield* Deferred.make<boolean>();
+        const resolveTurnAttached = Effect.fnUntraced(function* (attached: boolean) {
+          const next = yield* Deferred.make<boolean>();
+          const waiting = turnAttached;
+          turnAttached = next;
+          yield* Deferred.succeed(waiting, attached);
+        });
         const activeSessionId = yield* Ref.make<string | null>(null);
         // Tracks a session reopened via `session/resume` until its first non-continuation prompt.
         const resumedSessionAwaitingFirstPrompt = yield* Ref.make<string | null>(null);
@@ -7823,17 +7829,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           });
 
-        const offerContinuationRun = Effect.fnUntraced(function* (
+        const offerContinuation = Effect.fnUntraced(function* (
           sessionId: string,
           source: "worker" | "provider" = "provider",
         ) {
           if (continuationRequests === undefined) {
-            return false;
+            return { offered: false, waitingTurn: null } as const;
           }
           const pending = yield* continuationPermit.withPermit(
             Effect.gen(function* () {
-              if (yield* Ref.get(continuationClosed)) return Option.none();
-              if (yield* Ref.get(stoppedRunQuarantine)) return Option.none();
+              if (yield* Ref.get(continuationClosed)) return { kind: "none" as const };
+              if (yield* Ref.get(stoppedRunQuarantine)) return { kind: "none" as const };
               if (yield* Ref.get(continuationRequested)) {
                 // This completion piggybacks on the already-offered wake, so attach its ids to it.
                 const unassigned = yield* Ref.getAndSet(
@@ -7846,10 +7852,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (current) => new Set([...current, ...unassigned]),
                   );
                 }
-                return Option.none();
+                return { kind: "piggyback" as const, waitingTurn: turnAttached };
               }
               const route = yield* Ref.get(lastTurnRoute);
-              if (route === null) return Option.none();
+              if (route === null) return { kind: "none" as const };
               const claimed = yield* Ref.getAndSet(unassignedEndedDetachedAwaitedIds, new Set());
               yield* Ref.set(activeContinuationEndedAwaitedIds, claimed);
               yield* Ref.set(continuationRequested, source);
@@ -7861,11 +7867,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 reports,
                 { reports, offered: new Set(reports.keys()) },
               ]);
-              return Option.some({ route, generation, reports });
+              return {
+                kind: "offer" as const,
+                route,
+                generation,
+                reports,
+                waitingTurn: turnAttached,
+              };
             }),
           );
-          if (Option.isNone(pending)) return false;
-          const { route, generation, reports } = pending.value;
+          if (pending.kind === "none") return { offered: false, waitingTurn: null } as const;
+          if (pending.kind === "piggyback") {
+            return { offered: false, waitingTurn: pending.waitingTurn } as const;
+          }
+          const { route, generation, reports, waitingTurn } = pending;
           const notification = backgroundWorkNotification([...reports.values()]);
           yield* Effect.logInfo("orchestration-v2.acp-wake-turn-detected", {
             driver,
@@ -7876,6 +7891,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const clearOwner = Effect.gen(function* () {
             if ((yield* Ref.get(continuationGeneration)) !== generation) return;
             yield* Ref.set(continuationRequested, false);
+            yield* Ref.update(wakeBuffer, (current) =>
+              current.filter((notification) => notification.sessionId !== sessionId),
+            );
+            yield* Ref.update(wakeReports, ({ reports, offered }) => ({
+              reports: new Map([...reports].filter(([key]) => !offered.has(key))),
+              offered: noWakeReports.offered,
+            }));
             const ownedEndedIds = yield* Ref.getAndSet(
               activeContinuationEndedAwaitedIds,
               new Set(),
@@ -7883,6 +7905,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (!(yield* Ref.get(stoppedRunQuarantine))) {
               yield* reconcileSettledDetachedAwaitedTasks(sessionId, ownedEndedIds);
             }
+            yield* resolveTurnAttached(false);
           });
           const clearIfCurrent = () => continuationPermit.withPermit(clearOwner);
           yield* continuationRequests.offer({
@@ -7914,8 +7937,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }),
               ),
           });
-          return true;
+          return { offered: true, waitingTurn } as const;
         });
+
+        const offerContinuationRun = (
+          sessionId: string,
+          source: "worker" | "provider" = "provider",
+        ) => Effect.map(offerContinuation(sessionId, source), ({ offered }) => offered);
 
         const applyLateBackgroundMutation = Effect.fnUntraced(function* (
           sessionId: string,
@@ -8344,8 +8372,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 const sessionId = yield* Ref.get(activeSessionId);
-                if (sessionId !== null) yield* offerContinuationRun(sessionId);
-                return turnAttached;
+                if (sessionId === null) return false;
+                const { waitingTurn } = yield* offerContinuation(sessionId);
+                return waitingTurn ?? false;
               }),
             );
             if (Option.isNone(waiting)) return yield* Effect.never;
@@ -9392,9 +9421,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const cancelPendingRuntimeRequests = Effect.fnUntraced(function* (
           options: { readonly stopMcpCalls: boolean } = { stopMcpCalls: true },
         ) {
-          const waiting = turnAttached;
-          turnAttached = yield* Deferred.make<boolean>();
-          yield* Deferred.succeed(waiting, false);
+          yield* resolveTurnAttached(false);
           // session/cancel does not end the agent's MCP calls; T3 runs them, so it stops them.
           if (options.stopMcpCalls && runtimeMcpBridge !== undefined) {
             yield* runtimeMcpBridge.stopCalls;
@@ -13312,9 +13339,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 reconcileOutlivingSubagents(context, { allowIdle: false }),
               );
             }
-            const attached = turnAttached;
-            turnAttached = yield* Deferred.make<boolean>();
-            yield* Deferred.succeed(attached, true);
+            yield* resolveTurnAttached(true);
             // Every attach ends the deferred-terminal contract, but only the
             // queued provider continuation owns wake traffic. A user turn may
             // start before that continuation and must leave its buffer intact.

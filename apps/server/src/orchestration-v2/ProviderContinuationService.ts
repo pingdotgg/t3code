@@ -91,7 +91,10 @@ export const layer = Layer.effectDiscard(
             ? [event.payload.id]
             : [],
         )[0];
-        if (runId === undefined) return;
+        if (runId === undefined) {
+          yield* onRunEndedWithoutStarting();
+          return;
+        }
         yield* threads
           .streamStoredEventsFrom({
             threadId: request.threadId,
@@ -109,7 +112,10 @@ export const layer = Layer.effectDiscard(
             Effect.flatMap((ended) =>
               Option.isSome(ended) &&
               ended.value.event.type === "run.updated" &&
-              ended.value.event.payload.startedAt === null
+              (ended.value.event.payload.startedAt === null ||
+                (request.delivery !== "message_text" &&
+                  ended.value.event.payload.providerThreadId !== null &&
+                  ended.value.event.payload.providerThreadId !== request.providerThreadId))
                 ? onRunEndedWithoutStarting()
                 : Effect.void,
             ),
@@ -131,15 +137,28 @@ export const layer = Layer.effectDiscard(
       const completion = request.delegatedCompletion;
       return yield* threads.getThreadRecords(
         request.threadId,
-        ["messages", "runs", "providerTurns"],
+        ["messages", "runs", "providerTurns", "providerThreads"],
         completion === undefined
-          ? { messageIds: [], runIds: [], providerTurnIds: [] }
+          ? {
+              messageIds: [],
+              runIds: [],
+              providerTurnIds: [],
+              providerThreadIds: [request.providerThreadId],
+            }
           : {
               messageIds: [completion.messageId],
+              providerThreadIds: [],
               mailboxDelivery: completion,
             },
       );
     });
+
+    const retireWake = (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
+      request.clearIfCurrent !== undefined
+        ? request.clearIfCurrent()
+        : request.dispatchIfCurrent !== undefined
+          ? request.dispatchIfCurrent(Effect.void)
+          : Effect.void;
 
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
@@ -154,11 +173,7 @@ export const layer = Layer.effectDiscard(
               delegatedCompletionRetryKey(request, request.delegatedCompletion),
             );
           }
-          if (request.clearIfCurrent !== undefined) {
-            yield* request.clearIfCurrent();
-          } else if (request.dispatchIfCurrent !== undefined) {
-            yield* request.dispatchIfCurrent(Effect.void);
-          }
+          yield* retireWake(request);
           return;
         }
         if (request.delegatedCompletion !== undefined) {
@@ -262,6 +277,25 @@ export const layer = Layer.effectDiscard(
               }),
             );
           yield* clearRetryAttempt(retryKey);
+          return;
+        }
+        const originProviderThread = projection.providerThreads.find(
+          (candidate) => candidate.id === request.providerThreadId,
+        );
+        const staleBufferedWake =
+          request.delivery !== "message_text" &&
+          ((projection.thread.activeProviderThreadId !== null &&
+            projection.thread.activeProviderThreadId !== request.providerThreadId) ||
+            (originProviderThread !== undefined &&
+              originProviderThread.providerInstanceId !== projection.thread.providerInstanceId));
+        if (staleBufferedWake) {
+          yield* Effect.logInfo("orchestration-v2.provider-continuation.provider-switched", {
+            threadId: request.threadId,
+            providerThreadId: request.providerThreadId,
+            activeProviderThreadId: projection.thread.activeProviderThreadId,
+            providerInstanceId: projection.thread.providerInstanceId,
+          });
+          yield* retireWake(request);
           return;
         }
         const messageId =

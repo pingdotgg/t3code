@@ -1829,6 +1829,75 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "cancels a detached permission request and drops buffered wake state when its continuation is cleared",
+    () =>
+      Effect.gen(function* () {
+        const agy = yield* openRunningCommand(
+          { IsDaemon: true, WaitMsBeforeAsync: 500 },
+          { onFollowUpPrompt: () => Effect.succeed(END_TURN) },
+        );
+        assert.equal((yield* agy.thread.turn("chart")).terminal.status, "completed");
+
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* Queue.take(agy.offered);
+        yield* agy.send(u.msg("Late reply from switched provider."));
+        assert.lengthOf(agy.offers, 1);
+        assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+        const followUp = {
+          toolCallId: "call_analyze_cleared",
+          kind: "execute",
+          title: "node analyze.mjs",
+        } as const;
+        const permFiber = yield* agy
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: { ...followUp, status: "pending" },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "deny", name: "Deny", kind: "reject_once" },
+            ],
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* agy.offers[0]!.clearIfCurrent!();
+        assert.deepEqual(yield* Fiber.join(permFiber), {
+          outcome: { outcome: "cancelled" },
+        });
+        assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+        assert.equal(
+          (yield* agy.thread.turn("back on this provider")).terminal.status,
+          "completed",
+        );
+        const nextPerm = yield* agy
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: {
+              toolCallId: "call_after_return",
+              kind: "execute",
+              title: "node next.mjs",
+              status: "pending",
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Queue.take(agy.offered);
+        assert.lengthOf(agy.offers, 2);
+        yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void);
+        const cont = yield* agy.thread.startTurn("wake", agy.continuation);
+        assert.deepEqual(yield* Fiber.join(nextPerm), {
+          outcome: { outcome: "selected", optionId: "allow" },
+        });
+        yield* TestClock.adjust("10 seconds");
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* cont.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   const abortAfter = (reason: string) =>
     `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
     "x".repeat(180000);

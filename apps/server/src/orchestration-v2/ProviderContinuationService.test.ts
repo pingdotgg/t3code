@@ -561,4 +561,126 @@ describe("ProviderContinuationService", () => {
       );
     }),
   );
+
+  it.effect.each(["after_handoff", "after_picker_switch"] as const)(
+    "drops a stale buffered wake %s, releases its latch, and still delivers message_text wakes",
+    (mode) =>
+      Effect.gen(function* () {
+        const replacement = {
+          ...modelSelection,
+          instanceId: ProviderInstanceId.make("codex-other"),
+        };
+        const runtime = ProviderReplayHarness.layerWithRegistry(
+          { name: `continuation-stale-${mode}` },
+          ProviderAdapterRegistry.layerFromAdapters([
+            idleAdapter,
+            { ...idleAdapter, instanceId: replacement.instanceId },
+          ]),
+          {
+            runEffectWorker: false,
+            settings: ProviderReplayHarness.enabledInstanceSettings({
+              driver,
+              modelSelection: replacement,
+            }),
+          },
+        );
+        yield* Effect.gen(function* () {
+          yield* createThread(threadId);
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          const makeProviderThread = (
+            id: ProviderThreadId,
+            providerInstanceId: ProviderInstanceId,
+          ) => ({
+            id,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            driver,
+            providerInstanceId,
+            providerSessionId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle" as const,
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          });
+          const handoffTarget = ProviderThreadId.make("provider-thread:handoff-target");
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`evt:origin:${mode}`),
+                type: "provider-thread.updated",
+                threadId,
+                providerInstanceId: instanceId,
+                occurredAt: now,
+                payload: makeProviderThread(providerThreadId, instanceId),
+              },
+              ...(mode === "after_handoff"
+                ? [
+                    {
+                      id: EventId.make(`evt:handoff:${mode}`),
+                      type: "provider-thread.updated" as const,
+                      threadId,
+                      providerInstanceId: replacement.instanceId,
+                      occurredAt: now,
+                      payload: makeProviderThread(handoffTarget, replacement.instanceId),
+                    },
+                  ]
+                : []),
+            ],
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make(`switch-provider:${mode}`),
+            threadId,
+            modelSelection: replacement,
+          });
+
+          const cleared = yield* Deferred.make<void>();
+          let guardedDispatchCalled = false;
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer({
+            threadId,
+            providerThreadId,
+            driver,
+            detail: null,
+            clearIfCurrent: () => Deferred.succeed(cleared, undefined),
+            dispatchIfCurrent: (effect) =>
+              Effect.sync(() => {
+                guardedDispatchCalled = true;
+              }).pipe(Effect.andThen(Effect.asSome(effect))),
+          });
+          yield* Deferred.await(cleared);
+
+          const textCommitted = yield* awaitEvent(
+            (event) =>
+              event.type === "message.updated" &&
+              event.threadId === threadId &&
+              event.payload.text === "Command exited with code 0.",
+          );
+          yield* requests.offer({
+            threadId,
+            providerThreadId,
+            driver,
+            detail: "Command exited with code 0.",
+            delivery: "message_text",
+          });
+          yield* Fiber.join(textCommitted);
+
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.isFalse(guardedDispatchCalled);
+          assert.deepEqual(
+            projection.messages.map((message) => [message.text, message.creationSource]),
+            [["Command exited with code 0.", "server"]],
+          );
+          assert.lengthOf(projection.runs, 1);
+          assert.equal(projection.runs[0]?.providerInstanceId, replacement.instanceId);
+        }).pipe(Effect.provide(runtime), Effect.scoped);
+      }),
+  );
 });
