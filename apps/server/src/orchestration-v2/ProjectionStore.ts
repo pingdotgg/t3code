@@ -5266,6 +5266,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT run_id, user_message_id, completed_at, started_at,
             MIN(ordinal, COALESCE((
               SELECT MIN(ordinal) FROM orchestration_v2_projection_runs
+                INDEXED BY orchestration_v2_projection_runs_thread_status_idx
               WHERE thread_id = ${threadId} AND status = 'queued'
             ), ordinal)) AS keep_from_ordinal
           FROM latest
@@ -5278,12 +5279,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             -- A send can resolve to a steer or restart when there is an active run.
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs
+                INDEXED BY orchestration_v2_projection_runs_thread_status_idx
               WHERE thread_id = ${threadId} AND status IN ('preparing', 'starting', 'running', 'waiting')
             )
+            -- latest.provider_instance_id is non-null from the equality above; seek each side
+            -- so a single-instance thread does not scan every run.
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs AS run
+                INDEXED BY orchestration_v2_projection_runs_thread_provider_instance_idx
               WHERE run.thread_id = ${threadId}
-                AND run.provider_instance_id IS NOT latest.provider_instance_id
+                AND run.provider_instance_id < latest.provider_instance_id
+              UNION ALL
+              SELECT 1 FROM orchestration_v2_projection_runs AS run
+                INDEXED BY orchestration_v2_projection_runs_thread_provider_instance_idx
+              WHERE run.thread_id = ${threadId}
+                AND run.provider_instance_id > latest.provider_instance_id
+              UNION ALL
+              SELECT 1 FROM orchestration_v2_projection_runs AS run
+                INDEXED BY orchestration_v2_projection_runs_thread_provider_instance_idx
+              WHERE run.thread_id = ${threadId}
+                AND run.provider_instance_id IS NULL
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
@@ -5293,6 +5308,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs AS queued
+                INDEXED BY orchestration_v2_projection_runs_thread_status_idx
               LEFT JOIN orchestration_v2_projection_messages AS message
                 ON message.message_id = json_extract(queued.payload_json, '$.userMessageId')
               WHERE queued.thread_id = ${threadId} AND queued.status = 'queued'
