@@ -1,7 +1,12 @@
 import { ThreadId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { agentTaskText, resolveAgentRole } from "./agentTree.logic";
+import {
+  agentTaskText,
+  isAgentFinished,
+  resolveAgentRole,
+  selectAgentTreeKept,
+} from "./agentTree.logic";
 import { selectAgentTreeSpawners } from "./agentTree.state";
 
 const role = (title: string, prompt = "", spawnedAgents = false) =>
@@ -33,4 +38,29 @@ it("climbs from a nested agent to the top thread, ignoring forks and cycles", ()
   expect(selectAgentTreeSpawners(top!, threads)[0]).toBe(top);
   const cycle = [thread(lead!, leaf!, "subagent"), thread(leaf!, lead!, "subagent")];
   expect(selectAgentTreeSpawners(leaf!, cycle)[0]).toBe(lead);
+});
+
+it("keeps the viewed agent, unsettled ones and their parents out of Finished", () => {
+  const [top, lead, leaf, done] = ["top", "lead", "leaf", "done"].map((id) => ThreadId.make(id));
+  const thread = (id: ThreadId, parentThreadId: ThreadId | null, running = false) => ({
+    id,
+    status: "idle" as const,
+    activityRunStatus: running ? ("running" as const) : null,
+    lineage: { parentThreadId, relationshipToParent: "subagent" as const, rootThreadId: top! },
+  });
+  const threads = [
+    thread(top!, null),
+    thread(lead!, top!),
+    thread(leaf!, lead!, true),
+    thread(done!, top!),
+  ];
+  expect(selectAgentTreeKept(top!, threads)).toEqual([top, leaf, lead]);
+  expect(selectAgentTreeKept(done!, threads)).toContain(done);
+});
+
+it("counts completed and settled resumable agents as finished", () => {
+  expect(isAgentFinished({ status: "completed", completedAt: null })).toBe(true);
+  expect(isAgentFinished({ status: "idle", completedAt: "2026-01-01" })).toBe(true);
+  expect(isAgentFinished({ status: "idle", completedAt: null })).toBe(false);
+  expect(isAgentFinished({ status: "failed", completedAt: "2026-01-01" })).toBe(false);
 });

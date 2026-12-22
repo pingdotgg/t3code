@@ -1,4 +1,5 @@
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import type { OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 
 export type AgentRole =
   | "orchestrator"
@@ -52,4 +53,38 @@ export function resolveAgentRole(input: {
 
 export function agentTaskText(titleOrPrompt: string): string {
   return formatSubagentDisplayTitle(titleOrPrompt.replace(DELEGATED_ROLE, ""));
+}
+
+export function isAgentFinished(agent: {
+  readonly status: string;
+  readonly completedAt: unknown;
+}): boolean {
+  // Resumable agents go idle when they finish; only their completion time says so.
+  return agent.status === "completed" || (agent.status === "idle" && agent.completedAt !== null);
+}
+
+/**
+ * Threads whose card stays out of "Finished": the viewed one, running or failed ones, and every
+ * ancestor of those, so the tree never tucks them away with a finished parent.
+ */
+export function selectAgentTreeKept(
+  viewedThreadId: ThreadId,
+  threads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "status" | "activityRunStatus">
+  >,
+): ReadonlyArray<ThreadId> {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const kept = new Set<ThreadId>();
+  const keep = (threadId: ThreadId | null | undefined) => {
+    while (threadId && !kept.has(threadId)) {
+      kept.add(threadId);
+      const lineage = byId.get(threadId)?.lineage;
+      threadId = lineage?.relationshipToParent === "subagent" ? lineage.parentThreadId : null;
+    }
+  };
+  keep(viewedThreadId);
+  for (const { id, status, activityRunStatus } of threads) {
+    if (activityRunStatus != null || status === "queued" || status === "failed") keep(id);
+  }
+  return [...kept];
 }

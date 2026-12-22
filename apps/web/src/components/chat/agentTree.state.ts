@@ -8,6 +8,7 @@ import type { OrchestrationV2ThreadShell, ScopedThreadRef, ThreadId } from "@t3t
 import { Atom } from "effect/reactivity";
 
 import { environmentThreadShells } from "../../state/threads";
+import { selectAgentTreeKept } from "./agentTree.logic";
 
 /**
  * The top of the thread's subagent tree, then every other thread that spawned subagents, so the
@@ -47,4 +48,21 @@ const agentTreeSpawnersAtomFamily = Atom.family((key: string) => {
 
 export function useAgentTreeSpawners(ref: ScopedThreadRef): ReadonlyArray<ThreadId> {
   return useAtomValue(agentTreeSpawnersAtomFamily(threadKey(ref)));
+}
+
+const agentTreeKeptAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  let previous: ReadonlyArray<ThreadId> = [];
+  return Atom.make((get) => {
+    const next = selectAgentTreeKept(
+      ref.threadId,
+      get(environmentThreadShells.environmentThreadsAtom(ref.environmentId)),
+    );
+    if (!arrayElementsEqual(previous, next)) previous = next;
+    return previous;
+  }).pipe(Atom.withLabel(`web-agent-tree-kept:${key}`));
+});
+
+export function useAgentTreeKept(ref: ScopedThreadRef): ReadonlyArray<ThreadId> {
+  return useAtomValue(agentTreeKeptAtomFamily(threadKey(ref)));
 }

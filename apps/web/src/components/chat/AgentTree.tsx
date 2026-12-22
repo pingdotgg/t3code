@@ -16,7 +16,8 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
-import type { ComponentProps, ReactNode } from "react";
+import { ChevronRightIcon } from "lucide-react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread } from "../../lib/sideChatPane";
@@ -29,8 +30,13 @@ import { useOpenThreadFamily } from "../ThreadRouteView";
 import { Badge } from "../ui/badge";
 import { ScrollArea } from "../ui/scroll-area";
 import { AgentElapsed } from "./AgentElapsed";
-import { agentTaskText, resolveAgentRole, type AgentRole } from "./agentTree.logic";
-import { useAgentTreeSpawners } from "./agentTree.state";
+import {
+  agentTaskText,
+  isAgentFinished,
+  resolveAgentRole,
+  type AgentRole,
+} from "./agentTree.logic";
+import { useAgentTreeKept, useAgentTreeSpawners } from "./agentTree.state";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 
 const ROLE_LABELS = {
@@ -47,6 +53,11 @@ interface TreeContext {
   readonly environmentId: EnvironmentId;
   readonly viewedRef: ScopedThreadRef;
   readonly spawners: ReadonlyArray<ThreadId>;
+  readonly kept: ReadonlyArray<ThreadId>;
+}
+
+function isTuckedAway(context: TreeContext, agent: RuntimeSubagent): boolean {
+  return isAgentFinished(agent) && !context.kept.includes(agent.childThreadId as ThreadId);
 }
 
 function AgentCard(props: {
@@ -143,6 +154,38 @@ function Branch(props: ComponentProps<"li">) {
   );
 }
 
+/** Branches whose finished agents wait behind a toggle at the end. */
+function AgentBranches<T>(props: {
+  items: ReadonlyArray<T>;
+  finished: (item: T) => boolean;
+  children: (item: T) => ReactNode;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const done = props.items.filter(props.finished);
+  return (
+    <Branches>
+      {props.items.filter((item) => !props.finished(item)).map(props.children)}
+      {done.length > 0 ? (
+        <>
+          <Branch>
+            <button
+              type="button"
+              aria-expanded={open}
+              className="flex h-8 w-full cursor-pointer items-center gap-1 rounded-lg px-1 text-2xs font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              onClick={() => setOpen(!open)}
+            >
+              <ChevronRightIcon className={cn("size-3", open && "rotate-90")} />
+              {gt`Finished`} · {done.length}
+            </button>
+          </Branch>
+          {open ? done.map(props.children) : null}
+        </>
+      ) : null}
+    </Branches>
+  );
+}
+
 function AgentNode(props: {
   context: TreeContext;
   agent: RuntimeSubagent;
@@ -178,15 +221,14 @@ function AgentNode(props: {
           spawnedAgents: spawns || members.length > 0,
         })}
         task={task}
-        // Resumable agents go idle when they finish; only their completion time says so.
-        status={agent.status === "idle" && agent.completedAt !== null ? "completed" : agent.status}
+        status={isAgentFinished(agent) ? "completed" : agent.status}
         driver={record.driver}
         providerInstanceId={record.providerInstanceId}
         elapsed={agent.startedAt === null ? null : <AgentElapsed agent={agent} compact />}
       />
       {members.length > 0 ? (
-        <Branches>
-          {members.map((member) => (
+        <AgentBranches items={members} finished={(member) => isTuckedAway(context, member)}>
+          {(member) => (
             <AgentNode
               key={member.id}
               context={context}
@@ -196,8 +238,8 @@ function AgentNode(props: {
               prompt=""
               ancestors={ancestors}
             />
-          ))}
-        </Branches>
+          )}
+        </AgentBranches>
       ) : null}
       {spawns ? (
         <SpawnedAgents context={context} threadId={threadId} ancestors={[...ancestors, threadId]} />
@@ -235,8 +277,13 @@ function SpawnedAgents(props: {
     (record) => record.childThreadId === null || latest.get(record.childThreadId) === record,
   );
   return (
-    <Branches>
-      {records.map((record) => {
+    <AgentBranches
+      items={records}
+      finished={(record) =>
+        projectedSubagentsToRuntime([record]).every((agent) => isTuckedAway(props.context, agent))
+      }
+    >
+      {(record) => {
         const [agent, ...members] = projectedSubagentsToRuntime([record]);
         if (agent === undefined) return null;
         const item =
@@ -260,8 +307,8 @@ function SpawnedAgents(props: {
         ) : (
           <AgentNode key={record.id} {...node} prompt={record.prompt} />
         );
-      })}
-    </Branches>
+      }}
+    </AgentBranches>
   );
 }
 
@@ -270,6 +317,7 @@ export function AgentTree({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const { environmentId } = threadRef;
   const spawners = useAgentTreeSpawners(threadRef);
+  const kept = useAgentTreeKept(threadRef);
   const rootId = spawners[0] ?? threadRef.threadId;
   const rootRef = scopeThreadRef(environmentId, rootId);
   // The shell leaves out idle subagents, and with them which of them spawned others.
@@ -277,13 +325,15 @@ export function AgentTree({ threadRef }: { threadRef: ScopedThreadRef }) {
   const root = useQuietThreadShell(rootRef);
   const projection = useQuietThreadProjection(rootRef)?.projection;
   if (!projection || projection.subagents.length === 0) return null;
-  const context = { environmentId, viewedRef: threadRef, spawners };
+  const context = { environmentId, viewedRef: threadRef, spawners, kept };
   const title = gt`Agent tree`;
   return (
     <section
       aria-label={title}
       className="dropdown-glass isolate flex min-h-0 flex-col overflow-hidden rounded-2xl"
       data-agent-tree
+      // Themes style the details card by this attribute; the tree is its second card.
+      data-thread-details-card
     >
       <h3 className="shrink-0 px-4 pt-3 pb-1 text-2xs font-medium text-muted-foreground select-none">
         {title}
