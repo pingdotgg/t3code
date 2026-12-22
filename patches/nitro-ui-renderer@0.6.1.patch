@@ -794,7 +794,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a4537938f27 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..3049c975514addaf457246aed6a0ecdb3a84e9a8 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,22 @@
@@ -895,7 +895,15 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
    }
  
    func setAnchorItemId(_ id: String?, alignment: CGFloat) {
-@@ -71,14 +105,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -61,6 +95,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+ 
+   func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+     anchorId = nil
++    touchedRowId = nil
+   }
+ 
+   func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+@@ -71,14 +106,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
@@ -914,7 +922,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
      if isHorizontal {
        extent = contentSize.width - bounds.width
        let viewport = bounds.width - insets.left - insets.right
-@@ -89,22 +123,17 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -89,22 +124,17 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          desired = attributes.frame.minX - insets.left - shift
        }
      } else {
@@ -946,7 +954,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
    }
  
    func disconnectRenderer() {
-@@ -114,6 +143,8 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -114,6 +144,8 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      onApplied = nil
      snapshot = nil
      renderableIds.removeAll()
@@ -955,7 +963,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
    }
  
    func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
-@@ -123,23 +154,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -123,23 +155,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      let nextCrossAxisSize = max(0, availableSize)
      let crossAxisChanged = crossAxisSize != nextCrossAxisSize
      crossAxisSize = nextCrossAxisSize
@@ -995,7 +1003,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +210,242 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +211,259 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1096,6 +1104,22 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
 +  /// pass. A chat holds the row in the middle of the viewport, because its first row can be a "load
 +  /// earlier" control that stays put as history arrives. Other lists hold their first visible row.
 +  private var heldRow: (itemId: String, start: CGFloat, end: CGFloat)?
++  /// The chat row last touched, held in place of the middle one until the user drags: a row that expands
++  /// must not move away from the finger. Never the first row, which can be the "load earlier" control.
++  private var touchedRowId: String?
++
++  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
++    let view = super.hitTest(point, with: event)
++    if view != nil, event?.type == .touches, anchorsToEnd, !isUpdating {
++      let row = indexPathForItem(at: point).flatMap { $0.item > 0 ? $0 : nil }
++      touchedRowId = row.flatMap { diffableDataSource.itemIdentifier(for: $0) }
++      heldRow = row.flatMap { collectionViewLayout.layoutAttributesForItem(at: $0) }.flatMap { attributes in
++        touchedRowId.map { ($0, attributes.frame.minY, attributes.frame.maxY) }
++      } ?? rowToHold()
++    }
++    return view
++  }
++
 +  /// Where the held row was before the snapshot or resize being applied, whose layout passes all aim for it.
 +  private var positionBeforeUpdate: HeldPosition?
 +  private var isUpdating = false
@@ -1132,7 +1156,8 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
 +    guard let itemId = heldRow?.itemId, let indexPath = diffableDataSource.indexPath(for: itemId),
 +      let frame = collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
 +    let (start, end, line) = (startEdge(frame), endEdge(frame), holdLine)
-+    return start <= line && line < end ? (itemId, start, end) : nil
++    let isHeld = itemId == touchedRowId ? frame.intersects(bounds) : start <= line && line < end
++    return isHeld ? (itemId, start, end) : nil
 +  }
 +
 +  private func rowToHold() -> (itemId: String, start: CGFloat, end: CGFloat)? {
@@ -1248,7 +1273,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
      layoutIfNeeded()
    }
  
-@@ -205,19 +453,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +471,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1275,7 +1300,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
      }
    }
  
-@@ -227,9 +470,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +488,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1289,7 +1314,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d587a47cacd040d61516d57b92527a45
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +514,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +532,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
