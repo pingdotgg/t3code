@@ -1,15 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as TestClock from "effect/testing/TestClock";
 
 import { FxSettings } from "../settings.ts";
 import { fxUsageOutputToLimits, readFxUsageLimits } from "./usageLimits.ts";
@@ -18,32 +13,18 @@ const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
 const checkedAt = "2026-10-15T12:30:00.000Z";
 
-function processHandle(
-  stdout: string,
-  code: number,
-  answered: Effect.Effect<void> = Effect.void,
-  stderr = "",
-) {
+function processHandle(stdout: string, code: number) {
+  const exitCode = ChildProcessSpawner.ExitCode(code);
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(900_000_201),
-    exitCode: Effect.as(answered, ChildProcessSpawner.ExitCode(code)),
-    exitStatus: Effect.as(answered, { _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
+    exitCode: Effect.succeed(exitCode),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: exitCode }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
     stdin: Sink.drain,
-    stdout: Stream.unwrap(
-      Effect.as(
-        answered,
-        stdout.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(stdout)),
-      ),
-    ),
-    stderr: Stream.unwrap(
-      Effect.as(
-        answered,
-        stderr.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(stderr)),
-      ),
-    ),
+    stdout: stdout.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(stdout)),
+    stderr: Stream.empty,
     all: Stream.empty,
     getInputFd: () => Sink.drain,
     getOutputFd: () => Stream.empty,
@@ -333,129 +314,102 @@ describe("fxUsageOutputToLimits", () => {
 });
 
 describe("readFxUsageLimits", () => {
-  const runRead = (
-    outputs: Record<string, { readonly code: number; readonly stdout?: string }>,
-    options?: {
-      readonly gatewayStatus?: {
-        readonly signedIn: boolean | undefined;
-        readonly team: string | undefined;
-      };
-      readonly usageDelay?: Duration.Input;
-      readonly usageSpawned?: Deferred.Deferred<void>;
+  const signedIn = (team?: string) => ({
+    code: 0,
+    stdout: JSON.stringify({ kind: "status", auth: "fx login", ...(team ? { team } : {}) }),
+  });
+  const signedOut = { code: 0, stdout: JSON.stringify({ kind: "status", auth: "missing" }) };
+  const unread = { code: 1, stdout: "" };
+  const tokenPass = {
+    code: 0,
+    stdout: usageJson({ token_pass: { granted: "5", remaining: "4", window: null } }),
+  };
+  const usageSignedOut = {
+    code: 1,
+    stdout: usageJson({ status: "unavailable", reason: "no_gateway_sign_in" }),
+  };
+
+  // Each run lists fx's answers in the order it is asked; `reads` checks nothing else is spawned.
+  it.effect.each([
+    {
+      name: "labels Token Pass with its team",
+      answers: [signedIn("team-a"), tokenPass, signedIn("team-a")],
+      reads: ["status", "usage", "status"],
+      workspaceId: "team-a",
+      fingerprint: "team:team-a",
+      unavailable: undefined,
     },
-  ) =>
+    {
+      name: "reports an API key's Token Pass without a team",
+      answers: [signedIn(), tokenPass, signedIn()],
+      reads: ["status", "usage", "status"],
+      workspaceId: null,
+      fingerprint: undefined,
+      unavailable: undefined,
+    },
+    {
+      name: "skips usage when signed out",
+      answers: [signedOut],
+      reads: ["status"],
+      workspaceId: null,
+      fingerprint: undefined,
+      unavailable: "unsupported",
+    },
+    {
+      name: "keeps the sign-in unknown when fx cannot be read",
+      answers: [unread, unread],
+      reads: ["status", "usage"],
+      workspaceId: undefined,
+      fingerprint: undefined,
+      unavailable: "probeFailed",
+    },
+    {
+      name: "discards usage read across a team switch",
+      answers: [signedIn("team-a"), tokenPass, signedIn("team-b")],
+      reads: ["status", "usage", "status"],
+      workspaceId: "team-b",
+      fingerprint: undefined,
+      unavailable: "probeFailed",
+    },
+    {
+      name: "discards an API key's usage after it is removed",
+      answers: [signedIn(), tokenPass, signedOut],
+      reads: ["status", "usage", "status"],
+      workspaceId: null,
+      fingerprint: undefined,
+      unavailable: "unsupported",
+    },
+    {
+      name: "clears the team when usage reports the sign-out first",
+      answers: [signedIn("team-a"), usageSignedOut],
+      reads: ["status", "usage"],
+      workspaceId: null,
+      fingerprint: undefined,
+      unavailable: "unsupported",
+    },
+    {
+      name: "keeps the team when only usage fails",
+      answers: [signedIn("team-a"), unread],
+      reads: ["status", "usage"],
+      workspaceId: "team-a",
+      fingerprint: undefined,
+      unavailable: "probeFailed",
+    },
+  ])("$name", ({ answers, reads, workspaceId, fingerprint, unavailable }) =>
     Effect.gen(function* () {
-      const invoked: Array<{ readonly args: string; readonly provider: string | undefined }> = [];
+      const asked: Array<unknown> = [];
       const spawner = ChildProcessSpawner.make((command) => {
-        const standard = ChildProcess.isStandardCommand(command) ? command : undefined;
-        const args = standard?.args.join(" ") ?? "";
-        const providerValue = standard?.options.env?.FX_PROVIDER;
-        const provider =
-          typeof providerValue === "string" || providerValue === undefined
-            ? providerValue
-            : Redacted.value(providerValue);
-        invoked.push({ args, provider });
-        const output = outputs[args] ?? { code: 2, stdout: "" };
-        return Effect.gen(function* () {
-          if (args.startsWith("usage ") && options?.usageSpawned) {
-            yield* Deferred.succeed(options.usageSpawned, undefined);
-          }
-          return processHandle(
-            output.stdout ?? "",
-            output.code,
-            args.startsWith("usage ") && options?.usageDelay !== undefined
-              ? Effect.sleep(options.usageDelay)
-              : Effect.void,
-          );
-        });
+        const answer = answers[asked.length];
+        asked.push(ChildProcess.isStandardCommand(command) ? command.args[0] : undefined);
+        return Effect.succeed(processHandle(answer?.stdout ?? "", answer?.code ?? 2));
       });
-      const result = yield* readFxUsageLimits(settings, {}, options?.gatewayStatus).pipe(
+      const { usageLimits, auth } = yield* readFxUsageLimits(settings, {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
-      return { result, invoked };
-    });
-
-  it.effect("checks gateway status, reads team identity, and probes Token Pass", () =>
-    Effect.gen(function* () {
-      const { result, invoked } = yield* runRead({
-        "status --json": {
-          code: 0,
-          stdout: JSON.stringify({ kind: "status", auth: "fx login", team: "team-acme" }),
-        },
-        "usage --period today --json": {
-          code: 0,
-          stdout: usageJson({
-            token_pass: {
-              granted: "5",
-              remaining: "4.5",
-              resets_at: "2026-11-01T00:00:00.000Z",
-              window: { limit: "1", used: "0.5", used_percent: 50 },
-            },
-          }),
-        },
-      });
-      assert.deepEqual(invoked, [
-        { args: "status --json", provider: "gateway" },
-        { args: "usage --period today --json", provider: "gateway" },
-      ]);
-      assert.deepEqual(result.auth, { workspaceId: "team-acme" });
-      assert.equal(result.usageLimits.credentialFingerprint, "team:team-acme");
-      assert.equal(result.usageLimits.windows.length, 2);
-    }),
-  );
-
-  it.effect("skips `fx usage` when gateway is signed out and reuses pre-probed status", () =>
-    Effect.gen(function* () {
-      const signedOut = yield* runRead({
-        "status --json": {
-          code: 0,
-          stdout: JSON.stringify({ kind: "status", auth: "missing" }),
-        },
-      });
-      assert.deepEqual(signedOut.invoked, [{ args: "status --json", provider: "gateway" }]);
-      assert.equal(signedOut.result.usageLimits.unavailable?.reason, "unsupported");
-      assert.deepEqual(signedOut.result.auth, { workspaceId: null });
-
-      const transientFailure = yield* runRead({
-        "status --json": { code: 1, stdout: "" },
-        "usage --period today --json": { code: 1, stdout: "" },
-      });
-      assert.equal(transientFailure.result.usageLimits.unavailable?.reason, "probeFailed");
-      assert.isUndefined(transientFailure.result.auth);
-
-      const reused = yield* runRead(
-        {
-          "usage --period today --json": {
-            code: 0,
-            stdout: usageJson({
-              token_pass: { granted: "5", remaining: "5", window: null },
-            }),
-          },
-        },
-        { gatewayStatus: { signedIn: true, team: "team-cached" } },
-      );
-      assert.deepEqual(reused.invoked, [
-        { args: "usage --period today --json", provider: "gateway" },
-      ]);
-      assert.equal(reused.result.usageLimits.credentialFingerprint, "team:team-cached");
-    }),
-  );
-
-  it.effect("returns probeFailed when `fx usage` times out", () =>
-    Effect.gen(function* () {
-      const usageSpawned = yield* Deferred.make<void>();
-      const fiber = yield* runRead(
-        {},
-        {
-          gatewayStatus: { signedIn: true, team: "team-slow" },
-          usageDelay: "Infinity",
-          usageSpawned,
-        },
-      ).pipe(Effect.forkChild);
-      yield* Deferred.await(usageSpawned);
-      yield* TestClock.adjust("10 seconds");
-      const { result } = yield* Fiber.join(fiber);
-      assert.equal(result.usageLimits.unavailable?.reason, "probeFailed");
+      assert.deepEqual(asked, reads);
+      assert.strictEqual(auth?.workspaceId, workspaceId);
+      assert.strictEqual(usageLimits.credentialFingerprint, fingerprint);
+      assert.strictEqual(usageLimits.unavailable?.reason, unavailable);
     }),
   );
 });

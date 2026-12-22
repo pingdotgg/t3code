@@ -78,6 +78,12 @@ function parseIsoTimestamp(value: string | null | undefined): string | undefined
   return Option.isSome(parsed) ? DateTime.formatIso(parsed.value) : undefined;
 }
 
+/** fx's own answer that no AI Gateway credential is left, which can postdate `fx status`. */
+function fxUsageReportsSignOut(result: CommandResult): boolean {
+  const output = Option.getOrUndefined(decodeFxUsageOutput(result.stdout.trim()));
+  return output?.status === "unavailable" && output.reason === "no_gateway_sign_in";
+}
+
 /**
  * Maps `fx usage --period today --json` to Token Pass windows.
  * fx fetches `/coding-agent/v1/credits` before usage reports, so `token_pass` can be populated
@@ -190,84 +196,81 @@ export function fxUsageOutputToLimits(
   };
 }
 
-export interface FxUsageLimitsProbeResult {
-  readonly usageLimits: ServerProviderUsageLimits;
-  readonly auth?: { readonly workspaceId?: string | null | undefined };
-}
+/**
+ * The AI Gateway sign-in `fx status` reports, or undefined when it could not be read.
+ * An API key has no team, though fx still reports its Token Pass.
+ */
+const readFxGatewaySignIn = Effect.fn("readFxGatewaySignIn")(function* (
+  settings: FxSettings,
+  environment: NodeJS.ProcessEnv,
+) {
+  const output = Option.getOrUndefined(
+    yield* runFxProbe(settings, ["status", "--json"], environment),
+  );
+  if (output === undefined) return undefined;
+  if (isUnknownFxBackend(output)) return { signedIn: false, team: null };
+  const status =
+    output.code === 0 ? Option.getOrUndefined(decodeFxStatus(output.stdout)) : undefined;
+  const auth = fxAuth(status?.auth).status;
+  if (auth === "unknown") return undefined;
+  const signedIn = auth === "authenticated";
+  return {
+    signedIn,
+    team: signedIn ? (nonEmptyTrimmed(status?.team ?? undefined) ?? null) : null,
+  };
+});
 
+/** Reads the Token Pass and the Gateway team it belongs to; `fx usage` does not name the team. */
 export const readFxUsageLimits = Effect.fn("readFxUsageLimits")(function* (
   settings: FxSettings,
   environment: NodeJS.ProcessEnv,
-  gatewayStatus?: {
-    readonly signedIn: boolean | undefined;
-    readonly team: string | undefined;
+): Effect.fn.Return<
+  {
+    readonly usageLimits: ServerProviderUsageLimits;
+    /** Omitted when the sign-in is unknown; a null id confirms there is no team. */
+    readonly auth?: { readonly workspaceId: string | null };
   },
-): Effect.fn.Return<FxUsageLimitsProbeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
+  never,
+  ChildProcessSpawner.ChildProcessSpawner
+> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  if (!settings.enabled) {
-    return { usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }) };
-  }
+  const unsupported = makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+  if (!settings.enabled) return { usageLimits: unsupported };
+  const failed = makeUnavailableUsageLimits({
+    checkedAt,
+    reason: "probeFailed",
+    message: FAILED_MESSAGE,
+  });
   const probeEnv = {
     ...providerProbeEnvironment(environment),
     FX_PROVIDER: FX_GATEWAY_BACKEND_ID,
     FX_MODEL: FX_DEFAULT_MODEL_SLUG,
   };
-  let signedIn = gatewayStatus?.signedIn;
-  let team = gatewayStatus?.team;
-  let statusConfirmed = gatewayStatus?.signedIn !== undefined;
-  if (gatewayStatus === undefined) {
-    const statusOutput = yield* runFxProbe(settings, ["status", "--json"], probeEnv);
-    if (Option.isSome(statusOutput) && isUnknownFxBackend(statusOutput.value)) {
-      return {
-        usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
-        auth: { workspaceId: null },
-      };
-    }
-    const status = Option.getOrUndefined(
-      Option.flatMap(
-        Option.filter(statusOutput, (output) => output.code === 0),
-        (output) => decodeFxStatus(output.stdout),
-      ),
-    );
-    statusConfirmed = status !== undefined;
-    const authStatus = fxAuth(status?.auth).status;
-    signedIn = authStatus === "unknown" ? undefined : authStatus === "authenticated";
-    team = signedIn === false ? undefined : nonEmptyTrimmed(status?.team ?? undefined);
+
+  const signIn = yield* readFxGatewaySignIn(settings, probeEnv);
+  if (signIn?.signedIn === false) {
+    return { usageLimits: unsupported, auth: { workspaceId: null } };
   }
-  const auth =
-    team !== undefined
-      ? { workspaceId: team }
-      : signedIn === false || statusConfirmed
-        ? { workspaceId: null }
-        : undefined;
-  if (signedIn === false) {
-    return {
-      usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
-      ...(auth ? { auth } : {}),
-    };
+  const identity = signIn === undefined ? {} : { auth: { workspaceId: signIn.team } };
+  const output = Option.getOrUndefined(
+    yield* runFxProbe(settings, ["usage", "--period", "today", "--json"], probeEnv),
+  );
+  if (output === undefined) return { usageLimits: failed, ...identity };
+  if (fxUsageReportsSignOut(output)) {
+    return { usageLimits: unsupported, auth: { workspaceId: null } };
   }
-  const output = yield* runFxProbe(settings, ["usage", "--period", "today", "--json"], probeEnv);
-  if (Option.isNone(output)) {
-    return {
-      usageLimits: makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: FAILED_MESSAGE,
-      }),
-      ...(auth ? { auth } : {}),
-    };
+  const usageLimits = fxUsageOutputToLimits(output, checkedAt, {
+    credentialFingerprint: signIn?.team ? `team:${signIn.team}` : undefined,
+  });
+  if (usageLimits.unavailable || signIn === undefined) return { usageLimits, ...identity };
+
+  // The team can change while `fx usage` runs; never show one team's credit as another's.
+  const signInAfter = yield* readFxGatewaySignIn(settings, probeEnv);
+  if (signInAfter === undefined || (signInAfter.signedIn && signInAfter.team === signIn.team)) {
+    return { usageLimits, ...identity };
   }
-  const usageDecoded =
-    auth === undefined ? decodeFxUsageOutput(output.value.stdout.trim()) : Option.none();
-  const signedOutInUsage =
-    Option.isSome(usageDecoded) &&
-    usageDecoded.value.status === "unavailable" &&
-    usageDecoded.value.reason === "no_gateway_sign_in";
-  const resolvedAuth = signedOutInUsage ? { workspaceId: null } : auth;
   return {
-    usageLimits: fxUsageOutputToLimits(output.value, checkedAt, {
-      credentialFingerprint: team === undefined ? undefined : `team:${team}`,
-    }),
-    ...(resolvedAuth ? { auth: resolvedAuth } : {}),
+    usageLimits: signInAfter.signedIn ? failed : unsupported,
+    auth: { workspaceId: signInAfter.team },
   };
 });

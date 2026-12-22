@@ -104,6 +104,9 @@ export function exhaustedUsageWindow(
           return pools.size === 2;
         });
       }
+      case "fx":
+        // Token Pass pays only for AI Gateway models, so it never blocks fx's other backends.
+        return limits.find(({ id }) => !id.startsWith("token_pass_"));
       default:
         return limits[0];
     }

@@ -54,7 +54,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
   - **Grok Build**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
   - **Antigravity**: Google sign-ins report the Gemini and Claude/GPT 5-hour and weekly limits through `agy usage`, which needs Antigravity 1.5.22 or newer. The same Google account is not matched across environments, so it can appear once per environment.
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
-  - **fx**: Reports Vercel AI Gateway Token Pass 5-hour and monthly limits through `fx usage`.
+  - **fx**: Reports Vercel AI Gateway Token Pass 5-hour and monthly limits through `fx usage`, which needs fx 0.0.21 or newer.
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
 

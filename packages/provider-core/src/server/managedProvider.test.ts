@@ -773,85 +773,86 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect(
-    "clears a retained workspaceId when usage becomes unsupported on full or usage-only refresh",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const initialLimits = {
-            checkedAt: "2026-04-10T00:01:00.000Z",
-            windows: [
-              { id: "token_pass_monthly", kind: "monthly", label: "Monthly", usedPercent: 25 },
-            ],
-          } as const;
-          const unsupportedLimits = {
-            checkedAt: "2026-04-10T00:02:00.000Z",
-            windows: [],
-            unavailable: { reason: "unsupported" as const },
-          };
-          const checkSnapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([
-            {
-              ...refreshedSnapshot,
-              auth: {
-                status: "authenticated",
-                label: "chatgpt subscription",
-                workspaceId: "team-a",
-              },
-              usageLimits: initialLimits,
-            },
-            {
-              ...refreshedSnapshot,
-              auth: { status: "authenticated", label: "chatgpt subscription" },
-              usageLimits: unsupportedLimits,
-            },
-            {
-              ...refreshedSnapshot,
-              auth: {
-                status: "authenticated",
-                label: "chatgpt subscription",
-                workspaceId: "team-b",
-              },
-              usageLimits: initialLimits,
-            },
-          ]);
-          const staleEnrichment = yield* Deferred.make<() => Effect.Effect<void>>();
-          const provider = yield* makeManagedServerProvider<TestSettings>({
-            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-            getSettings: Effect.succeed({ enabled: true }),
-            streamSettings: Stream.empty,
-            haveSettingsChanged: () => false,
-            initialSnapshot: () => Effect.succeed(initialSnapshot),
-            checkProvider: Ref.modify(checkSnapshots, ([head, ...rest]) => [head!, rest] as const),
-            checkUsageLimits: Effect.succeed({
-              usageLimits: unsupportedLimits,
-              auth: { workspaceId: null },
-            }),
-            enrichSnapshot: ({ snapshot, publishSnapshot }) =>
-              snapshot.auth.workspaceId === "team-b"
-                ? Deferred.succeed(staleEnrichment, () => publishSnapshot(snapshot))
-                : Effect.void,
-            refreshOnInterval: false,
-          });
-          yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
-          assert.strictEqual((yield* provider.getSnapshot).auth.workspaceId, "team-a");
+  it.effect("drops the previous workspace and its limits once a check or probe confirms none", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const limits = {
+          checkedAt: "2026-04-10T00:01:00.000Z",
+          windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 25 }],
+        } as const;
+        const failedLimits = {
+          checkedAt: "2026-04-10T00:02:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" as const },
+        };
+        const checkResult = (workspaceId: string | null) => ({
+          ...refreshedSnapshot,
+          auth: { status: "authenticated" as const, label: "Plus", workspaceId },
+          usageLimits: workspaceId === null ? failedLimits : limits,
+        });
+        const checkResults = yield* Ref.make(
+          ["team-a", null, "team-b", "team-c", null].map(checkResult),
+        );
+        const probeStarted = yield* Deferred.make<void>();
+        const checkCleared = yield* Deferred.make<void>();
+        const probes = yield* Ref.make<
+          ReadonlyArray<
+            Effect.Effect<{
+              readonly usageLimits: ServerProvider["usageLimits"];
+              readonly auth: { readonly workspaceId: string | null };
+            }>
+          >
+        >([
+          Effect.succeed({ usageLimits: failedLimits, auth: { workspaceId: null } }),
+          Deferred.succeed(probeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(checkCleared)),
+            Effect.as({ usageLimits: limits, auth: { workspaceId: "team-c" } }),
+          ),
+        ]);
+        const staleEnrichment = yield* Deferred.make<() => Effect.Effect<void>>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.modify(checkResults, ([head, ...rest]) => [head!, rest] as const),
+          checkUsageLimits: Ref.modify(probes, ([head, ...rest]) => [head!, rest] as const).pipe(
+            Effect.flatten,
+          ),
+          enrichSnapshot: ({ snapshot, publishSnapshot }) =>
+            snapshot.auth.workspaceId === "team-b"
+              ? Deferred.succeed(staleEnrichment, () => publishSnapshot(snapshot))
+              : Effect.void,
+          refreshOnInterval: false,
+        });
+        const assertCleared = Effect.gen(function* () {
+          const snapshot = yield* provider.getSnapshot;
+          assert.deepStrictEqual(snapshot.auth, { status: "authenticated", label: "Plus" });
+          assert.deepStrictEqual(snapshot.usageLimits, failedLimits);
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        assert.strictEqual((yield* provider.getSnapshot).auth.workspaceId, "team-a");
+        yield* provider.refresh;
+        yield* assertCleared;
 
-          // Full check with unsupported usage clears the previous workspaceId while keeping auth.label.
-          const afterFullCheck = yield* provider.refresh;
-          assert.isUndefined(afterFullCheck.auth.workspaceId);
-          assert.strictEqual(afterFullCheck.auth.label, "chatgpt subscription");
+        yield* provider.refresh;
+        assert.strictEqual((yield* provider.getSnapshot).auth.workspaceId, "team-b");
+        yield* provider.refreshUsage!();
+        yield* assertCleared;
+        yield* (yield* Deferred.await(staleEnrichment))();
+        yield* assertCleared;
 
-          // Re-acquire workspaceId, then clear via usage-only refresh without letting stale enrichment restore it.
-          const withTeamB = yield* provider.refresh;
-          assert.strictEqual(withTeamB.auth.workspaceId, "team-b");
-          yield* provider.refreshUsage!();
-          const afterUsageRefresh = yield* provider.getSnapshot;
-          assert.isUndefined(afterUsageRefresh.auth.workspaceId);
-          assert.strictEqual(afterUsageRefresh.auth.label, "chatgpt subscription");
-          assert.deepStrictEqual(afterUsageRefresh.usageLimits, unsupportedLimits);
-          yield* (yield* Deferred.await(staleEnrichment))();
-          assert.isUndefined((yield* provider.getSnapshot).auth.workspaceId);
-        }),
-      ).pipe(Effect.provide(layerAlwaysRunTest)),
+        // A probe that read the workspace before a full check cleared it must not bring it back.
+        yield* provider.refresh;
+        const usageRefresh = yield* provider.refreshUsage!().pipe(Effect.forkChild);
+        yield* Deferred.await(probeStarted);
+        yield* provider.refresh;
+        yield* Deferred.succeed(checkCleared, undefined);
+        yield* Fiber.join(usageRefresh);
+        yield* assertCleared;
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
   it.effect(

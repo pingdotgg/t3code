@@ -83,11 +83,27 @@ type UsageLimitsProbeResult =
       readonly usageLimits: ServerProvider["usageLimits"];
       readonly auth?: {
         readonly email?: string | undefined;
-        // null clears a previously retained workspaceId (for example after a sub-backend sign-out).
+        /** Null confirms the account has no workspace; an omitted id is unknown. */
         readonly workspaceId?: string | null | undefined;
         readonly label?: string | undefined;
       };
     };
+
+/** As in a usage probe, a null `workspaceId` confirms there is none. */
+type ProviderCheckResult = Omit<ServerProvider, "auth"> & {
+  readonly auth: Omit<ServerProvider["auth"], "workspaceId"> & {
+    readonly workspaceId?: string | null | undefined;
+  };
+};
+
+function unpackProviderCheck(checked: ProviderCheckResult) {
+  const { workspaceId, ...auth } = checked.auth;
+  const probedSnapshot: ServerProvider = {
+    ...checked,
+    auth: workspaceId ? { ...auth, workspaceId } : auth,
+  };
+  return { probedSnapshot, confirmedNoWorkspace: workspaceId === null };
+}
 
 function unpackUsageLimitsProbe(result: UsageLimitsProbeResult) {
   if (result !== undefined && "usageLimits" in result) {
@@ -104,7 +120,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly streamSettings: Stream.Stream<Settings>;
   readonly haveSettingsChanged: (previous: Settings, next: Settings) => boolean;
   readonly initialSnapshot: (settings: Settings) => Effect.Effect<ServerProvider>;
-  readonly checkProvider: Effect.Effect<ServerProvider, ServerSettingsError>;
+  readonly checkProvider: Effect.Effect<ProviderCheckResult, ServerSettingsError>;
   readonly checkUsageLimits?: Effect.Effect<UsageLimitsProbeResult>;
   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
   readonly recoverUsageOnInterval?: boolean;
@@ -324,8 +340,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
     // A probe without usage must not erase a report published while its I/O was in flight.
     const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
-    const probedSnapshot = yield* input.checkProvider.pipe(
-      Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
+    const { probedSnapshot, confirmedNoWorkspace } = unpackProviderCheck(
+      yield* input.checkProvider.pipe(
+        Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
+      ),
     );
     // One failed periodic check over a ready provider is often transient; recheck before showing it.
     if (
@@ -355,7 +373,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             a !== undefined && b !== undefined && a !== b;
           const switchedAccount =
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
-            differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
+            differs(probedSnapshot.auth.workspaceId, previous.workspaceId) ||
+            (confirmedNoWorkspace && previous.workspaceId !== undefined);
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
             : probedSnapshot.usageLimits === undefined &&
@@ -364,16 +383,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               : resolveUsageLimitsAfterProbe({
                   published: state.snapshot.usageLimits,
                   probed: probedSnapshot.usageLimits,
-                  retainedWorkspace:
-                    probedSnapshot.auth.workspaceId ||
-                    probedSnapshot.usageLimits?.unavailable?.reason === "unsupported"
-                      ? undefined
-                      : state.snapshot,
+                  retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
                 });
           const workspaceId =
             switchedAccount ||
             !usageLimits ||
-            usageLimits.unavailable?.reason === "unsupported" ||
             probedSnapshot.auth.status !== "authenticated" ||
             probedSnapshot.auth.type !== previous.type
               ? undefined
@@ -534,23 +548,26 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const concurrentSwitch =
         differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
         differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
-      if (concurrentSwitch) return [null, state] as const;
       const probedWorkspaceId = probedAuth?.workspaceId ?? undefined;
+      // A check can also set or clear the workspace mid-probe; an older reading must not undo it.
+      const staleWorkspace =
+        probedAuth?.workspaceId !== undefined &&
+        state.snapshot.auth.workspaceId !== before.auth.workspaceId &&
+        state.snapshot.auth.workspaceId !== probedWorkspaceId;
+      if (concurrentSwitch || staleWorkspace) return [null, state] as const;
       const probedSwitched =
         probedAuth !== undefined &&
         (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
           differs(probedWorkspaceId, state.snapshot.auth.workspaceId));
       const workspaceCleared =
         probedAuth?.workspaceId === null && state.snapshot.auth.workspaceId !== undefined;
-      const usageLimits = probedSwitched
+      const identityChanged = probedSwitched || workspaceCleared;
+      const usageLimits = identityChanged
         ? probed
         : resolveUsageLimitsAfterProbe({
             published: state.snapshot.usageLimits,
             probed,
-            retainedWorkspace:
-              probedAuth?.workspaceId !== undefined || probed.unavailable?.reason === "unsupported"
-                ? undefined
-                : state.snapshot,
+            retainedWorkspace: probedAuth?.workspaceId ? undefined : state.snapshot,
           });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
@@ -564,17 +581,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         };
       } else if (probedAuth) {
         const email = baseAuth.email ?? probedAuth.email;
-        const workspaceId =
-          probedAuth.workspaceId === null
-            ? undefined
-            : (baseAuth.workspaceId ?? probedAuth.workspaceId);
+        const workspaceId = workspaceCleared
+          ? undefined
+          : (baseAuth.workspaceId ?? probedWorkspaceId);
         const label = probedAuth.label ?? baseAuth.label;
         if (
           email !== baseAuth.email ||
           workspaceId !== baseAuth.workspaceId ||
           label !== baseAuth.label
         ) {
-          const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
+          const { workspaceId: _w, ...restAuth } = baseAuth;
           nextAuth = {
             ...restAuth,
             ...(email ? { email } : {}),
@@ -597,10 +613,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ) {
         return [null, state] as const;
       }
-      // Enrichment still running for the previous account or workspace must not republish its auth.
-      const invalidatedEnrichment = probedSwitched || workspaceCleared;
-      const enrichmentGeneration = state.enrichmentGeneration + (invalidatedEnrichment ? 1 : 0);
-      const published = state.published || invalidatedEnrichment;
+      // Enrichment still running for the previous account must not republish its auth.
+      const enrichmentGeneration = state.enrichmentGeneration + (identityChanged ? 1 : 0);
+      const published = state.published || identityChanged;
       return [
         published ? snapshot : null,
         { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },

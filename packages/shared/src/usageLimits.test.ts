@@ -222,6 +222,17 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+  it("does not hold every fx backend when Token Pass runs out", () => {
+    const fx = provider({
+      driver: ProviderDriverKind.make("fx"),
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [{ ...window, id: "token_pass_monthly", usedPercent: 100 }],
+      },
+    });
+    expect(exhaustedUsageWindow(fx, now, null)).toBeUndefined();
+    expect(exhaustedUsageWindow(fx, now, "gateway:acme/model-1")).toBeDefined();
+  });
 });
 
 describe("pace", () => {

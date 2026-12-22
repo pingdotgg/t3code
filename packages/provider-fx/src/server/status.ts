@@ -21,8 +21,6 @@ import {
   FX_DEFAULT_MODEL_SLUG,
   FX_DRIVER_KIND,
   FX_FULL_ACCESS_MODE_ID,
-  FX_GATEWAY_BACKEND_ID,
-  FX_GATEWAY_BACKEND_NAME,
   FX_SUPPORTED_RUNTIME_MODES,
   type FxModelChoice,
   fxEffortOptionDescriptor,
@@ -60,7 +58,7 @@ const FX_MODEL_CAPABILITIES = fxModelCapabilities();
 
 /** fx's built-in backends, in the order its `provider` option lists them. */
 const FX_BUILT_IN_BACKENDS = [
-  { id: FX_GATEWAY_BACKEND_ID, name: FX_GATEWAY_BACKEND_NAME, login: "fx login" },
+  { id: "gateway", name: "Vercel AI Gateway", login: "fx login" },
   { id: "google", name: "Google", login: "fx login google" },
   { id: "codex", name: "Codex subscription", login: "fx login codex" },
   { id: "grok", name: "Grok subscription", login: "fx login grok" },
@@ -79,7 +77,6 @@ interface FxBackendProbe {
   readonly name: string;
   /** Undefined when its status could not be read. */
   readonly signedIn: boolean | undefined;
-  readonly team: string | undefined;
   readonly signInHint: string;
   readonly models: ReadonlyArray<FxListedModel> | undefined;
 }
@@ -346,7 +343,6 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
     id: backend.id,
     name: backend.name,
     signedIn,
-    team: nonEmptyTrimmed(status?.team ?? undefined),
     signInHint:
       backend.login === undefined
         ? (nonEmptyTrimmed(status?.auth_help) ?? "fx has no credential for this backend.")
@@ -433,16 +429,12 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
   const listed = backends.filter((backend) => backend.signedIn !== false);
   const listingFailed =
     listed.length === 0 || listed.some((backend) => backend.models === undefined);
-  const gatewayBackend = backends.find((backend) => backend.id === FX_GATEWAY_BACKEND_ID);
-  const gatewayTeam = gatewayBackend?.signedIn === true ? gatewayBackend.team : undefined;
   const signedIn = backends.find((backend) => backend.signedIn === true);
   const statusAuth = fxAuth(status?.auth);
-  const resolvedAuth: ServerProviderAuth =
+  const auth: ServerProviderAuth =
     statusAuth.status !== "authenticated" && signedIn !== undefined
       ? { status: "authenticated", label: signedIn.name }
       : statusAuth;
-  const auth: ServerProviderAuth =
-    gatewayTeam === undefined ? resolvedAuth : { ...resolvedAuth, workspaceId: gatewayTeam };
   const probe =
     auth.status === "unauthenticated"
       ? { status: "error" as const, message: "Run `fx login` to sign in." }
