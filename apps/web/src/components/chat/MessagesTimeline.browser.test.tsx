@@ -22,6 +22,7 @@ import {
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
+  type ComponentRef,
   createRef,
   Profiler,
   useRef,
@@ -2838,11 +2839,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
     userText: `Prompt ${index + 1}`,
     assistantText: null,
   }));
-  const ref = createRef<{
-    setCurrentIndex(index: number | null): void;
-    setAtEnd(atEnd: boolean): void;
-    step(direction: "previous" | "next"): boolean;
-  }>();
+  const ref = createRef<ComponentRef<typeof TimelineMinimap>>();
   await using _screen = await render(
     <div style={{ position: "relative", height: "240px", width: "200px" }}>
       <TimelineMinimap
@@ -2850,7 +2847,6 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
         hasPersistentGutter
         hitStrip={{ left: 0, width: 24 }}
         items={items}
-        stripMap={new Map()}
         scrollNode={document.body}
         onSelect={onSelect}
       />
@@ -2860,7 +2856,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
   const button = document.querySelector<HTMLButtonElement>(
     'button[aria-label^="Jump to message"]',
   )!;
-  await act(() => ref.current?.setCurrentIndex(2));
+  await act(() => ref.current?.update({ first: 2, last: 2, current: 2 }, false));
   await act(() => button.focus());
   // The accessibility API dispatches activation with no pointer coordinates.
   await act(() => button.click());
@@ -2895,7 +2891,6 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               hasPersistentGutter
               hitStrip={{ left: 0, width: 24 }}
               items={items}
-              stripMap={new Map()}
               scrollNode={popoutWindow.document.body}
               onSelect={vi.fn()}
             />

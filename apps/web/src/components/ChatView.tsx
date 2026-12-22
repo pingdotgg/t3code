@@ -2689,6 +2689,11 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor,
   });
 
+  const attachComposerOverlay = useStableCallback((overlay: HTMLDivElement | null) => {
+    setComposerOverlayElement(overlay);
+    attachFollowComposerOverlay(overlay);
+  });
+
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
@@ -4160,7 +4165,9 @@ export default function ChatView(props: ChatViewProps) {
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
-  const content = (
+  // Inlining this tree into ChatView makes WebKit allocate hundreds of MiB
+  // compiling one large function during a busy turn.
+  const renderConversation = () => (
     <div
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
@@ -4419,10 +4426,7 @@ export default function ChatView(props: ChatViewProps) {
                 2,
                 showProviderSubagentBar ? "Subagent" : undefined,
               )}
-              ref={(overlay: HTMLDivElement | null) => {
-                setComposerOverlayElement(overlay);
-                attachFollowComposerOverlay(overlay);
-              }}
+              ref={attachComposerOverlay}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
               className={cn(
@@ -4998,7 +5002,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      {renderConversation()}
     </FileMetadataThreadProvider>
   );
 }

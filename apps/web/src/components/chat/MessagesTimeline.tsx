@@ -52,6 +52,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
+import { isTauri } from "../../env";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   memo,
@@ -106,9 +107,8 @@ import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
   resolveTimelineMinimapHasPersistentGutter,
-  resolveTimelineMinimapCurrentIndex,
-  isTimelineMinimapTurnVisible,
-  resolveTimelineMinimapVisibleRange,
+  TIMELINE_MINIMAP_MIN_ITEMS,
+  resolveTimelineMinimapRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
@@ -579,8 +579,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
-  const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
-  const visibleMinimapStrips = useRef(new Set<HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
@@ -810,31 +808,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
     inset: contentInsetEndAdjustment,
     rows: null as ReadonlyArray<MessagesTimelineRow> | null,
   });
-  if (insetShrink.inset !== contentInsetEndAdjustment) {
+  if (
+    insetShrink.inset !== contentInsetEndAdjustment ||
+    (insetShrink.rows && insetShrink.rows !== rows)
+  ) {
     setInsetShrink({
       inset: contentInsetEndAdjustment,
-      rows: contentInsetEndAdjustment < insetShrink.inset ? rows : insetShrink.rows,
+      rows:
+        contentInsetEndAdjustment < insetShrink.inset || insetShrink.rows === rows ? rows : null,
     });
   }
   const insetSettling = insetShrink.rows === rows;
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
+  const revealReadAloud = useStableCallback((id: string) => {
+    const index = rows.findIndex(
+      (row) => row.kind === "message" && `${routeThreadKey}:${row.message.id}` === id,
+    );
+    if (index === -1) return false;
+    void listRef.current?.scrollToIndex({
+      index,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+    return true;
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
-  useEffect(
-    () =>
-      setReadAloudRevealer((id) => {
-        const index = rows.findIndex(
-          (row) => row.kind === "message" && `${routeThreadKey}:${row.message.id}` === id,
-        );
-        if (index === -1) return false;
-        void listRef.current?.scrollToIndex({
-          index,
-          animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-          viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-        });
-        return true;
-      }),
-    [rows, routeThreadKey, listRef],
-  );
+  useEffect(() => setReadAloudRevealer(revealReadAloud), [revealReadAloud]);
   // Read aloud reads only finished replies, as the reply's own button does.
   const readableText = (messageId: string) => {
     const row = rows.find(
@@ -880,7 +879,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
   const minimapItems = deriveTimelineMinimapItems(rows);
-  const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
+  const showMinimap = minimapItems.length >= TIMELINE_MINIMAP_MIN_ITEMS;
   const restoreRowIndex = restoringThreadPosition
     ? (resolveTimelineOpeningTarget(rows, rememberedPosition, anchorLastUserMessage)?.index ?? -1)
     : -1;
@@ -1061,13 +1060,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     : undefined;
   const maintainVisibleContentPosition = {
     data: true,
-    size: true,
+    // Legend's size anchor inserts a temporary spacer when an inset uncovers
+    // an unmeasured row. While following, the end pin owns this adjustment.
+    size: !insetSettling || !liveFollowEnabled,
   };
 
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
-    if (!state || minimapItems.length === 0) {
+    if (!state || !showMinimap) {
       return;
     }
 
@@ -1084,51 +1085,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
           viewport.getBoundingClientRect().top -
           firstBufferedRow.getBoundingClientRect().top
         : state.scroll;
-    const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
-    // Long threads share a strip between items; it is in view if any of them is.
-    const stripsInView = new Set<HTMLSpanElement>();
-    for (const [index, item] of minimapItems.entries()) {
-      const inView = isTimelineMinimapTurnVisible(
-        item.rowIndex,
-        minimapItems[index + 1]?.rowIndex,
-        visibleRange.start,
-        visibleRange.end,
-      );
-      if (!inView) continue;
-      const strip = minimapStripMap.get(item.id);
-      if (strip) stripsInView.add(strip);
-    }
-    for (const strip of visibleMinimapStrips.current) {
-      if (!stripsInView.has(strip)) strip.dataset.inView = "false";
-    }
-    for (const strip of stripsInView) {
-      if (strip.dataset.inView !== "true") strip.dataset.inView = "true";
-    }
-    visibleMinimapStrips.current = stripsInView;
-    // Ignore rows ending within the offset minimap navigation leaves above its target, or
-    // Next turn keeps retargeting the same row. 1px absorbs device-pixel scroll rounding.
-    const currentInset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;
-    const currentRange = resolveTimelineMinimapVisibleRange({
-      ...state,
-      scroll: scroll + currentInset,
-      scrollLength: state.scrollLength - currentInset,
-    });
-    const nextCurrentIndex = resolveTimelineMinimapCurrentIndex({
-      visibleStart: currentRange.start,
-      visibleEnd: currentRange.end,
-      rowIndices: minimapRowIndices,
-    });
-    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
-    // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
-    minimapRef.current?.setAtEnd(
+    // Spreading state would read LegendList's distanceFromEnd getter and force layout.
+    const range = resolveTimelineMinimapRange(state, scroll, minimapItems);
+    const atEnd =
       viewport !== undefined &&
-        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
-    );
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
+    minimapRef.current?.update(range, atEnd);
   });
 
   const minimapRefreshFrameRef = useRef<number | null>(null);
   const scheduleMinimapRefresh = useStableCallback(() => {
-    if (minimapRefreshFrameRef.current !== null) return;
+    if (!showMinimap || minimapRefreshFrameRef.current !== null) return;
     // LegendList recycles row containers before React commits their positions.
     minimapRefreshFrameRef.current = requestAnimationFrame(() => {
       minimapRefreshFrameRef.current = null;
@@ -1138,8 +1105,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
   useLayoutEffect(() => {
-    if (!restoringThreadPosition) scheduleMinimapRefresh();
-  }, [restoringThreadPosition, scheduleMinimapRefresh]);
+    if (showMinimap && !restoringThreadPosition) scheduleMinimapRefresh();
+  }, [showMinimap, restoringThreadPosition, scheduleMinimapRefresh]);
 
   // The measurement the last remember wrote, so a follow release can rewrite
   // it without reading render state from a listener.
@@ -1434,10 +1401,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (!list) return;
     const state = list.getState();
     // Scroll requests clear isFollowingEnd while settling, so also honor the pre-resize end band.
-    if (
-      !state.isFollowingEnd &&
-      !resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight ?? state.scrollLength })
-    ) {
+    if (!state.isFollowingEnd && !resolveTimelineIsAtEnd(state, previousHeight)) {
       return;
     }
     if (pendingResizePinRef.current) return;
@@ -1840,7 +1804,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const listExtraData = {
     identity: listIdentityKey,
-    rowCount: rows.length,
     sharedState,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
@@ -1939,7 +1902,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               keyExtractor={keyExtractor}
               getItemType={getItemType}
               renderItem={renderItem}
-              estimatedItemSize={90}
+              estimatedItemSize={240}
+              drawDistance={175}
               initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
               // Legend needs a data refresh to mount new pins without a scroll event.
               dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
@@ -1965,6 +1929,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               data-workspace-focus-default
               // LegendList defaults this to true and writes inline overflowX: "auto", overriding overflow-x-hidden.
               showsHorizontalScrollIndicator={false}
+              // Auto overflow makes WebKit lay out each newly mounted thread again as it fills.
+              {...(isTauri ? { style: { overflowY: "scroll" } } : {})}
               className={cn(
                 "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
                 topFadeEnabled && "topbar-scroll-fade",
@@ -1978,14 +1944,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
-            {timelineScrollNode ? (
+            {showMinimap && timelineScrollNode ? (
               <TimelineMinimap
                 ref={minimapRef}
                 scrollNode={timelineScrollNode}
                 items={minimapItems}
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
-                stripMap={minimapStripMap}
                 onSelect={(item) => {
                   navigateTimeline();
                   void listRef.current?.scrollToIndex({
