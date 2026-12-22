@@ -541,10 +541,16 @@ export const install = (
               ? [row.id]
               : [],
           );
-          const nested = live.map((row) => ({
-            threadId: row.id,
-            parentThreadId: row.lineage.parentThreadId,
-          }));
+          // apps/server listLiveNestedThreads: subagents and side chats under the same root only,
+          // so a plain fork outlives its source.
+          const root = live.find((row) => row.id === command.threadId)?.lineage.rootThreadId;
+          const nested = live.flatMap((row) =>
+            row.lineage.rootThreadId === root &&
+            row.lineage.parentThreadId !== null &&
+            (row.lineage.relationshipToParent === "subagent" || row.lineage.sideChat === true)
+              ? [{ threadId: row.id, parentThreadId: row.lineage.parentThreadId }]
+              : [],
+          );
           for (const threadId of [
             command.threadId,
             ...deletionCascadeIds(command.threadId, sideChats, nested),
