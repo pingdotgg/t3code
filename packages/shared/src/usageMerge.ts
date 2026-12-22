@@ -16,6 +16,7 @@ export interface EnvironmentUsage {
 }
 
 interface InstanceTotals {
+  unpricedRecords: number;
   key: string;
   label: string;
   costUsd: number | null;
@@ -526,9 +527,16 @@ export function mergeUsage(
         const id = bucket.sourcePath;
         const key = JSON.stringify([environment.environmentId, id]);
         const label = current.length > 1 ? `${environment.label} · ${id}` : id;
-        const instance = acpInstances.get(key) ?? { key, label, costUsd: null, totalTokens: 0 };
+        const instance = acpInstances.get(key) ?? {
+          key,
+          label,
+          costUsd: null,
+          totalTokens: 0,
+          unpricedRecords: 0,
+        };
         if (bucket.unpricedRecords < bucket.records)
           instance.costUsd = (instance.costUsd ?? 0) + bucket.costUsd;
+        instance.unpricedRecords += bucket.unpricedRecords;
         instance.totalTokens += tokens;
         acpInstances.set(key, instance);
       }

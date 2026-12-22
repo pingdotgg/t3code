@@ -82,6 +82,33 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("retains the priced subtotal and counts missing prices across ACP buckets", () => {
+    const provider = "acpRegistry";
+    const sourcePath = "agent";
+    const result = mergeUsage(
+      [
+        environment(
+          "local",
+          summary(
+            [
+              bucket({ provider, sourcePath, unpricedRecords: 2 }),
+              bucket({
+                provider,
+                sourcePath,
+                model: "unknown",
+                costSource: "unpriced",
+                costUsd: 0,
+                unpricedRecords: 5,
+              }),
+            ],
+            [{ provider, hostId: "local", homePath: sourcePath }],
+          ),
+        ),
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(result.providers[0]?.instances).toMatchObject([{ costUsd: 10, unpricedRecords: 7 }]);
+  });
   it("separates matching ACP IDs on independent databases and preserves unknown costs", () => {
     const provider = "acpRegistry";
     const result = mergeUsage(
@@ -129,6 +156,7 @@ describe("mergeUsage", () => {
       ids.map((id) => ({
         key: JSON.stringify(["local", id]),
         label: id,
+        unpricedRecords: 0,
         totalTokens: 1160,
         costUsd: 10,
       })),

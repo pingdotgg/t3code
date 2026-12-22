@@ -677,10 +677,17 @@ function UsageRows(props: {
         const breakdown = model
           ? undefined
           : entry.instances
-              ?.map(
-                (instance) =>
-                  `${instance.label} · ${cost ? (instance.costUsd === null ? m(msg({ context: "model with no known price" })`Unpriced`) : formatUsd(instance.costUsd, locale)) : formatTokens(instance.totalTokens, locale)}`,
-              )
+              ?.map((instance) => {
+                const amount =
+                  instance.costUsd === null
+                    ? m(msg({ context: "model with no known price" })`Unpriced`)
+                    : formatUsd(instance.costUsd, locale);
+                const price =
+                  instance.costUsd !== null && instance.unpricedRecords > 0
+                    ? m(msg`${{ amount }} (partial)`)
+                    : amount;
+                return `${instance.label} · ${cost ? price : formatTokens(instance.totalTokens, locale)}`;
+              })
               .join("\n");
         return (
           <View

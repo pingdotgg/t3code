@@ -812,11 +812,15 @@ function UsageOverview({
                     key={instance.key}
                     className="flex items-baseline justify-between gap-2 pl-5 text-xs text-muted-foreground"
                   >
-                    <span className="truncate">{instance.label}</span>
+                    <span dir="auto" className="truncate">
+                      {instance.label}
+                    </span>
                     <span className="shrink-0 tabular-nums">
                       {metric === "cost" ? (
                         instance.costUsd === null ? (
                           <T>Unpriced</T>
+                        ) : instance.unpricedRecords > 0 ? (
+                          gt`${{ amount: formatUsd(instance.costUsd, locale) }} (partial)`
                         ) : (
                           formatUsd(instance.costUsd, locale)
                         )
