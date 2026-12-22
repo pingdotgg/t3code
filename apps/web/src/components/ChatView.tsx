@@ -2107,6 +2107,14 @@ export default function ChatView(props: ChatViewProps) {
   const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
+  const taskFolderQuery = useEnvironmentQuery(
+    isServerThread && activeThreadWorktreePath !== null
+      ? filesystemEnvironment.taskFolder({
+          environmentId,
+          input: { worktreePath: activeThreadWorktreePath },
+        })
+      : null,
+  );
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
@@ -2120,10 +2128,12 @@ export default function ChatView(props: ChatViewProps) {
   const knownIsGitRepo = liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd);
   const isGitRepo = knownIsGitRepo ?? true;
   // A plain folder holding tracked repositories has turn diffs without being a Git repository.
+  // A worktree thread keeps its task-folder repositories after the project stops tracking them.
   const diffAvailable =
     isGitRepo ||
     (activeProject?.trackedFolders?.length ?? 0) > 0 ||
-    turnDiffSummaries.some((summary) => summary.repositories !== undefined);
+    turnDiffSummaries.some((summary) => summary.repositories !== undefined) ||
+    (taskFolderQuery.data?.taskFolder?.repositories.length ?? 0) > 0;
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;

@@ -59,7 +59,7 @@ interface RightPanelActionsInput {
   readonly isServerThread: boolean;
   /** A side chat pane; the main view already answers preview bus actions. */
   readonly embedded: boolean;
-  /** The thread has a diff to show: a Git folder, or turns that changed tracked repositories. */
+  /** The thread has a diff to show: a Git folder, tracked repositories, or a task folder. */
   readonly diffAvailable: boolean;
   readonly browserAvailable: boolean;
   readonly canOperatePreview: boolean;
