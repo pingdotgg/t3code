@@ -1,6 +1,7 @@
 import {
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderInstanceId,
   type OrchestrationV2ThreadProjection,
@@ -13,6 +14,7 @@ import {
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
@@ -105,6 +107,7 @@ function makeStreamingMessage(
   sequence: number,
   options: {
     readonly id?: string;
+    readonly nodeId?: NodeId;
     readonly text?: string;
     readonly streaming?: boolean;
   } = {},
@@ -117,6 +120,7 @@ function makeStreamingMessage(
       ...message.event,
       payload: {
         ...message.event.payload,
+        nodeId: options.nodeId ?? null,
         id: MessageId.make(options.id ?? "message"),
         streaming: options.streaming ?? true,
       },
@@ -128,6 +132,7 @@ function makeTextItem(
   sequence: number,
   options: {
     readonly id?: string;
+    readonly nodeId?: NodeId;
     readonly text?: string;
     readonly type?: "assistant_message" | "reasoning";
     readonly status?: OrchestrationV2TurnItem["status"];
@@ -144,6 +149,7 @@ function makeTextItem(
       ...tool.event,
       payload: {
         ...base,
+        nodeId: options.nodeId ?? null,
         id: TurnItemId.make(options.id ?? "item"),
         type: options.type ?? "assistant_message",
         messageId: MessageId.make("message"),
@@ -334,6 +340,56 @@ describe("ThreadLiveEventCoalescer", () => {
             expect(apply([...received, ...replay], partialTimeline)).toEqual(expected);
           }
         }
+      }),
+  );
+
+  it.effect(
+    "delivers an assistant node and its message with the row, even across source batches",
+    () =>
+      Effect.gen(function* () {
+        const coalescer = yield* makeThreadLiveEventCoalescer();
+        const pull = yield* Stream.toPull(coalescer.stream);
+        const next = yield* Effect.forkScoped(pull, { startImmediately: true });
+        const id = NodeId.make("assistant");
+        const node = {
+          kind: "event",
+          sequence: 1,
+          event: {
+            id: EventId.make("event-1"),
+            type: "node.updated",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id,
+              threadId,
+              runId,
+              rootNodeId: NodeId.make("root"),
+              parentNodeId: null,
+              kind: "assistant_message",
+              status: "completed",
+              countsForRun: true,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+        } as const satisfies ThreadEvent;
+        const content = makeStreamingMessage(2, { nodeId: id, streaming: false });
+        const item = makeTextItem(3, { nodeId: id, status: "completed", streaming: false });
+        yield* coalescer.offer(node);
+        yield* coalescer.offer(content);
+        yield* TestClock.adjust("1 millis");
+        expect(next.pollUnsafe()).toBeUndefined();
+        yield* coalescer.offer(item);
+        expect(yield* Fiber.join(next)).toEqual([node, content, item]);
+        yield* coalescer.offer({ ...node, sequence: 4 });
+        yield* TestClock.adjust("50 millis");
+        expect(yield* pull).toEqual([{ ...node, sequence: 4 }]);
       }),
   );
 

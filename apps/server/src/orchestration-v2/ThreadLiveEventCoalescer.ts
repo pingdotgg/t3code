@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadStreamItem } from "@t3tools/contracts";
+import type { NodeId, OrchestrationV2ThreadStreamItem } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -23,13 +23,14 @@ export type ThreadLiveInput = ThreadLiveEvent | { readonly kind: "synchronized" 
 
 function coalescibleUpdateKey(input: ThreadLiveEvent): string | null {
   const { event } = input;
+  if (event.type !== "message.updated" && event.type !== "turn-item.updated") return null;
   const prefix = `${event.threadId}\u0000${event.runId ?? ""}\u0000${event.type}`;
   if (event.type === "message.updated") {
     return event.payload.role === "assistant" && event.payload.streaming
       ? `${prefix}\u0000${event.payload.id}`
       : null;
   }
-  if (event.type !== "turn-item.updated" || event.payload.status !== "running") return null;
+  if (event.payload.status !== "running") return null;
   switch (event.payload.type) {
     case "assistant_message":
     case "reasoning":
@@ -93,6 +94,7 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
   const pendingUpdates = new Set<RetainedLiveItem<ThreadLiveEvent>>();
   const latestUpdates = new Map<string, RetainedLiveItem<ThreadLiveEvent>>();
   const pendingKeys = new Map<ThreadLiveEvent["event"]["type"], string>();
+  let pendingAssistantNode: NodeId | undefined;
   let windowGeneration = 0;
   let windowFiber: Fiber.Fiber<void, never> | null = null;
   let closed = false;
@@ -113,6 +115,7 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
     }
     const items = Array.from(pendingUpdates);
     pendingUpdates.clear();
+    pendingAssistantNode = undefined;
     latestUpdates.clear();
     pendingKeys.clear();
     yield* Queue.offerAll(output, items);
@@ -145,6 +148,18 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
             yield* budget.check;
             const startsWindow = pendingUpdates.size === 0;
             const key = input.kind === "event" ? coalescibleUpdateKey(input) : null;
+            // A provider writes a node, optionally its assistant message, then the visible item.
+            // Deliver them together without replacing any of them or delaying user requests.
+            const event = input.kind === "event" ? input.event : undefined;
+            const node = event?.type === "node.updated" ? event.payload : undefined;
+            const isRowPrefix =
+              node?.kind === "tool_call" ||
+              node?.kind === "assistant_message" ||
+              (event?.type === "message.updated" &&
+                event.payload.role === "assistant" &&
+                pendingAssistantNode !== undefined &&
+                event.payload.nodeId === pendingAssistantNode);
+            pendingAssistantNode = node?.kind === "assistant_message" ? node.id : undefined;
             if (input.kind === "event" && key !== null) {
               const pendingKey = pendingKeys.get(input.event.type);
               if (pendingKey !== undefined && pendingKey !== key) latestUpdates.clear();
@@ -160,23 +175,22 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
                 ),
                 Effect.uninterruptible,
               );
-              if (startsWindow) {
-                const generation = ++windowGeneration;
-                windowFiber = yield* Effect.forkIn(flushWindow(generation), coalescerScope);
-              }
-              if (pendingUpdates.size >= MAX_PENDING_UPDATES) {
-                yield* cancelWindow();
-                windowGeneration += 1;
-                yield* flushPending();
-              }
-              return;
-            }
-
-            if (input.kind === "event") {
+            } else if (input.kind === "event") {
               yield* budget.retain(input).pipe(
                 Effect.tap((item) => Effect.sync(() => pendingUpdates.add(item))),
                 Effect.uninterruptible,
               );
+            }
+            if (key !== null || isRowPrefix) {
+              if (key === null) {
+                latestUpdates.clear();
+                pendingKeys.clear();
+              }
+              if (startsWindow) {
+                const generation = ++windowGeneration;
+                windowFiber = yield* Effect.forkIn(flushWindow(generation), coalescerScope);
+              }
+              if (pendingUpdates.size < MAX_PENDING_UPDATES) return;
             }
             yield* cancelWindow();
             windowGeneration += 1;

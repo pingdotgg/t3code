@@ -179,6 +179,7 @@ import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
   applyShellStreamWireOptions,
+  batchLiveShellEvents,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
@@ -193,6 +194,7 @@ import {
   planShellResume,
   resumeIdentityRoots,
   shellStreamItemsFromResumeSnapshot,
+  projectLiveShellEvent,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
@@ -1773,16 +1775,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
   },
 );
 
-// Subscribers receive the same committed object. Share the compact identity, so
-// neither slow consumers nor reads waiting on SQLite keep transcript bodies alive.
-const liveShellEvents = new WeakMap<ApplicationStoredEvent, ShellApplicationEvent>();
-const projectLiveShellEvent = (stored: ApplicationStoredEvent) => {
-  const existing = liveShellEvents.get(stored);
-  if (existing) return existing;
-  const compact = toShellApplicationEvent(stored);
-  liveShellEvents.set(stored, compact);
-  return compact;
-};
 type ShellRead = ReturnType<
   ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]
 >;
@@ -1934,23 +1926,19 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       );
     });
 
-    const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>
-      stream.pipe(
-        Stream.groupedWithin(SHELL_EVENT_BATCH_SIZE, Duration.millis(50)),
-        Stream.mapEffect((events) => projectShellItems(Array.from(events))),
-        Stream.flatMap(Stream.fromIterable),
-      );
-
     const liveFrom = (afterSequence: number) =>
-      bufferShellLiveStream(
-        toShellStream(
-          applicationEvents.streamProjectedApplicationEvents({
-            afterSequence,
-            project: projectLiveShellEvent,
-            filter: filterSubagentTranscript,
-          }),
-        ),
-      );
+      applicationEvents
+        .streamProjectedApplicationEvents({
+          afterSequence,
+          project: projectLiveShellEvent,
+          filter: filterSubagentTranscript,
+        })
+        .pipe(
+          batchLiveShellEvents,
+          Stream.mapEffect(projectShellItems),
+          Stream.flatMap(Stream.fromIterable),
+          (stream) => bufferShellLiveStream(stream),
+        );
 
     const enrichmentRefreshes = Stream.fromSubscription(enrichmentChanges).pipe(
       Stream.filter((change) => change.repositoryIdentityResolved),
@@ -2023,7 +2011,12 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       if (!replayed?.length) return Stream.concat(marker, live);
 
       // Batch only the finite replay and its marker. Waiting for a live event would stall sync.
-      const initial = Stream.concat(toShellStream(Stream.fromIterable(replayed)), marker);
+      const initial = Stream.fromIterable(replayed).pipe(
+        Stream.grouped(SHELL_EVENT_BATCH_SIZE),
+        Stream.mapEffect(projectShellItems),
+        Stream.flatMap(Stream.fromIterable),
+        Stream.concat(marker),
+      );
       return Stream.concat(
         input.requestCompletionMarker === true && replayed.length <= SHELL_EVENT_BATCH_SIZE
           ? Stream.rechunk(initial, SHELL_EVENT_BATCH_SIZE + 1)
