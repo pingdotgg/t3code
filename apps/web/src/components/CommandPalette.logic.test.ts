@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
@@ -135,6 +135,35 @@ describe("buildThreadActionItems", () => {
     ]);
     expect(labels("up")).toEqual(["Actions", "Threads"]);
     expect(labels("pnpm up")).toEqual(["Threads"]);
+  });
+
+  it("labels a thread by its latest run, not only its last message", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-04T00:01:00.000Z"));
+    try {
+      const [item] = buildThreadActionItems({
+        threads: [
+          makeThread({
+            latestUserMessageAt: "2026-03-01T00:00:00.000Z",
+            latestRun: {
+              runId: RunId.make("run-1"),
+              status: "completed",
+              requestedAt: "2026-03-01T00:00:00.000Z",
+              startedAt: "2026-03-01T00:00:00.000Z",
+              completedAt: "2026-03-04T00:00:00.000Z",
+              assistantMessageId: null,
+            },
+          }),
+        ],
+        projectByKey: new Map(),
+        icon: null,
+        runThread: async () => undefined,
+      });
+
+      expect(item?.timestamp).toBe("1m ago");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reuses a thread's search subject across builds", () => {

@@ -11,6 +11,7 @@ import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { leaveNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
@@ -41,8 +42,6 @@ async function runCloneAction(
 export function ProjectCloneBanner(props: {
   readonly clone: ProjectCloneSnapshot;
   readonly project: EnvironmentProject;
-  /** After the project is removed, so the draft can leave it. */
-  readonly onRemoved: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -65,7 +64,7 @@ export function ProjectCloneBanner(props: {
     void runCloneAction(m(msg("Failed to remove project")), () =>
       runAtomCommand(appAtomRegistry, projectEnvironment.delete, ref, { reportFailure: false }),
     ).then((removed) => {
-      if (removed) props.onRemoved();
+      if (removed) leaveNewChatProject(project.environmentId, project.id);
     });
 
   if (clone.phase === "running") {

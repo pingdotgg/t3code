@@ -1,5 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  composerModelMentionsToPlainText,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -37,11 +40,13 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
+  isQueuedRunEditSaving,
   removeQueuedRun,
   reorderQueuedRun,
   resumeQueue,
   sendQueuedRunNow,
   useQueuedRunEdit,
+  useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -51,6 +56,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -109,10 +115,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
+  const savingEdit = useQueuedRunEditSaving(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const mentionedModels = useMentionedModels(
+    target.environmentId,
+    queuedRuns.map(({ text, message }) => message?.text ?? text).join("\n"),
+  );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
   const editBlockedReason = queuedRunEditBlockedReason(
@@ -134,7 +145,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     const entry = queuedRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
@@ -245,11 +256,18 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const canSend =
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
-          !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
+          !busy &&
+          !savingEdit &&
+          !isEditing &&
+          context?.guest === undefined &&
+          editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;
         const attribution = presentation?.attribution ?? null;
-        const displayText = queuedDisplayText(
-          withoutVoiceReferences(presentation?.text ?? text, context, attachments),
+        const displayText = composerModelMentionsToPlainText(
+          queuedDisplayText(
+            withoutVoiceReferences(presentation?.text ?? text, context, attachments),
+          ),
+          (source) => mentionedModels.find((model) => model.source === source)?.label,
         );
         const title =
           displayText ||

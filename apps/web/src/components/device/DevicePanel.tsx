@@ -404,11 +404,14 @@ export function DevicePanel(props: {
                                 <Smartphone className="size-4" />
                               </span>
                               <div className="flex min-w-0 flex-1 flex-col">
-                                <span className="truncate text-sm font-medium text-foreground">
+                                <span
+                                  dir="auto"
+                                  className="truncate text-sm font-medium text-foreground"
+                                >
                                   {device.name}
                                 </span>
                                 <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
-                                  <span className="truncate">
+                                  <span dir="auto" className="truncate">
                                     {state.hosts.find((host) => host.id === device.hostId)?.label}
                                   </span>
                                   <span className="shrink-0">

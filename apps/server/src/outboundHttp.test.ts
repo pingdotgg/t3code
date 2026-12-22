@@ -5,12 +5,13 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Undici from "undici";
-import { afterAll, afterEach, beforeAll, describe, expect } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, vi } from "vite-plus/test";
 
 import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  trustSystemCertificates,
 } from "./outboundHttp.ts";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; ALPN h2 requires TLS.
@@ -89,6 +90,62 @@ describe("installHttp1FetchDispatcher", () => {
         installHttp1FetchDispatcher();
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
+  );
+});
+
+describe("trustSystemCertificates", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("preserves OpenSSL trust when only extra certificates are enumerable", () => {
+    trustSystemCertificates({
+      getCACertificates: (type) =>
+        type === "system" ? [TEST_CERT] : [NodeTls.rootCertificates[0]!],
+      setDefaultCACertificates: () => expect.unreachable("OpenSSL roots cannot be replaced"),
+    });
+  });
+
+  it("skips an expired system CA", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2127, 0, 1) });
+    try {
+      trustSystemCertificates({
+        getCACertificates: (type) => {
+          if (type === "system") return [TEST_CERT];
+          return type === "default" ? [NodeTls.rootCertificates[0]!] : [];
+        },
+        setDefaultCACertificates: () => expect.unreachable("The only new CA has expired"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.effect.each([
+    { path: "Node TLS", fallback: false },
+    { path: "the HTTP/1.1 proxy dispatcher", fallback: true },
+  ])("trusts a system-only CA via $path", ({ fallback }) =>
+    Effect.gen(function* () {
+      const previous = NodeTls.getCACertificates("default");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeTls.setDefaultCACertificates(previous)),
+      );
+      NodeTls.setDefaultCACertificates(defaultCaCertificates);
+      vi.stubEnv("no_proxy", "127.0.0.1");
+      Undici.setGlobalDispatcher(new Undici.EnvHttpProxyAgent());
+      expect(yield* Effect.flip(versionViaBuiltinFetch())).toMatchObject({
+        reason: {
+          _tag: "TransportError",
+          cause: { cause: { code: "DEPTH_ZERO_SELF_SIGNED_CERT" } },
+        },
+      });
+      trustSystemCertificates({
+        getCACertificates: (type) =>
+          type === "system" ? [TEST_CERT] : NodeTls.getCACertificates(type),
+        setDefaultCACertificates: fallback ? undefined : NodeTls.setDefaultCACertificates,
+      });
+      const version = yield* versionViaBuiltinFetch();
+      expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
+      if (fallback) expect(version).toBe("1.1");
+    }).pipe(Effect.scoped),
   );
 });
 

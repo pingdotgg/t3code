@@ -176,9 +176,7 @@ export function PendingTaskRow(props: {
     },
   ];
   const handleAction = (id: string): Promise<boolean> =>
-    id === "retry" && failed
-      ? retryQueuedChat(task.messageId).then(() => true)
-      : confirmDelete(task);
+    id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
 
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (

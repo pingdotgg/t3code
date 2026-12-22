@@ -63,7 +63,7 @@ export const descriptorOf = (
 /** An environment's own sessions and pairing links, on a database and secret store of its own. */
 export const layerEnvironmentAuth = (prefix: string) =>
   EnvironmentAuth.layer.pipe(
-    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provideMerge(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provide(Sqlite.layerMemory),
     Layer.provideMerge(ServerSecretStore.layer),

@@ -23,7 +23,7 @@ import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
-import { ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
+import { ForgeChangeRequest, ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
 import type { PullRequestDiffPage } from "../../review/pullRequestDiffPages.ts";
 import { pullRequestTarget, usePullRequestDiff } from "../pullRequestDiff.ts";
 import { usePullRequestPermissions } from "../pullRequestPermissions.ts";
@@ -278,24 +278,26 @@ export function PullRequestGuideStopScreen() {
   );
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar
-        title={{
-          text: m(
-            msg`Stop ${{ position: params.position + 1 }} of ${{ total: guide?.stops.length ?? "…" }}`,
-          ),
-          subtitle: `#${params.number} · ${params.repository}`,
-        }}
-      />
-      <ScrollPage
-        gap={20}
-        paddingTop={16}
-        paddingBottom={32}
-        paddingHorizontal={16}
-        background={theme.screen}
-      >
-        {body}
-      </ScrollPage>
-    </View>
+    <ForgeChangeRequest changeRequest={pr}>
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          title={{
+            text: m(
+              msg`Stop ${{ position: params.position + 1 }} of ${{ total: guide?.stops.length ?? "…" }}`,
+            ),
+            subtitle: `#${params.number} · ${params.repository}`,
+          }}
+        />
+        <ScrollPage
+          gap={20}
+          paddingTop={16}
+          paddingBottom={32}
+          paddingHorizontal={16}
+          background={theme.screen}
+        >
+          {body}
+        </ScrollPage>
+      </View>
+    </ForgeChangeRequest>
   );
 }

@@ -201,6 +201,16 @@ describe("orderDiffFilesForReview", () => {
     expect(order([importer, file("src/worker.mjs")])).toEqual(["src/worker.mjs", "src/a.mjs"]);
   });
 
+  it("orders the folder index before files that import it as a directory", () => {
+    for (const specifier of [".", "../parser/"]) {
+      const importer = file("src/parser/ast.ts", [`import type { Options } from "${specifier}";`]);
+      expect(
+        order([file("src/parser.ts"), importer, file("src/parser/index.ts")]),
+        specifier,
+      ).toEqual(["src/parser.ts", "src/parser/index.ts", "src/parser/ast.ts"]);
+    }
+  });
+
   it("orders an imported declaration file first unless its real module also changed", () => {
     const importer = file("src/a.ts", ['import type { Z } from "./z";']);
     for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {

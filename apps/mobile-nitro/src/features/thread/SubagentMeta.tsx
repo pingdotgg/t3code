@@ -25,7 +25,7 @@ import { msg } from "gt-i18n";
 import { type ComponentProps, useMemo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
@@ -137,12 +137,13 @@ function SettledMetaElapsed(props: { readonly timing: ElapsedTiming }) {
 
 function LiveMetaElapsed(props: { readonly timing: ElapsedTiming }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const nowMs = useElapsedClock(props.timing.startedAt ? Date.parse(props.timing.startedAt) : null);
   const elapsedMs = deriveSubagentElapsedMs(props.timing, nowMs);
   return elapsedMs === null ? null : (
     <>
       <MetaSeparator />
-      <MetaText>{formatLiveDuration(elapsedMs, m)}</MetaText>
+      <MetaText>{formatLiveDuration(elapsedMs, m, locale)}</MetaText>
     </>
   );
 }

@@ -75,7 +75,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
-  environmentFileAttachmentBytes,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
@@ -147,10 +147,7 @@ async function submitQueuedRunEdit(input: {
           environmentId,
           attachmentUploadsCapabilityKnown: config !== null,
           supportsAttachmentUploads: config !== null,
-          maxFileAttachmentBytes: environmentFileAttachmentBytes(
-            config,
-            readPreparedConnection(environmentId),
-          ),
+          ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
         },
         m,
       );
@@ -325,9 +322,11 @@ export function useQueuedRunEdit(input: {
     } else discardQueuedEditDraft(target);
   };
 
+  const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
+
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
   const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
-    if (activeThreadId === null) return;
+    if (activeThreadId === null || isSaveInFlight()) return;
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
@@ -496,7 +495,7 @@ export function useQueuedRunEdit(input: {
   }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
 
   const cancelEdit = useStableCallback(() => {
-    if (editing === null) return;
+    if (editing === null || isSaveInFlight()) return;
     clearEditDraft(editing.runId);
     queuedRunEdits.end(editKey);
     focusComposerSoon();
@@ -662,8 +661,11 @@ export function useQueuedRunEdit(input: {
     });
     const changedAfterSave = error === null && draftChanged();
     const current = finishSave(error === null && !changedAfterSave);
+    const activeEdit = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
+    const replacedByAnotherEdit = activeEdit !== undefined && activeEdit !== editing;
     // Once the edit has closed, there are no newer changes left to save again.
-    if (current || !changedAfterSave) {
+    // Nor should a settled save overwrite a different edit's error state.
+    if (!replacedByAnotherEdit && (current || !changedAfterSave)) {
       setThreadError(
         editing.threadId,
         changedAfterSave
@@ -699,7 +701,6 @@ export function useQueuedRunEdit(input: {
     if (currentRouteThreadKeyRef.current === editKey) {
       promptRef.current = "";
       composerRef.current?.resetCursorState();
-      focusComposerSoon();
     }
     // A plain submit means "Update queued message"; only the opposite-action shortcut or
     // modifier-click asks to steer, as it does for a new follow-up.

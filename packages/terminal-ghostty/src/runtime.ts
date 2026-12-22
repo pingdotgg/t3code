@@ -23,9 +23,44 @@ const TERMINAL_OPT_WRITE_PTY = 2;
 
 const textDecoder = new TextDecoder();
 
+// core.ts decodes plain cells and repeated style runs from GhosttyCellsView with these packed bit
+// positions. Any other build keeps the per-cell iterator.
+function supportsRawRowCells(types: unknown, exports: WebAssembly.Exports): boolean {
+  const at = (...path: string[]) =>
+    path.reduce<unknown>(
+      (value, key) =>
+        typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined,
+      types,
+    );
+  const bits = (path: readonly string[], lsb: number, width: number) =>
+    at(...path, "lsb") === lsb && at(...path, "width") === width;
+  const cell = ["GhosttyCell", "bits"];
+  return (
+    typeof exports.ghostty_render_state_row_cells_select === "function" &&
+    at("GhosttyCell", "kind") === "packed" &&
+    at("GhosttyCell", "size") === 8 &&
+    at("GhosttyCell", "underlying") === "u64" &&
+    bits([...cell, "content_tag"], 0, 2) &&
+    at(...cell, "content_tag", "type") === "GhosttyCellContentTag" &&
+    at("GhosttyCellContentTag", "values", "CODEPOINT") === 0 &&
+    at("GhosttyCellContentTag", "values", "CODEPOINT_GRAPHEME") === 1 &&
+    bits([...cell, "content"], 2, 24) &&
+    at(...cell, "content", "tag") === "content_tag" &&
+    bits([...cell, "content", "arms", "CODEPOINT", "bits", "codepoint"], 0, 21) &&
+    bits([...cell, "style_id"], 26, 16) &&
+    at(...cell, "style_id", "type") === "GhosttyStyleId" &&
+    at("GhosttyCellsView", "fields", "ptr", "offset") === 0 &&
+    at("GhosttyCellsView", "fields", "len", "offset") === 4 &&
+    at("GhosttyRenderStateRowSelection", "size") === 8 &&
+    at("GhosttyRenderStateRowSelection", "fields", "size", "offset") === 0
+  );
+}
+
 export class GhosttyRuntime {
   readonly memory: WebAssembly.Memory;
   readonly layouts: TypeLayouts;
+  /** Whether rows can be read in bulk through GHOSTTY_RENDER_STATE_ROW_DATA_CELLS_RAW. */
+  readonly rawRowCells: boolean;
   private readonly exports: WebAssembly.Exports;
   private memoryView: DataView;
   private memoryU8: Uint8Array;
@@ -50,6 +85,7 @@ export class GhosttyRuntime {
       readonly types: TypeLayouts;
     };
     this.layouts = schema.types;
+    this.rawRowCells = supportsRawRowCells(schema.types, instance.exports);
   }
 
   static async load(): Promise<GhosttyRuntime> {

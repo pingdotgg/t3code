@@ -427,6 +427,11 @@ export function setProjectMcpServer(
   };
 }
 
+function setMembership(names: readonly string[], name: string, include: boolean) {
+  if (names.includes(name) === include) return names;
+  return include ? [...names, name] : names.filter((entry) => entry !== name);
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -456,6 +461,7 @@ export function applyServerSettingsPatch(
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
+    setMcpServerEager,
     // Clients send the complete profile inventory and policy, including removed profiles and roles.
     placementProfiles,
     placementPolicy,
@@ -567,16 +573,18 @@ export function applyServerSettingsPatch(
     };
   }
   const next = deepMerge(current, patchForMerge);
-  const disabled = next.disabledAgentMcpServers;
   const nextWithReplacementsBase = {
     ...next,
-    disabledAgentMcpServers:
-      !setAgentMcpServerOff ||
-      disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off
-        ? disabled
-        : setAgentMcpServerOff.off
-          ? [...disabled, setAgentMcpServerOff.name]
-          : disabled.filter((name) => name !== setAgentMcpServerOff.name),
+    disabledAgentMcpServers: setAgentMcpServerOff
+      ? setMembership(
+          next.disabledAgentMcpServers,
+          setAgentMcpServerOff.name,
+          setAgentMcpServerOff.off,
+        )
+      : next.disabledAgentMcpServers,
+    eagerMcpServers: setMcpServerEager
+      ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
+      : next.eagerMcpServers,
     ...(placementProfiles === undefined ? {} : { placementProfiles }),
     ...(placementPolicy === undefined ? {} : { placementPolicy }),
     favorites,

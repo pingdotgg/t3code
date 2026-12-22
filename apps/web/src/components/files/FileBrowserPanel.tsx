@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -10,6 +11,7 @@ import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/co
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
@@ -111,6 +113,7 @@ function FileSearchField({
     <InputGroup variant="ghost" className="h-7 min-w-0 flex-1">
       {/* Native search inputs clear on Escape even during IME composition. */}
       <InputGroupInput
+        dir="ltr"
         ref={ref}
         type="text"
         role="searchbox"
@@ -176,7 +179,7 @@ export default function FileBrowserPanel({
   environmentId,
   cwd,
   projectName,
-  selectedPath,
+  selectedPath: requestedPath,
   selectedPathRevealId,
   onOpenFile,
   onOpenFilePreview,
@@ -185,8 +188,10 @@ export default function FileBrowserPanel({
   hostFolder = false,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
-  const panelPath = (relativePath: string) =>
-    hostFolder ? joinHostPath(cwd, relativePath) : relativePath;
+  const selectedPath =
+    requestedPath && !hostFolder ? projectEntryPath(requestedPath) : requestedPath;
+  const hostEntryPath = (path: string) => joinHostPath(cwd, path);
+  const panelPath = hostFolder ? hostEntryPath : projectPanelPath;
   const gt = useGT();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
@@ -239,7 +244,9 @@ export default function FileBrowserPanel({
         return;
       }
       const relativePath = item.path.replace(/\/$/, "");
-      const mention = serializeComposerFileLink(panelPath(relativePath));
+      const mention = serializeComposerFileLink(
+        hostFolder ? hostEntryPath(relativePath) : relativePath,
+      );
       const pointer = contextMenuPointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
       const anchorRect = context.anchorElement.getBoundingClientRect();
@@ -291,7 +298,7 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "download") {
-          downloadFile?.(cwd, relativePath);
+          downloadFile?.(cwd, projectPanelPath(relativePath));
           return;
         }
         if (clicked === "copy-path" || clicked === "copy-mention") {
@@ -335,7 +342,7 @@ export default function FileBrowserPanel({
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
   const dragMention = createFileTreeDragMentionController(
-    hostFolder ? { mentionPath: (path: string) => joinHostPath(cwd, path) } : {},
+    hostFolder ? { mentionPath: hostEntryPath } : {},
   );
   const { model } = useFileTree({
     composition: {
@@ -669,7 +676,7 @@ export default function FileBrowserPanel({
       onKeyDown={(event) => {
         stopFollowingReveal();
         const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-        if (!isModPressed || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f")
+        if (!isModPressed || event.altKey || event.shiftKey || !resolveEventKeys(event).has("f"))
           return;
         event.preventDefault();
         focusSearch();

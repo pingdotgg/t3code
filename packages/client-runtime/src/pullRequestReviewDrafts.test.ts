@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   clearSubmittedReview,
+  decodeReviewDrafts,
   reviewDraftReplacement,
   type ReviewDraft,
 } from "./pullRequestReviewDrafts.ts";
@@ -42,5 +43,21 @@ describe("mobile review draft recovery", () => {
     expect(reviewDraftReplacement(draft, "abc", "one")).toStrictEqual({
       resetOnReload: { replacingDraftId: undefined },
     });
+  });
+});
+
+describe("decodeReviewDrafts", () => {
+  it("starts empty only when the file is missing", () => {
+    expect(decodeReviewDrafts(undefined)).toEqual({});
+    const drafts = { key: draft };
+    expect(decodeReviewDrafts(JSON.stringify({ version: 1, drafts }))).toEqual(drafts);
+  });
+
+  it.each([
+    ["truncated JSON", '{"version":1,"drafts":'],
+    ["a newer version", '{"version":2,"drafts":{}}'],
+    ["a malformed draft", '{"version":1,"drafts":{"key":{"summary":1}}}'],
+  ])("throws on %s so saved drafts are not overwritten", (_, raw) => {
+    expect(() => decodeReviewDrafts(raw)).toThrow();
   });
 });

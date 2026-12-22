@@ -45,6 +45,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Analytics from "../telemetry/AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { listFeedbackReports } from "./FeedbackList.ts";
 import { FEEDBACK_AWAITING_APPROVAL_NOTE, FeedbackInput } from "./FeedbackReport.ts";
@@ -336,18 +337,15 @@ const withHarness = <A, E>(
     ).pipe(Layer.provide(Providers.layerEmpty));
     const layerAnalytics = Layer.succeed(
       Analytics.AnalyticsService,
-      Analytics.AnalyticsService.of({
-        record: (event, properties) =>
-          Ref.get(telemetry).pipe(
-            Effect.tap((on) =>
-              on
-                ? Ref.update(events, (rows) => [...rows, [event, properties] as const])
-                : Effect.void,
-            ),
+      makeTestAnalytics((event, properties) =>
+        Ref.get(telemetry).pipe(
+          Effect.tap((on) =>
+            on
+              ? Ref.update(events, (rows) => [...rows, [event, properties] as const])
+              : Effect.void,
           ),
-        flush: Effect.void,
-        recordOwners: () => Effect.void,
-      }),
+        ),
+      ),
     );
     const layerBase = Layer.mergeAll(
       layerCore,

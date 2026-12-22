@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
   ModelSelection,
@@ -937,20 +937,7 @@ const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  const kept: string[] = [];
-  let length = 0;
-  let next = "";
-  for (const { segment } of graphemeSegmenter().segment(firstLine)) {
-    if (length + segment.length > TITLE_MAX_CHARS - 1) {
-      next = segment;
-      break;
-    }
-    kept.push(segment);
-    length += segment.length;
-  }
-  // Some marks, such as Myanmar vowel signs, start their own grapheme; never cut one off its letter.
-  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
-  return `${kept.join("").trimEnd()}…`;
+  return `${graphemePrefix(firstLine, TITLE_MAX_CHARS - 1).trimEnd()}…`;
 };
 
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */

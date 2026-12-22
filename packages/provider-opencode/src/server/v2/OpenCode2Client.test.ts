@@ -62,7 +62,7 @@ const compaction = (fields: Record<string, unknown>) => ({
   ...fields,
 });
 
-const listHistory = (messages: ReadonlyArray<unknown>) =>
+const listHistory = (messages: ReadonlyArray<unknown>, encode = JSON.stringify) =>
   Effect.gen(function* () {
     const transport = Layer.succeed(
       HttpClient.HttpClient,
@@ -71,7 +71,7 @@ const listHistory = (messages: ReadonlyArray<unknown>) =>
           assert.include(request.url, "/api/session/ses_repro/message");
           return HttpClientResponse.fromWeb(
             request,
-            new Response(JSON.stringify({ data: messages, cursor: {} }), {
+            new Response(encode({ data: messages, cursor: {} }), {
               headers: { "content-type": "application/json" },
             }),
           );
@@ -113,6 +113,16 @@ describe("OpenCode2Client message history", () => {
         recent:
           "metadata" in fields && "recent" in fields.metadata ? previous.id : (fields.recent ?? ""),
       });
+    }),
+  );
+
+  it.effect("fills a compaction whose type is written with a unicode escape", () =>
+    Effect.gen(function* () {
+      const history = yield* listHistory([previous, compaction({ status: "completed" })], (body) =>
+        JSON.stringify(body).replace('"compaction"', String.raw`"compactio\u006e"`),
+      );
+
+      assert.deepInclude(history.data[1], { type: "compaction", recent: "" });
     }),
   );
 });

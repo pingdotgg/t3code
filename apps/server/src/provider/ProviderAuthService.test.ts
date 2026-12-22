@@ -12,6 +12,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderSession,
   type ProviderAuthState,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -54,18 +55,45 @@ const waitingAuthState: ProviderAuthState = {
   expiresAt: "2026-09-02T00:05:00.000Z",
 };
 
-function makeInstance(input: {
+function makeProvider(status: ServerProvider["auth"]["status"]): ServerProvider {
+  return {
+    instanceId,
+    driver: driverKind,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status },
+    checkedAt: now,
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+}
+
+function makeInstance({
+  provider,
+  ...input
+}: {
   instanceId: ProviderInstanceId;
   enabled: boolean;
   auth?: ProviderAuthService.ProviderAuthController;
+  provider?: SubscriptionRef.SubscriptionRef<ServerProvider>;
 }): ProviderInstance {
+  const notRefreshed = () => Effect.die("Auth routing must not refresh the provider snapshot.");
   return {
     ...input,
     driverKind,
     displayName: undefined,
     continuationIdentity: { driverKind, continuationKey: input.instanceId },
-    get snapshot(): never {
-      throw new Error("Auth routing must not refresh the provider snapshot.");
+    snapshot: {
+      resolveMaintenance: notRefreshed,
+      getSnapshot: provider
+        ? SubscriptionRef.get(provider)
+        : Effect.succeed(makeProvider("unauthenticated")),
+      refresh: notRefreshed(),
+      streamChanges: provider ? SubscriptionRef.changes(provider) : Stream.empty,
+      applyUsageLimits: notRefreshed,
     },
     get orchestrationAdapter(): never {
       throw new Error("Auth routing must not start an adapter session.");
@@ -500,6 +528,55 @@ describe("ProviderAuthService", () => {
       yield* SubscriptionRef.set(replacement.state, newWaiting);
       assert.deepStrictEqual(yield* Queue.take(firstClient.states), idleAuthState);
       assert.deepStrictEqual(yield* Queue.take(secondClient.states), newWaiting);
+    }),
+  );
+
+  it.effect("drops a failed sign-in once the signed-out provider is verified as signed in", () =>
+    Effect.gen(function* () {
+      const provider = yield* SubscriptionRef.make(makeProvider("unauthenticated"));
+      const controller = yield* makeStreamingController(owner);
+      const attempt = (id: string) => ({ ...waitingAuthState, flowId: id });
+      let nextAttempt = attempt("signed-out-attempt");
+      const auth: ProviderAuthService.ProviderAuthController = {
+        ...controller.auth,
+        start: () => SubscriptionRef.setAndGet(controller.state, nextAttempt),
+      };
+      const { service } = yield* makeSubscriptionHarness(
+        makeInstance({ instanceId, enabled: true, auth, provider }),
+      );
+      const fail = SubscriptionRef.updateAndGet(controller.state, (state) => ({
+        ...state,
+        phase: "failed" as const,
+        message: "Sign-in expired. Start again.",
+      }));
+      const latest = service
+        .subscribe({ instanceId }, owner)
+        .pipe(Stream.take(1), Stream.runCollect);
+
+      yield* service.start({ instanceId }, owner);
+      const expired = yield* fail;
+      const client = yield* observeAuth(service.subscribe({ instanceId }, owner));
+      assert.deepStrictEqual(yield* Queue.take(client.states), expired);
+
+      yield* SubscriptionRef.set(provider, makeProvider("authenticated"));
+      const cleared = yield* Queue.take(client.states);
+      assert.strictEqual(cleared.phase, "idle");
+      assert.strictEqual(cleared.message, null);
+      assert.deepStrictEqual(yield* latest, [cleared]);
+
+      // The account is still signed in, so only this message says that changing it failed.
+      nextAttempt = attempt("change-account-attempt");
+      yield* service.start({ instanceId }, owner);
+      const changeFailed = yield* fail;
+      assert.deepStrictEqual(yield* latest, [changeFailed]);
+
+      // Before the first check, the attempt may be an account change too.
+      yield* SubscriptionRef.set(provider, makeProvider("unknown"));
+      nextAttempt = attempt("unchecked-attempt");
+      yield* service.start({ instanceId }, owner);
+      const uncheckedFailed = yield* fail;
+      yield* SubscriptionRef.set(provider, makeProvider("authenticated"));
+      assert.deepStrictEqual(yield* latest, [uncheckedFailed]);
     }),
   );
 

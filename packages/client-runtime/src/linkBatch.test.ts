@@ -163,6 +163,25 @@ describe("linkBackOffer", () => {
       expect(hidden).toEqual({ kind: "hidden" });
     }
   });
+
+  it("reports no source blocker once the target is linked back", () => {
+    const linkedBack = [{ environmentId: id("source"), status: "reachable" as const }];
+    const expired = [{ environmentId: id("source"), status: "expired" as const }];
+    expect(offer({ source: { writable: false }, target: { links: linkedBack } })).toEqual({
+      kind: "hidden",
+    });
+    expect(offer({ source: { urls: [] }, target: { links: linkedBack } })).toEqual({
+      kind: "hidden",
+    });
+    expect(offer({ source: { writable: false }, target: { links: expired } })).toEqual({
+      kind: "blocked",
+      reason: "source_no_access",
+    });
+    expect(offer({ source: { urls: [] }, target: { links: null } })).toEqual({
+      kind: "blocked",
+      reason: "source_no_address",
+    });
+  });
 });
 
 describe("runLinkBatch link back", () => {

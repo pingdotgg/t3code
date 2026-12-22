@@ -13,6 +13,7 @@ import {
   createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
 } from "../attachmentStore.ts";
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ServerConfig from "../config.ts";
 import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";
 
@@ -70,38 +71,33 @@ describe("AttachmentClaims", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "refreshes extracted RTF text when claiming a pending upload from before the update",
-    () =>
-      Effect.gen(function* () {
-        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-        const id = ChatAttachmentId.make(createPendingAttachmentId("rtf"));
-        const path = NodePath.join(attachmentsDir, `${id}.rtf`);
-        const source = String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}{\f1\cpg28605 Arial;}}\f0 \'a6\'a7 \f1 49 \'a4 {\field{\*\fldinst MACROBUTTON None n\u228\'e4me}}}`;
-        NodeFS.mkdirSync(attachmentsDir, { recursive: true });
-        NodeFS.writeFileSync(path, source);
-        NodeFS.writeFileSync(`${path}.txt`, "¦§ 49 ¤");
-        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v2.txt`), "ії 49 ¤");
-        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v3.txt`), "ії 49 € ");
-        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v4.txt`), "ії 49 € ");
-        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v5.txt`), "stale\tcolumn");
+  it.effect("refreshes extracted text when claiming a pending upload from before the update", () =>
+    Effect.gen(function* () {
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const id = ChatAttachmentId.make(createPendingAttachmentId("docx"));
+      const path = NodePath.join(attachmentsDir, `${id}.docx`);
+      const source = docxFixture(docxParagraph("Current"));
+      NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+      NodeFS.writeFileSync(path, source);
+      NodeFS.writeFileSync(`${path}.txt`, "Stale");
+      NodeFS.writeFileSync(`${path}-v2.txt`, "Stale");
 
-        const claimed = yield* claimPendingAttachments({
-          threadId: "thread-claims-rtf",
-          attachments: [
-            {
-              type: "file",
-              id,
-              name: "legacy.rtf",
-              mimeType: "application/rtf",
-              sizeBytes: source.length,
-            },
-          ],
-        });
+      const claimed = yield* claimPendingAttachments({
+        threadId: "thread-claims-docx",
+        attachments: [
+          {
+            type: "file",
+            id,
+            name: "legacy.docx",
+            mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            sizeBytes: source.length,
+          },
+        ],
+      });
 
-        expect(claimed.claimedPaths).toHaveLength(2);
-        expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("ії 49 € näme");
-      }).pipe(Effect.provide(layerTest)),
+      expect(claimed.claimedPaths).toHaveLength(2);
+      expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8").trim()).toBe("Current");
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("rejects a size mismatch and cleans up earlier claims from the batch", () =>

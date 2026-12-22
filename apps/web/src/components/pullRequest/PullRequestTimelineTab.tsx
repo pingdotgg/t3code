@@ -337,7 +337,9 @@ function ConversationCard({
               {showPath && event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <FileCode2Icon aria-hidden className="size-3 shrink-0" />
-                  <span className="truncate">{event.path}</span>
+                  <span dir="ltr" className="truncate">
+                    {event.path}
+                  </span>
                 </span>
               ) : null}
             </PullRequestMetaLine>
@@ -851,7 +853,9 @@ function ReviewVerdictEvent({
               {event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <FileCode2Icon aria-hidden className="size-3 shrink-0" />
-                  <span className="truncate">{event.path}</span>
+                  <span dir="ltr" className="truncate">
+                    {event.path}
+                  </span>
                 </span>
               ) : null}
             </PullRequestMetaLine>

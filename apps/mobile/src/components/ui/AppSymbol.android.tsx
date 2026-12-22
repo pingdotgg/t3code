@@ -254,6 +254,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   keyboard: IconKeyboard,
   laptopcomputer: IconDeviceLaptop,
   link: IconLink,
+  lock: IconLock,
   "list.number": IconListNumbers,
   "list.bullet.indent": IconListTree,
   "line.3.horizontal": IconMenu2,

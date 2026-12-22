@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -38,7 +39,13 @@ import {
   makeThreadTriageOutboxStore,
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
+import { isBranchPullRequestLinkedElsewhere } from "../threadPullRequests.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
+import {
+  applyShellStreamEvent,
+  getShellArrayReplacementIndex,
+  type ShellStreamEvent,
+} from "./shellReducer.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
@@ -377,6 +384,8 @@ describe("remote thread lifecycle commands", () => {
     ["setAutoSettle", { enabled: false }, { autoSettleDisabledAt: expect.any(Object) }],
     ["reorderPin", { orderKey: "b" }, { pinOrderKey: "b" }],
     ["reorderActive", { orderKey: "b" }, { activeOrderKey: "b" }],
+    // Hidden, not deleted: `deletedAt` closes the open thread, and the server can still refuse.
+    ["delete", {}, { archivedAt: expect.any(Object), deletedAt: null }],
   ] as const;
 
   it.effect.each(actions)(
@@ -427,6 +436,33 @@ describe("remote thread lifecycle commands", () => {
         expect((yield* Fiber.join(result))._tag).toBe("Failure");
         expect(h.registry.get(h.visibleAtom)).toBe(initial);
       }),
+  );
+
+  // The socket can close before the reply. Callers stay silent about an interrupt, so an action whose
+  // row would come back without a word fails with a reason.
+  it.effect.each([
+    ["archive", "EnvironmentRpcUnavailableError"],
+    ["pin", undefined],
+  ] as const)("rolls back %s when the connection drops, with the error %s", ([action, error]) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const result = yield* Effect.forkChild(
+        Effect.exit(
+          h.commands[action].run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID, orderKey: "a" },
+          }),
+        ),
+        { startImmediately: true },
+      );
+      expect(h.registry.get(h.visibleAtom)).not.toBe(SNAPSHOT);
+      yield* Deferred.interrupt((yield* Queue.take(h.requests)).reply);
+      const exit = yield* Fiber.join(result);
+      expect(
+        Exit.isFailure(exit) && Option.getOrUndefined(Cause.findErrorOption(exit.cause))?._tag,
+      ).toBe(error);
+      expect(h.registry.get(h.visibleAtom)).toBe(SNAPSHOT);
+    }),
   );
 
   it.effect.each(["resume"])("shows restored placement after %s", (when) =>
@@ -674,6 +710,152 @@ describe("settle and snooze while the environment is offline", () => {
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(live);
       yield* expectNothingSent(live);
+    }),
+  );
+});
+
+describe("branch pull requests linked elsewhere", () => {
+  type Thread = OrchestrationV2ShellSnapshot["threads"][number];
+  const PROJECT_ID = ProjectId.make("project");
+  const OWNER = ThreadId.make("owner");
+  const BYSTANDER = ThreadId.make("bystander");
+  const WORKTREE = ThreadId.make("worktree");
+  const pr = (number: number) => ({
+    projectId: PROJECT_ID,
+    repository: "pingdotgg/t3code",
+    number,
+    url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+  });
+  const linkTo = (number: number) => ({
+    host: "github.com",
+    repository: "pingdotgg/t3code",
+    number,
+    url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+    source: "manual" as const,
+    linkedAt: "2026-01-01T00:00:00.000Z",
+    snapshot: null,
+    stack: null,
+  });
+  const row = (id: ThreadId, fields: Partial<Thread>): Thread => ({
+    ...SNAPSHOT.threads[0]!,
+    id,
+    projectId: PROJECT_ID,
+    lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+    ...fields,
+  });
+  // The owner links the shared checkout's branch pull request, so the bystander on that
+  // checkout hides it and the thread in its own worktree keeps it.
+  const shell = (): OrchestrationV2ShellSnapshot => ({
+    ...SNAPSHOT,
+    threads: [
+      row(OWNER, { pullRequests: [linkTo(100)] }),
+      row(BYSTANDER, { branchPullRequest: pr(100) }),
+      row(WORKTREE, { branchPullRequest: pr(100), worktreePath: "/worktrees/worktree" }),
+    ],
+  });
+  const patch = (
+    sequence: number,
+    threadId: ThreadId,
+    change: Extract<ShellStreamEvent, { readonly kind: "thread.patched" }>["patch"],
+  ): ShellStreamEvent => ({
+    kind: "thread.patched",
+    sequence,
+    location: "active",
+    threadId,
+    patch: change,
+  });
+  const expectFullScanResult = (
+    source: OrchestrationV2ShellSnapshot,
+    visible: OrchestrationV2ShellSnapshot | null,
+  ) => {
+    // A copy builds its own links index, independent of the one the atom cached.
+    const threads = [...source.threads];
+    const expected = threads.map((thread) =>
+      thread.branchPullRequest &&
+      isBranchPullRequestLinkedElsewhere(threads, thread, thread.branchPullRequest)
+        ? { ...thread, branchPullRequest: null }
+        : thread,
+    );
+    expect(visible?.threads).toEqual(expected);
+  };
+
+  it.effect(
+    "keeps the streamed row's replacement while a shared checkout's pull request is hidden",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const source = h.snapshotAtom(ENVIRONMENT_ID);
+        let current = shell();
+        h.registry.set(source, current);
+        const hints = [BYSTANDER, OWNER, BYSTANDER, OWNER].map((threadId, tick) => {
+          const before = h.registry.get(h.visibleAtom)!;
+          current = applyShellStreamEvent(
+            current,
+            patch(current.snapshotSequence + 1, threadId, { itemCount: tick + 1 }),
+          );
+          h.registry.set(source, current);
+          return getShellArrayReplacementIndex(
+            before.threads,
+            h.registry.get(h.visibleAtom)!.threads,
+          );
+        });
+        expect(hints, "replacement hints of streamed ticks").toEqual([1, 0, 1, 0]);
+      }),
+  );
+
+  it.effect("hides the same branch pull requests as a full scan while rows stream", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      let current = shell();
+      h.registry.set(source, current);
+      expectFullScanResult(current, h.registry.get(h.visibleAtom));
+      const step = (event: ShellStreamEvent | null) => {
+        const before = h.registry.get(h.visibleAtom)!;
+        current =
+          event === null
+            ? { ...current, snapshotSequence: current.snapshotSequence + 1 }
+            : applyShellStreamEvent(current, event);
+        h.registry.set(source, current);
+        const after = h.registry.get(h.visibleAtom)!;
+        expectFullScanResult(current, after);
+        return { before, after };
+      };
+      const next = () => current.snapshotSequence + 1;
+
+      // A streamed hidden row stays hidden, and its siblings keep their objects.
+      const streamed = step(patch(next(), BYSTANDER, { itemCount: 7 }));
+      expect(streamed.after.threads[1]?.branchPullRequest).toBeNull();
+      expect(streamed.after.threads[2]).toBe(streamed.before.threads[2]);
+      // A cursor keeps the shown rows.
+      expect(step(null).after.threads).toBe(streamed.after.threads);
+      step(patch(next(), OWNER, { itemCount: 3 }));
+      // Unlinking shows the bystander's pull request again; relinking hides it.
+      expect(
+        step(patch(next(), OWNER, { pullRequests: [] })).after.threads[1]?.branchPullRequest,
+      ).not.toBeNull();
+      step(patch(next(), BYSTANDER, { itemCount: 8 }));
+      step(patch(next(), OWNER, { pullRequests: [linkTo(100)] }));
+      // The bystander linking the pull request itself keeps it.
+      step(patch(next(), BYSTANDER, { pullRequests: [linkTo(100)] }));
+      step(patch(next(), BYSTANDER, { pullRequests: [] }));
+      step(patch(next(), WORKTREE, { worktreePath: null }));
+      // Links that have not arrived yet fall back to the legacy single link.
+      const { pullRequests: _, ...deferred } = current.threads[0]!;
+      step({
+        kind: "thread.updated",
+        sequence: next(),
+        location: "active",
+        thread: { ...deferred, linkedPullRequest: pr(100) },
+      });
+      step(patch(next(), BYSTANDER, { itemCount: 9 }));
+      step({ kind: "thread.removed", sequence: next(), location: "active", threadId: OWNER });
+      step(patch(next(), BYSTANDER, { itemCount: 10 }));
+      const fresh = shell();
+      h.registry.set(source, fresh);
+      current = fresh;
+      expectFullScanResult(fresh, h.registry.get(h.visibleAtom));
+      step(patch(next(), BYSTANDER, { itemCount: 11 }));
     }),
   );
 });

@@ -107,4 +107,21 @@ describe("TanStack Source definition", () => {
     ])
       expect(media(url), url).toBeNull();
   });
+
+  it("reads repository URLs from page routes with or without an @ owner marker", () => {
+    const repoUrl = (url: string) => definition.repositoryUrlFromPage?.(new URL(url)) ?? null;
+    expect(repoUrl("https://source.tanstack.com/TanStack/router/blob/main/README.md")).toBe(
+      "https://source.tanstack.com/TanStack/router",
+    );
+    expect(repoUrl("https://source.tanstack.com/%40TanStack/router/pull/3")).toBe(
+      "https://source.tanstack.com/@TanStack/router",
+    );
+    for (const pageUrl of [
+      "https://source.tanstack.com/TanStack/router/settings",
+      "https://source.tanstack.com/@/router/tree/main",
+      "https://source.tanstack.com/%41TanStack/router/tree/main",
+    ]) {
+      expect(repoUrl(pageUrl), pageUrl).toBeNull();
+    }
+  });
 });

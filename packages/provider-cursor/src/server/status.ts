@@ -364,7 +364,10 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
     parsed: {
       version: CURSOR_SDK_VERSION,
       status: "ready",
-      auth: cursorSdkAuth(snapshot.user, authenticationType),
+      auth: {
+        ...cursorSdkAuth(snapshot.user, authenticationType),
+        ...(snapshot.endpoint === undefined ? {} : { endpoint: snapshot.endpoint }),
+      },
     },
     discoveredModels,
     ...(discoveredModels.length === 0

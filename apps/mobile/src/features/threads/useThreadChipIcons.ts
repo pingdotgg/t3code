@@ -100,6 +100,19 @@ const EMPTY_THREAD_CHIP_ICONS_ATOM = Atom.make(EMPTY_THREAD_CHIP_ICONS).pipe(
   Atom.withLabel("mobile-thread-chip-icons:empty"),
 );
 
+const threadChipIconAtom = Atom.family(
+  (chip: { readonly scheme: FaviconColorScheme; readonly target: ThreadChipTarget }) =>
+    Atom.make((get) => {
+      const { target } = chip;
+      const link = target.link ? parseThreadLinkHref(target.href) : null;
+      const ref =
+        (link ? resolveThreadLink(get, link, target.environmentId) : null) ??
+        scopeThreadRef(target.environmentId, target.threadId);
+      const icon = get(threadProjectChipIconAtom(ref));
+      return icon && readProjectChipImage(get, icon, chip.scheme);
+    }).pipe(Atom.withLabel("mobile-thread-chip-icon")),
+);
+
 const threadChipIconsAtom = Atom.family(
   ({
     scheme,
@@ -107,20 +120,20 @@ const threadChipIconsAtom = Atom.family(
   }: {
     readonly scheme: FaviconColorScheme;
     readonly targets: ReadonlyArray<ThreadChipTarget>;
-  }) =>
-    Atom.make((get) => {
+  }) => {
+    // Every link's answer reruns the read below, so it only collects what each link resolved.
+    const chips = targets.map(
+      (target) => [target.href, threadChipIconAtom({ scheme, target })] as const,
+    );
+    return Atom.make((get) => {
       const icons = new Map<string, string>();
-      for (const target of targets) {
-        const link = target.link ? parseThreadLinkHref(target.href) : null;
-        const ref =
-          (link ? resolveThreadLink(get, link, target.environmentId) : null) ??
-          scopeThreadRef(target.environmentId, target.threadId);
-        const icon = get(threadProjectChipIconAtom(ref));
-        const uri = icon && readProjectChipImage(get, icon, scheme);
-        if (uri) icons.set(target.href, uri);
+      for (const [href, icon] of chips) {
+        const uri = get(icon);
+        if (uri) icons.set(href, uri);
       }
       return icons;
-    }).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("mobile-thread-chip-icons")),
+    }).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("mobile-thread-chip-icons"));
+  },
 );
 
 export function useThreadChipIcons(

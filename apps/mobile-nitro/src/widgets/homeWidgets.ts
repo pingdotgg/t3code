@@ -139,7 +139,7 @@ export function unsyncedHomeWidgetEdits(
       const list = elements[element];
       const shown =
         list?.type === "list" && list.toggleable === true ? list.items[item] : undefined;
-      return shown?.text === text && !(exceptShown && shown.done === done);
+      return shown?.text === text && !(exceptShown && (shown.done ?? false) === done);
     }),
     counters: counters.filter(({ element, label, value }) => {
       const counter = elements[element];

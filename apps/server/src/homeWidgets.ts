@@ -53,7 +53,14 @@ const Row = Schema.Struct({
   updatedAt: Schema.String,
 });
 
+const ListRow = Schema.Struct({
+  ...Row.fields,
+  // Reads skip element types a newer server wrote; writes and phone edits keep `Row`.
+  elements: Schema.fromJsonString(HomeWidget.fields.elements),
+});
+
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+const decodeListRows = Schema.decodeUnknownEffect(Schema.Array(ListRow));
 const decodeSavedRow = Schema.decodeUnknownEffect(Schema.Tuple([Row]));
 const encodeElements = Schema.encodeEffect(
   Schema.fromJsonString(HomeWidgetContent.fields.elements),
@@ -136,7 +143,7 @@ const make = Effect.gen(function* () {
       NodeSqliteClient.readOnly,
       Effect.mapError((cause) => fail("Could not read Home Screen widgets.", { cause })),
     );
-    const widgets = yield* decodeRows(rows).pipe(
+    const widgets = yield* decodeListRows(rows).pipe(
       Effect.mapError((cause) => fail("Stored Home Screen widgets are unreadable.", { cause })),
     );
     return { widgets: widgets.map(toWidget) };

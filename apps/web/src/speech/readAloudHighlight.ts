@@ -458,7 +458,9 @@ function spokenParts(node: Text, block: HTMLElement) {
       : [];
   const unspoken = parent?.closest(UNSPOKEN_SELECTOR);
   if (unspoken && block.contains(unspoken)) return [];
-  const path = parent?.localName === "code" && !parent.closest("pre");
+  const anchor = parent?.closest("a");
+  const path =
+    parent?.localName === "code" && !parent.closest("pre") && !(anchor && block.contains(anchor));
   return (path && readAloudFileParts(node.data)) || [{ start: 0, end: node.length }];
 }
 
@@ -466,17 +468,29 @@ function spokenText(block: HTMLElement, own = false): SpokenText {
   const nodes: Array<SpokenText["nodes"][number]> = [];
   let value = "";
   let previous: Element | null = null;
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let broke = false;
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!isText(node)) continue;
+    // A raw `<br>` splits words with no whitespace between them, unless inside unspoken markup.
+    if (!isText(node)) {
+      if (
+        node.nodeName === "BR" &&
+        isElementOfAnyWindow(node) &&
+        (!own || node.parentElement?.closest(SPEECH_BLOCK_SELECTOR) === block) &&
+        !block.contains(node.closest(`${UNSPOKEN_SELECTOR}, ${FILE_CHIP_SELECTOR}`))
+      )
+        broke = true;
+      continue;
+    }
     // `own` reads a list item's own words, which end where a block nested in it starts.
     if (own && node.parentElement?.closest(SPEECH_BLOCK_SELECTOR) !== block) break;
     for (const [index, part] of spokenParts(node, block).entries()) {
       // Table cells and blocks render apart but hold no whitespace between them, which would run
       // "Edit" and "edit" together into one word no spoken word matches.
       const container = node.parentElement?.closest(`td, th, ${SPEECH_BLOCK_SELECTOR}`) ?? null;
-      if (container !== previous && value && !/\s$/.test(value)) value += "\n";
+      if ((broke || container !== previous) && value && !/\s$/.test(value)) value += "\n";
       else if (index) value += " ";
+      broke = false;
       previous = container;
       nodes.push({ node, at: value.length, from: part.start, length: part.end - part.start });
       value += node.data.slice(part.start, part.end);

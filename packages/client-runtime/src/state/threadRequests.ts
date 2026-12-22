@@ -432,6 +432,15 @@ export function unsentCustomAnswers(
   );
 }
 
+/** Typed answer text an option selection replaced, which belongs in the thread's draft; "" when none. */
+export function displacedCustomAnswer(
+  before: PendingUserInputDraftAnswer | undefined,
+  after: PendingUserInputDraftAnswer,
+): string {
+  const text = before?.customAnswer?.trim() ?? "";
+  return text.length > 0 && after.customAnswer !== before?.customAnswer ? text : "";
+}
+
 /** The composer text with unsent answers after it, each in its own paragraph. */
 export function appendUnsentAnswers(draftText: string, answers: ReadonlyArray<string>): string {
   const text = draftText.trimEnd();

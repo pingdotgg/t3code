@@ -135,7 +135,10 @@ const fakeGithubTracker: IssueTrackerApi = {
   setState: () => Effect.void,
 };
 
-const makeForge = (workspaceRoot: string) =>
+const makeForge = (
+  workspaceRoot: string,
+  listIssues?: IssueService.IssueService["Service"]["list"],
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const prHarness = yield* makePullRequestServiceHarness({
@@ -169,8 +172,17 @@ const makeForge = (workspaceRoot: string) =>
           ),
         ),
       );
+      const issuesLayer =
+        listIssues === undefined
+          ? issueServiceLayer
+          : Layer.effect(
+              IssueService.IssueService,
+              Effect.map(IssueService.IssueService, (real) =>
+                IssueService.IssueService.of({ ...real, list: listIssues }),
+              ),
+            ).pipe(Layer.provide(issueServiceLayer));
       return WorkflowForge.layer.pipe(
-        Layer.provide(Layer.mergeAll(issueServiceLayer, prHarness.layer, projectServiceLayer)),
+        Layer.provide(Layer.mergeAll(issuesLayer, prHarness.layer, projectServiceLayer)),
       );
     }),
   );
@@ -231,5 +243,60 @@ it.effect("what a step does through the forge is kept against it, one key per th
         number: 7,
       });
     }).pipe(Effect.provide(makeForge(workspaceRoot)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const issueListResult = {
+  entries: [
+    {
+      projectId,
+      projectTitle: "App",
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "me/app",
+      key: "3",
+      displayKey: "#3",
+      title: "Issue 3",
+      url: "https://github.com/me/app/issues/3",
+      author: null,
+      state: { category: "open" as const, name: "open" },
+      createdAt: TIMESTAMP,
+      updatedAt: TIMESTAMP,
+      closedAt: null,
+      assignees: [],
+      labels: [],
+      commentCount: 0,
+    },
+  ],
+  errors: [
+    {
+      projectId,
+      projectTitle: "App",
+      tracker: IssueTrackerKind.make("linear"),
+      host: "linear.app",
+      scope: "ENG",
+      message: "Linear unavailable",
+    },
+  ],
+  trackers: [],
+  viewers: {},
+  nextCursors: {},
+};
+
+it.effect("an issue listing missing a tracker scope says it is incomplete", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    let current = issueListResult;
+    yield* Effect.gen(function* () {
+      const { issues } = yield* WorkflowForge.WorkflowForge;
+      const partial = yield* issues.listPage({ project: workspaceRoot });
+      assert.isTrue(partial.incomplete);
+      assert.lengthOf(partial.entries, 1);
+      assert.lengthOf(yield* issues.list({ project: workspaceRoot }), 1);
+
+      current = { ...issueListResult, errors: [] };
+      assert.isFalse((yield* issues.listPage({ project: workspaceRoot })).incomplete);
+    }).pipe(Effect.provide(makeForge(workspaceRoot, () => Effect.succeed(current))));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

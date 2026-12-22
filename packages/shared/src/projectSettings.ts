@@ -166,10 +166,16 @@ function resolveProjectOverrides(
       continue;
     }
     if (
-      (key === "textGenerationModelSelection" || key === "defaultModelSelection") &&
+      (key === "textGenerationModelSelection" ||
+        key === "sourceControlWriterModelSelection" ||
+        key === "reviewGuideModelSelection" ||
+        key === "defaultModelSelection") &&
       value !== undefined &&
       value !== null &&
-      !isSelectionEnabled(value as ModelSelection, key === "textGenerationModelSelection")
+      !isSelectionEnabled(
+        value as ModelSelection,
+        key === "textGenerationModelSelection" || key === "sourceControlWriterModelSelection",
+      )
     ) {
       continue;
     }

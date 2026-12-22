@@ -12,6 +12,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
@@ -24,7 +26,9 @@ import {
   isWildcardHost,
 } from "@t3tools/shared/hostClassification";
 
+import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import {
   isLoopbackHost,
@@ -144,31 +148,37 @@ const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBri
 });
 
 /**
- * AWS, GCP, Azure, DigitalOcean, Hetzner, Linode, Vultr, and Oracle all serve
- * instance metadata at this address. A plain TCP connect skips HTTP proxies,
- * which would otherwise answer for a machine that is not in a cloud.
+ * Most clouds serve instance metadata here. A raw socket skips HTTP proxies
+ * that would answer for any machine, and only an HTTP reply counts: a VPN
+ * tunnel such as Tailscale's can accept the connect with nothing behind it.
  */
 const CLOUD_METADATA_ADDRESS = "169.254.169.254";
 const CLOUD_METADATA_TIMEOUT_MS = 300;
 
-const probeCloudMetadata = Effect.callback<boolean>((resume) => {
-  const socket = NodeNet.connect({
-    host: CLOUD_METADATA_ADDRESS,
-    port: 80,
-    timeout: CLOUD_METADATA_TIMEOUT_MS,
+/** @public */
+export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
+  Effect.callback<boolean>((resume) => {
+    const socket = NodeNet.connect({ host, port, timeout: CLOUD_METADATA_TIMEOUT_MS });
+    let received = "";
+    let settled = false;
+    const settle = (found: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resume(Effect.succeed(found));
+    };
+    socket.once("connect", () => {
+      socket.write(`GET / HTTP/1.0\r\nHost: ${host}\r\n\r\n`);
+    });
+    socket.on("data", (chunk: Buffer) => {
+      received += chunk.toString("latin1", 0, 5);
+      if (received.length >= 5) settle(received.startsWith("HTTP/"));
+    });
+    socket.once("close", () => settle(false));
+    socket.once("timeout", () => settle(false));
+    socket.once("error", () => settle(false));
+    return Effect.sync(() => socket.destroy());
   });
-  let settled = false;
-  const settle = (found: boolean) => {
-    if (settled) return;
-    settled = true;
-    socket.destroy();
-    resume(Effect.succeed(found));
-  };
-  socket.once("connect", () => settle(true));
-  socket.once("timeout", () => settle(false));
-  socket.once("error", () => settle(false));
-  return Effect.sync(() => socket.destroy());
-});
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -179,13 +189,15 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
-  // Only the service default listens on every interface without being asked,
-  // so only it checks once whether it runs in a cloud. The check starts now so
-  // the first client does not wait for its timeout.
-  const onCloudVm = config.privateNetworkOnly
-    ? yield* Effect.cached(probeCloudMetadata)
-    : Effect.succeed(false);
-  yield* Effect.forkDetach(onCloudVm);
+  const listener = yield* PrivateNetworkListener.PrivateNetworkListener;
+  const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
+  // Only a listener nobody asked for checks once whether it runs in a cloud.
+  const onCloudVm =
+    config.privateNetworkOnly || config.loopbackByDefault
+      ? yield* Effect.cached(probeCloudMetadata())
+      : Effect.succeed(false);
+  // Starts now so the first client does not wait for its timeout.
+  if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
   const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
   let boundCaptureSeq = 0;
@@ -193,30 +205,58 @@ export const make = Effect.gen(function* () {
     readonly seq: number;
     readonly endpoints: ReadonlyArray<ServerDirectEndpoint>;
   } | null = null;
-  const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
-    const isCloudVm = yield* onCloudVm;
+  const resolveBound = Effect.fn("DirectEndpoints.resolveBound")(function* (
+    host: string | undefined,
+  ) {
+    const isCloudVm = isLoopbackHost(host) ? false : yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
     const interfaces = networkInterfaces();
     const isolatedBridges =
-      platform === "linux" && isWildcardHost(config.host)
+      platform === "linux" && isWildcardHost(host)
         ? yield* readIsolatedLinuxBridges(Object.keys(interfaces)).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
     const bound = resolveBoundEndpoints({
       platform,
-      host: config.host,
+      host,
       port: config.port,
       interfaces,
       onCloudVm: isCloudVm,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
     });
-    const servedUrl = yield* Ref.get(servedEndpoint);
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
-    const endpoints =
-      latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
-        ? latestBoundCapture.endpoints
-        : (latestBoundCapture = { seq: captureSeq, endpoints: bound }).endpoints;
+    return latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
+      ? latestBoundCapture.endpoints
+      : (latestBoundCapture = { seq: captureSeq, endpoints: bound }).endpoints;
+  });
+
+  // The tunnel already publishes this whole server behind the same sign-in, so a device on a
+  // shared network may skip it. Each read follows the machine's current addresses.
+  let tunnelWanted = false;
+  const connectLock = yield* Semaphore.make(1);
+  const resolveConnectOnly = Effect.gen(function* () {
+    const endpoints = tunnelWanted ? yield* resolveBound("0.0.0.0") : [];
+    const listening = yield* listener.listen(
+      endpoints.map((endpoint) => new URL(endpoint.httpBaseUrl).hostname),
+    );
+    return endpoints.filter((endpoint) => listening.has(new URL(endpoint.httpBaseUrl).hostname));
+  }).pipe(connectLock.withPermits(1));
+  if (config.loopbackByDefault) {
+    yield* endpointRuntime.tunnelWanted.pipe(
+      Stream.runForEach((wanted) => {
+        tunnelWanted = wanted;
+        return resolveConnectOnly;
+      }),
+      Effect.forkScoped,
+    );
+  }
+
+  const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
+    const endpoints = yield* config.loopbackByDefault
+      ? resolveConnectOnly
+      : resolveBound(config.host);
+    const servedUrl = yield* Ref.get(servedEndpoint);
     return Option.isSome(servedUrl)
       ? [...endpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
       : endpoints;

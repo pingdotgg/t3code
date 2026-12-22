@@ -421,7 +421,6 @@ function NameForm({
           id="guest-name"
           autoFocus
           autoComplete="name"
-          dir="auto"
           maxLength={GUEST_NAME_MAX_LENGTH}
           value={name}
           onChange={(event) => setName(event.target.value)}

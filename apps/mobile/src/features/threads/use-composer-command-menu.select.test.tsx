@@ -306,3 +306,42 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
     appAtomRegistry.set(visibleThreadShellsAtom, []);
   }
 });
+
+it.each([
+  ["an image", { attachments: [{ id: "image-1" }] }],
+  ["context", { context: { version: 1, records: [] } }],
+])("/fork from the menu leaves a draft with %s alone, as sending /fork does", async (_, extra) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(getComposerDraftSnapshot).mockReturnValue({
+    text: "/fork",
+    attachments: [],
+    ...extra,
+  } as unknown as ReturnType<typeof getComposerDraftSnapshot>);
+  let consumed: boolean | undefined;
+  const onForkLatest = vi.fn(async (consumeCommand: () => boolean) => {
+    consumed = consumeCommand();
+  });
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe() {
+    menu = useComposerCommandMenu({
+      draftMessage: "/fork",
+      ownerKey: "draft",
+      environmentId: null,
+      projectCwd: null,
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+      onForkLatest,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe />));
+  const fork = menu?.items.find((item) => item.id === "cmd:fork");
+  if (!fork) throw new Error("Expected /fork in the slash menu");
+  await act(async () => menu?.onSelect(fork));
+  expect(consumed).toBe(false);
+  act(() => root.unmount());
+});

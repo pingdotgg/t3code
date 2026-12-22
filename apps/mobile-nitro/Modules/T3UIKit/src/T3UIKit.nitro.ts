@@ -363,10 +363,11 @@ export declare class T3UIKit extends HybridObject {
   setAndroidNavigationStyle(style: string): void;
 
   /**
-   * Android: how far, in dp, above the window's bottom edge an expanded split's sidebar tab bar
-   * sits, so the detail can line its bottom controls up with it. iOS returns 0.
+   * How far, in points/dp, above the window's bottom edge the app's tab bar ends where it sits
+   * beside content rather than below it: the iPhone Duo's rail, or an Android split's sidebar.
+   * Bottom chrome beside it lines up with it. Undefined while no bar sits beside content.
    */
-  androidBottomChromeLine(): number;
+  bottomBarLine(): number | undefined;
 
   /**
    * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,

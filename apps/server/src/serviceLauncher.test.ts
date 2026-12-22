@@ -867,6 +867,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 assert.equal(context.protocol, ${SERVICE_LAUNCHER_PROTOCOL});
+assert.equal(context.waitsForMigrations, true);
 if (context.update?.status === "pending") {
   const state = JSON.parse(readFileSync(${JSON.stringify(statePath)}, "utf8"));
   assert.equal(state.activeVersion, "1.0.0");
@@ -1522,11 +1523,25 @@ if (context.update?.status === "pending") {
           activeVersion: "1.0.0",
         }),
       );
+      // Linux reflinks online, whatever filesystem and kernel run the test: a shim stands in
+      // for the reflink. macOS `cp -c` clones offline.
+      const canClone = (yield* HostProcess.Platform) === "linux";
+      if (canClone) {
+        const bin = path.join(root, "bin");
+        yield* fs.makeDirectory(bin);
+        yield* fs.writeFileString(
+          path.join(bin, "cp"),
+          `#!${process.execPath}\nrequire("node:fs").copyFileSync(...process.argv.slice(-2));\n`,
+        );
+        yield* fs.chmod(path.join(bin, "cp"), 0o755);
+        vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+      }
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
         {
-          backupSpaceProbe: { canClone: async () => false },
+          backupSpaceProbe: { canClone: async () => canClone, cloneBlocksReads: async () => false },
         },
       );
       yield* Effect.promise(() =>
@@ -1803,6 +1818,90 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
       yield* Effect.promise(() => running);
       assert.equal(yield* fs.readFileString(reportPath), "true");
       assert.isFalse(yield* Effect.promise(() => serviceLauncherIsRunning(lockPath)));
+    }),
+  );
+
+  it.effect("aborts the online database copy on Windows when stopped", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-online-stop-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const databasePath = path.join(root, "userdata", "state.sqlite");
+      yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+      const childSource = `
+const { DatabaseSync } = require("node:sqlite");
+const databasePath = ${JSON.stringify(databasePath)};
+const db = new DatabaseSync(databasePath);
+db.exec("PRAGMA journal_mode = WAL; CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY); PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO orchestration_events DEFAULT VALUES;");
+// Sparse, so it is quick to make but still takes a while to copy.
+require("node:fs").truncateSync(databasePath, 512 * 1024 ** 2);
+process.on("message", (message) => { if (message.type === "stop") process.exit(0); });
+process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databasePath });
+`;
+      for (const version of ["1.0.0", "1.1.0"]) {
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          childSource,
+        );
+      }
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+      const watchers: Array<NodeFS.FSWatcher> = [];
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          Object.defineProperty(process, "platform", platform);
+          for (const watcher of watchers) watcher.close();
+        }),
+      );
+      const whenCreated = (directory: string, matches: (name: string) => boolean) =>
+        new Promise<string>((resolve) => {
+          const watcher = NodeFS.watch(directory, () => check());
+          watchers.push(watcher);
+          const check = () => {
+            const name = NodeFS.readdirSync(directory).find(matches);
+            if (name === undefined) return;
+            watcher.close();
+            resolve(path.join(directory, name));
+          };
+          check();
+        });
+      const copying = Promise.withResolvers<void>();
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          stopChildOverIpc: true,
+          backupSpaceProbe: {
+            readFreeBytes: () => Promise.resolve(1024 ** 4),
+            readCloneMetadataSpace: () => Promise.resolve(undefined),
+            // Runs just before the copy; the fake runtimes only start on the real platform.
+            canClone: async (_source, backupRoot) => {
+              Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+              void whenCreated(backupRoot, (name) => name.endsWith(".staging"))
+                .then((staging) => whenCreated(staging, (name) => name === "database"))
+                .then(() => copying.resolve());
+              return false;
+            },
+          },
+        },
+      );
+      const running = launcher.run();
+      yield* Effect.promise(() => Promise.race([copying.promise, running]));
+      yield* Effect.promise(() => launcher.stop("SIGTERM"));
+      yield* Effect.promise(() => running);
+
+      const state = yield* Effect.promise(() => readServiceState(statePath));
+      assert.equal(state.update?.status, "pending");
+      // A copy that ran on to the end is published here before the launcher stops.
+      assert.deepEqual(yield* fs.readDirectory(path.join(root, "runtime", "db-backup")), []);
     }),
   );
 
