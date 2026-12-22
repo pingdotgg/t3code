@@ -378,6 +378,7 @@ export interface SourceControlDefinition {
   /**
    * What the host lets a writer add inside a link to choose how it reads, as GitLab's
    * `/-/issues/12+` shows the title. The address does not open until it is removed.
+   * Matches from the start of the link; the first group is what stays before the removed part.
    */
   readonly referenceFormat?: RegExp;
   /**

@@ -49,7 +49,7 @@ export function resolveChangeRequestMediaUrl(
 ): string {
   const host = sourceControlClients.find(page.provider);
   if (!/^\/(?![/\\])/u.test(url)) {
-    return host?.referenceFormat ? url.replace(host.referenceFormat, "") : url;
+    return host?.referenceFormat ? url.replace(host.referenceFormat, "$1") : url;
   }
   const repositoryUrl = host?.isRepositoryRelativePath?.(url) ? pageRepositoryUrl(page) : null;
   try {
