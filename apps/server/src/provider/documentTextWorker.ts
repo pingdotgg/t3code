@@ -283,8 +283,9 @@ interface XmlNode {
   pptxScript?: "superscript" | "subscript" | undefined;
   pptxSymbol?: boolean | undefined;
   pptxLevel?: number;
-  /** On a text body: whether each list style level, such as lvl1pPr, sets the Symbol font. */
-  pptxLevelSymbols?: Map<string, boolean | undefined>;
+  /** On a list or master text style, and its text body: whether each level sets the Symbol font. */
+  pptxLevelSymbols?: PptxLevelSymbols | undefined;
+  pptxPlaceholder?: PptxPlaceholder;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -1137,6 +1138,41 @@ function pptxSymbolFont(properties: XmlNode) {
   return font && font.attrs.typeface?.trim().toLowerCase() === "symbol";
 }
 
+// Whether each level that sets text defaults, such as lvl1pPr, names the Symbol font.
+type PptxLevelSymbols = Map<string, boolean | undefined>;
+
+interface PptxPlaceholder {
+  type: "title" | "body" | "dt" | "ftr" | "sldNum";
+  idx: string;
+}
+type PptxTemplateSymbol = (placeholder: PptxPlaceholder, level: string) => boolean | undefined;
+
+const PPTX_TEXT_STYLES = new Set(["lstStyle", "titleStyle", "bodyStyle", "otherStyle"]);
+
+function pptxPlaceholder({ type, idx = "0" }: Record<string, string>): PptxPlaceholder {
+  if (type === "title" || type === "ctrTitle") return { type: "title", idx };
+  if (type === "dt" || type === "ftr" || type === "sldNum") return { type, idx };
+  return { type: "body", idx };
+}
+
+// A layout can hold several body placeholders, told apart by idx; the other types occur once.
+const pptxPlaceholderKey = ({ type, idx }: PptxPlaceholder) =>
+  type === "body" ? `body:${idx}` : type;
+
+/** A layout's or master's level fonts, by placeholder key, placeholder type and text style name. */
+function pptxTemplateLevels(template: XmlNode) {
+  const levels = new Map<string, PptxLevelSymbols>();
+  for (const shape of all(template, "sp")) {
+    const symbols = childNamed(shape, "txBody")?.pptxLevelSymbols;
+    if (!shape.pptxPlaceholder || !symbols) continue;
+    for (const key of [pptxPlaceholderKey(shape.pptxPlaceholder), shape.pptxPlaceholder.type])
+      if (!levels.has(key)) levels.set(key, symbols);
+  }
+  for (const style of children(childNamed(children(template)[0], "txStyles")))
+    if (style.pptxLevelSymbols) levels.set(style.name, style.pptxLevelSymbols);
+  return levels;
+}
+
 function isSpreadsheetElement(node: XmlNode) {
   return node.xlsxNamespace === null || SPREADSHEETML_NAMESPACES.has(node.xlsxNamespace ?? "");
 }
@@ -1307,6 +1343,7 @@ function xml(
   partial = false,
   odfFormula?: (href: string) => XmlNode | undefined,
   wordComplexScript?: WordComplexScript,
+  pptxTemplateSymbol?: PptxTemplateSymbol,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const office = extension === ".docx" || extension === ".pptx";
@@ -1720,9 +1757,13 @@ function xml(
     if (extension === ".pptx" && node.name === "defRPr") {
       const owner = stack.at(-2);
       if (parent.name === "pPr" && owner?.name === "p") owner.pptxSymbol = pptxSymbolFont(node);
-      else if (owner?.name === "lstStyle")
-        (stack.at(-3)!.pptxLevelSymbols ??= new Map()).set(parent.name, pptxSymbolFont(node));
+      else if (owner && PPTX_TEXT_STYLES.has(owner.name))
+        (owner.pptxLevelSymbols ??= new Map()).set(parent.name, pptxSymbolFont(node));
     }
+    if (extension === ".pptx" && node.name === "lstStyle")
+      parent.pptxLevelSymbols = node.pptxLevelSymbols;
+    if (extension === ".pptx" && node.name === "ph" && stack.at(-2)?.name === "nvSpPr")
+      stack.at(-3)!.pptxPlaceholder = pptxPlaceholder(tag.attributes);
     if (extension === ".pptx" && node.name === "pPr" && parent.name === "p")
       parent.pptxLevel = Number(tag.attributes.lvl ?? 0);
     if (extension === ".pptx" && parent.name === "r") {
@@ -1744,14 +1785,22 @@ function xml(
       }
       if (
         node.name === "t" &&
-        (parent.pptxSymbol ??
-          stack.at(-2)?.pptxSymbol ??
-          stack.at(-3)?.pptxLevelSymbols?.get(`lvl${(stack.at(-2)?.pptxLevel ?? 0) + 1}pPr`)) &&
+        node.children.some((text) => typeof text === "string" && /[\uf020-\uf0ff]/.test(text)) &&
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
-      )
-        node.children = node.children.map((text) =>
-          typeof text === "string" ? symbolText(text) : text,
-        );
+      ) {
+        const paragraph = stack.at(-2);
+        const level = `lvl${(paragraph?.pptxLevel ?? 0) + 1}pPr`;
+        const placeholder = stack.at(-4)?.pptxPlaceholder;
+        const symbol =
+          parent.pptxSymbol ??
+          paragraph?.pptxSymbol ??
+          stack.at(-3)?.pptxLevelSymbols?.get(level) ??
+          (placeholder && pptxTemplateSymbol?.(placeholder, level));
+        if (symbol)
+          node.children = node.children.map((text) =>
+            typeof text === "string" ? symbolText(text) : text,
+          );
+      }
       if (
         parent.pptxScript &&
         node.name === "t" &&
@@ -3747,6 +3796,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     const skip = (name: string) =>
       notes.push(`\n[Skipped document part: ${name} (missing or invalid XML).]\n`);
     let wordComplexScript: WordComplexScript | undefined;
+    let pptxTemplateSymbol: PptxTemplateSymbol | undefined;
     const read = (
       name: string,
       wordStyles?: WordStyleRunHidden | "definitions",
@@ -3767,6 +3817,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           partial,
           odfFormula,
           wordComplexScript,
+          pptxTemplateSymbol,
         );
       } catch (error) {
         if (error instanceof Truncation) throw error;
@@ -4108,6 +4159,59 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const slideList = children(presentation).find((node) => node.name === "sldIdLst");
       const inheritedAttributes = { ...presentation?.attrs, ...slideList?.attrs };
       const slideNumberOffset = pptxFirstSlideNumber(presentation?.attrs.firstSlideNum) - 1;
+      const relatedPart = (name: string, type: string) => {
+        const source = files.get(part(partRels(name)));
+        if (!source) return;
+        const target = [...all(xml(source, extension), "Relationship")].find(
+          (rel) => rel.attrs.Type?.endsWith(`/${type}`) && rel.attrs.TargetMode !== "External",
+        )?.attrs.Target;
+        return (
+          target && NodePath.posix.resolve(`/${NodePath.posix.dirname(name)}`, target).slice(1)
+        );
+      };
+      // Read only for a private-use character whose slide names no font, and once per template.
+      const templates = new Map<
+        string,
+        { levels?: Map<string, PptxLevelSymbols>; master?: string | undefined }
+      >();
+      const template = (name: string | undefined) => {
+        if (!name) return;
+        let found = templates.get(name);
+        if (!found) {
+          found = {};
+          templates.set(name, found);
+          try {
+            found.levels = pptxTemplateLevels(xml(files.get(part(name)) ?? "", extension));
+            found.master = relatedPart(name, "slideMaster");
+          } catch {
+            // A damaged template only leaves its fonts unknown; the slide's text is still readable.
+          }
+        }
+        return found;
+      };
+      const slideTemplateSymbol = (slideName: string): PptxTemplateSymbol => {
+        let layoutName: string | undefined;
+        let resolved = false;
+        return (placeholder, level) => {
+          if (!resolved) {
+            resolved = true;
+            try {
+              layoutName = relatedPart(slideName, "slideLayout");
+            } catch {
+              // The notes lookup below reports damaged slide relationships.
+            }
+          }
+          const layout = template(layoutName);
+          const master = template(layout?.master)?.levels;
+          const { type } = placeholder;
+          const style = type === "title" || type === "body" ? `${type}Style` : "otherStyle";
+          return (
+            layout?.levels?.get(pptxPlaceholderKey(placeholder))?.get(level) ??
+            master?.get(type)?.get(level) ??
+            master?.get(style)?.get(level)
+          );
+        };
+      };
       let index = 0;
       for (const slide of children(slideList).filter((node) => node.name === "sldId")) {
         yield `\n\n## Slide ${++index}\n`;
@@ -4117,7 +4221,10 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           continue;
         }
         const name = NodePath.posix.resolve(`/${presentationDir}`, target).slice(1);
+        pptxTemplateSymbol = slideTemplateSymbol(name);
         const slidePart = readText(name);
+        // Notes pages follow the notes master, not the slide's layout.
+        pptxTemplateSymbol = undefined;
         // LibreOffice saves a slide number field with the same placeholder as in ODP.
         for (const field of all(slidePart, "fld"))
           if (field.attrs.type === "slidenum")
