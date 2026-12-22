@@ -710,8 +710,16 @@ describe("DocumentText", () => {
         ],
         [
           "table-reset-scope",
-          String.raw`{\rtf1\pard\intbl A\u10?B{\*\unknown\pard skipped}{\shp{\*\shpinst{\shptxt\pard  Box\par}}}\cell\row {\pard C\u10?D}\par E\u10?F\cell\row}`,
-          "A B Box\n\t\nC\nD E F",
+          String.raw`{\rtf1\pard\intbl A\u10?B{\*\unknown\pard skipped}\cell\row {\pard C\u10?D}\par E\u10?F\cell\row}`,
+          "A B\t\nC\nD E F",
+        ],
+        [
+          "cell-note-and-text-box",
+          // LibreOffice and Word start each paragraph of a note or text box with \pard, even in a cell.
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl Apples{\super \chftn{\*\footnote \chftn\pard\plain {Imported from Spain.}\par \pard\plain {Price set in June.}}}\cell 3\cell\row` +
+            String.raw`\trowd\cellx2000\cellx4000\pard\intbl Pears {\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt\pard\plain Box one.\par \pard\plain Box two.}}}\cell 5\cell\row` +
+            String.raw`\pard After{\footnote\pard\plain Line one.\par\pard\plain Line two.}\par}`,
+          "Apples[Note: Imported from Spain. Price set in June.]\t3\t\nPears Box one. Box two.\t5\t\nAfter[Note: Line one.\nLine two.]",
         ],
         [
           "leading-empty-cell",
@@ -794,7 +802,7 @@ describe("DocumentText", () => {
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
         if (name === "late-table-reset") {
-          const stale = path + "-v18.txt";
+          const stale = path + "-v19.txt";
           NodeFS.writeFileSync(stale, "A\t\nE F");
           expect(attachmentStoragePaths(path)).toContain(stale);
         }
