@@ -60,10 +60,12 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-// Up to three short block comments may sit before the path; the bounds keep each match's scan constant.
+// Bound the scan to three short block comments before a keyword or path.
 const COMMENT_GAP = String.raw`\s*(?:\/\*(?:[^*]|\*(?!\/)){0,256}\*\/\s*){0,3}`;
+// A single dot denotes member access even across comments. A spread can contain a real import.
+const BARE_KEYWORD_START = String.raw`\b(?<!(?:^|[^.])\.${COMMENT_GAP})`;
 const IMPORT_SPECIFIER = new RegExp(
-  String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
+  String.raw`${BARE_KEYWORD_START}(?:from|import|require\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
   "g",
 );
 // A `//` line, a `/*` line whose comment stays open, or a JSDoc `*` line holding an import or
@@ -74,7 +76,7 @@ const COMMENT_LINE = new RegExp(
 );
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
-const DANGLING_CALL = /\b(?:import|require)\s*\(\s*$/;
+const DANGLING_CALL = new RegExp(String.raw`${BARE_KEYWORD_START}(?:import|require)\s*\(\s*$`);
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
 // Node's lookup order for a relative `require`, with the sources that compile to `.js` before it: a
 // diff that converts `a.js` to `a.ts`, or `a.ts` to `a.tsx`, also lists the deleted file.
@@ -85,17 +87,6 @@ const REQUIRE_SUFFIXES = [
   ...REQUIRE_EXTENSIONS,
   ...REQUIRE_EXTENSIONS.map((extension) => `/index${extension}`),
 ];
-
-function isMemberAccess(match: RegExpExecArray): boolean {
-  const prefix = match.input.slice(0, match.index).trimEnd();
-  return prefix.endsWith(".") && !prefix.endsWith("...");
-}
-
-function continuedImportPrefix(line: string): string | undefined {
-  if (DANGLING_IMPORT.test(line)) return "import ";
-  const call = DANGLING_CALL.exec(line);
-  return call && !isMemberAccess(call) ? call[0] : undefined;
-}
 
 function importedPaths(
   path: string,
@@ -111,7 +102,6 @@ function importedPaths(
     if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
     if (COMMENT_LINE.test(line)) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
-      if (isMemberAccess(match)) continue;
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
@@ -153,7 +143,9 @@ function importedPaths(
     lines.forEach((line, index) => {
       const previous = lines[index - 1];
       if (previous && QUOTED_LINE_START.test(line) && !COMMENT_LINE.test(previous)) {
-        const prefix = continuedImportPrefix(previous);
+        const prefix = DANGLING_IMPORT.test(previous)
+          ? "import "
+          : DANGLING_CALL.exec(previous)?.[0];
         if (prefix && !file.hunks?.some((hunk) => hunk[hunkStart] === index)) {
           return scan(prefix + line.trimStart());
         }
