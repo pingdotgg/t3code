@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Aead from "effect/crypto/Aead";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -52,6 +53,7 @@ import * as T3ChatAccounts from "./t3chat/T3ChatAccounts.ts";
 import * as WebCrypto from "./WebCrypto.ts";
 
 export const layerWebcrypto = Layer.mergeAll(
+  Aead.layerWebCrypto,
   Digest.layerWebCrypto,
   Mac.layerWebCrypto,
   Signature.layerWebCrypto,
