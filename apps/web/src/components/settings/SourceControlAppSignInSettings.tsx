@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
 import type { EnvironmentId, SourceControlSignInPrompt } from "@t3tools/contracts";
 import {
   readHostCredentialSettings,
@@ -8,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { msg, T, useGT, Var } from "gt-react";
+import { type M, msg, T, useGT, Var, useMessages } from "gt-react";
 import { CheckIcon, ExternalLinkIcon, CopyIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -30,7 +29,7 @@ type SignInState =
   | { readonly status: "waiting"; readonly prompt: SourceControlSignInPrompt }
   | { readonly status: "failed"; readonly message: string };
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
+const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
   return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
@@ -95,6 +94,7 @@ export function SourceControlAppSignInSettings({
   readonly account: string | null;
   readonly onChanged: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const expiryTime = (expiresAt: number) =>
@@ -131,7 +131,7 @@ export function SourceControlAppSignInSettings({
     const input = { provider: definition.kind, host };
     const started = await start({ environmentId, input });
     if (started._tag !== "Success") {
-      setState({ status: "failed", message: failureMessage(started.cause) });
+      setState({ status: "failed", message: failureMessage(started.cause, m) });
       return;
     }
     const prompt = started.value;
@@ -142,7 +142,7 @@ export function SourceControlAppSignInSettings({
       if (current.status !== "waiting" || current.prompt !== prompt) return current;
       return finished._tag === "Success"
         ? { status: "idle" }
-        : { status: "failed", message: failureMessage(finished.cause) };
+        : { status: "failed", message: failureMessage(finished.cause, m) };
     });
     if (finished._tag === "Success") onChanged();
   };
@@ -173,16 +173,16 @@ export function SourceControlAppSignInSettings({
             Signed in as
             <RedactedSensitiveText
               value={account}
-              ariaLabel={gt("Signed-in GitHub account")}
-              revealTooltip={gt("Show account")}
-              hideTooltip={gt("Hide account")}
+              ariaLabel={gt`Signed-in GitHub account`}
+              revealTooltip={gt`Show account`}
+              hideTooltip={gt`Hide account`}
             />
           </T>
         </span>
       ) : tokenOverrides ? (
-        gt("Signed in, but the token saved below is used while it can be read.")
+        gt`Signed in, but the token saved below is used while it can be read.`
       ) : (
-        gt("Signed in")
+        gt`Signed in`
       );
     action = (
       <Button size="xs" variant="outline" disabled={!canSignIn} onClick={() => void signOut()}>
@@ -190,7 +190,7 @@ export function SourceControlAppSignInSettings({
       </Button>
     );
   } else if (waiting !== null) {
-    subtitle = gt("Approve the app on GitHub to finish signing in.");
+    subtitle = gt`Approve the app on GitHub to finish signing in.`;
     action = (
       <Button
         size="xs"
@@ -204,7 +204,7 @@ export function SourceControlAppSignInSettings({
       </Button>
     );
   } else {
-    subtitle = gt("A far higher GitHub API rate limit than a personal token or gh login.");
+    subtitle = gt`A far higher GitHub API rate limit than a personal token or gh login.`;
     action = (
       <Button
         size="xs"
@@ -212,7 +212,7 @@ export function SourceControlAppSignInSettings({
         onClick={() => void signIn()}
       >
         {state.status === "starting" ? <Spinner /> : null}
-        {state.status === "failed" ? gt("Try again") : gt("Sign in with GitHub")}
+        {state.status === "failed" ? gt`Try again` : gt`Sign in with GitHub`}
       </Button>
     );
   }
@@ -240,7 +240,7 @@ export function SourceControlAppSignInSettings({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Copy code")}
+              aria-label={isCopied ? gt`Copied` : gt`Copy code`}
               onClick={() => copyToClipboard(waiting.userCode, undefined)}
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}

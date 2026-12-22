@@ -28,28 +28,12 @@ describe("scoreModelPickerSearch", () => {
     expect(exactScore!).toBeLessThan(fuzzyScore!);
   });
 
-  it("does not let the favorite boost outrank clearly better textual matches", () => {
-    const favoriteScore = scoreModelPickerSearch(
-      {
-        driverKind: "claudeAgent",
-        providerDisplayName: "Claude",
-        name: "Claude Opus 4.7",
-        isFavorite: true,
-      },
-      "opus 4.7",
-    );
-    const nonFavoriteExactScore = scoreModelPickerSearch(
-      {
-        driverKind: "cursor",
-        providerDisplayName: "Cursor",
-        name: "Opus 4.7",
-      },
-      "opus 4.7",
-    );
-
-    expect(favoriteScore).not.toBeNull();
-    expect(nonFavoriteExactScore).not.toBeNull();
-    expect(nonFavoriteExactScore!).toBeLessThan(favoriteScore!);
+  it("matches accents whether they are precomposed or decomposed", () => {
+    const model = { driverKind: "pi", providerDisplayName: "Pi", name: "Caf\u00e9 Pro" };
+    expect(scoreModelPickerSearch(model, "Cafe\u0301 Pro")).not.toBeNull();
+    expect(
+      scoreModelPickerSearch({ ...model, name: "Cafe\u0301 Pro" }, "Caf\u00e9 Pro"),
+    ).not.toBeNull();
   });
 });
 
@@ -159,23 +143,48 @@ describe("rankModelPickerSearch", () => {
     expect(search("Grok 4.6")[0]).toBe("Grok 4.6");
   });
 
-  it("matches the provider when the name does not", () => {
-    expect(search("moonshot")).toEqual(["Kimi K3", "Kimi K2.5", "Kimi K2"]);
+  it("weighs provider matches the same whether or not a model has a sub-provider", () => {
+    const openCode = { driverKind: "opencode", providerDisplayName: "OpenCode" };
+    expect(
+      search("opencode", [
+        { ...openCode, name: "Kimi K3", subProvider: "Moonshot" },
+        { ...openCode, name: "Big Pickle" },
+      ]),
+    ).toEqual(["Kimi K3", "Big Pickle"]);
+    expect(
+      search("work", [
+        { driverKind: "acp", providerDisplayName: "Network", name: "Beta" },
+        { driverKind: "acp", providerDisplayName: "Work", name: "Alpha", subProvider: "Acme" },
+      ]),
+    ).toEqual(["Alpha", "Beta"]);
   });
 
-  it("finds a model by its full or bare ID when the name is written differently", () => {
-    expect(search("opencode-go/deepseek-v4.1-flash")).toEqual(["DeepSeek V4.1 Flash 1017"]);
-    expect(search("deepseek-v4.1-flash")).toEqual(["DeepSeek V4.1 Flash 1017"]);
+  it("ranks a direct match in a later field above a fuzzy match in the name", () => {
+    expect(
+      search("gpt", [
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Great Purple Toad" },
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Alpha", slug: "gpt-alpha" },
+      ]),
+    ).toEqual(["Alpha", "Great Purple Toad"]);
   });
 
-  it("ranks a favorite above newer models in the same family", () => {
-    const models = catalog.map((model) =>
-      model.name === "Claude Opus 4.5" ? { ...model, isFavorite: true } : model,
-    );
-    expect(search("opus", models).slice(0, 3)).toEqual([
-      "Claude Opus 4.5",
-      "Claude Opus 5.5",
-      "Claude Opus 5",
-    ]);
+  it("ranks an exact model slug ahead of a favorite partial match", () => {
+    expect(
+      search("gpt-5.6-sol", [
+        {
+          driverKind: "codex",
+          providerDisplayName: "Codex",
+          name: "GPT-5.6 Sol Fast",
+          slug: "gpt-5.6-sol-fast",
+          isFavorite: true,
+        },
+        {
+          driverKind: "codex",
+          providerDisplayName: "Codex",
+          name: "GPT-5.6 Sol",
+          slug: "gpt-5.6-sol",
+        },
+      ]),
+    ).toEqual(["GPT-5.6 Sol", "GPT-5.6 Sol Fast"]);
   });
 });

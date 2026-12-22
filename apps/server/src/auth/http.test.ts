@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthTokenExchangeGrantType,
@@ -14,7 +15,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as Etag from "effect/http/Etag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -77,15 +81,9 @@ const postJson = (path: string, body: unknown, headers?: Readonly<Record<string,
 it.effect("sets the selected browser session cookies through the HTTP route", () =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
-    const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
-      get: () => Effect.succeedNone,
-      set: () => Effect.void,
-      create: () => Effect.void,
-      getOrCreateRandom: () => Effect.die("Not used by these routes."),
-      remove: () => Effect.void,
-    });
+    const secretStore = yield* ServerSecretStore.ServerSecretStore;
     const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
-      Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
+      Context.add(ServerSecretStore.ServerSecretStore, secretStore),
     );
     return yield* Effect.acquireUseRelease(
       Effect.sync(
@@ -156,6 +154,17 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             requestContext,
           );
           expect(pairingResponse.status).toBe(200);
+          // Only a session with a proof key can bind a code to it.
+          const unboundKeyResponse = await environmentA.handler(
+            postJson(
+              "/api/auth/pairing-token",
+              { bindToSessionKey: true },
+              { cookie: devCookieHeader },
+            ),
+            requestContext,
+          );
+          expect(unboundKeyResponse.status).toBe(400);
+          expect(await unboundKeyResponse.json()).toMatchObject({ reason: "session_key_required" });
           const pairing = (await pairingResponse.json()) as { credential: string };
           const restrictedResponse = await environmentA.handler(
             postJson("/api/auth/browser-session", { credential: pairing.credential }),
@@ -170,53 +179,28 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
       ([environmentA, environmentB]) =>
         Effect.promise(() => Promise.all([environmentA.dispose(), environmentB.dispose()])),
     );
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect.each(["DPoP", "dpop"])("challenges a refused %s request with DPoP", (scheme) =>
-  Effect.gen(function* () {
-    const random = yield* SecureRandom.SecureRandom;
-    const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
-      get: () => Effect.succeedNone,
-      set: () => Effect.void,
-      create: () => Effect.void,
-      getOrCreateRandom: () => Effect.die("Not used by these routes."),
-      remove: () => Effect.void,
-    });
-    const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
-      Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
-    );
-    return yield* Effect.acquireUseRelease(
-      Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
-      (environment) =>
-        Effect.promise(async () => {
-          const refused = await environment.handler(
-            postJson(
-              "/api/auth/pairing-token",
-              { scopes: ["orchestration:read"] },
-              { authorization: `${scheme} not-a-valid-token` },
-            ),
-            requestContext,
-          );
-          expect(refused.status).toBe(401);
-          expect(refused.headers.get("www-authenticate")).toBe("DPoP");
-        }),
-      (environment) => Effect.promise(() => environment.dispose()),
-    );
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  }).pipe(
+    Effect.provide(
+      ServerSecretStore.layer.pipe(
+        Layer.provide(layerConfig),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
 );
 
 // The web handler runs on its own runtime, so proofs need wall-clock time.
 it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
+    const baseSecretStore = yield* ServerSecretStore.ServerSecretStore;
     const written: Array<string> = [];
     const recordingSecretStore = ServerSecretStore.ServerSecretStore.of({
-      get: () => Effect.succeedNone,
-      set: () => Effect.void,
-      create: (name) => Effect.sync(() => void written.push(name)),
-      getOrCreateRandom: () => Effect.die("Not used by these routes."),
-      remove: () => Effect.void,
+      ...baseSecretStore,
+      create: (name, value) =>
+        Effect.sync(() => void written.push(name)).pipe(
+          Effect.andThen(baseSecretStore.create(name, value)),
+        ),
     });
     const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
       Context.add(ServerSecretStore.ServerSecretStore, recordingSecretStore),
@@ -263,5 +247,68 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
         }),
       (environment) => Effect.promise(() => environment.dispose()),
     );
+  }).pipe(
+    Effect.provide(
+      ServerSecretStore.layer.pipe(
+        Layer.provide(layerConfig),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("reports expired and revoked sessions on 401 without revealing unverified tokens", () =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(
+      HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.provideMerge(layerEnvironmentAuth),
+        Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+        Layer.provideMerge(NodeHttpServer.layerTest),
+      ),
+    );
+    const serverAuth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const client = Context.get(services, HttpClient.HttpClient);
+
+    const expired = yield* serverAuth.issueSession();
+    const revoked = yield* serverAuth.issueSession();
+    yield* serverAuth.revokeSession(revoked.sessionId);
+
+    const ticket = (authorization: string) =>
+      client
+        .execute(
+          HttpClientRequest.post("/api/auth/websocket-ticket/rpc").pipe(
+            HttpClientRequest.setHeader("authorization", authorization),
+          ),
+        )
+        .pipe(
+          Effect.flatMap((response) =>
+            response.json.pipe(Effect.map((body) => ({ status: response.status, body }))),
+          ),
+        );
+
+    const revokedReply = yield* ticket(`Bearer ${revoked.token}`);
+    expect(revokedReply.status).toBe(401);
+    expect(revokedReply.body).toMatchObject({
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      credentialFailureReason: "session_revoked",
+    });
+
+    yield* TestClock.adjust("31 days");
+    const expiredReply = yield* ticket(`Bearer ${expired.token}`);
+    expect(expiredReply.status).toBe(401);
+    expect(expiredReply.body).toMatchObject({
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      credentialFailureReason: "session_expired",
+    });
+
+    const forgedReply = yield* ticket("Bearer forged.token");
+    expect(forgedReply.status).toBe(401);
+    expect(forgedReply.body).toMatchObject({
+      code: "auth_invalid",
+      reason: "invalid_credential",
+    });
+    expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

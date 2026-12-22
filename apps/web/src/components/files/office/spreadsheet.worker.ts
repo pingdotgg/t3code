@@ -5,11 +5,17 @@ import {
   toTsv,
   type SheetInfo,
   type WorkbookHandle,
-  type XlsxCellRead,
   type XlsxRangeTarget,
 } from "@betteroffice/xlsx";
 import type { CellRange } from "@betteroffice/xlsx/headless";
-import { anchorRange, attempt, lastCell, parseRange, parseSpans } from "./sheet-cells";
+import {
+  anchorRange,
+  attempt,
+  isSignedNumberDisplay,
+  lastCell,
+  parseRange,
+  parseSpans,
+} from "./sheet-cells";
 import type { WorkbookView } from "../officePreviewProtocol";
 import { chartFonts, drawFrame, paintFrame } from "./sheet-frame";
 import { maximumColumnWidth, maximumRowHeight, minimumTrackSize } from "./sheet-sizing";
@@ -183,7 +189,10 @@ serveWorker<SheetMethods>({
 
     return toTsv(
       cells.map((row) =>
-        row.map((cell) => ({ input: cell.displayText, isFormula: literal(cell) })),
+        row.map((cell) => ({
+          input: cell.displayText,
+          isFormula: cell.value.kind === "number" && isSignedNumberDisplay(cell.displayText),
+        })),
       ),
     );
   },
@@ -246,6 +255,15 @@ function layout(workbook: WorkbookHandle, sheet: number) {
   return {
     used: exported?.usedRange ? parseRange(exported.usedRange) : undefined,
     merges: (exported?.merges ?? []).flatMap((merge) => anchorRange(merge.anchor)),
+    hyperlinks: (exported?.hyperlinks ?? []).flatMap((link) =>
+      link.clipped
+        ? []
+        : anchorRange(link.anchor).map((range) => ({
+            ...range,
+            ...(link.externalTarget && { externalTarget: link.externalTarget }),
+            ...(link.location && { location: link.location }),
+          })),
+    ),
     hidden: {
       rows: parseSpans(exported?.hiddenRows ?? [], "rows"),
       columns: parseSpans(exported?.hiddenColumns ?? [], "columns"),
@@ -343,14 +361,4 @@ function visibleTabs(workbook: WorkbookHandle, info: SheetInfo): SheetTab[] {
   );
 
   return names.flatMap((name, index) => (hidden.has(index) ? [] : [{ index, name }]));
-}
-
-/**
- * Whether a cell's text pastes as it is. `toTsv` quotes text that a spreadsheet would read as a formula; a number shown
- * with a sign, such as "-12.50", is safe, and quoting it would paste text instead of the number.
- */
-function literal(cell: XlsxCellRead) {
-  return (
-    cell.value.kind === "number" && /^[-+][\d\s.,%\p{Sc}]+(?:e[-+]\d+)?$/iu.test(cell.displayText)
-  );
 }

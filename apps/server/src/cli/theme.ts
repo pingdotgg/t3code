@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - publish commits and rollbacks
+// oxlint-disable effecttsgo/node-builtin-import -- publish commits and rollbacks
 // move exact directory entries with rename, which the FileSystem service does
 // not expose atomically.
 import * as NodeCrypto from "node:crypto";
@@ -10,6 +10,7 @@ import {
   environmentThemeFileHasColors,
 } from "@t3tools/contracts";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
+import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
 import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@t3tools/shared/themePalettes";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -26,6 +27,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import {
   acquireThemePublishLock,
+  CSS_LOADS_FILES,
   EnvironmentThemeRefusedError,
   MAX_THEME_FILE_BYTES,
   readPublishedThemes,
@@ -34,6 +36,7 @@ import {
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag } from "./config.ts";
+import { resolveHostCliHint } from "./invocation.ts";
 
 const SparseSettings = Schema.Record(Schema.String, Schema.Unknown);
 const decodeSettingsJson = Schema.decodeUnknownEffect(fromLenientJson(SparseSettings));
@@ -177,10 +180,10 @@ export class ThemeIdFlagUnusedError extends Schema.TaggedError<ThemeIdFlagUnused
 
 export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissingError>()(
   "ThemeTargetMissingError",
-  {},
+  { clearCommand: Schema.String },
 ) {
   override get message(): string {
-    return "Provide a theme id or file, or run `t3 theme clear` to remove the theme.";
+    return `Provide a theme id or file, or run \`${this.clearCommand}\` to remove the theme.`;
   }
 }
 
@@ -193,7 +196,7 @@ const hasLiveServer = (statePath: string) =>
     Effect.orElseSucceed(() => false),
   );
 
-const resolveThemePaths = Effect.fn(function* (explicitBaseDir: Option.Option<string>) {
+export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option.Option<string>) {
   const envHome = Option.filter(yield* envT3Home, (value) => value.trim().length > 0);
   const configuredBaseDir = Option.orElse(explicitBaseDir, () => envHome);
   const baseDir = yield* resolveBaseDir(Option.getOrUndefined(configuredBaseDir));
@@ -217,7 +220,7 @@ const resolveThemePaths = Effect.fn(function* (explicitBaseDir: Option.Option<st
 });
 
 /** Propagate read errors to avoid overwriting unread settings with a sparse file. */
-const readSettingsObject = Effect.fn(function* (settingsPath: string) {
+export const readSettingsObject = Effect.fn(function* (settingsPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const exists = yield* fs
     .exists(settingsPath)
@@ -238,33 +241,21 @@ const readSettingsObject = Effect.fn(function* (settingsPath: string) {
 /** The server's in-process semaphore cannot serialize writes from this process. */
 const CONCURRENT_WRITE_ATTEMPTS = 5;
 
-const writeDefaultTheme = Effect.fn(function* (input: {
-  readonly settingsPath: string;
-  readonly themeId: string;
-}) {
+/** Rewrites only the keys `update` changes; a running server picks the file up as it is saved. */
+export const updateSettingsFile = Effect.fn(function* (
+  settingsPath: string,
+  update: (settings: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+) {
   const fs = yield* FileSystem.FileSystem;
 
   for (let attempt = 1; ; attempt++) {
-    const { raw, settings } = yield* readSettingsObject(input.settingsPath);
-    const setAt = DateTime.formatIso(yield* DateTime.now);
-    const next =
-      input.themeId.length > 0
-        ? // The timestamp lets clients reapply the same theme.
-          { ...settings, defaultTheme: input.themeId, defaultThemeSetAt: setAt }
-        : Object.fromEntries(
-            Object.entries(settings).filter(
-              ([key]) => key !== "defaultTheme" && key !== "defaultThemeSetAt",
-            ),
-          );
-
-    const contents = yield* encodeSettingsJson(next);
-    const current = yield* fs
-      .readFileString(input.settingsPath)
-      .pipe(Effect.orElseSucceed(() => ""));
+    const { raw, settings } = yield* readSettingsObject(settingsPath);
+    const contents = yield* encodeSettingsJson(update(settings));
+    const current = yield* fs.readFileString(settingsPath).pipe(Effect.orElseSucceed(() => ""));
     if (current !== raw) {
       if (attempt >= CONCURRENT_WRITE_ATTEMPTS) {
         return yield* new ThemeSettingsBusyError({
-          settingsPath: input.settingsPath,
+          settingsPath,
           attempts: CONCURRENT_WRITE_ATTEMPTS,
         });
       }
@@ -272,15 +263,28 @@ const writeDefaultTheme = Effect.fn(function* (input: {
     }
 
     yield* writeFileStringAtomically({
-      filePath: input.settingsPath,
+      filePath: settingsPath,
       contents: `${contents}\n`,
-    }).pipe(
-      Effect.mapError(
-        (cause) => new ThemeSettingsWriteError({ settingsPath: input.settingsPath, cause }),
-      ),
-    );
+    }).pipe(Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })));
     return;
   }
+});
+
+const writeDefaultTheme = Effect.fn(function* (input: {
+  readonly settingsPath: string;
+  readonly themeId: string;
+}) {
+  const setAt = DateTime.formatIso(yield* DateTime.now);
+  yield* updateSettingsFile(input.settingsPath, (settings) =>
+    input.themeId.length > 0
+      ? // The timestamp lets clients reapply the same theme.
+        { ...settings, defaultTheme: input.themeId, defaultThemeSetAt: setAt }
+      : Object.fromEntries(
+          Object.entries(settings).filter(
+            ([key]) => key !== "defaultTheme" && key !== "defaultThemeSetAt",
+          ),
+        ),
+  );
 });
 
 const publishThemeFile = Effect.fn(function* (input: {
@@ -328,6 +332,12 @@ const publishThemeFile = Effect.fn(function* (input: {
   // Match watcher validation so published files will not be skipped.
   if (!isEnvironmentThemeId(themeId) || UNPUBLISHABLE_THEME_IDS.has(themeId)) {
     return yield* new ThemeFileIdInvalidError({ themeId, filePath: input.filePath });
+  }
+  if (decoded.value.css !== undefined && themeCssLoadsRemoteFiles(decoded.value.css)) {
+    return yield* new EnvironmentThemeRefusedError({
+      themeId,
+      problem: CSS_LOADS_FILES,
+    });
   }
 
   const destinationPath = path.join(input.themesDir, `${themeId}.json`);
@@ -486,9 +496,11 @@ const themeSetCommand = Command.make("set", {
       const fs = yield* FileSystem.FileSystem;
       let target = yield* expandHomePath(flags.theme.trim());
       if (target.length === 0) {
-        return yield* new ThemeTargetMissingError();
+        return yield* new ThemeTargetMissingError({
+          clearCommand: yield* resolveHostCliHint("theme clear", flags.baseDir),
+        });
       }
-      const paths = yield* resolveThemePaths(flags.baseDir);
+      const paths = yield* resolveSettingsPaths(flags.baseDir);
 
       // A bare theme id must not publish a same-named file that happens to exist in cwd.
       const looksLikePath =
@@ -553,7 +565,7 @@ const themeClearCommand = Command.make("clear", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Remove the environment's theme; clients keep what they have."),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const paths = yield* resolveThemePaths(flags.baseDir);
+      const paths = yield* resolveSettingsPaths(flags.baseDir);
       yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId: "" });
       yield* Console.log(`Environment theme cleared in ${paths.settingsPath}.\n`);
     }),
@@ -564,7 +576,7 @@ const themeShowCommand = Command.make("show", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Show the environment's theme and its published themes."),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const paths = yield* resolveThemePaths(flags.baseDir);
+      const paths = yield* resolveSettingsPaths(flags.baseDir);
       const { settings } = yield* readSettingsObject(paths.settingsPath);
       const defaultTheme =
         typeof settings.defaultTheme === "string" && settings.defaultTheme.length > 0

@@ -15,6 +15,7 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 import {
   combinedAuthOutput,
   firstSafeAuthLine,
+  isExecutableOnPath,
   isMissingExecutable,
   providerAuth,
   probeSourceControlProvider,
@@ -26,7 +27,13 @@ import {
   parseGitRemoteHost,
   unknownRemoteProvider,
 } from "@t3tools/source-control-core/shared/definition";
-import { ForgejoPullRequestSchema, toForgejoChangeRequest } from "./forgejoPullRequests.ts";
+import {
+  addForgejoWipPrefix,
+  exceedsForgejoTitleByteLimit,
+  FORGEJO_TITLE_MAX_BYTES,
+  ForgejoPullRequestSchema,
+  toForgejoChangeRequest,
+} from "./forgejoPullRequests.ts";
 import * as ForgejoChangeRequestTemplate from "./forgejoChangeRequestTemplate.ts";
 
 const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
@@ -244,6 +251,7 @@ export const makeDiscovery = Effect.gen(function* () {
         if (!remote) return null;
         let failure: ForgejoCli.ForgejoCliError | undefined;
         for (const command of ["fj", "gt"] as const) {
+          if (!(yield* isExecutableOnPath(command))) continue;
           const logins = yield* listLogins({
             cwd: input.cwd,
             command,
@@ -481,14 +489,17 @@ export const make = Effect.gen(function* () {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         const branch = SourceControlProvider.sourceBranch(input);
         const limit = input.limit ?? 20;
+        const expectedRepository = source?.repository?.toLowerCase();
+        const expectedOwner = source?.owner?.toLowerCase();
         const matching = (items: Iterable<ForgejoPull>) => {
           const results: ReturnType<typeof toForgejoChangeRequest>[] = [];
           for (const item of items) {
             const normalized = toForgejoChangeRequest(item);
             if (
               normalized.headRefName !== branch ||
-              (source?.repository && item.head.repo?.full_name !== source.repository) ||
-              (source?.owner && item.head.repo?.owner.login !== source.owner)
+              (expectedRepository &&
+                item.head.repo?.full_name.toLowerCase() !== expectedRepository) ||
+              (expectedOwner && item.head.repo?.owner.login.toLowerCase() !== expectedOwner)
             )
               continue;
             if (input.state === "all" || normalized.state === input.state) results.push(normalized);
@@ -573,9 +584,18 @@ export const make = Effect.gen(function* () {
         mapError("getChangeRequest", input.cwd),
       );
     }),
+    createsDraftChangeRequests: true,
     createChangeRequest: Effect.fn("ForgejoSourceControlProvider.createChangeRequest")(
       function* (input) {
         const repo = yield* cli.resolveRepository(input);
+        const title = input.draft === true ? addForgejoWipPrefix(input.title) : input.title;
+        if (input.draft === true && exceedsForgejoTitleByteLimit(title)) {
+          return yield* new ForgejoCli.ForgejoCliError({
+            command: repo.command ?? "gt",
+            cwd: input.cwd,
+            detail: `The draft title would exceed Forgejo's ${FORGEJO_TITLE_MAX_BYTES}-byte title limit and be truncated. Shorten the pull request title first.`,
+          });
+        }
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         const owner = source?.owner ?? source?.repository?.split("/")[0];
         const head = SourceControlProvider.sourceBranch(input);
@@ -586,7 +606,7 @@ export const make = Effect.gen(function* () {
           body: {
             base: input.target?.refName ?? input.baseRefName,
             head: owner ? `${owner}:${head}` : head,
-            title: input.title,
+            title,
             body: yield* fs.readFileString(input.bodyFile),
           },
         });
