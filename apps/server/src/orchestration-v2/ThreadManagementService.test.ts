@@ -300,6 +300,70 @@ it.effect("rejects a message whose sends keep killing the server, and only that 
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("a retry waiting behind another crashed message is not charged for its crash", () => {
+  const adapter = makeStubAdapter(codexInstanceId);
+  let planning = adapter.getCapabilities();
+  const layer = makeLayer({ adapters: [{ ...adapter, getCapabilities: () => planning }] });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const commandId = (name: string) => CommandId.make(`command:overlap:${name}`);
+    const threadId = (thread: string) => ThreadId.make(`thread:overlap:${thread}`);
+    const send = (name: string, thread = name) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: commandId(name),
+        threadId: threadId(thread),
+        messageId: MessageId.make(`message:overlap:${name}`),
+        text: name,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "mobile",
+      });
+    for (const name of ["crashing", "healthy"]) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: commandId(`create-${name}`),
+        threadId: threadId(name),
+        projectId: ProjectId.make("project:overlap"),
+        title: name,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "mobile",
+      });
+      // The first crash hit both messages, so either could be its cause.
+      yield* receipts.beginAttempt(commandId(name));
+    }
+
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const capabilities = planning;
+    planning = Deferred.succeed(started, undefined).pipe(
+      Effect.andThen(Deferred.await(release)),
+      Effect.andThen(capabilities),
+    );
+    const crashing = yield* send("crashing").pipe(Effect.forkChild);
+    yield* Deferred.await(started);
+    planning = capabilities;
+    const healthy = yield* send("healthy").pipe(Effect.forkChild({ startImmediately: true }));
+    // A first send is not held up, and lands after the retry would have if that had not waited.
+    yield* send("first-send", "healthy");
+    // One count from the first crash and one from this probe: the waiting retry added none.
+    expect(yield* receipts.beginAttempt(commandId("healthy"))).toBe(2);
+
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(crashing);
+    yield* Fiber.join(healthy);
+    const { messages } = yield* orchestrator.getThreadProjection(threadId("healthy"));
+    expect(messages.map((message) => message.text)).toEqual(["first-send", "healthy"]);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect.each([
   { label: "fails a send that starts a turn", running: false },
   { label: "still steers a running turn", running: true },

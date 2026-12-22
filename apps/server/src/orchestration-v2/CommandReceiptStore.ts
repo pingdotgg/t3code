@@ -86,6 +86,10 @@ export interface CommandReceiptStoreV2Shape {
   readonly beginAttempt: (
     commandId: CommandId,
   ) => Effect.Effect<number, CommandReceiptStoreV2Error>;
+  /** Whether an attempt is unfinished: cut off with an earlier process, or still running. */
+  readonly hasAttempts: (
+    commandId: CommandId,
+  ) => Effect.Effect<boolean, CommandReceiptStoreV2Error>;
   readonly clearAttempts: (commandId: CommandId) => Effect.Effect<void, CommandReceiptStoreV2Error>;
 }
 
@@ -207,6 +211,10 @@ const layerBase: Layer.Layer<
           .pipe(
             Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),
           ),
+      hasAttempts: (commandId) =>
+        receipts
+          .hasAttempts({ commandId })
+          .pipe(Effect.mapError((cause) => new CommandReceiptStoreReadError({ commandId, cause }))),
       clearAttempts: (commandId) =>
         receipts
           .clearAttempts({ commandId })

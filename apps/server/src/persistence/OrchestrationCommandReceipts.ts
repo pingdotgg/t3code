@@ -53,6 +53,10 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
       input: GetByCommandIdInput,
     ) => Effect.Effect<number, OrchestrationCommandReceiptRepositoryError>;
 
+    readonly hasAttempts: (
+      input: GetByCommandIdInput,
+    ) => Effect.Effect<boolean, OrchestrationCommandReceiptRepositoryError>;
+
     readonly clearAttempts: (
       input: GetByCommandIdInput,
     ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>;
@@ -180,6 +184,17 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ),
     );
 
+  const hasAttempts: OrchestrationCommandReceiptRepository["Service"]["hasAttempts"] = ({
+    commandId,
+  }) =>
+    sql`SELECT 1 FROM orchestration_command_attempts WHERE command_id = ${commandId}`.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(
+        toPersistenceSqlError("OrchestrationCommandReceiptRepository.hasAttempts:query"),
+      ),
+    );
+
   const clearAttempts: OrchestrationCommandReceiptRepository["Service"]["clearAttempts"] = ({
     commandId,
   }) =>
@@ -195,6 +210,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
     upsert,
     getByCommandId,
     beginAttempt,
+    hasAttempts,
     clearAttempts,
   } satisfies OrchestrationCommandReceiptRepository["Service"];
 });

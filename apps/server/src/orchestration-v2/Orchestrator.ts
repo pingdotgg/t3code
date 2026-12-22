@@ -148,6 +148,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
@@ -1992,6 +1993,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
   >();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
+  const crashedMessageRetries = yield* Semaphore.make(1);
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
@@ -19775,44 +19777,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   }, withCommandMetrics);
 
-  // A client resends a message whose reply was lost, so one that kills the server would kill it
-  // again after every restart. The receipt comes too late to stop that; the attempt count does not.
-  const dispatchUnlessCrashing: typeof dispatchCommandWithReceipt = (...args) => {
-    const [command] = args;
-    const dispatch = dispatchCommandWithReceipt(...args);
-    const sendsMessage =
-      command.type === "message.dispatch"
-        ? // An accepted steer's follow-up must keep its command ID usable until it commits.
-          command.steerFollowUpOfRunId === undefined
-        : command.type === "thread.create" && command.initialMessage !== undefined;
-    if (!sendsMessage) return dispatch;
-    return Effect.acquireUseRelease(
-      commandReceipts.beginAttempt(command.commandId).pipe(mapDispatchError(command)),
-      (attempts) =>
-        attempts <= MAX_CRASHED_MESSAGE_ATTEMPTS
-          ? dispatch
-          : DateTime.now.pipe(
-              Effect.flatMap((rejectedAt) =>
-                eventSink.commitRejectedCommand({
-                  commandId: command.commandId,
-                  threadId: commandThreadId(command),
-                  commandType: command.type,
-                  rejectedAt,
-                  error: `The T3 Code server stopped unexpectedly ${MAX_CRASHED_MESSAGE_ATTEMPTS} times while handling this message, so it was not sent.`,
-                }),
-              ),
-              mapDispatchError(command),
-              Effect.flatMap((receipt) => replayCommandReceipt(command, receipt)),
-            ),
-      () => commandReceipts.clearAttempts(command.commandId).pipe(Effect.ignore),
-    );
-  };
-
   // Before releasing the thread lock, an accepted Stop must invalidate waiting retries, and a
   // committed move must drop the launch failure of the workspace it left.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
-    const dispatch = dispatchUnlessCrashing(...args);
+    const dispatch = dispatchCommandWithReceipt(...args);
     if (command.type !== "thread.stop" && command.type !== "thread.workspace.move") return dispatch;
     return dispatch.pipe(
       Effect.tap((result) => {
@@ -19836,8 +19805,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // A client resends a message whose reply was lost, so one that kills the server would kill it
+  // again after every restart. The receipt comes too late to stop that; the attempt count does not.
+  const dispatchUnlessCrashing = (command: DispatchCommand) =>
+    Effect.acquireUseRelease(
+      commandReceipts.beginAttempt(command.commandId).pipe(mapDispatchError(command)),
+      (attempts) =>
+        attempts <= MAX_CRASHED_MESSAGE_ATTEMPTS
+          ? dispatchWithReceiptEffect(command)
+          : DateTime.now.pipe(
+              Effect.flatMap((rejectedAt) =>
+                eventSink.commitRejectedCommand({
+                  commandId: command.commandId,
+                  threadId: commandThreadId(command),
+                  commandType: command.type,
+                  rejectedAt,
+                  error: `The T3 Code server stopped unexpectedly ${MAX_CRASHED_MESSAGE_ATTEMPTS} times while handling this message, so it was not sent.`,
+                }),
+              ),
+              mapDispatchError(command),
+              Effect.flatMap((receipt) => replayCommandReceipt(command, receipt)),
+            ),
+      () => commandReceipts.clearAttempts(command.commandId).pipe(Effect.ignore),
+    );
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+  // `limitCrashes` is for callers outside the orchestrator, which hold no thread lock.
+  const dispatchWithReceipt = Effect.fnUntraced(function* (
+    command: DispatchCommand,
+    limitCrashes = false,
+  ) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -19853,9 +19850,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* ensureLaunchWorktree(command);
     }
+    const sendsMessage =
+      command.type === "message.dispatch"
+        ? // An accepted steer's follow-up must keep its command ID usable until it commits.
+          command.steerFollowUpOfRunId === undefined
+        : command.type === "thread.create" && command.initialMessage !== undefined;
+    if (!limitCrashes || !sendsMessage) return yield* dispatchUnderLocks(command, false);
+    const dispatch = dispatchUnderLocks(command, true);
+    // A crash counts against every message being handled, whichever caused it. Retrying those one
+    // at a time, queued before any lock or count, charges the next crash only to its cause.
+    const crashedBefore = yield* mapDispatchError(command)(
+      commandReceipts.hasAttempts(command.commandId),
+    );
+    return yield* crashedBefore ? crashedMessageRetries.withPermit(dispatch) : dispatch;
+  });
+
+  const dispatchUnderLocks = Effect.fnUntraced(function* (
+    command: DispatchCommand,
+    limitCrashes: boolean,
+  ) {
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command),
+      limitCrashes ? dispatchUnlessCrashing(command) : dispatchWithReceiptEffect(command),
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
@@ -20684,7 +20700,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
-    dispatch: dispatchWithReceipt,
+    dispatch: Effect.fnUntraced(function* (command) {
+      return yield* dispatchWithReceipt(command, true);
+    }),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,
