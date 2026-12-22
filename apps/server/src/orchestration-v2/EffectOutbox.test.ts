@@ -1423,6 +1423,9 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       yield* TestClock.adjust("50 minutes");
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
       assert.deepEqual(yield* claimAll, late.slice(0, 4));
+      // Turns that end within seconds still used up their batch.
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+      assert.deepEqual(yield* claimAll, []);
       assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt({ lane: "turns" })));
       yield* TestClock.adjust("30 seconds");
       assert.deepEqual(yield* claimAll, late.slice(4));

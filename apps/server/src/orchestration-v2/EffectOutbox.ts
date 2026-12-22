@@ -544,47 +544,63 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                 OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL)
           )
-          OR EXISTS (
-            SELECT 1 FROM (
-              SELECT COUNT(*) AS working, COALESCE(SUM(place.started_at > ${batchStart}), 0) AS recent
-              FROM (
-                SELECT resuming.updated_at AS started_at
-                FROM orchestration_v2_effect_outbox resuming
-                WHERE resuming.status = 'running'
-                  AND resuming.effect_type = 'provider-runtime.continue'
-                UNION ALL
-                SELECT resumed.requested_at AS started_at
-                FROM orchestration_v2_projection_runs resumed
-                -- Repeats the recovery index's condition so SQLite can use it.
-                WHERE resumed.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-                  AND resumed.status IN ('preparing', 'starting', 'running')
-                  AND json_extract(resumed.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
-                  -- A run stays running while its provider waits for the user, but does no work.
-                  -- Mirrors the waiting checks in restartContinuationBlockReason.
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runtime_requests request
-                    WHERE request.thread_id = resumed.thread_id
-                      AND request.status = 'pending'
-                      AND request.kind NOT IN ('dynamic_tool_call', 'auth_refresh')
-                      AND json_extract(request.payload_json, '$.responseCapability.type') != 'message'
+          OR (
+            (
+              SELECT COUNT(*) FROM orchestration_v2_effect_outbox resuming
+              WHERE resuming.status = 'running'
+                AND resuming.effect_type = 'provider-runtime.continue'
+            ) + (
+              SELECT COUNT(*) FROM orchestration_v2_projection_runs resumed
+              -- Repeats the recovery index's condition so SQLite can use it.
+              WHERE resumed.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                AND resumed.status IN ('preparing', 'starting', 'running')
+                AND json_extract(resumed.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
+                -- A run stays running while its own turn waits for the user, but does no work.
+                -- Background work asks without a provider turn, and its thread keeps working.
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+                  JOIN orchestration_v2_projection_provider_turns turn
+                    ON turn.provider_turn_id = request.provider_turn_id
+                  WHERE request.thread_id = resumed.thread_id
+                    AND request.status = 'pending'
+                    AND request.kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+                    AND json_extract(request.payload_json, '$.responseCapability.type') != 'message'
+                    AND turn.run_attempt_id = json_extract(resumed.payload_json, '$.activeAttemptId')
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items secret
+                  WHERE secret.thread_id = resumed.thread_id
+                    AND secret.run_id = resumed.run_id
+                    AND secret.status IN ('pending', 'running', 'waiting')
+                    AND secret.type = 'secret_request'
+                    AND json_extract(secret.payload_json, '$.secretStatus') = 'pending'
+                )
+            ) < ${MAX_ACTIVE_RESTART_CONTINUATIONS}
+            -- Reconciliation spaces the first deadlines. Continuations held past theirs would
+            -- otherwise all start when several places open together.
+            AND (
+              candidate.available_at > ${batchStart}
+              OR (
+                SELECT COUNT(*) FROM orchestration_v2_effect_outbox started
+                WHERE started.effect_type = 'provider-runtime.continue'
+                  AND (
+                    started.status = 'running'
+                    OR (
+                      -- Repeats the prune index's condition so SQLite can use it.
+                      started.status IN ('succeeded', 'cancelled')
+                      AND started.status = 'succeeded'
+                      AND started.completed_at > ${batchStart}
+                      AND EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_runs resumed
+                        WHERE resumed.thread_id = started.thread_id
+                          AND json_valid(resumed.payload_json)
+                          AND json_extract(resumed.payload_json, '$.restartContinuationOfRunId') =
+                            json_extract(started.payload_json, '$.sourceRunId')
+                      )
+                    )
                   )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_turn_items secret
-                    WHERE secret.thread_id = resumed.thread_id
-                      AND secret.run_id = resumed.run_id
-                      AND secret.status IN ('pending', 'running', 'waiting')
-                      AND secret.type = 'secret_request'
-                      AND json_extract(secret.payload_json, '$.secretStatus') = 'pending'
-                  )
-              ) place
-            ) places
-            WHERE places.working < ${MAX_ACTIVE_RESTART_CONTINUATIONS}
-              -- Reconciliation spaces the first deadlines. Continuations held past theirs would
-              -- otherwise all start when several places open together.
-              AND (
-                candidate.available_at > ${batchStart}
-                OR places.recent < ${RESTART_CONTINUATION_BATCH_SIZE}
-              )
+              ) < ${RESTART_CONTINUATION_BATCH_SIZE}
+            )
           )
           OR ${supersededContinuation}
         )
