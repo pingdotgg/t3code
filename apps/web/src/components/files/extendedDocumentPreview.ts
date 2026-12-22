@@ -890,9 +890,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   if (bytes.byteLength > 8 * 1024 * 1024) throw new PreviewError({ code: "rtf-too-large" });
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
-  let source = "";
-  for (let offset = 0; offset < input.length; offset += 8192)
-    source += String.fromCharCode(...input.subarray(offset, offset + 8192));
+  // Widen 0x00-0xFF directly; WHATWG latin1/iso-8859-1 remaps 0x80-0x9F via Windows-1252.
+  const source = new TextDecoder("utf-16le").decode(new Uint16Array(input));
   if (!source.startsWith("{\\rtf")) throw new PreviewError({ code: "rtf-invalid" });
   let state = {
     skip: false,
@@ -975,6 +974,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const lineBreak = () => (state.inTable ? " " : "<br>");
   const encoded = new Uint8Array(bytes.byteLength);
   let encodedLength = 0;
+  const textRun = /[^\\{}\r\n]*/y;
   const decodeBytes = () => {
     if (!encodedLength) return;
     const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
@@ -1307,7 +1307,20 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const character = RTF_TAB.test(word!) ? "\t" : RTF_CHARACTERS.get(word!);
         if (character) emit(character);
       }
-    } else if (char !== "\r" && char !== "\n" && char) emitByte(char.charCodeAt(0));
+    } else if (char !== "\r" && char !== "\n" && char) {
+      if (fallback > 0 || state.fontTable || state.listText) {
+        emitByte(char.charCodeAt(0));
+        continue;
+      }
+      textRun.lastIndex = i;
+      textRun.test(source);
+      if (!hidden()) {
+        startParagraph();
+        encoded.set(input.subarray(i - 1, textRun.lastIndex), encodedLength);
+        encodedLength += textRun.lastIndex - i + 1;
+      }
+      i = textRun.lastIndex;
+    }
   }
   if (stack.length) throw new PreviewError({ code: "rtf-damaged" });
   flush();
