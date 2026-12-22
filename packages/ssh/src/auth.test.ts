@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -16,8 +17,11 @@ import {
   buildSshChildEnvironment,
   decodeSshStderr,
   isSshAuthFailure,
+  prepareBatchAskpass,
   type SshSecurityKeyEvent,
 } from "./auth.ts";
+
+const noHostAskpass = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
 
 describe("ssh auth", () => {
   it.effect("detects ssh auth failures from common permission denied messages", () =>
@@ -87,12 +91,11 @@ describe("ssh auth", () => {
 
   it.live("reports a security key touch from batch mode until ssh stops waiting", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
       const events: Array<SshSecurityKeyEvent["_tag"]> = [];
       const touchStarted = yield* Deferred.make<void>();
       const securityKey = {
+        batchAskpass: yield* prepareBatchAskpass(),
         pin: null,
         onEvent: (event: SshSecurityKeyEvent) =>
           Effect.sync(() => events.push(event._tag)).pipe(
@@ -100,11 +103,7 @@ describe("ssh auth", () => {
             Effect.asVoid,
           ),
       };
-      const env = yield* buildSshChildEnvironment({
-        askpassDirectory: directory,
-        baseEnv: {},
-        securityKey,
-      });
+      const env = yield* buildSshChildEnvironment({ baseEnv: {}, securityKey });
       const helper = yield* spawner.spawn(
         ChildProcess.make(env.SSH_ASKPASS ?? "", ["Confirm user presence for key ED25519-SK"], {
           env: { ...env, SSH_ASKPASS_PROMPT: "none" },
@@ -123,8 +122,101 @@ describe("ssh auth", () => {
       assert.deepEqual(events, ["TouchStarted", "TouchEnded"]);
     }).pipe(
       Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          noHostAskpass,
+          Layer.succeed(HostProcess.Platform, "linux"),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("never answers a confirmation with the cached secret", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
+      for (const platform of ["linux", "win32"] as const) {
+        const env = yield* buildSshChildEnvironment({
+          authSecret: "yes",
+          interactiveAuth: true,
+          askpassDirectory: directory,
+          baseEnv: {},
+        }).pipe(Effect.provideService(HostProcess.Platform, platform));
+        const [command, helper] =
+          platform === "win32"
+            ? [process.execPath, `${directory}\\ssh-askpass.cjs`]
+            : ["sh", env.SSH_ASKPASS ?? ""];
+        const ask = (prompt: string, hint: string) =>
+          spawner.string(
+            ChildProcess.make(command, [helper, prompt], {
+              env: { T3_SSH_AUTH_SECRET: "yes", SSH_ASKPASS_PROMPT: hint },
+              extendEnv: true,
+            }),
+          );
+        assert.equal(yield* ask("me@devbox's password: ", ""), "yes\n");
+        assert.equal(yield* ask("Allow use of key id_ed25519?", "confirm"), "");
+        for (const prompt of [
+          "The authenticity of host 'devbox' can't be established.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ",
+          "Please type 'yes', 'no' or the fingerprint: ",
+          "Accept updated hostkeys? (yes/no): ",
+          "Add key /home/me/.ssh/id_ed25519 (me@laptop) to agent?",
+        ]) {
+          assert.equal(yield* ask(prompt, ""), "");
+        }
+      }
+    }).pipe(
+      Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, Layer.succeed(HostProcess.Platform, "linux"))),
     ),
+  );
+
+  // The stand-in for ssh is found through /proc.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "leaves a jump host's questions in batch mode to ssh's own askpass",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const directory = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" }),
+        );
+        const systemAskpass = path.join(directory, "ssh-askpass");
+        yield* fs.writeFileString(systemAskpass, '#!/bin/sh\necho "system: $1"\n');
+        yield* fs.chmod(systemAskpass, 0o700);
+        // Stands in for ssh: the binary that starts the helper, with its askpass path built in.
+        const ssh = path.join(directory, "ssh");
+        yield* fs.copyFile("/bin/sh", ssh);
+        yield* fs.writeFileString(ssh, `\0${systemAskpass}\0`, { flag: "a" });
+        const batchAskpass = yield* prepareBatchAskpass();
+        const ask = (baseEnv: NodeJS.ProcessEnv) =>
+          buildSshChildEnvironment({
+            baseEnv,
+            securityKey: { batchAskpass, pin: null, onEvent: () => Effect.void },
+          }).pipe(
+            Effect.flatMap((env) =>
+              spawner.string(
+                ChildProcess.make(ssh, ["-c", '"$SSH_ASKPASS" "$1"; :', "ssh", "Bastion OTP: "], {
+                  env,
+                  extendEnv: true,
+                }),
+              ),
+            ),
+          );
+        assert.equal(yield* ask({ DISPLAY: ":0" }), "system: Bastion OTP: \n");
+        assert.equal(yield* ask({}), "");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            noHostAskpass,
+            Layer.succeed(HostProcess.Platform, "linux"),
+          ),
+        ),
+      ),
   );
 
   it.effect("picks the Windows askpass helper that the installed ssh client can start", () =>
@@ -201,7 +293,16 @@ describe("ssh auth", () => {
           ),
         );
 
-        assert.deepEqual(spawned, [["ssh.exe", "-V"]]);
+        const batchAskpass = yield* prepareBatchAskpass().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        if (testCase.banner.includes("for_Windows")) assert.isNull(batchAskpass);
+        else assert.match(batchAskpass ?? "", /ssh-askpass\.sh$/u);
+
+        assert.deepEqual(spawned, [
+          ["ssh.exe", "-V"],
+          ["ssh.exe", "-V"],
+        ]);
         assert.equal(env.SSH_ASKPASS, testCase.askpass);
         assert.equal(env.NODE_OPTIONS, testCase.nodeOptions);
         assert.equal(env.ELECTRON_RUN_AS_NODE, testCase.runAsNode);
@@ -232,7 +333,13 @@ describe("ssh auth", () => {
         'printf "%s\\n" "$T3_SSH_AUTH_SECRET"',
       );
     }).pipe(
-      Effect.provide(Layer.merge(NodeServices.layer, Layer.succeed(HostProcess.Platform, "win32"))),
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          noHostAskpass,
+          Layer.succeed(HostProcess.Platform, "win32"),
+        ),
+      ),
     ),
   );
 

@@ -34,6 +34,8 @@ export type SshSecurityKeyEvent =
   | { readonly _tag: "PinRequested"; readonly prompt: string };
 
 export interface SshSecurityKeyOptions {
+  /** From `prepareBatchAskpass`; null leaves a batch-mode ssh to its own askpass. */
+  readonly batchAskpass: string | null;
   readonly pin: SshSecurityKeyPin | null;
   readonly onEvent: (event: SshSecurityKeyEvent) => Effect.Effect<void>;
 }
@@ -128,6 +130,21 @@ case "\${1-}" in
     exit 1
     ;;
 esac
+if [ "\${T3_SSH_SYSTEM_ASKPASS-}" = "1" ]; then
+  # Batch mode does not reach a ProxyJump ssh. Its questions go where they go without this helper:
+  # to the askpass built into the ssh that asks.
+  ssh_binary="/proc/$PPID/exe"
+  [ -e "$ssh_binary" ] || ssh_binary=$(ps -o comm= -p "$PPID")
+  system_askpass=$(LC_ALL=C grep -ao '/[[:alnum:]/._+-]*ssh-askpass' "$ssh_binary" | head -n 1)
+  [ -x "$system_askpass" ] && exec "$system_askpass" "$@"
+  exit 1
+fi
+# A secret is no answer to a yes/no question, and ssh repeats the host key one until it gets one.
+[ "\${SSH_ASKPASS_PROMPT-}" = "confirm" ] && exit 1
+case "\${1-}" in
+  *"Are you sure you want to continue connecting"* | *"Please type 'yes'"* | \
+    *"Accept updated hostkeys?"* | "Add key "*" to agent?"*) exit 1 ;;
+esac
 if [ "\${T3_SSH_AUTH_SECRET+x}" = "x" ]; then
   printf "%s\\n" "$T3_SSH_AUTH_SECRET"
   exit 0
@@ -152,6 +169,15 @@ if (pinPrompt) {
   if (process.env.T3_SSH_SECURITY_KEY_PIN_PROMPT !== pinPrompt[0]) process.exit(1);
   process.stdout.write((process.env.T3_SSH_SECURITY_KEY_PIN || "") + "\\n");
   process.exit(0);
+}
+// A secret is no answer to a yes/no question, and ssh repeats the host key one until it gets one.
+const prompt = process.argv.join(" ");
+if (
+  process.env.SSH_ASKPASS_PROMPT === "confirm" ||
+  /Are you sure you want to continue connecting|Please type 'yes'|Accept updated hostkeys\\?/.test(prompt) ||
+  (prompt.includes("Add key ") && prompt.includes(" to agent?"))
+) {
+  process.exit(1);
 }
 if ("T3_SSH_AUTH_SECRET" in process.env) {
   process.stdout.write((process.env.T3_SSH_AUTH_SECRET || "") + "\\n");
@@ -308,6 +334,22 @@ const isWin32OpenSsh = Effect.fn("ssh/auth.isWin32OpenSsh")(
   Effect.orElseSucceed(() => false),
 );
 
+/**
+ * The askpass helper for batch-mode ssh, which still reports a security key touch and asks for its
+ * PIN through askpass. Null where ssh already has a dialog for both: Win32-OpenSSH, and an askpass
+ * the user has set up. Callers run it beside work they wait for anyway.
+ */
+export const prepareBatchAskpass = Effect.fn("ssh/auth.prepareBatchAskpass")(
+  function* () {
+    const userAskpass = yield* Config.String("SSH_ASKPASS").pipe(Effect.orElseSucceed(() => ""));
+    if (userAskpass) return null;
+    if ((yield* HostProcess.Platform) === "win32" && (yield* isWin32OpenSsh())) return null;
+    const helperPath = yield* ensureDefaultSshAskpassHelpers();
+    return helperPath.replace(/\.cjs$/u, ".sh");
+  },
+  Effect.orElseSucceed(() => null),
+);
+
 export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnvironment")(function* (
   input: SshChildEnvironmentOptions = {},
 ): Effect.fn.Return<
@@ -316,17 +358,12 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const baseEnv = { ...input.baseEnv };
-  const platform = yield* HostProcess.Platform;
-  if (!input.interactiveAuth) {
-    // Even in batch mode ssh reports a security key touch and asks for its PIN through askpass.
-    // Windows shows its own dialogs for both, and so does an askpass the user has set up.
-    if (input.securityKey === undefined || platform === "win32") return baseEnv;
-    const userAskpass = input.baseEnv
-      ? input.baseEnv.SSH_ASKPASS
-      : yield* Config.String("SSH_ASKPASS").pipe(Effect.orElseSucceed(() => undefined));
-    if (userAskpass) return baseEnv;
+  const batchAskpass = input.interactiveAuth ? null : (input.securityKey?.batchAskpass ?? null);
+  if (!input.interactiveAuth && batchAskpass === null) {
+    return baseEnv;
   }
 
+  const platform = yield* HostProcess.Platform;
   const hostDisplay = input.baseEnv
     ? input.baseEnv.DISPLAY
     : yield* Config.String("DISPLAY").pipe(
@@ -334,11 +371,6 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
         Effect.orElseSucceed(() => Option.none<string>()),
         Effect.map(Option.getOrUndefined),
       );
-  const helperPath =
-    input.askpassDirectory === undefined
-      ? yield* ensureDefaultSshAskpassHelpers()
-      : yield* ensureSshAskpassHelpers({ directory: input.askpassDirectory });
-
   const securityKeyPin = input.securityKey?.pin ?? null;
   const authSecretEnv = {
     ...(input.authSecret === undefined ? {} : { T3_SSH_AUTH_SECRET: input.authSecret ?? "" }),
@@ -349,6 +381,21 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
           T3_SSH_SECURITY_KEY_PIN: securityKeyPin.pin,
         }),
   };
+
+  if (batchAskpass !== null) {
+    return {
+      ...baseEnv,
+      SSH_ASKPASS: batchAskpass,
+      SSH_ASKPASS_REQUIRE: "force",
+      ...(hostDisplay ? { T3_SSH_SYSTEM_ASKPASS: "1" } : { DISPLAY: "t3code" }),
+      ...authSecretEnv,
+    };
+  }
+
+  const helperPath =
+    input.askpassDirectory === undefined
+      ? yield* ensureDefaultSshAskpassHelpers()
+      : yield* ensureSshAskpassHelpers({ directory: input.askpassDirectory });
 
   if (platform === "win32") {
     if (!(yield* isWin32OpenSsh())) {

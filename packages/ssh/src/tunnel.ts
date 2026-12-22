@@ -2110,6 +2110,18 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const targetLocks = yield* KeyedLock.make<string>();
   const authSecrets = new Map<string, string>();
   const securityKeyPins = new Map<string, SshAuth.SshSecurityKeyPin>();
+  let batchAskpass: string | null = null;
+  // Preparing the helper beside `ssh -G` keeps the ssh commands after it from waiting for it.
+  const resolveTarget = Effect.fn("ssh/tunnel.resolveTarget")(function* (
+    target: DesktopSshEnvironmentTarget,
+  ) {
+    const [resolved, askpass] = yield* Effect.all(
+      [resolveSshTarget(target.alias || target.hostname), SshAuth.prepareBatchAskpass()],
+      { concurrency: 2 },
+    );
+    batchAskpass = askpass;
+    return resolved;
+  });
   const resolveLauncherId = options.resolveLauncherId ?? Effect.succeed(null);
 
   // Keep one lock per target so reconnect cannot reuse a server while stop is pending.
@@ -2335,7 +2347,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           return yield* input
             .operation({
               ...authOptions,
-              securityKey: { pin, onEvent },
+              securityKey: { batchAskpass, pin, onEvent },
             })
             .pipe(Effect.raceFirst(Deferred.await(cancelled)));
         }).pipe(Effect.scoped)
@@ -2610,7 +2622,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...sshTargetLogFields(target),
       issuePairingToken: requestOptions?.issuePairingToken === true,
     });
-    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
+    const baseResolved = yield* resolveTarget(target);
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
       ...(target.username !== null ? { username: target.username } : {}),
@@ -2691,7 +2703,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     target: DesktopSshEnvironmentTarget,
   ): Effect.fn.Return<void, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logInfo("ssh.environment.disconnect.start", sshTargetLogFields(target));
-    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
+    const baseResolved = yield* resolveTarget(target);
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
       ...(target.username !== null ? { username: target.username } : {}),
