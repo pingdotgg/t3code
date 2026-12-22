@@ -45,6 +45,8 @@ export function FormScrollView(props: { readonly children: ReactNode }) {
       className="flex-1 bg-sheet-solid"
       contentInsetAdjustmentBehavior="automatic"
       automaticallyAdjustKeyboardInsets
+      // Without it, focusing the first field scrolls the field under the sheet's bar.
+      scrollToOverflowEnabled
       contentContainerClassName="gap-6 px-5 pt-4"
       contentContainerStyle={{ paddingBottom }}
       keyboardShouldPersistTaps="handled"
