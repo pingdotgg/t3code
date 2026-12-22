@@ -95,7 +95,11 @@ export function reviewerCandidateView(
                 : null;
   return {
     candidates,
-    searchPending: candidates.length === 0 && searching && (!searched || input.search.isPending),
+    // A retried search is pending with its last error still set; the error stays up.
+    searchPending:
+      candidates.length === 0 &&
+      searching &&
+      (!searched || (input.search.isPending && searchError === null)),
     searchError,
     truncation,
   };

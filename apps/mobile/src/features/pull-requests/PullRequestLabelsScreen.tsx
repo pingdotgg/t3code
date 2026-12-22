@@ -153,7 +153,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
             />
           )}
           ListEmptyComponent={
-            result.isPending && !result.data ? (
+            result.isPending && !result.data && !result.error ? (
               <AppActivityIndicator className="my-8" />
             ) : (
               <View>

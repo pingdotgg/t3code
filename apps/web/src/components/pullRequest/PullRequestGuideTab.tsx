@@ -106,7 +106,7 @@ export function PullRequestGuideTab({
     ) : null;
 
   if (guide === null) {
-    if (query.isPending && data === null) {
+    if (query.isPending && data === null && query.error === null) {
       return (
         <div
           tabIndex={-1}

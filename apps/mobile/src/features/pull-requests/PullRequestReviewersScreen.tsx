@@ -311,7 +311,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
               );
             }}
             ListEmptyComponent={
-              (result.isPending && !result.data) || view.searchPending ? (
+              (result.isPending && !result.data && !result.error) || view.searchPending ? (
                 <AppActivityIndicator className="my-8" />
               ) : (
                 <View className="px-4 py-6">
@@ -353,7 +353,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             contentContainerStyle={{ padding: 16, gap: 16 }}
           >
             {!pr ? (
-              detail.isPending ? (
+              detail.isPending && !detail.error ? (
                 <AppActivityIndicator />
               ) : (
                 <Text className="text-danger-foreground">

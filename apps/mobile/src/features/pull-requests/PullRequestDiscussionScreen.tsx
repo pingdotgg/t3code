@@ -211,7 +211,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
               paddingBottom: canReply ? composerHeight + bottomInset + 24 : 24,
             }}
           >
-            {activity.isPending && !thread ? <AppActivityIndicator /> : null}
+            {activity.isPending && !thread && !activity.error ? <AppActivityIndicator /> : null}
             {thread ? (
               <View className="gap-2 pb-4">
                 {thread.path === null ? null : (
@@ -237,7 +237,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                   />
                 )}
               </View>
-            ) : !activity.isPending ? (
+            ) : !activity.isPending && !activity.error ? (
               <Text>
                 <T>This discussion is no longer available.</T>
               </Text>

@@ -772,7 +772,7 @@ export function IssueDetailPanel({
             </Button>
           </PullRequestDetailTitleRow>
 
-          {detailQuery.error !== null && !detailQuery.isPending ? (
+          {detailQuery.error !== null ? (
             <div className="mt-2">
               <Alert variant="error">
                 <AlertTitle>{gt`Could not refresh this issue`}</AlertTitle>

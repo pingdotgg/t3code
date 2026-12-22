@@ -115,7 +115,7 @@ export function IssueCandidatesScreen(props: {
           </View>
         ) : null}
         {count === 0 ? (
-          props.pending ? (
+          props.pending && props.loadError === null ? (
             <View
               key="pending"
               layout={{ height: 224 }}

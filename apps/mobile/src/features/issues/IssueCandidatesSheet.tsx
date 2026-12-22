@@ -85,7 +85,7 @@ export function IssueCandidatesSheet(props: {
             />
           )}
           ListEmptyComponent={
-            props.pending ? (
+            props.pending && props.loadError === null ? (
               <AppActivityIndicator className="my-8" />
             ) : (
               <View>
