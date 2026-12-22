@@ -1,7 +1,12 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  deriveWorkflowGroups,
+  isActiveSubagentStatus,
+  projectedSubagentsToRuntime,
+  type SubagentWorkflowGroup,
+} from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
@@ -696,6 +701,60 @@ export function ThreadStatusPills(props: {
         </GlassSurface>
       </Pressable>
       <QueuedPill target={props.threadRef} count={props.queuedCount} />
+    </View>
+  );
+}
+
+/** Cards above the composer for running workflows. The turn also lists finished ones, which would pile up over the chat. */
+export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThreadRef }) {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
+  const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
+  const workflowEntries = useMemo(() => {
+    const subagents = (turn?.subagents ?? []).filter(
+      (subagent) => subagent.workflow !== undefined && isActiveSubagentStatus(subagent.status),
+    );
+    const groups = new Map(
+      deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), m).map((group) => [
+        group.workflow.id,
+        group,
+      ]),
+    );
+    return subagents.flatMap((subagent) => {
+      const group = groups.get(subagent.id);
+      return group === undefined ? [] : [{ subagent, group }];
+    });
+  }, [m, turn]);
+
+  if (workflowEntries.length === 0) return null;
+  return (
+    <View layout={{ paddingLeft: 12, paddingRight: 12 }}>
+      {workflowEntries.map(({ subagent, group }) => (
+        <ThreadWorkflowGroup
+          key={subagent.id}
+          environmentId={props.threadRef.environmentId}
+          subagent={subagent}
+          group={group}
+          onOpen={(childThreadId: ThreadId, title: string) => {
+            if (openInspectorPreview !== null) {
+              openInspectorPreview({
+                type: "thread",
+                environmentId: props.threadRef.environmentId,
+                threadId: childThreadId,
+                title,
+              });
+              return;
+            }
+            navigation.push("Thread", {
+              environmentId: props.threadRef.environmentId,
+              threadId: childThreadId,
+              title,
+              subtitle: "",
+            });
+          }}
+        />
+      ))}
     </View>
   );
 }
