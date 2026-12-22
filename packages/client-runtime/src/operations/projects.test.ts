@@ -129,6 +129,25 @@ describe("add project shared logic", () => {
     expect(getCloneDirectoryName("../firmware#2.git")).toBe("firmware#2");
     expect(getCloneDirectoryName("C:\\src\\firmware#2.git")).toBe("firmware#2");
     expect(getCloneDirectoryName("github.com:owner/repo.git?ref=main")).toBe("repo");
+    for (const emptyRemote of [
+      "https://user:secret@github.com",
+      "https://user:secret@github.com/",
+      "https://user:secret@github.com?ref=main",
+      "https://user:pass@git.example.com:8080",
+      "ssh://git:secret@git.example.com:2222",
+      "ssh://git@[::1]:2222",
+      "ssh://git@[::1]",
+      "git://user:secret@git.example.com",
+      "git@[::1]:22",
+      "git@[::1]:",
+      "user:secret@github.com:",
+    ]) {
+      expect(getCloneDirectoryName(emptyRemote)).toBe("");
+      expect(getCloneDirectoryPath(emptyRemote, true)).toBe("");
+    }
+    expect(getCloneDirectoryName("git@[::1]:owner/repo.git")).toBe("repo");
+    expect(getCloneDirectoryName("file:///repo.git")).toBe("repo");
+    expect(getCloneDirectoryName("https://github.com/1234")).toBe("1234");
   });
 
   it("lays clone folders out like ghq only when asked, and only when the URL is safe", () => {

@@ -299,17 +299,23 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
       ? withoutScpQuery(trimmed)
       : trimmed.split(cloneUrlProtocol(trimmed) === "ssh" ? "?" : /[?#]/, 1)[0]!;
   const schemeIndex = withoutQuery.indexOf("://");
-  const hasHost =
-    (schemeIndex >= 0 && !/^file:\/\/\//i.test(withoutQuery)) ||
-    /^[^/\\:]+@[^/\\:]+:/.test(withoutQuery);
-  const pathPart = schemeIndex >= 0 ? withoutQuery.slice(schemeIndex + "://".length) : withoutQuery;
+  const hasAuthority = schemeIndex >= 0 && !/^file:\/\/\//i.test(withoutQuery);
+  const afterScheme = schemeIndex >= 0 ? withoutQuery.slice(schemeIndex + "://".length) : "";
+  const pathStart = hasAuthority ? afterScheme.search(/[/\\]/) : -1;
+  if (hasAuthority && pathStart < 0) return "";
+  const scpHost =
+    schemeIndex < 0 && !isLocalPath
+      ? /^[^/\\]+@(?:\[[^\]/\\]+\]|[^@/\\:]+):/.exec(withoutQuery)
+      : null;
+  const pathPart =
+    schemeIndex >= 0
+      ? afterScheme.slice(pathStart + 1)
+      : scpHost
+        ? withoutQuery.slice(scpHost[0].length)
+        : withoutQuery;
   const segments = pathPart.split(/[/\\:]+/).filter((segment) => segment.trim().length > 0);
-  if (hasHost && segments.length < 2) {
-    return "";
-  }
-
   const lastSegment = segments.at(-1)?.trim() ?? "";
-  if (hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
+  if (scpHost && segments.length === 1 && /^\d+$/.test(lastSegment)) {
     return "";
   }
   const name = lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
