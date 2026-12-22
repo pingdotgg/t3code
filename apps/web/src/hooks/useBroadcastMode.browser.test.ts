@@ -61,3 +61,20 @@ it("masks pasted and streamed credentials without editing the underlying message
   preview.remove();
   await expectMasked();
 });
+
+it("paints an opaque mask in the active theme's muted foreground", () => {
+  const root = document.documentElement;
+  const message = document.createElement("p");
+  message.textContent = "Contact demo@example.org";
+  document.body.append(message);
+  using _message = { [Symbol.dispose]: () => message.remove() };
+  using _theme = {
+    [Symbol.dispose]: () => root.style.removeProperty("--app-theme-muted-foreground"),
+  };
+  const stop = maskBroadcastText(document);
+  using _mask = { [Symbol.dispose]: () => stop?.() };
+  const maskColor = () => getComputedStyle(message, "::highlight(broadcast)").backgroundColor;
+  expect(maskColor()).toBe("color(srgb 0.501961 0.501961 0.501961)");
+  root.style.setProperty("--app-theme-muted-foreground", "#33669900");
+  expect(maskColor()).toBe("color(srgb 0.2 0.4 0.6)");
+});

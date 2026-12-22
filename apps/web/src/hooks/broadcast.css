@@ -9,7 +9,8 @@
   color: transparent;
   background-color: #808080;
   @supports (color: rgb(from white r g b / 1)) {
-    background-color: rgb(from var(--muted-foreground, #808080) r g b / 1);
+    /* Unset in the stock palettes, whose surfaces never hide the gray. */
+    background-color: rgb(from var(--app-theme-muted-foreground, #808080) r g b / 1);
   }
   text-shadow: none;
 }
