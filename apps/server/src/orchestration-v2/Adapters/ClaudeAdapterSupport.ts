@@ -19,25 +19,30 @@ import {
 } from "@t3tools/contracts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import type * as Path from "effect/Path";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
-import type * as ServerConfig from "../../config.ts";
+import * as ServerConfig from "../../config.ts";
+import { isProcessAlive } from "../../serverRuntimeState.ts";
 import type * as PortScanner from "../../preview/PortScanner.ts";
 import { claudeLaunchArgParseOptions } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -176,6 +181,9 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 } & ClaudeAgentSdkThreadIdentity;
 
 export interface ClaudeAgentSdkQueryOpenInput {
+  readonly forgetMcpTimeouts?: () => void;
+  readonly retryMcpInBackground?: (name: string) => boolean;
+  readonly mcpSession?: McpProviderSessionConfig | undefined;
   readonly resume?: true;
   /** A helper process beside the thread's agent: Force stop and OOM reports keep the agent's. */
   readonly untracked?: true;
@@ -204,6 +212,9 @@ export interface ClaudeAgentSdkQuerySession {
   readonly backgroundTasks: (
     toolUseId: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
+  readonly lostStdioRoute?: () => boolean;
+  readonly retriedMcpServers?: ReadonlyArray<string>;
+  readonly failedStdio?: () => ReadonlyArray<string>;
   readonly mcpServerStatus: Effect.Effect<
     ReadonlyArray<ClaudeMcpServerStatus>,
     ClaudeAgentSdkQueryRunnerError
@@ -333,6 +344,35 @@ export type ClaudeAdapterDriverEnv =
   | ProviderInstallationGate.ProviderInstallationGate
   | ServerConfig.ServerConfig;
 
+// Claude Code’s MCP_DISCOVERY_CACHE_MAX_STALE_S default.
+export const catalogMaxAgeMs = 4 * 60 * 60_000;
+
+// Session settings may outlive the catalog TTL. Another server may share this directory.
+export const liveClaudeSettings = new Set<string>();
+
+const cleanClaudeCatalogs = Effect.fn("ClaudeAdapter.cleanCatalogs")(
+  function* (directory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cutoff = (yield* Clock.currentTimeMillis) - catalogMaxAgeMs;
+    for (const name of yield* fs.readDirectory(directory)) {
+      const file = path.join(directory, name);
+      const owner = /^settings-(\d+)-[a-f0-9-]{36}\.json$/.exec(name);
+      if (owner) {
+        const pid = Number(owner[1]);
+        if (pid === process.pid ? !liveClaudeSettings.has(file) : !isProcessAlive(pid))
+          yield* fs.remove(file).pipe(Effect.ignore);
+        continue;
+      }
+      if (!/^[a-f0-9]{64}(?:\.(?:stale|[a-f0-9-]{36}))?$/.test(name)) continue;
+      const stat = yield* fs.stat(file).pipe(Effect.orElseSucceed(() => undefined));
+      if (stat && Option.isSome(stat.mtime) && stat.mtime.value.getTime() <= cutoff)
+        yield* fs.remove(file).pipe(Effect.ignore);
+    }
+  },
+  (effect) => Effect.ignore(effect),
+);
+
 export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   never,
@@ -341,6 +381,14 @@ export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   Effect.gen(function* () {
     const services = yield* Effect.context<ClaudeQueryRunnerLayerEnv>();
+    const state = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    if (Option.isSome(state)) {
+      const path = yield* Path.Path;
+      yield* cleanClaudeCatalogs(path.join(state.value.stateDir, "mcp-catalogs")).pipe(
+        Effect.repeat(Schedule.spaced("15 minutes")),
+        Effect.forkScoped,
+      );
+    }
     let loaded: ClaudeAgentSdkQueryRunnerShape | undefined;
 
     const cache = yield* Cache.makeWith(

@@ -2191,9 +2191,9 @@
   "db330a304b3c7a17": "Não conectado",
   "f642a2c310cf519a": "Limpo.",
   "cb3de01825167957": "Não foi possível limpar o cache.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "Este dispositivo guarda em cache a lista de threads, as threads abertas e a configuração do servidor de cada ambiente em ",
+  "9e2624f11f648c4c": "Este dispositivo guarda em cache a lista de threads, as threads abertas, suas imagens e a configuração do servidor de cada ambiente no diretório de cache do app, para que as threads apareçam antes de carregar. Limpar o cache mantém seus ambientes, logins e configurações; o cache volta a ser preenchido conforme você usa o app. O Android também pode limpá-lo quando o armazenamento estiver baixo.",
+  "e82d9cb4f8739fb0": [
+    "Este dispositivo guarda em cache a lista de threads, as threads abertas, suas imagens e a configuração do servidor de cada ambiente em ",
     ["path"],
     ", para que as threads apareçam antes de carregar. Limpar o cache mantém seus ambientes, logins e configurações; o cache volta a ser preenchido conforme você usa o app. O iOS também pode limpá-lo quando o armazenamento estiver baixo."
   ],
@@ -2457,7 +2457,7 @@
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "bfe8496c33b2169d": "Compactação em segundo plano",
   "889c35cc22f62748": "Gateway MCP",
-  "4674823505f89562": "Os agentes acessam servidores MCP HTTP pelo T3 Code, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",
+  "26cd67453faa971d": "O T3 Code gerencia o login nos servidores MCP HTTP. Se você entrou em outro lugar, entre novamente aqui. Assim que o T3 Code identifica as ferramentas, o Claude inicia os servidores de comandos no primeiro uso. Para iniciar um servidor em todas as sessões, acesse Configurações → Ferramentas. As alterações entram em vigor quando o agente é reiniciado.",
   "6bcab932555ed08c": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "e16a9dad2a2b646f": "Conecte um ambiente para experimentar os betas dele.",
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
@@ -7227,6 +7227,8 @@
   "cc1a9b02fe13c9a9": "Roda nesta máquina. O T3 Code ainda mantém o login.",
   "4fb23f60717d69d3": "HTTP simples",
   "507dc2d8e54de112": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele. O T3 Code ainda mantém o login.",
+  "500ee9f256ddaf2f": "Certificado não confiável",
+  "75bda118b81be0be": "O T3 Code não conseguiu verificar o certificado TLS do servidor MCP ao consultar as opções de login. Se você usa uma autoridade certificadora privada, defina NODE_EXTRA_CA_CERTS com o caminho do arquivo PEM dessa autoridade e reinicie o servidor do T3 Code.",
   "eb18941d08cbd941": "Inacessível",
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
   "6e26e63dc5feafca": "Usa cabeçalhos",
@@ -7235,7 +7237,7 @@
   "599789f783e8fee1": "Sem login",
   "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe.",
   "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
-  "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
+  "ad480c858a398334": "É executado nesta máquina.",
   "9707bea3eb79cb1a": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
   "87f474254f5564fe": "Desativado nas configurações.",
   "d6064ab3de2ceb9b": "Esquecer esta tentativa de envio?",
@@ -7712,6 +7714,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' excede o limite de anexo de ", ["size"], "."],
+  "2aabcddd7a2b2a6b": [
+    "'",
+    ["name"],
+    "' excede o limite de anexo de ",
+    ["limit"],
+    " MB pelo T3 Connect. Conecte-se por LAN ou Tailscale para anexar arquivos de até ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "'",
+    ["name"],
+    "' excede o limite de anexo de ",
+    ["limit"],
+    " MB nesta conexão. Conecte-se por LAN ou Tailscale para anexar arquivos de até ",
+    ["directLimit"],
+    " GB."
+  ],
   "b4761d662bed1fc9": "Não é possível criar um fork a partir da última resposta.",
   "7a852a806bf97a90": "Não foi possível acessar esse ambiente pelo T3 Connect com esta conta.",
   "2cab5cc58b8bf952": "As versões das ferramentas de dispositivo não foram verificadas.",
@@ -10200,6 +10220,40 @@
   "bd4f319919f61b8c": "Execução interrompida",
   "499d4cb718be8538": "Limite de uso atingido",
   "257edec5a125ff6e": "Erro do provedor",
+  "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provedor recuperado (", ["progress"], " tentativa)"],
+        "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Limite de uso atingido após ", ["progress"], " tentativa"],
+        "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Erro do provedor após ", ["progress"], " tentativa"],
+        "other": ["Erro do provedor após ", ["progress"], " tentativas"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Novas tentativas no provedor interrompidas (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Tentando novamente em ", ["delay"], "ms."],
+  "6a566abbb26c0730": ["Tentando novamente em ", ["delay"], "s."],
   "dd4c9171aa1932db": "Contexto transferido",
   "93518930036bf744": "Thread ramificada",
   "680804065f42e3a9": "Thread criada",
@@ -11513,6 +11567,7 @@
   "4d8592f80d61f581": "Nenhum arquivo encontrado",
   "a8241e5e113bd569": "Selecionar linha",
   "3febc68d653d9a80": "Selecionar intervalo de linhas",
+  "9e0d01a5e08c6f0a": "Esta linha é longa demais para leitores de tela. Desative a quebra de linha para lê-la.",
   "bbb646ab4aec078f": "Selecionar texto",
   "0894d32c42fe7e31": "Texto simples",
   "f6709876b351298a": "Fechar pesquisa de arquivos",
@@ -11647,6 +11702,7 @@
   "a648ff3ea5ccb1f3": "Não foi possível copiar",
   "3446540566683f55": "Mencionar um usuário",
   "1e69f6a7c7aabdb9": "Pesquisando usuários...",
+  "01bec54f937f8e44": "Pesquisando usuários...",
   "ed3ad83cd5f9a146": "Não foi possível pesquisar usuários no host",
   "9840fb83cc4b557e": "Nenhum usuário correspondente",
   "e75032bff0f9f3e0": "Referenciar uma issue ou solicitação de alteração",
@@ -12365,6 +12421,7 @@
   "44b60fcd0e8fdf12": "Esta conexão não tem permissão para alterar configurações no ambiente selecionado.",
   "a9a28873cfcc18bd": "Estes servidores se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
   "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "737cf82c622fa96f": "Iniciar a cada sessão do Claude",
   "ed16b7112186fcee": "Encontrados nos seus agentes",
   "8459848bb2b3b3ec": "Verificando seus servidores MCP…",
   "01d3bf21b276a7dc": "Não foi possível verificar seus servidores MCP",

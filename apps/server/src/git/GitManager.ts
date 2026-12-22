@@ -99,7 +99,7 @@ import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
-import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -192,6 +192,7 @@ export interface GitCreatePullRequestResult {
   readonly baseBranch: string;
   readonly headBranch: string;
   readonly title: string;
+  readonly isDraft?: boolean;
   /** False when labels were asked for and could not be added; the pull request is open anyway. */
   readonly labelsAdded?: boolean;
   /** Why an open pull request asked for as a draft was not made one. */
@@ -646,7 +647,7 @@ function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
     headRefName: summary.headRefName,
     ...(summary.headSha !== undefined ? { headSha: summary.headSha } : {}),
     state: summary.state ?? "open",
-    ...(summary.isDraft === true ? { isDraft: true } : {}),
+    ...(summary.isDraft !== undefined ? { isDraft: summary.isDraft } : {}),
     closedAt: summary.closedAt ?? null,
     mergedAt: summary.mergedAt ?? null,
     updatedAt: summary.updatedAt,
@@ -2263,6 +2264,23 @@ export const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         );
 
+  // A short tracking ref that still starts with "refs/remotes/" does not show where the remote's
+  // name ends, so the branch's own configuration names the remote branch.
+  const readUpstreamBranchName = Effect.fn("readUpstreamBranchName")(function* (
+    cwd: string,
+    branch: string,
+    upstreamRef: string,
+    remoteName: string | null,
+  ) {
+    const mergeRef = upstreamRef.startsWith("refs/remotes/")
+      ? yield* readConfigValueNullable(cwd, `branch.${branch}.merge`)
+      : null;
+    return mergeRef?.startsWith("refs/heads/")
+      ? mergeRef.slice("refs/heads/".length)
+      : extractBranchNameFromRemoteRef(upstreamRef, { remoteName });
+  });
+
+  // An explicit `remoteName` comes with an `upstreamRef` built as `${remoteName}/${branchName}`.
   const resolveBranchHeadContext = Effect.fn("resolveBranchHeadContext")(function* (
     cwd: string,
     details: { branch: string; upstreamRef: string | null; remoteName?: string },
@@ -2273,7 +2291,9 @@ export const make = Effect.gen(function* () {
     const remoteName = publishedRemoteName(branchRemote);
     const headBranchFromUpstream =
       details.upstreamRef && branchRemote !== "."
-        ? extractBranchNameFromRemoteRef(details.upstreamRef, { remoteName })
+        ? details.remoteName
+          ? details.upstreamRef.slice(details.remoteName.length + 1)
+          : yield* readUpstreamBranchName(cwd, details.branch, details.upstreamRef, remoteName)
         : "";
     const headBranch = headBranchFromUpstream.length > 0 ? headBranchFromUpstream : details.branch;
     const shouldProbeLocalBranchSelector =
@@ -2854,9 +2874,12 @@ export const make = Effect.gen(function* () {
     }
 
     if (upstreamRef && !headContext.isCrossRepository) {
-      const upstreamBranch = extractBranchNameFromRemoteRef(upstreamRef, {
-        remoteName: headContext.remoteName,
-      });
+      const upstreamBranch = yield* readUpstreamBranchName(
+        cwd,
+        branch,
+        upstreamRef,
+        headContext.remoteName,
+      );
       if (upstreamBranch.length > 0 && upstreamBranch !== branch) {
         return { baseBranch: upstreamBranch, baseRef: upstreamBranch };
       }
@@ -3190,7 +3213,11 @@ export const make = Effect.gen(function* () {
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
-    const details = yield* gitCore.statusDetails(cwd, { includeNumstat: false });
+    // The caller pushed or refreshed the upstream just before this, so the local refs are current.
+    const details = yield* gitCore.statusDetailsRemote(cwd, {
+      refreshUpstream: false,
+      includeAheadOfDefault: false,
+    });
     yield* requireHeadBranch({ cwd, headBranch: expectedBranch }, details.branch);
     const branch = details.branch ?? fallbackBranch;
     if (!branch) {
@@ -3211,9 +3238,7 @@ export const make = Effect.gen(function* () {
           pushRemoteRef
             ? {
                 remoteName: pushRemoteRef.remoteName,
-                branchName: extractBranchNameFromRemoteRef(pushRemoteRef.upstreamRef, {
-                  remoteName: pushRemoteRef.remoteName,
-                }),
+                branchName: pushRemoteRef.upstreamRef.slice(pushRemoteRef.remoteName.length + 1),
               }
             : yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: false }),
         );
@@ -3276,7 +3301,7 @@ export const make = Effect.gen(function* () {
       phase: "pr",
       label: `Creating ${terms.singular}...`,
     });
-    yield* provider
+    const answered = yield* provider
       .createChangeRequest({
         cwd,
         baseRefName: baseBranch,
@@ -3298,14 +3323,17 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("GitManager.runPrStep lookup after create failed", {
-          provider: provider.kind,
-          errorTag: error._tag,
-        }).pipe(Effect.as(null)),
-      ),
-    );
+    const created =
+      answered === undefined
+        ? yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("GitManager.runPrStep lookup after create failed", {
+                provider: provider.kind,
+                errorTag: error._tag,
+              }).pipe(Effect.as(null)),
+            ),
+          )
+        : answered;
     if (!created) {
       return {
         status: "created" as const,
@@ -3322,6 +3350,7 @@ export const make = Effect.gen(function* () {
       baseBranch: created.baseRefName,
       headBranch: created.headRefName,
       title: created.title,
+      ...(created.isDraft === undefined ? {} : { isDraft: created.isDraft }),
     };
   });
 
@@ -3549,6 +3578,7 @@ export const make = Effect.gen(function* () {
       baseBranch: created?.baseRefName ?? baseBranch,
       headBranch: created?.headRefName ?? branch,
       title: created?.title ?? input.title,
+      ...(created?.isDraft === undefined ? {} : { isDraft: created.isDraft }),
     };
   });
 
@@ -3710,11 +3740,17 @@ export const make = Effect.gen(function* () {
         );
     const openedAsDraft =
       opened.status === "created" &&
-      (yield* sourceControlProvider(input.cwd)).createsDraftChangeRequests === true;
+      (yield* sourceControlProvider(input.cwd)).createsDraftChangeRequests === true &&
+      !("isDraft" in opened && opened.isDraft === false);
     // The pull request is open either way, so a draft that could not be made is reported with it.
     const notDrafted =
       input.draft === true && !openedAsDraft ? yield* draftOpened(input, opened) : undefined;
-    const result = notDrafted === undefined ? opened : { ...opened, notDrafted };
+    const result =
+      notDrafted !== undefined
+        ? { ...opened, notDrafted }
+        : input.draft === true && "isDraft" in opened && opened.isDraft === false
+          ? { ...opened, isDraft: true }
+          : opened;
     if (input.labels === undefined) return result;
     const project = yield* projects.getShell(input.projectId).pipe(
       Effect.map(Option.getOrUndefined),
@@ -3738,7 +3774,7 @@ export const make = Effect.gen(function* () {
 
   /**
    * Makes the pull request a draft, and answers why when it is not one. A host with no draft
-   * conversion, such as Forgejo or Bitbucket, always answers why.
+   * conversion always answers why.
    */
   const draftOpened = Effect.fn("GitManager.draftOpened")(
     function* (
