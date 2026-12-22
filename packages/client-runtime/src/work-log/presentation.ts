@@ -1230,8 +1230,41 @@ function firstSentence(text: string): string | undefined {
   return end ? text.slice(0, end.index + end[0].length) : undefined;
 }
 
+const leadingHeadingPattern = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
+const headingLinePattern = /^ {0,3}\*\*([^*\r\n]+)\*\*[ \t]*\r?$/;
+const fenceLinePattern = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?$/;
+
+// Some providers concatenate every `**Heading**` section of a thought into one reasoning item;
+// track the newest completed heading outside fenced code blocks.
+function latestThoughtHeading(markdown: string): string | undefined {
+  let heading = leadingHeadingPattern.exec(markdown)?.[1];
+  if (heading === undefined) return undefined;
+  let fence = "";
+  let lineStart = 0;
+  let lineEnd = markdown.indexOf("\n");
+  // Skip the final unterminated line: it may still be streaming (`**Note:**` before ` more text`).
+  while (lineEnd !== -1) {
+    const line = markdown.slice(lineStart, lineEnd);
+    const fenceMatch = fenceLinePattern.exec(line);
+    if (fenceMatch !== null) {
+      const marker = fenceMatch[1]!;
+      const info = fenceMatch[2]!;
+      if (fence === "") {
+        if (marker[0] === "~" || !info.includes("`")) fence = marker;
+      } else if (marker.startsWith(fence) && info.trim() === "") {
+        fence = "";
+      }
+    } else if (fence === "") {
+      heading = headingLinePattern.exec(line)?.[1] ?? heading;
+    }
+    lineStart = lineEnd + 1;
+    lineEnd = markdown.indexOf("\n", lineStart);
+  }
+  return heading;
+}
+
 export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
+  const heading = latestThoughtHeading(markdown);
   if (heading !== undefined) return plainText(unlinkedText(heading)).trim();
   // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
   // length, until one shows the first sentence. Only links and code spans reach across a blank
