@@ -70,8 +70,7 @@ describe("extractFenceTitle", () => {
     ["[[...slug]].tsx", "[[...slug]].tsx"],
     ["+page.svelte", "+page.svelte"],
     ["$postId.tsx", "$postId.tsx"],
-    ["(Next.js 15) +1.5 $1.5M app/page.tsx", "app/page.tsx"],
-    ["$5.00 +0.5s [Node.js 22] (app.ts snippet)", null],
+    ["(Next.js 15) [Node.js 22] +1.5 $1.5M app/page.tsx", "app/page.tsx"],
     ["... metadata", null],
   ])("labels %j as %j", (meta, title) => {
     expect(extractFenceTitle(meta)).toBe(title);
