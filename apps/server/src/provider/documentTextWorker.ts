@@ -2966,6 +2966,7 @@ function startsWithNumber(item: XmlNode, number: number): boolean {
   let start = "";
   for (const part of text(item)) {
     if (typeof part === "string") start += part;
+    else if (typeof part === "object" && "imageDescription" in part) start += part.imageDescription;
     if (start.trimStart().length > 16) break;
   }
   return new RegExp(`^\\s*[([]?${number}[.)\\]](?:\\s|$)`, "u").test(start);
