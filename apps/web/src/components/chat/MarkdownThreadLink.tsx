@@ -16,10 +16,10 @@ import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 
 import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useThreadRefs } from "../../state/entities";
-import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
+import { useEnvironmentConnected, useEnvironmentSaved } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openLinkedThreadRead } from "../../lib/sideChatPane";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useLinkedEnvironmentLabel } from "../../state/peerLinks";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadShells } from "../../state/threads";
@@ -58,15 +58,13 @@ export function MarkdownThreadLink(props: {
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
   const written = useThreadLinkShellSummary(writtenRef);
-  const saved = useEnvironmentIdentities().some(
-    (environment) => environment.environmentId === writtenRef.environmentId,
-  );
-  const connected = useConnectedEnvironmentIds().includes(writtenRef.environmentId);
+  const saved = useEnvironmentSaved(writtenRef.environmentId);
+  const connected = useEnvironmentConnected(writtenRef.environmentId);
   // A thread on a machine this client is not connected to still reads through the one that links to it.
-  const linkedLabel = useLinkedEnvironments(
+  const linkedLabel = useLinkedEnvironmentLabel(
     connected || writtenRef.environmentId === props.environmentId ? null : props.environmentId,
     writtenRef.environmentId,
-  ).get(writtenRef.environmentId);
+  );
   // A shell cached from an earlier connection does not make the thread open there now.
   const linked =
     resolveLinkedThreadOpen({

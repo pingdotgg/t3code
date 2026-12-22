@@ -297,6 +297,14 @@ describe("Open VSX themes", () => {
     );
 
     const themes = await importOpenVsxThemeExtension(extension);
+    const webCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {});
+    try {
+      checksum = checksum.toUpperCase();
+      expect(await importOpenVsxThemeExtension(extension)).toEqual(themes);
+    } finally {
+      vi.stubGlobal("crypto", webCrypto);
+    }
 
     expect(themes).toHaveLength(2);
     expect(new Set(themes.map((theme) => theme.id)).size).toBe(2);

@@ -361,12 +361,13 @@ const filePathFor = (reference: string) => {
   return /^[a-z]:/i.test(local) ? local.replaceAll("\\\\", "\\") : local;
 };
 
-// Try the literal path first so raw filesystem strings keep working, then percent-decode URL paths.
+// A file: URL means its decoded path; a raw path tries itself before its decoded form.
 const filePathCandidatesFor = (reference: string) => {
   const literal = filePathFor(reference);
   if (/^file:/i.test(literal)) return [];
   const decoded = safeDecodeURIComponent(literal);
-  return [literal, ...(decoded !== literal ? [decoded] : [])].filter(
+  const candidates = /^file:/i.test(reference) ? [decoded, literal] : [literal, decoded];
+  return [...new Set(candidates)].filter(
     (candidate) => !candidate.includes("\0") && !isNetworkPath(candidate),
   );
 };

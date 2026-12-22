@@ -34,6 +34,11 @@ vi.mock("../platform/native.ts", () => ({
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
+          "env:stale": {
+            text: "",
+            context: { version: 1, records: [threadContextRecord(ref, "Build")] },
+          },
+          "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
           "env:typing": { text: "Unsent draft" },
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
@@ -44,19 +49,20 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
+const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+
 const {
   addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
   flushComposerDrafts,
+  keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
-
-const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
@@ -93,6 +99,7 @@ it("returns an edit left open at quit to its thread's composer only when that is
   // The queued message keeps its attachment, so its chip stays behind.
   expect(readComposerDraft("env:idle").text).toBe("Unsaved edit ");
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
+  expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
 });
@@ -101,6 +108,25 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   setComposerDraftText("env:backgrounded", "Pasted just now");
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+});
+
+it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
+  const savedText = async () => {
+    await flushComposerDrafts();
+    return JSON.parse(writeCacheFile.mock.lastCall![1]).drafts["env:sending"].text;
+  };
+  setComposerDraftText("env:sending", "Fix the login");
+  const firstSent = keepUnsentMessage("env:sending", "Fix the login", []);
+  clearComposerDraft("env:sending");
+  expect(await savedText()).toBe("Fix the login");
+
+  const secondSent = keepUnsentMessage("env:sending", "Fix the logout", []);
+  setComposerDraftText("env:sending", "Update the docs");
+  expect(await savedText()).toBe("Fix the login\n\nFix the logout\n\nUpdate the docs");
+
+  firstSent();
+  secondSent();
+  expect(await savedText()).toBe("Update the docs");
 });
 
 it("drops a removed environment's unsent new chat, picks and files included", async () => {
@@ -125,15 +151,17 @@ it("drops a removed environment's unsent new chat, picks and files included", as
     thumbnailPath: "composer-attachments/thumbnail.png",
   };
   setNewChatTarget(target, { attachments: [photo] });
+  keepUnsentMessage("removed:waiting", "Fix the login", []);
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:waiting");
 
   for (const clear of environmentClears) await clear("removed");
   await flushComposerDrafts();
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.path);
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
   expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
-  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:");
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));

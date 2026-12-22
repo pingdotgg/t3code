@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type {
   OrchestrationV2Notification,
   PullRequestCheck,
@@ -398,10 +399,7 @@ function snippet(body: string): string {
     .replaceAll(/\s+/g, " ")
     .trim();
   if (text.length <= SNIPPET_LENGTH) return text;
-  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(SNIPPET_LENGTH - 4);
-  const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_LENGTH - 4 : SNIPPET_LENGTH - 3;
-  return `${text.slice(0, end)}...`;
+  return `${graphemePrefix(text, SNIPPET_LENGTH - 3)}...`;
 }
 
 function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<string> {
@@ -578,3 +576,11 @@ export function pullRequestWatchMessage(input: {
     },
   };
 }
+
+/**
+ * A cheap superset of active threads whose payload may hold a pull request `watch` key: in
+ * canonical JSON the key is the token `"watch"` or escapes one of its ASCII letters as `\u00XX`.
+ * Partial indexes reject json_each, so readers recheck links exactly and must spell this the same.
+ */
+export const PULL_REQUEST_WATCH_CANDIDATE_CONDITION = `deleted_at IS NULL AND archived_at IS NULL
+  AND (instr(payload_json, '"watch"') > 0 OR instr(payload_json, char(92) || 'u00') > 0)`;

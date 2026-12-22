@@ -2,6 +2,7 @@ import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t
 import { mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
 import { formatFixed } from "../../lib/formatBytes";
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
@@ -116,8 +117,16 @@ export function formatHistoryWindowLabel(
   const minutes = Math.round(windowMs / 60_000);
   const hours = Math.round(minutes / 60);
   return minutes < 60
-    ? resolve(msg({ context: "diagnostics history period in minutes" })`${{ value: minutes }}m`)
-    : resolve(msg({ context: "diagnostics history period in hours" })`${{ value: hours }}h`);
+    ? resolve(
+        msg({
+          context: "diagnostics history period in minutes",
+        })`${{ value: formatFixed(minutes, 0) }}m`,
+      )
+    : resolve(
+        msg({
+          context: "diagnostics history period in hours",
+        })`${{ value: formatFixed(hours, 0) }}h`,
+      );
 }
 
 export function formatSamplingStatus(
@@ -127,15 +136,16 @@ export function formatSamplingStatus(
   // The server reports 0 while the native monitor is idle and samples only on request.
   if (intervalMs <= 0) return resolve(msg("Sampling on demand"));
   if (intervalMs < 1_000) {
-    return resolve(msg`Sampling every ${{ ms: Math.round(intervalMs) }} ms`);
+    return resolve(msg`Sampling every ${{ ms: formatFixed(Math.round(intervalMs), 0) }} ms`);
   }
   const seconds = intervalMs / 1_000;
+  const duration = seconds.toLocaleString(getFormattingLocale(), { maximumFractionDigits: 1 });
   return resolve(
     msg`${plural(
       { count: seconds },
       {
-        one: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} second`,
-        other: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} seconds`,
+        one: part`Sampling every ${{ seconds: duration }} second`,
+        other: part`Sampling every ${{ seconds: duration }} seconds`,
       },
     )}`,
   );
