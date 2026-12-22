@@ -25,7 +25,6 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
-  type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
@@ -99,6 +98,7 @@ import {
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   makeProviderFailure,
+  makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
 import {
@@ -137,99 +137,7 @@ const NativeTodoList = Schema.Struct({
 });
 const isNativeTodoList = Schema.is(NativeTodoList);
 
-const OpenCode2ProviderCapabilities = {
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: true,
-    supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: true,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: true,
-    canRollbackThread: true,
-    canForkThread: true,
-    canForkFromTurn: true,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: false,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: true,
-    supportsActiveSteering: true,
-    supportsSteeringByInterruptRestart: true,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: false,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: false,
-    supportsDynamicToolCallbacks: false,
-    supportsBackgroundWait: true,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: true,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: true,
-    approvalsHaveNativeRequestIds: true,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: true,
-  },
-  planning: {
-    emitsPlanUpdated: true,
-    emitsTodoList: true,
-    emitsProposedPlan: false,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: true,
-    exposesSubagentThreadIds: true,
-    emitsSubagentLifecycle: true,
-    canWaitForSubagents: true,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: false,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: true,
-    providerCanRollbackConversation: true,
-    providerRollbackReturnsSnapshot: true,
-    providerCanReadConversationSnapshot: true,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "weak",
-    nativeItemIds: "strong",
-    nativeRequestIds: "strong",
-  },
-  runtimePolicy: { enforcement: "native" },
-} satisfies OrchestrationV2ProviderCapabilities;
+import { OpenCode2ProviderCapabilities } from "../capabilities.ts";
 
 type EventOf<T extends OpenCodeEvent["type"]> = Extract<OpenCodeEvent, { readonly type: T }>;
 type Tokens = EventOf<"session.step.ended">["data"]["tokens"];
@@ -252,7 +160,10 @@ interface ActiveTurn {
   answer: string | undefined;
   /** The completed text no tool has followed yet, which ends the turn unless a steer lands. */
   closingText: OpenBlock | undefined;
-  readonly tools: Map<string, { readonly name: string; input: Record<string, unknown> }>;
+  readonly tools: Map<
+    string,
+    { readonly name: string; input: Record<string, unknown>; canBackground?: boolean }
+  >;
   readonly startedAt: Map<string, DateTime.Utc>;
   readonly ordinals: Map<string, number>;
   nextOrdinal: number;
@@ -282,6 +193,8 @@ interface ActiveTurn {
       }
     | undefined;
   interrupted: boolean;
+  interruptAttempts: number;
+  interruptConfirmed: boolean;
   unsent: boolean;
   readonly steers: Map<
     string,
@@ -351,6 +264,9 @@ interface ThreadState {
   providerThread: OrchestrationV2ProviderThread;
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
+  readonly scriptJobs: Set<string>;
+  /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
+  pendingScriptDiscovery?: Set<string>;
   readonly imageJobs: Map<
     string,
     {
@@ -408,7 +324,15 @@ interface ThreadState {
     | { readonly name: string; readonly directory: string; readonly credential: string }
     | undefined;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
-  userMcp: Array<{ readonly name: string; readonly directory: string }>;
+  userMcp: Array<{
+    readonly name: string;
+    readonly directory: string;
+    start?: {
+      readonly fiber: Fiber.Fiber<void>;
+      /** Ends with the start, or before it when that takes too long. */
+      readonly wait: Fiber.Fiber<unknown>;
+    };
+  }>;
   instructions: string | undefined;
 }
 
@@ -700,6 +624,17 @@ const isUsageLimit = (error: {
   (error.type === "provider.quota" && error.status !== 402) ||
   error.type === "provider.rate-limit" ||
   claudeUsageLimit(error.message) !== undefined;
+
+// ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
+const decodeUsageLimitBody = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ resets_at: Schema.Finite }) })),
+);
+const usageLimitResetAt = (body: string | undefined) =>
+  decodeUsageLimitBody(body).pipe(
+    Option.flatMap(({ error }) => DateTime.make(error.resets_at * 1000)),
+    Option.map(DateTime.formatIso),
+    Option.getOrNull,
+  );
 
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
@@ -1081,6 +1016,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ): ThreadState => ({
       sessionId,
       providerThread,
+      scriptJobs: new Set(),
       imageJobs: new Map(),
       goalRevision: 0,
       goalFresh: false,
@@ -1214,6 +1150,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     let replaying: Wake | undefined;
 
     const owesWork = (state: ThreadState) =>
+      state.pendingScriptDiscovery !== undefined ||
+      state.scriptJobs.size > 0 ||
       [...shells.values()].some((shell) => shell.state === state && shell.running) ||
       [...state.imageJobs.values()].some((job) => job.status === "running") ||
       state.wakes.length > 0 ||
@@ -1604,6 +1542,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (projected) return;
         }
       }
+      if (tool.name === "execute" && status === "completed") {
+        // A fast script can enqueue its result before the tool returns its job ID.
+        const id = stringField(result?.metadata, "jobID");
+        if (
+          id !== undefined &&
+          ![...state.reports.values()].some((entry) => entry.childId === id)
+        ) {
+          state.scriptJobs.add(id);
+          yield* syncRosterAncestors(state);
+        }
+      }
       if (tool.name === "experimental_image_generate" && status === "completed") {
         const jobID = stringField(result?.metadata, "jobID");
         const path = stringField(result?.metadata, "path");
@@ -1804,24 +1753,37 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       failure?: OrchestrationV2ProviderFailure,
     ) {
       const retry = turn.retry;
-      if (retry === undefined) return;
+      const reason = failure ?? retry?.failure;
+      // Runless children have no turn.terminal to carry a direct quota rejection.
+      if (!reason || (!retry && !(state.subagent && reason.class === "usage_limit"))) return;
+      const item = {
+        driver,
+        failure: reason,
+        threadId: turn.input.threadId,
+        runId: turn.input.runId,
+        nodeId: turn.input.rootNodeId,
+        providerThreadId: state.providerThread.id,
+        providerTurnId: turn.providerTurn.id,
+        itemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
+      };
+      const now = yield* DateTime.now;
       yield* emit({
         type: "turn_item.updated",
         driver,
-        turnItem: makeProviderRetryTurnItem({
-          driver,
-          threadId: turn.input.threadId,
-          runId: turn.input.runId,
-          nodeId: turn.input.rootNodeId,
-          providerThreadId: state.providerThread.id,
-          providerTurnId: turn.providerTurn.id,
-          itemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
-          failure: failure ?? retry.failure,
-          retry: retry.retry,
-          status,
-          startedAt: retry.startedAt,
-          updatedAt: yield* DateTime.now,
+        ...(state.subagent && {
+          retryModel:
+            state.providerThread.nativeMetadata?.modelSelection?.model ??
+            turn.input.modelSelection.model,
         }),
+        turnItem: retry
+          ? makeProviderRetryTurnItem({
+              ...item,
+              retry: retry.retry,
+              status,
+              startedAt: retry.startedAt,
+              updatedAt: now,
+            })
+          : makeProviderFailureTurnItem({ ...item, occurredAt: now }),
       });
     });
 
@@ -1892,6 +1854,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       todoPlanId: undefined,
       retry: undefined,
       interrupted: false,
+      interruptAttempts: 0,
+      interruptConfirmed: false,
       unsent: false,
       steers: new Map(),
       settledInbox: new Set(),
@@ -1993,6 +1957,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
+      const sessions = sessionsOf(state);
       const roster: Array<import("@t3tools/contracts").OrchestrationV2PendingBackgroundTask> =
         runningCalls(state)
           .filter((call) => call.background)
@@ -2005,7 +1970,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : { childThreadId: call.child.subagent.appThread.id }),
           }));
       for (const [taskId, shell] of shells) {
-        if (shell.running && sessionsOf(state).includes(shell.state)) {
+        if (shell.running && sessions.includes(shell.state)) {
           roster.push({
             taskId,
             kind: "command",
@@ -2018,7 +1983,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           });
         }
       }
-      const imageTasks = sessionsOf(state).flatMap((session) =>
+      for (const session of sessions) {
+        for (const taskId of session.scriptJobs) {
+          roster.push({ taskId, kind: "background_task", description: "Code Mode script" });
+        }
+      }
+      const imageTasks = sessions.flatMap((session) =>
         [...session.imageJobs.entries()].flatMap(([taskId, job]) =>
           job.status === "running"
             ? [
@@ -2210,6 +2180,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
       shell.turn.tools.delete(shell.toolId);
       shell.published = true;
+    });
+
+    const stopScript = Effect.fn("OpenCode2Adapter.stopScript")(function* (
+      state: ThreadState,
+      id: string,
+    ) {
+      if (!state.scriptJobs.has(id)) return;
+      yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
+      state.scriptJobs.delete(id);
+      state.pendingScriptDiscovery?.add(id);
+      state.stoppedChildren.add(id);
+      yield* syncRosterAncestors(state);
     });
 
     const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
@@ -3166,10 +3148,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return yield* emitSubagent(call);
           }
           const tool = turn.tools.get(event.data.id);
-          if (tool !== undefined) tool.input = event.data.input;
+          if (tool !== undefined) {
+            tool.input = event.data.input;
+            tool.canBackground = tool.name === "shell" && tool.input["background"] !== true;
+          }
           return yield* emitTool(state, turn, event.data.id, "running");
         }
         case "session.tool.progress": {
+          const tool = turn.tools.get(event.data.id);
+          // Only Code Mode scripts running as jobs can move to the background.
+          if (tool?.name === "execute")
+            tool.canBackground = event.data.metadata["background"] === true;
           const call = state.calls.get(event.data.id);
           const childId = stringField(event.data.metadata, "sessionID");
           if (call !== undefined && childId !== undefined) yield* attachChild(call, childId);
@@ -3190,6 +3179,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const shellId = stringField(event.data.metadata, "shellID");
           const tool = turn.tools.get(event.data.id);
+          if (tool !== undefined) tool.canBackground = false;
           if (
             shellId !== undefined &&
             tool?.name === "shell" &&
@@ -3323,7 +3313,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? null,
+              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
             }),
           });
         }
@@ -3468,6 +3458,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly metadata?: Readonly<Record<string, unknown>> | undefined;
       },
     ) {
+      if (stringField(payload.metadata, "source") === "codemode") {
+        const id = stringField(payload.metadata, "jobID");
+        if (id === undefined) return;
+        state.scriptJobs.delete(id);
+        state.pendingScriptDiscovery?.add(id);
+        state.reports.set(inboxId, {
+          inboxId,
+          childId: id,
+          text: payload.text,
+          report: {
+            kind: "background_task",
+            label: "Code Mode script",
+            outcome: reportOutcome(stringField(payload.metadata, "state")),
+          },
+        });
+        return;
+      }
       if (stringField(payload.metadata, "source") === "shell") {
         const id = stringField(payload.metadata, "shellID");
         const shell = id === undefined ? undefined : shells.get(id);
@@ -3914,6 +3921,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       for (const state of threads.values()) {
         for (const call of runningCalls(state)) yield* settleCall(call, "failed");
+        state.scriptJobs.clear();
+        delete state.pendingScriptDiscovery;
         for (const [jobID, job] of state.imageJobs) {
           if (job.status !== "running") continue;
           yield* imageReport(state, { text: message, metadata: { jobID, state: "error" } });
@@ -4013,6 +4022,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (typeof part.state.input === "object" && part.state.input !== null) {
                 tool.input = part.state.input as Record<string, unknown>;
               }
+              tool.canBackground =
+                part.state.status === "running" &&
+                ((tool.name === "shell" && tool.input["background"] !== true) ||
+                  (tool.name === "execute" && part.state.metadata["background"] === true));
               if (part.state.status === "completed") {
                 yield* emitTool(state, turn, part.id, "completed", {
                   output: textOf(part.state.content),
@@ -4072,6 +4085,43 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           metadata: { source: "experimental_image_generate", jobID: job.id, state: job.status },
         });
       }
+    });
+
+    const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
+      state: ThreadState,
+    ) {
+      const discovery = state.pendingScriptDiscovery;
+      const known = [...state.scriptJobs];
+      const inventory = yield* connection.runningScripts(state.sessionId).pipe(
+        Effect.timeout(INVENTORY_TIMEOUT),
+        Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not list OpenCode scripts.", cause).pipe(Effect.as(undefined)),
+        ),
+      );
+      yield* lock.withPermit(
+        Effect.gen(function* () {
+          if (threads.get(state.sessionId) !== state || state.pendingScriptDiscovery !== discovery)
+            return;
+          if (inventory !== undefined) {
+            const running = new Set(
+              inventory.data
+                .filter((job) => job.sessionID === state.sessionId)
+                .map((job) => job.id),
+            );
+            if (discovery !== undefined) {
+              delete state.pendingScriptDiscovery;
+              for (const id of running) {
+                if (!discovery.has(id)) state.scriptJobs.add(id);
+              }
+            }
+            for (const id of known) {
+              if (!running.has(id)) state.scriptJobs.delete(id);
+            }
+          }
+          yield* syncRosterAncestors(state);
+        }),
+      );
     });
 
     const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* () {
@@ -4135,6 +4185,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       for (const state of threads.values()) {
+        if (state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0) {
+          yield* recoverScripts(state);
+        }
         yield* lock
           .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
           .pipe(Effect.ignore({ log: true }));
@@ -4767,10 +4820,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
-    const removeMcp = (mcp: { readonly name: string; readonly directory: string }) =>
-      Effect.suspend(() =>
-        client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
-      ).pipe(
+    const removeMcp = (mcp: ThreadState["userMcp"][number]) =>
+      Effect.suspend(() => (mcp.start ? Fiber.interrupt(mcp.start.fiber) : Effect.void)).pipe(
+        Effect.andThen(() =>
+          client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
+        ),
         Effect.catchTags({ McpServerNotFoundError: () => Effect.void }),
         Effect.timeout("5 seconds"),
         Effect.as(true),
@@ -4827,42 +4881,79 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         { concurrency: 8 },
       );
       let fresh = false;
-      for (const server of servers) {
+      const toAdd = servers.map((server) => {
         const name = `${prefix}-${server.name}`;
-        // Tracked before the add, so Stop also removes one an interruption cut short.
-        if (!state.userMcp.some((mcp) => mcp.name === name && mcp.directory === directory)) {
-          state.userMcp.push({ name, directory });
+        let mcp = state.userMcp.find(
+          (entry) => entry.name === name && entry.directory === directory,
+        );
+        if (mcp === undefined) {
+          mcp = { name, directory };
+          // Tracked before the add, so Stop also removes one an interruption cut short.
+          state.userMcp.push(mcp);
           fresh = true;
         }
-        // Re-adding an unchanged config keeps its existing connection.
-        yield* client.mcp
-          .add({
-            server: name,
-            location: { directory },
-            config:
+        return { server, mcp };
+      });
+      yield* Effect.forEach(
+        toAdd,
+        Effect.fnUntraced(function* ({ server, mcp }) {
+          // One start at a time: a second one beside it could connect the server twice.
+          // Its settings stay the same meanwhile: T3 reads them only when it attaches the thread.
+          if (mcp.start === undefined || mcp.start.fiber.pollUnsafe() !== undefined) {
+            // OpenCode adds one server of a directory at a time and connects it before the next, so
+            // one that hangs would hold up all others. Added disabled, each connects on its own.
+            const config =
               server.transport.type === "stdio"
                 ? new Mcp.LocalConfig({
                     type: "local",
                     command: [server.transport.command, ...server.transport.args],
                     environment: mcpServerVariableRecord(server.transport.env),
+                    disabled: true,
                   })
                 : new Mcp.RemoteConfig({
                     type: "remote",
                     url: server.transport.url,
                     headers: mcpServerVariableRecord(server.transport.headers),
+                    disabled: true,
+                  });
+            const target = { server: mcp.name, location: { directory } };
+            const fiber = yield* client.mcp.add({ ...target, config }).pipe(
+              Effect.andThen(client.mcp.list({ location: { directory } })),
+              // The answer can get lost, and asking again changes nothing.
+              Effect.retry({ times: 2 }),
+              Effect.flatMap(({ data }) =>
+                // Re-adding an unchanged config keeps its connection. Connecting would restart it.
+                data.some(({ name, status }) => name === mcp.name && status.status === "disabled")
+                  ? client.mcp.connect(target)
+                  : Effect.void,
+              ),
+              // Longer than OpenCode tries: a connect cut short can leave the server pending.
+              Effect.timeout("1 minute"),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not start an MCP server in OpenCode.", {
+                  server: server.name,
+                  errorTag: causeErrorTag(cause),
+                  reasonCount: cause.reasons.length,
+                }),
+              ),
+              Effect.forkIn(sessionScope, { startImmediately: true }),
+            );
+            const wait = yield* Fiber.await(fiber).pipe(
+              Effect.timeoutOrElse({
+                duration: INVENTORY_TIMEOUT,
+                orElse: () =>
+                  Effect.logWarning("An MCP server in OpenCode is still starting.", {
+                    server: server.name,
                   }),
-          })
-          .pipe(
-            Effect.timeout(INVENTORY_TIMEOUT),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add an MCP server to OpenCode.", {
-                server: server.name,
-                errorTag: causeErrorTag(cause),
-                reasonCount: cause.reasons.length,
               }),
-            ),
-          );
-      }
+              Effect.forkIn(sessionScope, { startImmediately: true }),
+            );
+            mcp.start = { fiber, wait };
+          }
+          yield* Fiber.await(mcp.start.wait);
+        }),
+        { concurrency: "unbounded", discard: true },
+      );
       // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
       if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
@@ -4873,6 +4964,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId: string,
       state: ThreadState,
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+      variant: string | undefined,
     ) {
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
@@ -4928,6 +5020,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
+          reasoningEffort: variant,
           runtimePolicy: turnInput.runtimePolicy,
         }),
         t3OrchestrationSystemPrompt(
@@ -5091,6 +5184,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const calls = runningCalls(state).filter((call) => call.background);
       const callers = sessionsOf(state);
+      for (const caller of callers) {
+        if (caller.pendingScriptDiscovery !== undefined) yield* recoverScripts(caller);
+        for (const id of caller.scriptJobs) {
+          yield* lock.withPermit(stopScript(caller, id)).pipe(Effect.ignore({ log: true }));
+        }
+      }
       // Ended subagent calls can run again to answer their own background reports.
       const followUps = callers.filter(
         (caller) =>
@@ -5469,6 +5568,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
           }
           if (!loaded) yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+          if (!loaded && compareSemverVersions(connection.version, "2.3.1") >= 0) {
+            if (!hasBackground(state)) state.sessionScopedBackground = true;
+            state.pendingScriptDiscovery = new Set();
+          }
+          if (state.pendingScriptDiscovery !== undefined) yield* recoverScripts(state);
           yield* writeRules(state, threadInput.runtimePolicy ?? state.policy);
           if (cwd != null && native.location.directory !== cwd) {
             yield* client.session.move({
@@ -5600,7 +5704,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               // Old undelivered steers would run first; failed rollback stages would commit on this prompt.
               yield* cancelStrandedSteers(state);
               if (stagedReverts.has(sessionId)) yield* clearRevert(sessionId);
-              yield* prepareTurn(sessionId, state, turnInput);
+              yield* prepareTurn(sessionId, state, turnInput, model.variant);
               const turn = yield* begin;
               turn.unsent = true;
               yield* lock.withPermit(takeRunningWake(state));
@@ -5760,6 +5864,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ),
               ),
             );
+          // Admit the steer first so the step released by backgrounding can read it.
+          // A failed move must never cause a retry of the accepted prompt.
+          if (
+            state.active === turn &&
+            !turn.interrupted &&
+            turn.steers.has(inboxID) &&
+            [...turn.tools.values()].some((tool) => tool.canBackground)
+          ) {
+            yield* client.session
+              .background({ sessionID: Session.ID.make(sessionId) })
+              .pipe(
+                Effect.ignore({ log: true }),
+                Effect.forkIn(sessionScope, { startImmediately: true }),
+              );
+          }
         },
         (effect, steerInput) =>
           effect.pipe(
@@ -5786,16 +5905,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
             return;
           }
+          turn.interruptAttempts += 1;
           turn.interrupted = true;
+          const releaseInterruptAttempt = () => {
+            turn.interruptAttempts -= 1;
+            if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
+              turn.interrupted = false;
+            }
+          };
           const reply = yield* client.session
             .interrupt({ sessionID: Session.ID.make(sessionId) })
             .pipe(
               Effect.timeoutOption(INTERRUPT_TIMEOUT),
-              Effect.tapError(() =>
-                Effect.sync(() => {
-                  turn.interrupted = false;
-                }),
-              ),
+              Effect.tapError(() => Effect.sync(releaseInterruptAttempt)),
             );
           if (reply._tag === "None") {
             if (state.active !== turn) return;
@@ -5806,6 +5928,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               providerTurnId: interruptInput.providerTurnId,
               timeoutMs: INTERRUPT_TIMEOUT,
             });
+          }
+          if (reply.value.interrupted) {
+            turn.interruptConfirmed = true;
           }
           // Recovery may hold the terminal event behind a blocked history read.
           if (reply.value.interrupted && streamFailure !== undefined) {
@@ -5819,15 +5944,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           // Stop between steer executions retracts pending steers and skips any run they already started.
           if (!reply.value.interrupted && state.active === turn && turn.heldEnd !== undefined) {
-            markUnsettled(state);
-            yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
-            return yield* cancelStrandedSteers(state);
+            const settledHeldEnd = yield* lock.withPermit(
+              Effect.gen(function* () {
+                if (state.active !== turn || turn.heldEnd === undefined) return false;
+                markUnsettled(state);
+                yield* finishTurn(state, { status: "interrupted" });
+                return true;
+              }),
+            );
+            if (settledHeldEnd) return yield* cancelStrandedSteers(state);
           }
           if (!reply.value.interrupted && state.active === turn && turn.unsent) {
             return yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
           }
           if (!reply.value.interrupted && state.active === turn) {
-            turn.interrupted = false;
+            releaseInterruptAttempt();
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: OPENCODE_PROVIDER,
               detail: `OpenCode session ${sessionId} had nothing running to stop`,
@@ -5886,14 +6017,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           providerThread.nativeThreadRef == null
             ? undefined
             : threads.get(providerThread.nativeThreadRef.nativeId ?? "");
-        if (state === undefined || shell === undefined || !sessionsOf(state).includes(shell.state))
-          return;
-        yield* lock.withPermit(stopShell(taskId)).pipe(
+        if (state === undefined) return;
+        const sessions = sessionsOf(state);
+        const script = sessions.find((session) => session.scriptJobs.has(taskId));
+        if (!script && (shell === undefined || !sessions.includes(shell.state))) return;
+        yield* lock.withPermit(script ? stopScript(script, taskId) : stopShell(taskId)).pipe(
           Effect.mapError(
             (cause) =>
               new ProviderAdapter.ProviderAdapterProtocolError({
                 driver,
-                detail: "Could not stop the OpenCode shell.",
+                detail: script
+                  ? "Could not stop the OpenCode script."
+                  : "Could not stop the OpenCode shell.",
                 cause,
               }),
           ),

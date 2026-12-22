@@ -9,10 +9,10 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
-import { lazy, memo, Suspense, useEffect } from "react";
+import { memo, Suspense, useEffect } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { preloadChunk, trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
+import { lazyPanel } from "../lib/lazyPanel";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 import { focusActiveDrawerTerminal, focusTerminal } from "../lib/terminalFocus";
 import { cn } from "~/lib/utils";
@@ -28,13 +28,8 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
 import { resolveTerminalWorktreePath } from "./ChatView.logic";
 
-const loadThreadTerminalDrawer = () => import("./ThreadTerminalDrawer");
-
-const ThreadTerminalDrawer = lazy(() => trackRequiredChunkLoad(loadThreadTerminalDrawer));
-
-export function preloadThreadTerminalDrawer(): void {
-  preloadChunk(loadThreadTerminalDrawer);
-}
+const ThreadTerminalDrawer = lazyPanel(() => import("./ThreadTerminalDrawer"));
+export const preloadThreadTerminalDrawer = ThreadTerminalDrawer.preload;
 
 /** Where a drawer or panel opens new terminals when a script run overrides the thread's own. */
 export type PersistentTerminalLaunchContext = {
@@ -54,6 +49,8 @@ interface PersistentThreadTerminalDrawerProps {
   active: boolean;
   composerHeight: number;
   launchContext: PersistentTerminalLaunchContext | null;
+  onTerminalOpenChange: (open: boolean) => void;
+  toggleShortcutLabel: string | undefined;
   splitShortcutLabel: string | undefined;
   splitVerticalShortcutLabel: string | undefined;
   newShortcutLabel: string | undefined;
@@ -68,6 +65,8 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   active,
   composerHeight,
   launchContext,
+  onTerminalOpenChange,
+  toggleShortcutLabel,
   splitShortcutLabel,
   splitVerticalShortcutLabel,
   newShortcutLabel,
@@ -207,8 +206,9 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   }
 
   return (
-    <Suspense fallback={null}>
+    <ThreadTerminalDrawer.Ready>
       <div
+        inert={!visible}
         className={cn(
           "grid shrink-0 overflow-clip",
           active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
@@ -237,6 +237,8 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             onSplitTerminal={splitTerminal}
             onSplitTerminalVertical={splitTerminalVertical}
             onNewTerminal={createNewTerminal}
+            onHideTerminal={() => onTerminalOpenChange(false)}
+            toggleShortcutLabel={visible ? toggleShortcutLabel : undefined}
             splitShortcutLabel={visible ? splitShortcutLabel : undefined}
             splitVerticalShortcutLabel={visible ? splitVerticalShortcutLabel : undefined}
             newShortcutLabel={visible ? newShortcutLabel : undefined}
@@ -251,7 +253,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
           />
         </div>
       </div>
-    </Suspense>
+    </ThreadTerminalDrawer.Ready>
   );
 });
 

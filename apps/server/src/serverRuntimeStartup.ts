@@ -268,21 +268,29 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     ([key, cwd]) =>
       Effect.gen(function* () {
         const startedAtMs = yield* Clock.currentTimeMillis;
+        // The driver reports a missing or non-Git folder as a successful non-repository status,
+        // so it backs off like a failure without being logged as one.
+        let notARepository = false;
         const failure = yield* Effect.gen(function* () {
           const skip = (reason: string) =>
             Effect.logDebug("Skipped automatic project pull", { cwd, reason });
           // Git looks upward from a plain tracked folder. Never fetch or pull its parent.
           if (!projectKeys.has(key)) {
             const repoRoot = yield* workflow.repositoryRoot(cwd);
-            if (repoRoot === null) return yield* skip("not-a-repository");
-            if ((yield* rootKey(repoRoot)) !== key) return yield* skip("not-a-repository-root");
+            if (repoRoot === null || (yield* rootKey(repoRoot)) !== key) {
+              notARepository = true;
+              return yield* skip(repoRoot === null ? "not-a-repository" : "not-a-repository-root");
+            }
           }
           // Startup checks once, so it waits for the fetch rather than reading the old references.
           // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
           const remote = yield* git
             .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
             .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
-          if (!remote.isRepo) return yield* skip("not-a-repository");
+          if (!remote.isRepo) {
+            notARepository = true;
+            return yield* skip("not-a-repository");
+          }
           if (!remote.isDefaultBranch || remote.branch === null)
             return yield* skip("not-on-default-branch");
           if (!remote.hasUpstream) return yield* skip("no-upstream");
@@ -306,7 +314,8 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           return;
         }
         const finishedAtMs = yield* Clock.currentTimeMillis;
-        const consecutiveFailures = failure
+        const backOff = failure !== undefined || notARepository;
+        const consecutiveFailures = backOff
           ? (pacing.roots.get(cwd)?.consecutiveFailures ?? 0) + 1
           : 0;
         const nextDelayMs = Math.max(
@@ -314,7 +323,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
             (finishedAtMs - startedAtMs) * AUTO_PULL_DURATION_PACING_FACTOR,
             Duration.toMillis(AUTO_PULL_MAX_PACING_DELAY),
           ),
-          failure
+          backOff
             ? Duration.toMillis(remoteRefreshFailureDelay(consecutiveFailures, pacing.interval))
             : 0,
         );

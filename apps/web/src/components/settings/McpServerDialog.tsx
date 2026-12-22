@@ -133,7 +133,15 @@ function McpServerForm({
     setAttempted(true);
     if (removed || draftProblem(draft, taken) !== undefined) return;
     const name = draft.name.trim();
-    const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
+    // An import is off only when every agent that names it has it switched off.
+    const config = configOf(
+      draft,
+      mode.kind === "edit"
+        ? mode.config
+        : mode.kind === "import"
+          ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
+          : undefined,
+    );
     setSaving(true);
     setFailure(null);
     // T3's sign-in belongs to the server's address: a new one would strand the old grant, out of
@@ -238,6 +246,7 @@ function McpServerForm({
                 problem={problem?.field === "command" ? problem : undefined}
               >
                 <Input
+                  dir="ltr"
                   value={draft.command}
                   autoComplete="off"
                   spellCheck={false}
@@ -248,6 +257,7 @@ function McpServerForm({
               </Field>
               <Field label={<T>Arguments, one per line</T>}>
                 <Textarea
+                  dir="ltr"
                   value={draft.args}
                   rows={3}
                   spellCheck={false}
@@ -257,8 +267,8 @@ function McpServerForm({
             </>
           )}
           <div className="grid gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label render={<span />}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label render={<span />} className="grow basis-0">
                 {http ? <T>Headers</T> : <T>Environment variables</T>}
               </Label>
               <Button
@@ -514,6 +524,7 @@ function VariableRow({
           onChange={(event) => onChange({ name: event.target.value })}
         />
         <Input
+          dir="ltr"
           size="sm"
           className="min-w-0 flex-1"
           type={variable.sensitive ? "password" : "text"}
