@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   findSearchTokenRanges,
   foldSearchQuery,
+  hasWebUrlQueryToken,
   projectSearchPathTerm,
   rankMessageMatches,
   rankSearchGroups,
@@ -945,5 +946,59 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("Fix CI failures", "fix ci")?.quality).toBe(1.25);
     expect(scoreMessageMatch("Upgrade pnpm 123 today", "pnpm 12")?.quality).toBe(1);
     expect(scoreMessageMatch("Rename the file to index.ts", ".ts")?.quality).toBe(1);
+  });
+
+  it("normalizes web URL tokens without breaking partial typing or literal phrases", () => {
+    const bare = "Disponibilizar `somemcena.mvneves.dev/agacezao` hoje";
+    for (const urlQuery of [
+      "https://somemcena.mvneves.dev/agacezao",
+      '"https://somemcena.mvneves.dev/agacezao"',
+      "https://somemcena.mvneves.dev/agacezao/",
+      "somemcena.mvneves.dev/agacezao",
+    ]) {
+      expect(scoreMessageMatch(bare, urlQuery), urlQuery).toEqual({
+        quality: 1,
+        offset: bare.indexOf("somemcena.mvneves.dev/agacezao"),
+      });
+    }
+    expect(
+      scoreMessageMatch("Rodando em localhost:3000/test", "http://localhost:3000/test/"),
+    ).toEqual({
+      quality: 1,
+      offset: "Rodando em ".length,
+    });
+
+    for (const partial of ["https://", "https://ab", "https://som"]) {
+      expect(scoreMessageMatch(bare, partial), partial).toBeNull();
+    }
+
+    // Multi-word quoted phrases stay literal.
+    expect(
+      scoreMessageMatch("Deployed to example.com", '"Deployed to https://example.com"'),
+    ).toBeNull();
+    expect(hasWebUrlQueryToken('"Deployed to https://example.com"')).toBe(false);
+
+    // Regex boundaries for URL detection.
+    for (const url of [
+      "https://somemcena.mvneves.dev/agacezao",
+      "somemcena.mvneves.dev/agacezao",
+    ]) {
+      expect(hasWebUrlQueryToken(url), url).toBe(true);
+    }
+    for (const nonUrl of ["release.dev", "docs.example", "src/pages", "v1.2/foo", "t3-thread"]) {
+      expect(hasWebUrlQueryToken(nonUrl), nonUrl).toBe(false);
+    }
+
+    expect(findSearchTokenRanges(bare, "https://somemcena.mvneves.dev/agacezao")).toEqual([
+      {
+        start: bare.indexOf("somemcena.mvneves.dev/agacezao"),
+        end: bare.indexOf("` hoje"),
+      },
+    ]);
+
+    const titled = [thread("Aceite da rota mvneves.dev/somemcena")];
+    expect(rankTitles("https://mvneves.dev/somemcena", titled)).toEqual([
+      "Aceite da rota mvneves.dev/somemcena",
+    ]);
   });
 });

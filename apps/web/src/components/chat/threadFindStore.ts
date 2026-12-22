@@ -242,10 +242,16 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
  * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café").
  */
 export function findForMessageMatch(
-  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "quality">,
+  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "quality" | "findQuery">,
   query: string,
 ): PendingThreadFind {
-  const { snippet, messageId, quality } = match;
+  const { snippet, messageId, quality, findQuery } = match;
+  if (findQuery && findQuery.length > 0) {
+    return {
+      query: findQuery,
+      ...(messageId ? { start: { entryId: messageId, occurrence: 0 } } : {}),
+    };
+  }
   // The snippet collapses paragraph breaks, which find does not search across.
   const together = quality === undefined || isMessagePhraseMatch(quality);
   const tokens = messageSearchTokens(query);

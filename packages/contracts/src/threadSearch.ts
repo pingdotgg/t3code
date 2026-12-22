@@ -50,6 +50,11 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
    * match. Sent only to a search with `includeSubagents`.
    */
   subagentThreadId: Schema.optionalKey(ThreadId),
+  /**
+   * Visible text to highlight inside `messageId` when the match came from a Markdown link
+   * destination rather than the rendered text (e.g. the link label). Omitted for normal hits.
+   */
+  findQuery: Schema.optionalKey(Schema.String),
 });
 export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMatch.Type;
 
