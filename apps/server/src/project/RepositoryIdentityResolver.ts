@@ -420,13 +420,12 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   });
   const runGit = (args: ReadonlyArray<string>) =>
     processRunner.run({ ...gitInput(args), timeoutBehavior: "timedOutResult" }).pipe(Effect.option);
-  const [remoteResult, configResult] = yield* Effect.all(
-    [
-      runGitProbe(processRunner, cacheKey.rootPath, gitInput(["remote", "-v"])),
-      runGit(["config", "--get-regexp", REMOTE_CONFIG_PATTERN]),
-    ],
-    { concurrency: "unbounded" },
+  const remoteResult = yield* runGitProbe(
+    processRunner,
+    cacheKey.rootPath,
+    gitInput(["remote", "-v"]),
   );
+  const configResult = yield* runGit(["config", "--get-regexp", REMOTE_CONFIG_PATTERN]);
   if (remoteResult.code !== 0) {
     return new Unresolved({ stamp: undefined });
   }
@@ -474,6 +473,19 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   const processRunner = ProcessRunner.ProcessRunner.of({
     run: flow(unboundedRunner.run, gitProcesses.withPermits(1)),
   });
+  // Git stuck on a dead drive can survive its kill; its folder starts no other until it exits.
+  const folderSemaphores = new Map<string, Semaphore.Semaphore>();
+  const processRunnerFor = (folder: string) => {
+    const pollSemaphore = folderSemaphores.get(folder) ?? Semaphore.makeUnsafe(1);
+    folderSemaphores.set(folder, pollSemaphore);
+    return ProcessRunner.ProcessRunner.of({
+      run: flow(
+        (input: ProcessRunner.ProcessRunInput) =>
+          input.command === "git" ? { ...input, pollSemaphore } : input,
+        processRunner.run,
+      ),
+    });
+  };
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cacheCapacity = options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY;
@@ -494,7 +506,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   >(
     (cwd) =>
       resolveRepositoryIdentityCacheKey(cwd).pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+        Effect.provideService(ProcessRunner.ProcessRunner, processRunnerFor(cwd)),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       ),
@@ -551,7 +563,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
       // Stamped before Git reads the files, so a write in between changes the next comparison.
       configStamp(cacheKey).pipe(
         Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp)),
-        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+        Effect.provideService(ProcessRunner.ProcessRunner, processRunnerFor(cacheKey.rootPath)),
         Effect.filterOrElse(
           (identity): identity is Unresolved => identity instanceof Unresolved,
           (identity) => refine(identity).pipe(Effect.orElseSucceed(() => identity)),
