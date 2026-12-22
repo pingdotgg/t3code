@@ -27,6 +27,7 @@ export function sanitizeBranchFragment(raw: string): string {
     .replace(/[^a-z0-9/_-]+/g, "-")
     .replace(/\/+/g, "/")
     .replace(/-+/g, "-")
+    // Anchoring on the preceding character keeps long inner separator runs linear.
     .replace(/^[/_-]+|([^/_-])[/_-]+$/g, "$1")
     .slice(0, 64)
     .replace(/[./_-]+$/g, "");
