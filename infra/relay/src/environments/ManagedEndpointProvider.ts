@@ -1172,6 +1172,7 @@ const make = Effect.gen(function* () {
       }
       const tunnelId = allocation.tunnelId;
       let tunnelDeleted = false;
+      let tunnelDisconnected = false;
       const deprovision = Effect.gen(function* () {
         const dnsRecordId = allocation.dnsRecordId;
         if (dnsRecordId !== null) {
@@ -1203,7 +1204,10 @@ const make = Effect.gen(function* () {
             Effect.catchTags({
               ManagedEndpointDeprovisioningFailed: (failure) =>
                 input.forceDisconnect === true && isManagedEndpointTunnelInUse(failure.cause)
-                  ? tunnels.disconnect(tunnelId).pipe(
+                  ? Effect.suspend(() => {
+                      tunnelDisconnected = true;
+                      return tunnels.disconnect(tunnelId);
+                    }).pipe(
                       Effect.mapError(
                         (cause) =>
                           new ManagedEndpointDeprovisioningFailed({
@@ -1268,24 +1272,29 @@ const make = Effect.gen(function* () {
           }),
           // The rollback keeps the deleted tunnel's id; mark it released so the tunnel limit stops
           // counting it. onError also covers an interrupted unlink, which rolls back the same way.
+          // A disconnect rotated the secret, so the claim also drops any token a recovery cached
+          // after reading the claimed generation.
           Effect.onError(() =>
-            tunnelDeleted
+            tunnelDeleted || tunnelDisconnected
               ? allocations
                   .claimRelease({
                     userId: input.userId,
                     environmentId: input.environmentId,
                     tunnelId,
                     generation: claimedGeneration,
-                    markReleased: true,
+                    markReleased: tunnelDeleted,
                   })
                   .pipe(
                     Effect.catch((error) =>
-                      Effect.logWarning("Failed to mark a deleted managed tunnel released", {
-                        userId: input.userId,
-                        environmentId: input.environmentId,
-                        tunnelId,
-                        error: error.message,
-                      }),
+                      Effect.logWarning(
+                        "Failed to re-claim a managed tunnel after a failed deprovision",
+                        {
+                          userId: input.userId,
+                          environmentId: input.environmentId,
+                          tunnelId,
+                          error: error.message,
+                        },
+                      ),
                     ),
                   )
               : Effect.void,
