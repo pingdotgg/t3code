@@ -2417,20 +2417,41 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   it.effect("[#62899] a thread that cannot read a message reference still gets the text", () =>
     Effect.gen(function* () {
-      const release = yield* Deferred.make<void>();
-      const steered = yield* Deferred.make<void>();
+      const releases = [
+        yield* Deferred.make<void>(),
+        yield* Deferred.make<void>(),
+        yield* Deferred.make<void>(),
+      ];
+      let turns = 0;
+      let steers = 0;
+      const steered = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let held:
+        | {
+            readonly method: string;
+            readonly reached: Deferred.Deferred<void>;
+            readonly release: Deferred.Deferred<void>;
+          }
+        | undefined;
       const { harness, controller } = yield* openCodexHarness({
         scenario: "message-references-t3-mcp",
         ensureThread: false,
         client: {
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method === "turn/steer"
-              ? Deferred.succeed(steered, undefined).pipe(Effect.andThen(fallback()))
-              : fallback(),
           onTurnStart: ({ threadId, turnId, controller }) =>
-            Deferred.await(release).pipe(
+            Deferred.await(releases[turns++]!).pipe(
               Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
             ),
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "turn/steer") {
+              return Deferred.succeed(steered[steers++]!, undefined).pipe(
+                Effect.andThen(fallback()),
+              );
+            }
+            if (method !== held?.method) return fallback();
+            return Deferred.succeed(held.reached, undefined).pipe(
+              Effect.andThen(Deferred.await(held.release)),
+              Effect.andThen(fallback()),
+            );
+          },
         },
       });
       const threadId = ThreadId.make("thread-references");
@@ -2451,12 +2472,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           ...providerThread,
           nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId },
         });
-      const report = (status: "starting" | "ready" | "failed") =>
+      const report = (status: "starting" | "ready" | "failed", name = "t3-code") =>
         controller.emitNotification("mcpServer/startupStatus/updated", {
           threadId: nativeThreadId,
-          name: "t3-code",
+          name,
           status,
-          error: status === "failed" ? "MCP client for `t3-code` failed to start" : null,
+          error: status === "failed" ? `MCP client for \`${name}\` failed to start` : null,
           failureReason: null,
         });
       const sent = (method: string) =>
@@ -2464,32 +2485,56 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           .requests()
           .filter((request) => request.method === method)
           .map((request) => JSON.stringify(request.params));
+      const reference = "Read the message with t3_thread_read {}";
+      /** Starts a turn whose `method` request stays open until T3's server has failed. */
+      const startWhileFailing = Effect.fnUntraced(function* (method: string, body: string) {
+        const reached = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        held = { method, reached, release };
+        const start = yield* thread
+          .startTurn(reference, { referencedTexts: [body] })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(reached);
+        held = undefined;
+        yield* report("failed");
+        yield* Deferred.succeed(release, undefined);
+        return yield* Fiber.join(start);
+      });
 
       assert.isTrue(prefers("idle-and-unloaded"), "an unloaded thread still gets references");
       // Codex reports MCP startup after turn/start, so the reference goes out before any status.
-      const turn = yield* thread.startTurn("Read the message with t3_thread_read {}", {
-        referencedTexts: ["SCHEDULED BODY"],
-      });
-      yield* turn.awaitStarted();
-      assert.notInclude(sent("turn/start").join(), "SCHEDULED BODY");
+      const first = yield* thread.startTurn(reference, { referencedTexts: ["FIRST BODY"] });
+      yield* first.awaitStarted();
+      assert.notInclude(sent("turn/start").join(), "FIRST BODY");
       yield* report("starting");
+      // The direct registration serves neither t3_thread_read nor task_status.
+      yield* report("failed", "t3-code-direct");
       assert.isTrue(prefers());
       assert.isEmpty(sent("turn/steer"));
       yield* report("failed");
       assert.isFalse(prefers(), "a failed T3 server cannot serve the read the reference names");
-      yield* Deferred.await(steered);
-      assert.lengthOf(sent("turn/steer"), 1);
-      assert.include(sent("turn/steer")[0], "SCHEDULED BODY");
-      yield* Deferred.succeed(release, undefined);
-      yield* turn.awaitTerminal();
+      yield* Deferred.await(steered[0]!);
+      assert.include(sent("turn/steer")[0], "FIRST BODY");
+      yield* Deferred.succeed(releases[0]!, undefined);
+      yield* first.awaitTerminal();
 
-      yield* thread.turn("Read the message with t3_thread_read {}", {
-        referencedTexts: ["SECOND BODY"],
-      });
-      assert.include(sent("turn/start").at(-1), "SECOND BODY");
-      assert.lengthOf(sent("turn/steer"), 1);
+      // The server fails while the turn is prepared: the text goes out with turn/start.
       yield* report("ready");
       assert.isTrue(prefers());
+      yield* Deferred.succeed(releases[1]!, undefined);
+      const second = yield* startWhileFailing("config/read", "SECOND BODY");
+      assert.include(sent("turn/start").at(-1), "SECOND BODY");
+      yield* second.awaitTerminal();
+      assert.lengthOf(sent("turn/steer"), 1);
+
+      // The server fails while turn/start is in flight: the text follows once the turn exists.
+      yield* report("ready");
+      const third = yield* startWhileFailing("turn/start", "THIRD BODY");
+      assert.notInclude(sent("turn/start").at(-1), "THIRD BODY");
+      yield* Deferred.await(steered[1]!);
+      assert.include(sent("turn/steer")[1], "THIRD BODY");
+      yield* Deferred.succeed(releases[2]!, undefined);
+      yield* third.awaitTerminal();
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

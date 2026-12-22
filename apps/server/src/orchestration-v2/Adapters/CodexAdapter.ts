@@ -1549,6 +1549,8 @@ function failureResetAt(
 }
 
 interface ActiveCodexTurnContext extends CodexSteerState {
+  /** Texts this turn got only as references, until they are delivered another way. */
+  unreadReferences?: Array<string>;
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
@@ -2780,6 +2782,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
               readonly hasPrompt?: boolean;
               readonly startSent?: boolean;
+              readonly unreadReferences?: Array<string>;
             }
           >(),
         );
@@ -3056,32 +3059,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // starting counts its MCP servers.
         const appThreadByNativeThread = new Map<string, ThreadId>();
         const startingMcpServers = new Map<string, Set<string>>();
-        // T3's own servers that last reported failed or cancelled, by native thread: while one
-        // is listed, a message reference names a tool the thread cannot call.
-        const failedT3McpServers = new Map<string, Set<string>>();
-        // Texts this thread's running turn got as references. Startup status arrives after
-        // turn/start, so a server that fails then leaves them unreadable until they are steered in.
-        const referencedTextsByThread = new Map<string, ReadonlyArray<string>>();
+        // Native threads whose T3 server last reported failed or cancelled: a message reference
+        // names a tool they cannot call. Only this registration serves the reads.
+        const failedT3Tools = new Set<string>();
         const lacksT3Tools = (nativeThreadId: string) =>
-          loadedConfig.get(nativeThreadId)?.hasT3Mcp === false ||
-          failedT3McpServers.has(nativeThreadId);
-        /** The message a thread can act on: with the referenced texts when it cannot read them. */
-        const readableMessage = (
-          nativeThreadId: string | null | undefined,
-          message: ProviderAdapter.ProviderAdapterTurnMessage,
-          turn: "starts" | "runs",
-        ) => {
-          if (nativeThreadId == null) return message;
-          const texts = message.referencedTexts ?? [];
-          const unreadable = texts.length > 0 && lacksT3Tools(nativeThreadId);
-          const pending = [
-            ...(turn === "runs" ? (referencedTextsByThread.get(nativeThreadId) ?? []) : []),
-            ...(unreadable ? [] : texts),
-          ];
-          if (pending.length === 0) referencedTextsByThread.delete(nativeThreadId);
-          else referencedTextsByThread.set(nativeThreadId, pending);
-          return unreadable ? { ...message, text: [message.text, ...texts].join("\n\n") } : message;
-        };
+          loadedConfig.get(nativeThreadId)?.hasT3Mcp === false || failedT3Tools.has(nativeThreadId);
+        // Startup status arrives after turn/start, so a turn can hold references it cannot read.
+        const deliverUnreadReferences = Effect.fnUntraced(function* (
+          turn: ActiveCodexTurnContext,
+          nativeThreadId: string,
+        ) {
+          const texts = turn.unreadReferences?.splice(0) ?? [];
+          if (texts.length === 0) return;
+          // No clientUserMessageId: this is the turn's own input, not a new message.
+          yield* client
+            .request("turn/steer", {
+              expectedTurnId: turn.nativeTurnId,
+              input: [{ type: "text", text: texts.join("\n\n") }],
+              threadId: nativeThreadId,
+            })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning(
+                  "Could not deliver a referenced prompt after T3's MCP server failed.",
+                  { cause },
+                ),
+              ),
+              Effect.forkIn(scope),
+            );
+        });
         const resumingThreads = new Set<ThreadId>();
         let reportedStartupPhase:
           | { readonly phase: string; readonly threadId: ThreadId }
@@ -3325,6 +3331,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const registerRootTurn = Effect.fn("CodexAdapter.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
           readonly hasPrompt?: boolean;
+          readonly unreadReferences?: Array<string>;
           readonly nativeTurnId: string;
           readonly startedAt: DateTime.Utc;
           readonly waitForNativeStart?: boolean;
@@ -3344,6 +3351,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const context: ActiveCodexTurnContext = {
             ...(input.waitForNativeStart ? { nativeStartReady: yield* Deferred.make<void>() } : {}),
             ...(input.hasPrompt ? { promptPending: true } : {}),
+            ...(input.unreadReferences === undefined
+              ? {}
+              : { unreadReferences: input.unreadReferences }),
             input: input.turnInput,
             projectionAppThread: input.turnInput.appThread,
             projectionThreadId: input.turnInput.threadId,
@@ -3398,6 +3408,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             updated.set(input.nativeTurnId, context);
             return updated;
           });
+          // The server can fail while turn/start is in flight, before there is a turn to steer.
+          if (nativeThreadId != null && failedT3Tools.has(nativeThreadId)) {
+            yield* deliverUnreadReferences(context, nativeThreadId);
+          }
           if (nativeThreadId != null) {
             yield* Ref.update(pendingRootTurns, (current) => {
               if (current.get(nativeThreadId)?.turnInput !== input.turnInput) return current;
@@ -4469,8 +4483,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // Startup can arrive before Codex identifies the thread as a child.
             startingMcpServers.delete(input.nativeThreadId);
             pendingMcpStartup.delete(input.nativeThreadId);
-            failedT3McpServers.delete(input.nativeThreadId);
-            referencedTextsByThread.delete(input.nativeThreadId);
+            failedT3Tools.delete(input.nativeThreadId);
             yield* emitProviderEvent({
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
@@ -6294,38 +6307,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               startingMcpServers.delete(payload.threadId);
             else startingMcpServers.set(payload.threadId, starting);
             yield* reportStartupPhase();
-            if (CODEX_T3_MCP_SERVERS.has(payload.name)) {
-              const failed = failedT3McpServers.get(payload.threadId) ?? new Set<string>();
+            if (payload.name === CODEX_T3_MCP_SERVER) {
               if (payload.status === "failed" || payload.status === "cancelled") {
-                failed.add(payload.name);
-              } else failed.delete(payload.name);
-              if (failed.size === 0) failedT3McpServers.delete(payload.threadId);
-              else failedT3McpServers.set(payload.threadId, failed);
-              const unread = referencedTextsByThread.get(payload.threadId);
-              if (failed.size === 0 || unread === undefined) return;
-              referencedTextsByThread.delete(payload.threadId);
-              const turn = yield* awaitRegisteredTurn(
-                findActiveTurnByNativeThreadId(payload.threadId),
-              );
-              if (turn === undefined) return;
-              // No clientUserMessageId: this is the turn's own prompt, not a new message.
-              yield* client
-                .request("turn/steer", {
-                  expectedTurnId: turn.nativeTurnId,
-                  input: [{ type: "text", text: unread.join("\n\n") }],
-                  threadId: payload.threadId,
-                })
-                .pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning(
-                      "Could not deliver a referenced prompt after T3's MCP server failed.",
-                      { cause },
-                    ),
-                  ),
-                  Effect.forkIn(scope),
-                );
-              return;
+                failedT3Tools.add(payload.threadId);
+                // A turn still being prepared or requested is handled at dispatch and registration.
+                if (context !== undefined) {
+                  yield* deliverUnreadReferences(context, payload.threadId);
+                }
+              } else failedT3Tools.delete(payload.threadId);
             }
+            if (CODEX_T3_MCP_SERVERS.has(payload.name)) return;
             const pending =
               pendingMcpStartup.get(payload.threadId) ?? new Map<string, boolean | null>();
             if (payload.status !== "failed" && payload.status !== "ready") {
@@ -6666,8 +6657,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
-            failedT3McpServers.delete(payload.threadId);
-            referencedTextsByThread.delete(payload.threadId);
+            failedT3Tools.delete(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -9347,7 +9337,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
-            const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
+            const pendingTurn: {
+              turnInput: ProviderAdapter.ProviderAdapterTurnInput;
+              hasPrompt: boolean;
+              startSent: boolean;
+              unreadReferences?: Array<string>;
+            } = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
               updated.set(threadId, pendingTurn);
@@ -9423,6 +9418,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
+            // Decided here, not when the prompt was built: preparation can outlast the server.
+            const referenced = pendingTurn.hasPrompt
+              ? (turnInput.message.referencedTexts ?? [])
+              : [];
+            if (referenced.length > 0) {
+              if (lacksT3Tools(threadId)) {
+                input = [...input, { type: "text", text: referenced.join("\n\n") }];
+              } else pendingTurn.unreadReferences = [...referenced];
+            }
             pendingTurn.startSent = true;
             const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
             const started = yield* client
@@ -10228,10 +10232,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {
               yield* rejectIfRetired;
-              const readable = {
-                ...turnInput,
-                message: readableMessage(nativeThreadId, turnInput.message, "starts"),
-              };
               const continuesRestartGoal =
                 nativeThreadId != null && (yield* continuesRestartLoad(turnInput, nativeThreadId));
               const projectedGoal = turnInput.providerThread.goal;
@@ -10258,9 +10258,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 goalsByNativeThread.get(nativeThreadId)?.status === "paused"
               ) {
                 return yield* activateGoal(
-                  readable,
+                  turnInput,
                   nativeThreadId,
-                  toCodexInput(readable.message, turnInput.modelSelection.model),
+                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10268,9 +10268,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* applyThreadName(nativeThreadId, turnInput.appThread.title);
               }
               yield* startNativeTurn(
-                readable,
+                turnInput,
                 turnInput.resume !== true
-                  ? yield* toCodexInput(readable.message, turnInput.modelSelection.model)
+                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
                   : [],
                 continuesRestartGoal,
               );
@@ -10319,8 +10319,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
 
               yield* applyServiceTier(threadId, turnInput.modelSelection);
+              const referenced = turnInput.message.referencedTexts ?? [];
+              const unreadable = referenced.length > 0 && lacksT3Tools(threadId);
+              if (!unreadable) (activeTurn.unreadReferences ??= []).push(...referenced);
               const codexInput = yield* toCodexInput(
-                readableMessage(threadId, turnInput.message, "runs"),
+                unreadable
+                  ? {
+                      ...turnInput.message,
+                      text: [turnInput.message.text, ...referenced].join("\n\n"),
+                    }
+                  : turnInput.message,
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
               );
