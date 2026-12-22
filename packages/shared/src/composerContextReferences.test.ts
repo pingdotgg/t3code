@@ -248,6 +248,15 @@ describe("provider projection", () => {
     expect(envelope).toContain('"a":"<b>"');
   });
 
+  it("keeps attached code whose tag names only start with an envelope tag name", () => {
+    const code = "<Context.Provider> <context-menu/> <context:scan/>";
+    const projected = projectComposerContextForProvider({
+      text: "[T1](t3-context://v1/terminal/ctx_t)",
+      records: [{ ...terminal, lineStart: 1, lineEnd: 1, text: code }],
+    });
+    expect(projected).toContain(`1 | ${code}\n`);
+  });
+
   it("preserves authoritative paths and skill names when labels differ", () => {
     const projected = projectComposerContextForProvider({
       text: "[entry](t3-context://v1/mention/ctx_m) [friendly skill](t3-context://v1/skill/ctx_s)",
