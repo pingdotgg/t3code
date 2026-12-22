@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
@@ -42,14 +43,18 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
   makeMessage,
+  makeProviderSession,
+  makeProviderThread,
   makeRun,
   makeThread,
   messageUpdatedEvent,
+  providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -701,6 +706,90 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
     const waited = yield* Fiber.join(waiter);
     expect(waited).toMatchObject({ timedOut: false, resultRun: { id: active.id } });
   }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
+  "waitForThread holds a run whose awaited command a restart cut after a later message",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:restart-wait"), now);
+      const session = makeProviderSession(ProviderSessionId.make("session:restart-wait"), now);
+      const providerThreadId = ProviderThreadId.make("provider-thread:restart-wait");
+      const awaiting = makeRun(thread.id, RunId.make("awaiting"), now, { providerThreadId });
+      const later = makeRun(thread.id, RunId.make("later"), now, { ordinal: 2, providerThreadId });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", thread),
+          {
+            id: EventId.make("session"),
+            type: "provider-session.attached",
+            threadId: thread.id,
+            driver: session.driver,
+            providerInstanceId: session.providerInstanceId,
+            occurredAt: now,
+            payload: session,
+          },
+          ...[awaiting, later].flatMap((run) => [
+            runEvent(`run:${run.id}`, "run.created", run),
+            messageUpdatedEvent(
+              `message:${run.id}`,
+              makeMessage(thread.id, run.userMessageId, now, { role: "user", runId: run.id }),
+            ),
+          ]),
+          providerThreadUpdatedEvent(
+            "roster",
+            makeProviderThread(thread.id, providerThreadId, now, {
+              providerSessionId: session.id,
+              nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+              lastRunOrdinal: 2,
+              pendingBackgroundTasks: [
+                { taskId: "build", kind: "command", awaited: true, runId: awaiting.id },
+              ],
+            }),
+          ),
+        ],
+      });
+      const wait = threads.waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: awaiting.id,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 15_000,
+      });
+      const waiter = yield* wait.pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+
+      yield* recovery.reconcile("startup");
+      yield* TestClock.adjust(15_000);
+
+      // The restart continuation, still to run, restarts the command and gives the final reply.
+      const waited = yield* Fiber.join(waiter);
+      expect(waited.resultRun?.id).toBeUndefined();
+      expect(waited.timedOut).toBe(true);
+
+      const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
+        ordinal: 3,
+        providerThreadId,
+        restartContinuationOfRunId: later.id,
+      });
+      yield* sink.commitCommand({
+        commandId: CommandId.make("continued"),
+        threadId: thread.id,
+        commandType: "message.dispatch",
+        acceptedAt: now,
+        events: [runEvent("run:continuation", "run.created", continuation)],
+        effects: [],
+        cancelUnsettledEffects: {
+          effectTypes: ["provider-runtime.continue"],
+          reason: "The continuation ran.",
+        },
+      });
+      expect((yield* wait).resultRun?.id).toBe(continuation.id);
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
