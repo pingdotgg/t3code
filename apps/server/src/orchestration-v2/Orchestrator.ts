@@ -5795,6 +5795,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
+      if (
+        workspaceChanged &&
+        (yield* effectOutbox
+          .hasUnsettledContinuation(command.threadId)
+          .pipe(mapDispatchError(command)))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "This thread is waiting to continue its last turn. Stop it, or let it finish, before you switch worktrees.",
+        });
+      }
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";

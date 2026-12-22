@@ -5578,6 +5578,17 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           movesWhenTurnEnds: true,
         });
 
+        // The second turn replaced this resume, so it must not hold the deferred move.
+        yield* outbox.enqueue([
+          {
+            id: `effect:restart-continuation:${activeRun.id}`,
+            commandId: CommandId.make("agent-move-replaced-resume"),
+            threadId,
+            request: { type: "provider-runtime.continue", sourceRunId: activeRun.id },
+            availableAt: DateTime.add(yield* DateTime.now, { hours: 1 }),
+          },
+        ]);
+
         const captureEffectId = "effect:checkpoint.capture:agent-move-capture";
         const { runs: secondRuns } = yield* orchestrator.getThreadProjection(threadId);
         const secondRun = secondRuns.at(-1)!;

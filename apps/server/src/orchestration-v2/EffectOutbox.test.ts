@@ -1374,14 +1374,15 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
           if (request.type === "provider-runtime.continue") {
             yield* sql`INSERT INTO orchestration_v2_projection_runs
               (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-              VALUES (${`resumed:${id}`}, ${threadId}, 2, 'codex', 'running', ${nowIso},
+              VALUES (${`resumed:${id}`}, ${threadId}, 2, 'codex', 'running',
+                ${DateTime.formatIso(yield* DateTime.now)},
                 ${`{"restartContinuationOfRunId":"${request.sourceRunId}"}`})`;
           }
           yield* outbox.succeed({ effectId: id, workerId: "cap" });
         }
       });
-      const setStatus = (index: number, status: string) =>
-        sql`UPDATE orchestration_v2_projection_runs SET status = ${status}
+      const complete = (index: number) =>
+        sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'
           WHERE run_id = ${`resumed:${effectId(index)}`}`;
 
       const firstTwelve = Array.from({ length: 12 }, (_, index) => effectId(index));
@@ -1400,10 +1401,31 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       assert.deepEqual(yield* claimAll, ["effect:outbox-cap-user-turn"]);
 
       // The delegate also counts, so two threads must stop working before one more resumes.
-      yield* setStatus(0, "completed");
+      yield* complete(0);
       assert.deepEqual(yield* claimAll, []);
-      yield* setStatus(1, "waiting");
+      yield* complete(1);
       assert.deepEqual(yield* claimAll, [effectId(12)]);
+
+      // Places that open together after a long wait still fill one batch at a time.
+      const late = [13, 20, 21, 22, 23, 24].map(effectId);
+      yield* outbox.enqueue(
+        late.slice(1).map((id, index) => ({
+          id,
+          commandId,
+          threadId: threadIdAt(20 + index),
+          request: {
+            type: "provider-runtime.continue" as const,
+            sourceRunId: RunId.make(`run:outbox-cap-${20 + index}`),
+          },
+        })),
+      );
+      assert.deepEqual(yield* claimAll, []);
+      yield* TestClock.adjust("50 minutes");
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+      assert.deepEqual(yield* claimAll, late.slice(0, 4));
+      assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt({ lane: "turns" })));
+      yield* TestClock.adjust("30 seconds");
+      assert.deepEqual(yield* claimAll, late.slice(4));
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

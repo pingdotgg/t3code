@@ -345,4 +345,37 @@ describe("Regressions: Restart Continuation", () => {
       );
     },
   );
+
+  it.effect("holds threads over the resume limit in their folder until a place opens", () => {
+    const threads = Array.from({ length: 14 }, (_, index) =>
+      Thread.ref(`resume-limit-${String(index).padStart(2, "0")}`),
+    );
+    const [approving, held, stopped] = [threads[0]!, threads[12]!, threads[13]!];
+    const elsewhere = { worktreePath: "/tmp/resume-limit-elsewhere" };
+    return autoContinueStory(
+      ...threads.map((thread) => Story.runningTurn(thread, "long job")),
+      Story.reconcile("startup"),
+      ...[0, 4, 8].flatMap((start) => [
+        ...threads.slice(start, start + 4).map((thread) => Story.turnStarts(thread)),
+        Story.advance("30 seconds"),
+      ]),
+      Story.advance("10 minutes"),
+      Story.runs(held, ["cancelled"]),
+
+      Story.when(Thread.updateMetadata(held, elsewhere)),
+      Story.rejected("OrchestratorDispatchError", /waiting to continue/),
+
+      // Stop ends the wait, so the thread can change folders and never resumes.
+      Story.when(Thread.stop(stopped)),
+      Story.when(Thread.updateMetadata(stopped, elsewhere)),
+      Story.call(Provider.unloadThread, { threadId: stopped }),
+      Story.succeed(Provider.unloadThread),
+      Story.runs(stopped, ["cancelled"]),
+
+      // The run itself stays running while its provider waits for an approval.
+      Story.emit(Provider.approvalRequest(approving, { id: "resume-limit-approval" })),
+      Story.runs(approving, ["cancelled", "running"]),
+      Story.turnStarts(held),
+    );
+  });
 });

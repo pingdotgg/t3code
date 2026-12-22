@@ -304,6 +304,7 @@ export interface EffectOutboxV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
+  /** Whether a turn is still to resume here; one a Stop or later run replaced does not count. */
   readonly hasUnsettledContinuation: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
@@ -445,13 +446,46 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         discard: true,
       });
     };
+    // A Stop or a later run on the thread means this continuation only runs to skip itself.
+    // Mirrors the "newer-run" and "stop-requested" checks in RestartContinuation.
+    const supersededContinuation = sql`(
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_items stop
+        WHERE stop.thread_id = candidate.thread_id
+          AND stop.run_id = json_extract(candidate.payload_json, '$.sourceRunId')
+          AND stop.type = 'run_interrupt_request'
+          AND stop.status = 'completed'
+      )
+      OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs source
+        JOIN orchestration_v2_projection_runs later
+          ON later.thread_id = source.thread_id AND later.run_id != source.run_id
+        WHERE source.run_id = json_extract(candidate.payload_json, '$.sourceRunId')
+          AND source.thread_id = candidate.thread_id
+          AND later.status != 'queued'
+          AND NOT (
+            later.status = 'cancelled'
+            AND json_extract(later.payload_json, '$.startedAt') IS NULL
+            AND json_extract(later.payload_json, '$.restartContinuationOfRunId') IS NULL
+          )
+          AND CASE
+            WHEN later.completed_at IS source.completed_at THEN later.ordinal > source.ordinal
+            WHEN later.completed_at IS NULL THEN 1
+            ELSE later.completed_at > source.completed_at
+          END
+      )
+    )`;
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
+      now: DateTime.Utc,
       availableBefore?: string,
       lane?: EffectLane,
       delegateFilter?: ClaimOptions["delegateFilter"],
-    ) =>
-      sql`
+    ) => {
+      const batchStart = DateTime.formatIso(
+        DateTime.subtractDuration(now, RESTART_CONTINUATION_BATCH_INTERVAL),
+      );
+      return sql`
         ${
           availableBefore === undefined
             ? sql`1 = 1`
@@ -502,7 +536,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : sql`candidate.effect_type IN ${sql.in(EFFECT_TYPES_BY_LANE[lane])}`
         }
         -- A delegate is never held: the parent waiting for it may be using one of the places.
-        -- A run waiting for the user does no work, so it does not count.
         AND (
           candidate.effect_type != 'provider-runtime.continue'
           OR EXISTS (
@@ -511,17 +544,49 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                 OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL)
           )
-          OR (
-            SELECT COUNT(*) FROM orchestration_v2_effect_outbox resuming
-            WHERE resuming.status = 'running'
-              AND resuming.effect_type = 'provider-runtime.continue'
-          ) + (
-            SELECT COUNT(*) FROM orchestration_v2_projection_runs resumed
-            -- Repeats the recovery index's condition so SQLite can use it.
-            WHERE resumed.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-              AND resumed.status IN ('preparing', 'starting', 'running')
-              AND json_extract(resumed.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
-          ) < ${MAX_ACTIVE_RESTART_CONTINUATIONS}
+          OR EXISTS (
+            SELECT 1 FROM (
+              SELECT COUNT(*) AS working, COALESCE(SUM(place.started_at > ${batchStart}), 0) AS recent
+              FROM (
+                SELECT resuming.updated_at AS started_at
+                FROM orchestration_v2_effect_outbox resuming
+                WHERE resuming.status = 'running'
+                  AND resuming.effect_type = 'provider-runtime.continue'
+                UNION ALL
+                SELECT resumed.requested_at AS started_at
+                FROM orchestration_v2_projection_runs resumed
+                -- Repeats the recovery index's condition so SQLite can use it.
+                WHERE resumed.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  AND resumed.status IN ('preparing', 'starting', 'running')
+                  AND json_extract(resumed.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
+                  -- A run stays running while its provider waits for the user, but does no work.
+                  -- Mirrors the waiting checks in restartContinuationBlockReason.
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+                    WHERE request.thread_id = resumed.thread_id
+                      AND request.status = 'pending'
+                      AND request.kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+                      AND json_extract(request.payload_json, '$.responseCapability.type') != 'message'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_turn_items secret
+                    WHERE secret.thread_id = resumed.thread_id
+                      AND secret.run_id = resumed.run_id
+                      AND secret.status IN ('pending', 'running', 'waiting')
+                      AND secret.type = 'secret_request'
+                      AND json_extract(secret.payload_json, '$.secretStatus') = 'pending'
+                  )
+              ) place
+            ) places
+            WHERE places.working < ${MAX_ACTIVE_RESTART_CONTINUATIONS}
+              -- Reconciliation spaces the first deadlines. Continuations held past theirs would
+              -- otherwise all start when several places open together.
+              AND (
+                candidate.available_at > ${batchStart}
+                OR places.recent < ${RESTART_CONTINUATION_BATCH_SIZE}
+              )
+          )
+          OR ${supersededContinuation}
         )
         AND NOT EXISTS (
           SELECT 1
@@ -569,6 +634,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             )
         )
       `;
+    };
 
     const cancellationSignal = (effectId: string) => {
       const existing = cancellationSignals.get(effectId);
@@ -661,10 +727,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         (threadId) =>
           sql`
             SELECT 1
-            FROM orchestration_v2_effect_outbox
-            WHERE thread_id = ${threadId}
-              AND status IN ('pending', 'running')
-              AND effect_type = 'provider-runtime.continue'
+            FROM orchestration_v2_effect_outbox AS candidate
+            WHERE candidate.thread_id = ${threadId}
+              AND candidate.status IN ('pending', 'running')
+              AND candidate.effect_type = 'provider-runtime.continue'
+              AND NOT ${supersededContinuation}
             LIMIT 1
           `,
         (effect) =>
@@ -891,7 +958,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const nowIso = DateTime.formatIso(now);
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(nowIso, lane, delegateFilter)}
+            WHERE ${claimableCandidatePredicate(now, nowIso, lane, delegateFilter)}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
@@ -966,10 +1033,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       nextClaimableAt: Effect.fnUntraced(
         function* ({ lane, delegateFilter }: ClaimOptions = {}) {
+          const now = yield* DateTime.now;
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT candidate.available_at AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, lane, delegateFilter)}
+            WHERE ${claimableCandidatePredicate(now, undefined, lane, delegateFilter)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
