@@ -1,6 +1,11 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  NonNegativeInt,
+  NonNegativeUsd,
+  PositiveInt,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
 
@@ -60,6 +65,8 @@ const TurnTokenUsageCommonFields = {
   cacheCreationTokens: Schema.optional(NonNegativeInt),
   reasoningTokens: Schema.optional(NonNegativeInt),
   hasSubagents: Schema.Boolean,
+  // What the turn added to the cost the provider reports for the session, not only the main agent's.
+  reportedCostUsd: Schema.optional(NonNegativeUsd),
   // Native model ids the provider reported for the main agent's work. Absent means unknown.
   models: Schema.optional(Schema.Array(TrimmedNonEmptyStringSchema)),
   // The provider ran a local command; its counters describe that result, not model work.

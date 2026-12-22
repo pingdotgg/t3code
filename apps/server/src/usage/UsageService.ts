@@ -43,6 +43,7 @@ import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import type {
+  ProviderUsageIdentity,
   ProviderUsageInstance,
   TranscriptUsageFormat,
   UsageRecord,
@@ -64,7 +65,6 @@ import {
   type RateTable,
   sameRateTable,
 } from "./usagePricing.ts";
-import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   hashCacheDiscriminator,
@@ -221,6 +221,10 @@ const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
   ),
 );
 
+const yieldingProviders: ReadonlySet<UsageProviderKind> = new Set(
+  scanReaders.flatMap(({ reader }) => (reader.yieldsToOtherReaders ? [reader.provider] : [])),
+);
+
 interface FileMeta {
   readonly minTimestampMs: number;
   readonly maxTimestampMs: number;
@@ -293,6 +297,29 @@ function getFileMeta(entry: CachedFile): FileMeta {
   return meta;
 }
 
+/** Codex run over ACP also writes its own history. Such a session counts once, from that history. */
+function dropSessionsReadElsewhere<
+  File extends { readonly records: readonly UsageRecord[]; readonly cached?: CachedFile },
+>(filesByDir: File[][], dirs: readonly { readonly provider: UsageProviderKind }[]): File[][] {
+  const yields = filesByDir.map(
+    (files, index) => files.length > 0 && yieldingProviders.has(dirs[index]!.provider),
+  );
+  if (!yields.includes(true)) return filesByDir;
+  const readElsewhere = new Set<string>();
+  for (const { records, cached } of filesByDir.filter((_, index) => !yields[index]).flat()) {
+    if (cached === undefined) for (const { sessionId } of records) readElsewhere.add(sessionId);
+    else for (const sessionId of getFileMeta(cached).sessionIds) readElsewhere.add(sessionId);
+  }
+  return filesByDir.map((files, index) =>
+    yields[index]
+      ? files.map((file) => ({
+          ...file,
+          records: file.records.filter(({ sessionId }) => !readElsewhere.has(sessionId)),
+        }))
+      : files,
+  );
+}
+
 // Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
 function sharedSessions(
   files: readonly {
@@ -338,6 +365,19 @@ export class UsageService extends Context.Service<
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
+
+const usageIdentity = <Config>(
+  driver: ProviderDriver<Config, unknown, unknown>,
+  id: string,
+  instance: ProviderInstanceConfig,
+): ProviderUsageIdentity<Config> => {
+  const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
+  return {
+    instanceId: ProviderInstanceId.make(id),
+    displayName: instance.displayName,
+    config: Option.getOrUndefined(decodeConfig(instance.config ?? {})),
+  };
+};
 
 export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
@@ -752,7 +792,6 @@ export const make = Effect.gen(function* () {
     ) {
       entries.push([defaultId, { driver: driver.driverKind }]);
     }
-    const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
       entries.filter(
         ([, instance]) =>
@@ -763,8 +802,7 @@ export const make = Effect.gen(function* () {
       ),
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
-          instanceId: ProviderInstanceId.make(id),
-          config: Option.getOrUndefined(decodeConfig(instance.config ?? {})),
+          ...usageIdentity(driver, id, instance),
           environment: yield* mergeProviderInstanceEnvironment(
             instance.environment,
             hostEnvironment,
@@ -1096,6 +1134,12 @@ export const make = Effect.gen(function* () {
     "MUSE_HOME",
   ]);
 
+  const usageReaderKey = <Config>(
+    driver: ProviderDriver<Config, unknown, unknown>,
+    id: string,
+    instance: ProviderInstanceConfig,
+  ) => driver.usage?.cacheKey?.(usageIdentity(driver, id, instance)) ?? null;
+
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({
     usageHistoryRetentionDays: settings.usageHistoryRetentionDays,
     usagePriceOverrides: settings.usagePriceOverrides,
@@ -1123,10 +1167,7 @@ export const make = Effect.gen(function* () {
           safeEnvMap.set(normalizedName, encodedValue);
         }
         const safeEnv = [...safeEnvMap.entries()].sort(([a], [b]) => a.localeCompare(b));
-        const piSessionDir =
-          instance.driver === "pi" && typeof instanceConfig?.["launchArgs"] === "string"
-            ? (piLaunchSessionDir(instanceConfig["launchArgs"]) ?? null)
-            : null;
+        // Not a reader's `cacheKey`: only the stored environment tells an unresolved secret apart.
         const cursorKeyVar =
           instance.driver === "cursor"
             ? instance.environment?.findLast(
@@ -1141,6 +1182,9 @@ export const make = Effect.gen(function* () {
             : cursorKey.length > 0
               ? `sha256:${hashCacheDiscriminator(cursorKey)}`
               : null;
+        const usageDriver = BUILT_IN_USAGE_DRIVERS.find(
+          ({ driverKind }) => driverKind === instance.driver,
+        );
         return [
           id,
           instance.driver,
@@ -1149,8 +1193,8 @@ export const make = Effect.gen(function* () {
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
-          piSessionDir,
           cursorAccountDiscriminator,
+          usageDriver === undefined ? null : usageReaderKey(usageDriver, id, instance),
           safeEnv,
         ] as const;
       })
@@ -2072,7 +2116,7 @@ export const make = Effect.gen(function* () {
       readonly preFiltered: boolean;
     }
 
-    const filesByDir: DirFileEntry[][] = scannedDirs.map(
+    const filesInWindow: DirFileEntry[][] = scannedDirs.map(
       ({ provider, dir, transcriptDirs, files }) => {
         const retainedFiles: ScannedFile[] = [...(files ?? [])];
         if (transcriptFormats.has(provider)) {
@@ -2135,6 +2179,7 @@ export const make = Effect.gen(function* () {
         return kept;
       },
     );
+    const filesByDir = dropSessionsReadElsewhere(filesInWindow, scannedDirs);
     // Usage two transcripts share counts in the first one, so saved files take the order an exact
     // scan reads them in: walked files in walk order, then the directory's deleted files.
     for (const { provider, dir, transcriptDirs, walked } of fromMemory ? [] : scannedDirs) {

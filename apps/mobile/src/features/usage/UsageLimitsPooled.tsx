@@ -2,6 +2,7 @@ import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
+import { usageProviderForDriver } from "@t3tools/client-runtime/state/usage-providers";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -38,7 +39,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
-import { usageProviderKind, useProviderColors } from "./usageProviders";
+import { useProviderColors } from "./usageColors";
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -656,7 +657,7 @@ export function UsageLimitsSection({
               <PoolWindowRow
                 key={`${window.kind}:${window.id}`}
                 pool={window}
-                color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+                color={colors[usageProviderForDriver(pool.driver) ?? "codex"]}
                 now={now}
                 environmentIds={
                   selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]

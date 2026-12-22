@@ -83,6 +83,8 @@ export function usageAccessReadsLabel(driver: string, resolve: M = mSource): str
       return resolve(msg("Usage database and Go key"));
     case "cursor":
       return resolve(msg("Account usage from Cursor"));
+    case "acpRegistry":
+      return resolve(msg("Turns run in T3 Code"));
     default:
       return resolve(msg("Session history"));
   }

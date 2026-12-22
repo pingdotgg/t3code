@@ -37,7 +37,6 @@ import {
   type ThreadId,
   isRuntimeModeAbove,
   parseGoalCommand,
-  type TurnTokenUsage,
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
@@ -155,6 +154,7 @@ import {
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
+import { acpPerTurnPromptUsage, addAcpUsage, makeAcpSessionCosts } from "./turnUsage.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
   mayContainT3PromptInstructions,
@@ -378,70 +378,6 @@ const isProviderCompactionUnsupportedError = Schema.is(
 const refusedWithSessionIntact = (cause: unknown) =>
   isAcpModelSelectionError(cause) || isProviderCompactionUnsupportedError(cause);
 
-/** A prompt-steered turn spans several prompts, each reporting its own usage. */
-function addAcpUsage(
-  total: EffectAcpSchema.Usage | undefined,
-  usage: EffectAcpSchema.Usage | null | undefined,
-): EffectAcpSchema.Usage | undefined {
-  if (usage == null) return total;
-  if (total === undefined) return usage;
-  const optional = (left: number | null | undefined, right: number | null | undefined) =>
-    left == null && right == null ? {} : { value: (left ?? 0) + (right ?? 0) };
-  const thought = optional(total.thoughtTokens, usage.thoughtTokens);
-  const cachedRead = optional(total.cachedReadTokens, usage.cachedReadTokens);
-  const cachedWrite = optional(total.cachedWriteTokens, usage.cachedWriteTokens);
-  return {
-    totalTokens: total.totalTokens + usage.totalTokens,
-    inputTokens: total.inputTokens + usage.inputTokens,
-    outputTokens: total.outputTokens + usage.outputTokens,
-    ...("value" in thought ? { thoughtTokens: thought.value } : {}),
-    ...("value" in cachedRead ? { cachedReadTokens: cachedRead.value } : {}),
-    ...("value" in cachedWrite ? { cachedWriteTokens: cachedWrite.value } : {}),
-  };
-}
-
-/**
- * Maps one per-turn `PromptResponse.usage` sample directly onto `TurnTokenUsage`:
- * the response's counters already cover exactly this prompt.
- */
-export function acpPerTurnPromptUsage(
-  usage: EffectAcpSchema.Usage | null | undefined,
-  hasSubagents: boolean,
-  terminalStatus: OrchestrationV2ProviderTurn["status"],
-  geminiUsage = false,
-  partial = false,
-): TurnTokenUsage {
-  if (usage == null) {
-    return { usageScope: "main_agent", usageStatus: "unavailable", hasSubagents };
-  }
-  const inputTokens = geminiUsage
-    ? usage.inputTokens + (usage.cachedReadTokens ?? 0)
-    : usage.inputTokens;
-  const outputTokens = usage.outputTokens;
-  // TurnTokenUsage contract: input includes cache read + write and reasoning
-  // is a subset of output, so clamp counters that exceed their parent and
-  // drop the ones the agent left unset. Cache writes are capped at whatever
-  // cache reads leave of input, so the pair cannot exceed it.
-  const clampSubset = (value: number | null | undefined, parent: number) =>
-    value == null ? undefined : Math.min(value, parent);
-  const cachedInputTokens = clampSubset(usage.cachedReadTokens, inputTokens);
-  const cacheCreationTokens = clampSubset(
-    usage.cachedWriteTokens,
-    inputTokens - (cachedInputTokens ?? 0),
-  );
-  const reasoningTokens = clampSubset(usage.thoughtTokens, outputTokens);
-  return {
-    usageScope: "main_agent",
-    usageStatus: terminalStatus === "completed" && !partial ? "complete" : "partial",
-    hasSubagents,
-    inputTokens,
-    outputTokens,
-    ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
-    ...(cacheCreationTokens === undefined ? {} : { cacheCreationTokens }),
-    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
-  };
-}
-
 /** Work the agent runs outside the turn's own tools and subagents. */
 export interface AcpPromptBackgroundActivity {
   /** Work is running now, so the deadline waits even when no progress token is new. */
@@ -452,6 +388,9 @@ export interface AcpPromptBackgroundActivity {
    */
   readonly progressTokens: ReadonlyArray<string>;
 }
+
+/** Selections that leave the model to the agent, unless it offers a model by that name. */
+const isAgentChosenModel = (model: string) => model === "default" || model === "auto";
 
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
@@ -810,8 +749,6 @@ export interface AcpAdapterFlavor {
     readonly isStart: (update: EffectAcpSchema.SessionUpdate) => boolean;
     readonly bound: Duration.Input;
   };
-  /** Antigravity 1.5+ usage: inputTokens leaves out cachedReadTokens, while outputTokens already includes thoughtTokens. */
-  readonly geminiPromptUsage?: boolean;
   /**
    * Fails a dispatched prompt after this long with no update for its session while no
    * agent request, tool or subagent is open, and replaces the agent before the next turn.
@@ -1343,7 +1280,7 @@ function makeProviderThread(input: {
   readonly nativeThreadId: string;
   readonly ownerNodeId?: OrchestrationV2ProviderThread["ownerNodeId"];
   readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
-  readonly itemIdentityVersion?: 2;
+  readonly nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata;
   readonly now: DateTime.Utc;
 }): OrchestrationV2ProviderThread {
   return {
@@ -1369,10 +1306,7 @@ function makeProviderThread(input: {
     handoffIds: [],
     forkedFrom: input.forkedFrom ?? null,
     contextUsage: null,
-    nativeMetadata:
-      input.itemIdentityVersion === undefined
-        ? null
-        : { itemIdentityVersion: input.itemIdentityVersion },
+    nativeMetadata: input.nativeMetadata,
     createdAt: input.now,
     updatedAt: input.now,
   };
@@ -3010,6 +2944,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const contextUsageBySessionId = yield* Ref.make(
           new Map<string, ThreadTokenUsageSnapshot>(),
         );
+        const sessionCosts = makeAcpSessionCosts();
+        const newThreadMetadata = (sessionId: string) => ({
+          ...(itemIdentityVersion === undefined ? {} : { itemIdentityVersion }),
+          ...sessionCosts.savedMetadata(sessionId),
+        });
         const nativeMetadataBySessionId = yield* Ref.make(
           new Map<string, OrchestrationV2ProviderThreadNativeMetadata>(),
         );
@@ -3590,10 +3529,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (yield* Ref.get(contextUsageBySessionId)).get(sessionId) ??
               knownProviderThread.contextUsage ??
               null,
-            nativeMetadata:
-              (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
-              knownProviderThread.nativeMetadata ??
-              null,
+            nativeMetadata: {
+              ...knownProviderThread.nativeMetadata,
+              ...(yield* Ref.get(nativeMetadataBySessionId)).get(sessionId),
+            },
             // The server orders a late report against the turn's closing snapshot by this
             // stamp, and agents can send both within the same millisecond.
             updatedAt:
@@ -5413,7 +5352,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               appThreadId: childThreadId,
               providerSessionId: input.providerSessionId,
               nativeThreadId: childSessionId,
-              ...(itemIdentityVersion === undefined ? {} : { itemIdentityVersion }),
+              nativeMetadata: newThreadMetadata(childSessionId),
               forkedFrom: {
                 providerThreadId: context.input.providerThread.id,
                 providerTurnId: context.providerTurnId,
@@ -7546,6 +7485,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
+        const mergeNativeMetadata = Effect.fnUntraced(function* (
+          sessionId: string,
+          patch: OrchestrationV2ProviderThreadNativeMetadata,
+          context: ActiveAcpTurn | null,
+        ) {
+          const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
+            const merged = { ...current.get(sessionId), ...patch };
+            return [merged, new Map(current).set(sessionId, merged)] as const;
+          });
+          if (context?.nativeThreadId === sessionId) context.nativeMetadata = metadata;
+        });
+
         const handleSessionUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) {
@@ -7619,17 +7570,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = stateEvent.usage;
               }
+              yield* mergeNativeMetadata(
+                notification.sessionId,
+                sessionCosts.savedMetadata(notification.sessionId),
+                context,
+              );
             } else {
-              const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
-                const merged = {
-                  ...current.get(notification.sessionId),
-                  ...stateEvent.metadata,
-                };
-                return [merged, new Map(current).set(notification.sessionId, merged)] as const;
-              });
-              if (context?.nativeThreadId === notification.sessionId) {
-                context.nativeMetadata = metadata;
-              }
+              yield* mergeNativeMetadata(notification.sessionId, stateEvent.metadata, context);
             }
             yield* publishProviderThreadState(notification.sessionId, context);
             return;
@@ -8804,6 +8751,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ) {
                 yield* markSessionCompacted(normalized.sessionId, normalized.update.compactionId);
               }
+              // Turn projection can replay a buffered update, which must not count its cost twice.
+              if (normalized.update.sessionUpdate === "usage_update") {
+                sessionCosts.report(normalized.sessionId, normalized.update.cost);
+              }
               yield* handleSessionUpdate(normalized);
             },
             Effect.mapError(
@@ -9558,6 +9509,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
+            sessionCosts.startNewSession(candidate.sessionId);
             yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
             yield* setActiveSessionSetup(candidate);
             yield* Ref.set(activeSelection, null);
@@ -9635,6 +9587,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           started = yield* startAcpRuntime(input.threadId);
         }
         yield* Ref.set(activeSessionId, started.sessionId);
+        if (started.sessionId !== input.initialNativeThreadId) {
+          sessionCosts.startNewSession(started.sessionId);
+        }
         yield* Ref.set(
           resumedSessionAwaitingFirstPrompt,
           Result.isSuccess(initialStart) &&
@@ -9720,8 +9675,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (
             flavor.applyModelSelection !== undefined ||
             model.length === 0 ||
-            model === "default" ||
-            model === "auto" ||
+            isAgentChosenModel(model) ||
             flavor.customModels?.includes(model) === true
           )
             return;
@@ -10142,7 +10096,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   context.promptUsage,
                   context.subagents.size > 0,
                   status,
-                  flavor.geminiPromptUsage,
                   !followsAgentWorkState && context.promptUsageCount < context.promptSequence,
                 ),
               }),
@@ -10248,6 +10201,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(lastTurnRoute, null);
             }),
           );
+        });
+
+        const sessionModel = Effect.fnUntraced(function* (selected: string) {
+          if (!isAgentChosenModel(selected) || flavor.alwaysSetModel === true) return selected;
+          const reported =
+            findModelConfigOption(yield* runtime.getConfigOptions)?.currentValue ??
+            (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models?.currentModelId;
+          return reported?.trim() || selected;
         });
 
         // Re-applying the thread's mode would undo a deliberate exit, such as leaving plan mode once
@@ -10422,18 +10383,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? undefined
               : yield* flavor.executedModel(context.nativeThreadId);
           const settledTurn = providerTurnPayload(context, settledStatus, now);
-          const turn: OrchestrationV2ProviderTurn =
-            executedModel === undefined
-              ? settledTurn
+          const { inputTokens = 0, outputTokens = 0 } = settledTurn.turnTokenUsage ?? {};
+          const turnCostUsd = sessionCosts.settleTurn(
+            context.nativeThreadId,
+            inputTokens + outputTokens > 0,
+          );
+          const turn: OrchestrationV2ProviderTurn = {
+            ...settledTurn,
+            selectedModel: yield* sessionModel(
+              (yield* Ref.get(activeSelection))?.model ?? context.input.modelSelection.model,
+            ),
+            ...(executedModel === undefined ? {} : { model: executedModel }),
+            ...(settledTurn.turnTokenUsage === undefined
+              ? {}
               : {
-                  ...settledTurn,
-                  model: executedModel,
-                  ...(settledTurn.turnTokenUsage === undefined
-                    ? {}
-                    : {
-                        turnTokenUsage: { ...settledTurn.turnTokenUsage, models: [executedModel] },
-                      }),
-                };
+                  turnTokenUsage: {
+                    ...settledTurn.turnTokenUsage,
+                    ...(executedModel === undefined ? {} : { models: [executedModel] }),
+                    ...(turnCostUsd === undefined ? {} : { reportedCostUsd: turnCostUsd }),
+                  },
+                }),
+          };
+          yield* mergeNativeMetadata(
+            context.nativeThreadId,
+            sessionCosts.savedMetadata(context.nativeThreadId),
+            context,
+          );
           yield* emitProviderEvent({
             type: "provider_turn.updated",
             driver,
@@ -11816,6 +11791,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const rememberedContextUsage = (yield* Ref.get(contextUsageBySessionId)).get(
               requestedSessionId,
             );
+            sessionCosts.startTurn(
+              requestedSessionId,
+              turnInput.providerThread.nativeMetadata?.sessionCostUsd,
+            );
             const rememberedNativeMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(
               requestedSessionId,
             );
@@ -12670,7 +12649,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     appThreadId: threadInput.threadId,
                     providerSessionId: input.providerSessionId,
                     nativeThreadId: sessionId,
-                    ...(itemIdentityVersion === undefined ? {} : { itemIdentityVersion }),
+                    nativeMetadata: newThreadMetadata(sessionId),
                     now,
                   });
                   const contextUsage =
@@ -13321,7 +13300,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       nativeConversationHeadRef: null,
                       nativeMetadata: {
                         ...rollbackInput.providerThread.nativeMetadata,
-                        itemIdentityVersion: 2 as const,
+                        ...newThreadMetadata(replacement.sessionId),
                       },
                       status: "idle" as const,
                       updatedAt: now,
@@ -13389,6 +13368,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   yield* Ref.set(activeInteractionMode, null);
                   itemIdentityVersion = 2;
                   const now = yield* DateTime.now;
+                  // A fork may inherit its source's cost, so its starting total stays unknown.
                   const providerThread = makeProviderThread({
                     driver,
                     providerInstanceId: options.instanceId,
@@ -13396,7 +13376,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     appThreadId: forkInput.targetThreadId,
                     providerSessionId: input.providerSessionId,
                     nativeThreadId: forked.sessionId,
-                    itemIdentityVersion: 2,
+                    nativeMetadata: newThreadMetadata(forked.sessionId),
                     ...(forkInput.ownerNodeId === undefined
                       ? {}
                       : { ownerNodeId: forkInput.ownerNodeId }),

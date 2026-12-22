@@ -59,6 +59,7 @@ import type {
   AcpRegistryModelDiscovery,
 } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
+import { acpUsageReader, type AcpUsageHistory } from "./usage.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
@@ -657,8 +658,13 @@ export type AcpRegistryDriverEnv =
   | Digest.Digest
   | ProviderHost.ProviderHost;
 
-export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> = {
+export const AcpRegistryDriver: ProviderDriver<
+  AcpRegistrySettings,
+  AcpRegistryDriverEnv,
+  AcpUsageHistory
+> = {
   driverKind: DRIVER_KIND,
+  usage: acpUsageReader,
   metadata: {
     displayName: "ACP Registry",
     snapshotOmitsDisplayName: true,

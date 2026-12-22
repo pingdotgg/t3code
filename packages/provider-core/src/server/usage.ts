@@ -14,6 +14,7 @@ export type UsageSpeed = "standard" | "fast" | "ultrafast";
 export interface UsageRecord {
   readonly provider: UsageProviderKind;
   readonly timestampMs: number;
+  readonly agent?: string;
   readonly model: string;
   readonly rateModel?: string;
   readonly sessionId: string;
@@ -24,6 +25,8 @@ export interface UsageRecord {
   readonly speed: UsageSpeed;
   /** Number of underlying model requests summed into a turn summary when > 1. */
   readonly modelCalls?: number;
+  /** The record sums an unknown number of requests, so it is priced below any long-context tier. */
+  readonly unknownModelCalls?: true;
   readonly unresolvedServiceTierTurnId?: string;
   readonly dedupeKey: string | null;
 }
@@ -79,10 +82,14 @@ export interface TranscriptUsageFormat<State> {
   readonly sharedSessionsAcrossFiles?: true;
 }
 
-export interface ProviderUsageInstance<Config> {
+export interface ProviderUsageIdentity<Config> {
   readonly instanceId: ProviderInstanceId;
+  readonly displayName?: string | undefined;
   /** Undefined for invalid stored config; config-independent readers should still read history. */
   readonly config: Config | undefined;
+}
+
+export interface ProviderUsageInstance<Config> extends ProviderUsageIdentity<Config> {
   readonly environment: NodeJS.ProcessEnv;
   readonly configured: boolean;
 }
@@ -113,7 +120,9 @@ export interface ProviderUsageScanInput<Config> {
   readonly stateDir?: string;
 }
 
-interface ProviderUsageRateModel {
+interface ProviderUsageReaderBase<Config> {
+  /** Settings beyond the shared ones that change this instance's rows, for the saved summary. */
+  readonly cacheKey?: (instance: ProviderUsageIdentity<Config>) => string;
   /**
    * The rate-table name for a model ID this provider records with a separate `rateModel`, so
    * usage mapped onto that ID prices like the provider's own records of it.
@@ -122,7 +131,7 @@ interface ProviderUsageRateModel {
 }
 
 export type ProviderUsageReader<Config, R> =
-  | (ProviderUsageRateModel & {
+  | (ProviderUsageReaderBase<Config> & {
       readonly kind: "transcripts";
       readonly provider: UsageProviderKind;
       readonly format: TranscriptUsageFormat<unknown>;
@@ -145,9 +154,11 @@ export type ProviderUsageReader<Config, R> =
         R
       >;
     })
-  | (ProviderUsageRateModel & {
+  | (ProviderUsageReaderBase<Config> & {
       readonly kind: "scan";
       readonly provider: UsageProviderKind;
+      /** Its records of a session, by `sessionId`, are dropped when another reader has that session. */
+      readonly yieldsToOtherReaders?: true;
       /** Fails only when the whole usage read cannot go on; an unreadable source is a status. */
       readonly scan: (
         input: ProviderUsageScanInput<Config>,

@@ -1,6 +1,7 @@
 import { T, useGT, useLocale, Var, plural, part } from "gt-react";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
+import { USAGE_PROVIDERS } from "@t3tools/client-runtime/state/usage-providers";
+import { isModelCostUnknown, usageModelKey, type ModelTotals } from "@t3tools/shared/usageMerge";
 
 import {
   mergeAnsweredUsage,
@@ -26,7 +27,6 @@ import {
   speedCostSegments,
   tokenTypeSegments,
 } from "./usageBreakdown";
-import { PROVIDER_PRESENTATION } from "./usageProviders";
 
 export interface UsageChartWindow {
   readonly days: readonly string[];
@@ -54,12 +54,10 @@ export function UsageModelDialog({
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const usage = mergeAnsweredUsage(
-    environments,
-    (bucket) => bucket.provider === model.provider && bucket.model === model.model,
-  );
+  const modelKey = usageModelKey(model);
+  const usage = mergeAnsweredUsage(environments, (bucket) => usageModelKey(bucket) === modelKey);
   const providers = [model.provider];
-  const presentation = PROVIDER_PRESENTATION[model.provider];
+  const presentation = USAGE_PROVIDERS[model.provider];
   const costUnknown = isModelCostUnknown(model);
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
@@ -90,7 +88,7 @@ export function UsageModelDialog({
             <DialogTitle>{model.model}</DialogTitle>
           </div>
           <DialogDescription>
-            {presentation.label}
+            {model.agent ?? presentation.label}
             {costUnknown
               ? ""
               : ` · ${gt`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost`}`}

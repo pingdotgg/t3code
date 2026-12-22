@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
+import { usageProviderForDriver } from "@t3tools/client-runtime/state/usage-providers";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -45,7 +46,6 @@ import {
   resetLabels,
 } from "./limitLabels.ts";
 import { useProviderColors } from "./usageColors.ts";
-import { usageProviderKind } from "./usageProviders.ts";
 import {
   environmentIdsKey,
   limitsAutoRefreshSetAtom,
@@ -440,7 +440,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
           <PoolWindowRow
             key={`${window.kind}:${window.id}`}
             pool={window}
-            color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+            color={colors[usageProviderForDriver(pool.driver) ?? "codex"]}
             now={now}
             environmentIds={environmentIds}
             heading={inlineHeading ? heading : null}

@@ -467,21 +467,26 @@ interface Contribution {
   readonly bucket: MutableBucket | null;
 }
 
+interface BucketPlace {
+  readonly day: UsageDay;
+  readonly hourIndex: number;
+  readonly provider: UsageRecord["provider"];
+  readonly agent: string | undefined;
+  readonly model: string;
+  readonly source: string;
+}
+
 /** Deduplicates across the whole scan; Claude copies records into resumed/forked transcripts. */
 export class UsageAggregator {
-  readonly #buckets = new Map<string, MutableBucket>();
+  readonly #buckets = new Map<
+    string,
+    { readonly place: BucketPlace; readonly bucket: MutableBucket }
+  >();
   readonly #seen = new Map<string, Contribution>();
   readonly #toDay: (timestampMs: number) => string | null;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
-  #lastBucket: {
-    readonly day: string;
-    readonly hourIndex: number;
-    readonly provider: string;
-    readonly model: string;
-    readonly source: string;
-    readonly bucket: MutableBucket;
-  } | null = null;
+  #lastBucket: { readonly place: BucketPlace; readonly bucket: MutableBucket } | null = null;
 
   constructor(options: AggregateOptions) {
     this.#options = options;
@@ -532,7 +537,14 @@ export class UsageAggregator {
     ) {
       return false;
     }
-    const bucket = this.#bucketFor(entry.day, -1, entry.provider, entry.model, sourcePath ?? "");
+    const bucket = this.#bucketFor({
+      day: entry.day,
+      hourIndex: -1,
+      provider: entry.provider,
+      agent: undefined,
+      model: entry.model,
+      source: sourcePath ?? "",
+    });
     const totals = bucket.totals;
     totals.uncachedInputTokens += entry.totals.uncachedInputTokens;
     totals.cachedInputTokens += entry.totals.cachedInputTokens;
@@ -588,7 +600,14 @@ export class UsageAggregator {
       this.#hourlyWindow === null
         ? -1
         : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / HOUR_MS);
-    return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
+    return this.#bucketFor({
+      day: day as UsageDay,
+      hourIndex,
+      provider: record.provider,
+      agent: record.agent,
+      model: record.model,
+      source,
+    });
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
@@ -608,49 +627,44 @@ export class UsageAggregator {
   }
 
   // Time-ordered records usually reuse the previous bucket; avoid rebuilding its key.
-  #bucketFor(
-    day: string,
-    hourIndex: number,
-    provider: string,
-    model: string,
-    source: string,
-  ): MutableBucket {
+  #bucketFor(place: BucketPlace): MutableBucket {
     const last = this.#lastBucket;
     if (
       last !== null &&
-      last.day === day &&
-      last.hourIndex === hourIndex &&
-      last.provider === provider &&
-      last.model === model &&
-      last.source === source
+      last.place.day === place.day &&
+      last.place.hourIndex === place.hourIndex &&
+      last.place.provider === place.provider &&
+      last.place.agent === place.agent &&
+      last.place.model === place.model &&
+      last.place.source === place.source
     ) {
       return last.bucket;
     }
-    const window = this.#hourlyWindow;
-    const hourStart =
-      window === null ? "" : new Date(window.sinceTimeMs + hourIndex * HOUR_MS).toISOString();
-    const key = `${day}\u0000${hourStart}\u0000${provider}\u0000${model}\u0000${source}`;
-    let bucket = this.#buckets.get(key);
-    if (bucket === undefined) {
-      bucket = {
-        totals: { ...EMPTY_TOTALS },
-        costUsd: 0,
-        cacheSavingsUsd: 0,
-        pricedCachedInputTokens: 0,
-        categoryCostUsd: null,
-        fastCostUsd: 0,
-        ultrafastCostUsd: 0,
-        speedPremiumUsd: 0,
-        records: 0,
-        unpricedRecords: 0,
-        unpricedTokens: 0,
-        providerReportedRecords: 0,
-        sessions: new Set<string>(),
+    const key = `${place.day}\u0000${place.hourIndex}\u0000${place.provider}\u0000${place.agent ?? ""}\u0000${place.model}\u0000${place.source}`;
+    let entry = this.#buckets.get(key);
+    if (entry === undefined) {
+      entry = {
+        place,
+        bucket: {
+          totals: { ...EMPTY_TOTALS },
+          costUsd: 0,
+          cacheSavingsUsd: 0,
+          pricedCachedInputTokens: 0,
+          categoryCostUsd: null,
+          fastCostUsd: 0,
+          ultrafastCostUsd: 0,
+          speedPremiumUsd: 0,
+          records: 0,
+          unpricedRecords: 0,
+          unpricedTokens: 0,
+          providerReportedRecords: 0,
+          sessions: new Set<string>(),
+        },
       };
-      this.#buckets.set(key, bucket);
+      this.#buckets.set(key, entry);
     }
-    this.#lastBucket = { day, hourIndex, provider, model, source, bucket };
-    return bucket;
+    this.#lastBucket = entry;
+    return entry.bucket;
   }
 
   finish(): AggregateResult {
@@ -659,22 +673,21 @@ export class UsageAggregator {
     }
     this.#seen.clear();
     const buckets: UsageBucket[] = [];
-    for (const [key, bucket] of this.#buckets) {
-      const [day = "", hourStart = "", provider = ""] = key.split("\u0000", 3);
-      const modelStart = day.length + hourStart.length + provider.length + 3;
-      const sourceSeparator = key.lastIndexOf("\u0000");
-      const model = key.slice(modelStart, sourceSeparator);
-      const sourcePath = key.slice(sourceSeparator + 1);
+    const window = this.#hourlyWindow;
+    for (const { place, bucket } of this.#buckets.values()) {
       const category = bucket.categoryCostUsd;
       const fastCostUsd = roundUsd(bucket.fastCostUsd);
       const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
       const speedPremiumUsd = roundUsd(bucket.speedPremiumUsd);
       buckets.push({
-        day: day as UsageDay,
-        ...(hourStart === "" ? {} : { hourStart }),
-        provider: provider as UsageBucket["provider"],
-        model,
-        ...(sourcePath === "" ? {} : { sourcePath }),
+        day: place.day,
+        ...(window === null
+          ? {}
+          : { hourStart: new Date(window.sinceTimeMs + place.hourIndex * HOUR_MS).toISOString() }),
+        provider: place.provider,
+        ...(place.agent === undefined ? {} : { agent: place.agent }),
+        model: place.model,
+        ...(place.source === "" ? {} : { sourcePath: place.source }),
         totals: { ...bucket.totals },
         costUsd: bucket.costUsd,
         cacheSavingsUsd: bucket.cacheSavingsUsd,
@@ -706,6 +719,7 @@ export class UsageAggregator {
         a.day.localeCompare(b.day) ||
         (a.hourStart ?? "").localeCompare(b.hourStart ?? "") ||
         a.provider.localeCompare(b.provider) ||
+        (a.agent ?? "").localeCompare(b.agent ?? "") ||
         a.model.localeCompare(b.model),
     );
 

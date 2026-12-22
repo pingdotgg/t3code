@@ -42,7 +42,9 @@ File reads and searches never wait for approval. Devin runs commands in T3 Code 
 
 ## Token usage
 
-T3 Code records per-turn token usage from any ACP agent that returns standard `PromptResponse.usage` counters (leaving turns as unavailable when an agent omits `usage`). Older agents that report cumulative session totals instead of per-turn counters can inflate recorded turn totals until fixed upstream.
+See each agent's tokens and costs in [Usage](./usage.md) after you allow **Usage access** for it.
+
+T3 Code records per-turn token usage from any ACP agent that returns standard `PromptResponse.usage` counters (leaving turns as unavailable when an agent omits `usage`). Agents that report running session totals instead of per-turn counters inflate the recorded tokens and estimated costs, more so in longer sessions. GitHub Copilot is one of them; [github/copilot-cli#5791](https://github.com/github/copilot-cli/issues/5791) asks for counters that would fix this.
 
 ## Checkpoints
 

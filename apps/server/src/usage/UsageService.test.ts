@@ -45,6 +45,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as AcpUsageHistory from "./AcpUsageHistory.ts";
 import * as CodexUsageHistory from "./CodexUsageHistory.ts";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
@@ -272,7 +273,11 @@ const layerService = (input: {
       ),
     ),
     Layer.provideMerge(ProviderHostLive.layer),
-    Layer.provideMerge(CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
+    Layer.provideMerge(
+      Layer.mergeAll(CodexUsageHistory.layer, AcpUsageHistory.layer).pipe(
+        Layer.provideMerge(Sqlite.layerMemory),
+      ),
+    ),
     Layer.provideMerge(
       BackgroundPolicy.layer.pipe(
         Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
@@ -513,7 +518,161 @@ describe("Codex usage history", () => {
   );
 });
 
+const seedAcpTurn = (input: {
+  id: string;
+  instanceId: string;
+  completedAt?: string;
+  usage: Readonly<Record<string, unknown>>;
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { id, instanceId } = input;
+    const row = { thread_id: `thread-${id}`, status: "completed" };
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+      ...row,
+      attempt_id: `attempt-${id}`,
+      run_id: `run-${id}`,
+      attempt_ordinal: 1,
+      root_node_id: `node-${id}`,
+      provider: "acpRegistry",
+      provider_instance_id: instanceId,
+      provider_thread_id: `provider-thread-${id}`,
+      payload_json: encodeUnknownJsonString({ nativeThreadId: id }),
+    })}`;
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
+      ...row,
+      provider_turn_id: `turn-${id}`,
+      provider_thread_id: `provider-thread-${id}`,
+      node_id: `node-${id}`,
+      run_attempt_id: `attempt-${id}`,
+      ordinal: 1,
+      completed_at: input.completedAt ?? "2026-08-01T10:00:00.000Z",
+      payload_json: encodeUnknownJsonString({
+        nativeTurnRef: { driver: "acpRegistry", nativeId: id, strength: "weak" },
+        selectedModel: "swe-2",
+        turnTokenUsage: { usageScope: "main_agent", hasSubagents: false, ...input.usage },
+      }),
+    })}`;
+  });
+
 describe("UsageService", () => {
+  it.effect(
+    "counts recorded ACP turns per agent, except sessions counted from the agent's own history",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings, transcript } = yield* setup;
+        yield* TestClock.setTime(Date.parse("2026-08-01T10:00:00Z"));
+        const acpRegistry = (displayName: string, config: Readonly<Record<string, unknown>>) => ({
+          driver: ProviderDriverKind.make("acpRegistry"),
+          displayName,
+          config,
+        });
+        yield* Effect.gen(function* () {
+          const complete = { usageStatus: "complete", inputTokens: 100, outputTokens: 5 };
+          yield* seedAcpTurn({
+            id: "cached",
+            instanceId: "devin",
+            usage: { ...complete, inputTokens: 300_080, cachedInputTokens: 80 },
+          });
+          yield* seedAcpTurn({
+            id: "costed",
+            instanceId: "local",
+            usage: { ...complete, reportedCostUsd: 0.25 },
+          });
+          yield* seedAcpTurn({
+            id: "silent",
+            instanceId: "devin",
+            usage: { usageStatus: "unavailable" },
+          });
+          yield* seedAcpTurn({
+            id: "old",
+            instanceId: "devin",
+            completedAt: "2026-07-01T10:00:00.000Z",
+            usage: complete,
+          });
+          yield* seedAcpTurn({ id: "claude", instanceId: "claude-acp", usage: complete });
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-fable-5", "claude")),
+          );
+
+          const service = yield* UsageService.make;
+          const { buckets, sources } = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(
+            buckets.map(({ provider, agent, model, totals, costUsd, costSource, records }) => ({
+              provider,
+              agent,
+              model,
+              input: [totals.uncachedInputTokens, totals.cachedInputTokens],
+              costUsd,
+              costSource,
+              records,
+            })),
+            [
+              {
+                provider: "acp",
+                agent: "Devin",
+                model: "swe-2",
+                input: [300_000, 80],
+                costUsd: 300_085 * 2 ** -20,
+                costSource: "modelPriced",
+                records: 1,
+              },
+              {
+                provider: "acp",
+                agent: "My agent",
+                model: "swe-2",
+                input: [100, 0],
+                costUsd: 0.25,
+                costSource: "providerReported",
+                records: 1,
+              },
+              {
+                provider: "claude",
+                agent: undefined,
+                model: "claude-fable-5",
+                input: [10, 0],
+                costUsd: 0,
+                costSource: "unpriced",
+                records: 1,
+              },
+            ],
+          );
+          assert.strictEqual(
+            sources.find((source) => source.fingerprint.provider === "acp")?.status,
+            "ok",
+          );
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-acp",
+              home,
+              ratesDocument: {
+                "swe-2": {
+                  input_cost_per_token: 2 ** -20,
+                  output_cost_per_token: 2 ** -20,
+                  input_cost_per_token_above_200k_tokens: 2 ** -19,
+                  output_cost_per_token_above_200k_tokens: 2 ** -19,
+                },
+              },
+              settings: {
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("devin")]: acpRegistry("Devin", { agentId: "devin" }),
+                  [ProviderInstanceId.make("local")]: acpRegistry("My agent", {
+                    source: "local",
+                    commandPath: "/opt/my-agent",
+                  }),
+                  [ProviderInstanceId.make("claude-acp")]: acpRegistry("Claude", {
+                    agentId: "claude-acp",
+                  }),
+                },
+              },
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "isolates sample receipts when another Codex instance is unasked, denied or disabled",
     () =>

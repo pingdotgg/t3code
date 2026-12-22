@@ -1,5 +1,9 @@
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
+import {
+  USAGE_PROVIDERS,
+  USAGE_PROVIDER_ORDER,
+} from "@t3tools/client-runtime/state/usage-providers";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
@@ -26,6 +30,7 @@ import {
 import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
+  usageModelKey,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
@@ -109,12 +114,7 @@ import {
   resolveUsageShortcut,
   type UsageMetric,
 } from "./usageShortcuts";
-import {
-  PROVIDER_ORDER,
-  PROVIDER_PRESENTATION,
-  providersWithUsage,
-  rankProvidersByMetric,
-} from "./usageProviders";
+import { PROVIDER_COLORS, providersWithUsage, rankProvidersByMetric } from "./usageProviders";
 import {
   readUsagePagePreferences,
   saveUsagePagePreferences,
@@ -129,7 +129,7 @@ function isUsageWindowDays(value: number): value is UsagePagePreferences["window
   return WINDOW_OPTIONS.some((option) => option.days === value);
 }
 
-const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
+const providerLabel = (provider: UsageProviderKind) => USAGE_PROVIDERS[provider].label;
 
 function usageLoading(
   showingKept: boolean,
@@ -173,7 +173,7 @@ function UsageModelDialogHost({
   const model =
     selectedKey === null
       ? undefined
-      : models.find((candidate) => `${candidate.provider}:${candidate.model}` === selectedKey);
+      : models.find((candidate) => usageModelKey(candidate) === selectedKey);
   if (model === undefined) return null;
   return (
     <UsageModelDialog
@@ -664,12 +664,14 @@ function UsageOverview({
   const loadingPartial = loading.partial === true;
   const unpricedShare = formatPercent(merged.costQuality.unpricedShare, undefined, locale);
   const loadingProviders = new Set(
-    PROVIDER_ORDER.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
+    USAGE_PROVIDER_ORDER.filter(
+      (provider) => loading.everyProvider || loading.providers.has(provider),
+    ),
   );
   const providersWithData = new Set(providersWithUsage(merged.providers));
   // Only loading.providers excludes hidden providers without data. Filter a fresh array so the compiler can
   // cache independently.
-  const activeProviders = [...PROVIDER_ORDER].filter(
+  const activeProviders = [...USAGE_PROVIDER_ORDER].filter(
     (provider) => providersWithData.has(provider) || loading.providers.has(provider),
   );
   const chartLoadingProviders = new Set(
@@ -777,12 +779,12 @@ function UsageOverview({
                       aria-hidden
                       className="size-2 shrink-0 rounded-full"
                       style={{
-                        backgroundColor: PROVIDER_PRESENTATION[provider].color,
+                        backgroundColor: PROVIDER_COLORS[provider],
                       }}
                     />
                     <ProviderMark provider={provider} className="size-4" />
                     <span className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
+                      <span className="truncate">{USAGE_PROVIDERS[provider].label}</span>
                       <span
                         className={cn(
                           "shrink-0 whitespace-nowrap text-2xs text-muted-foreground tabular-nums",
@@ -973,7 +975,7 @@ function UsageOverview({
                 </tr>
               ) : (
                 breakdownModels.map((model, index) => {
-                  const key = `${model.provider}:${model.model}`;
+                  const key = usageModelKey(model);
                   const value = metric === "tokens" ? model.totalTokens : model.costUsd;
                   const hasBar = value > 0 && breakdownPeak > 0;
                   const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
@@ -994,7 +996,12 @@ function UsageOverview({
                           )}
                         >
                           <ProviderMark provider={model.provider} className="size-3.5" />
-                          {model.model}
+                          <span>
+                            {model.model}
+                            {model.agent === undefined ? null : (
+                              <span className="text-muted-foreground"> · {model.agent}</span>
+                            )}
+                          </span>
                         </button>
                         {hasBar ? (
                           <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
@@ -1002,7 +1009,7 @@ function UsageOverview({
                               className="h-full rounded-full"
                               style={{
                                 width: `max(0.5rem, ${(value / breakdownPeak) * 100}%)`,
-                                backgroundColor: PROVIDER_PRESENTATION[model.provider].color,
+                                backgroundColor: PROVIDER_COLORS[model.provider],
                               }}
                             />
                           </div>
@@ -1045,7 +1052,7 @@ function UsageOverview({
                   <th className="py-2 pl-2 font-normal">{shownHourly ? gt`Hour` : gt`Day`}</th>
                   {activeProviders.map((provider) => (
                     <th key={provider} className="py-2 pl-4 text-right font-normal">
-                      {PROVIDER_PRESENTATION[provider].label}
+                      {USAGE_PROVIDERS[provider].label}
                     </th>
                   ))}
                   <th className="py-2 pl-4 text-right font-normal">
@@ -1129,7 +1136,7 @@ function ProviderMark({
   readonly provider: UsageProviderKind;
   readonly className: string;
 }) {
-  const presentation = PROVIDER_PRESENTATION[provider];
+  const presentation = USAGE_PROVIDERS[provider];
   return (
     <ProviderInstanceIcon
       driverKind={presentation.driverKind}
@@ -1400,14 +1407,14 @@ function UsageProviderFilter({
   readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
 }) {
   const gt = useGT();
-  const visible = PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
+  const visible = USAGE_PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
   const label =
-    visible.length === PROVIDER_ORDER.length
+    visible.length === USAGE_PROVIDER_ORDER.length
       ? gt`All providers`
       : visible.length === 0
         ? gt`No providers`
         : visible.length === 1
-          ? PROVIDER_PRESENTATION[visible[0]!].label
+          ? USAGE_PROVIDERS[visible[0]!].label
           : gt`${plural(
               { count: visible.length },
               {
@@ -1429,19 +1436,19 @@ function UsageProviderFilter({
         <MenuCheckboxItem
           checked={hiddenProviders.size === 0}
           closeOnClick={false}
-          onCheckedChange={(checked) => onChange(checked ? [] : PROVIDER_ORDER)}
+          onCheckedChange={(checked) => onChange(checked ? [] : USAGE_PROVIDER_ORDER)}
         >
           <T>All providers</T>
         </MenuCheckboxItem>
         <MenuSeparator />
-        {PROVIDER_ORDER.map((provider) => (
+        {USAGE_PROVIDER_ORDER.map((provider) => (
           <MenuCheckboxItem
             key={provider}
             checked={!hiddenProviders.has(provider)}
             closeOnClick={false}
             onCheckedChange={(checked) =>
               onChange(
-                PROVIDER_ORDER.filter((entry) =>
+                USAGE_PROVIDER_ORDER.filter((entry) =>
                   entry === provider ? !checked : hiddenProviders.has(entry),
                 ),
               )
@@ -1449,7 +1456,7 @@ function UsageProviderFilter({
           >
             <span className="flex min-w-0 items-center gap-2">
               <ProviderMark provider={provider} className="size-3.5" />
-              <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
+              <span className="truncate">{USAGE_PROVIDERS[provider].label}</span>
             </span>
           </MenuCheckboxItem>
         ))}
@@ -1468,7 +1475,7 @@ function UsageSkeleton() {
             <Skeleton className="h-10 w-36" />
             <Skeleton className="h-4 w-32" />
           </div>
-          {PROVIDER_ORDER.map((provider) => (
+          {USAGE_PROVIDER_ORDER.map((provider) => (
             <div key={provider} className="flex flex-col gap-1">
               <div className="flex min-h-5 items-center justify-between gap-4">
                 <span className="flex items-center gap-2">

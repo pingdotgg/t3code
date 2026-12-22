@@ -1,3 +1,4 @@
+import { usageProviderColors } from "@t3tools/client-runtime/state/usage-providers";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectLimitAccounts,
@@ -11,7 +12,6 @@ import { type M, mSource, msg, plural, part } from "gt-react-native";
 
 import type { MessageResolver } from "../i18n/messages";
 
-import { providerColors } from "../features/usage/providerColors";
 import type { WidgetTheme } from "./widgetTheme";
 
 /**
@@ -233,7 +233,10 @@ function subscriptionUsageProps(
         const pool = pools.find((candidate) => candidate.driver === driver);
         const name = driver === "codex" ? "Codex" : "Claude";
         const kind = driver === "codex" ? "codex" : "claude";
-        const colors = { light: providerColors("light")[kind], dark: providerColors("dark")[kind] };
+        const colors = {
+          light: usageProviderColors("light")[kind],
+          dark: usageProviderColors("dark")[kind],
+        };
         if (!pool)
           return {
             name,

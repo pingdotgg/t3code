@@ -1224,12 +1224,14 @@ export function createServerEnvironmentAtoms<R, E>(
         Object.keys(aliases)
           .sort()
           .map((model) => [model, aliases[model]]),
-        // The server scans only enabled instances whose usage access is allowed.
+        // The server scans only enabled instances whose usage access is allowed, and names ACP rows
+        // after their instance.
         Object.entries(instances)
           .map(([id, instance]) => [
             id,
             resolveProviderInstanceEnabled(instance),
             instance.usageAccess,
+            instance.displayName,
           ])
           .sort(([a], [b]) => String(a).localeCompare(String(b))),
       ]);
