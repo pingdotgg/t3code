@@ -3579,6 +3579,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Desactivada",
+  "990b6a78dc878559": "Mínima",
+  "d4c47b2921ebb786": "Completa",
+  "928306326d4ebe04": "No envía datos de uso, informes de errores ni diagnósticos.",
+  "e2975947d89f00fb": "Envía datos de uso básicos, como los proveedores y modelos que usas.",
+  "22f223ff60f70712": "También envía informes de errores, datos de rendimiento y nombres de modelos personalizados.",
+  "501567d807c92c56": "T3 Code es de código abierto. La telemetría nos indica cuántas personas lo usan y qué proveedores y modelos utilizan.",
   "f5655e9e3559a718": "Trabajando",
   "8f87dd57633cf866": "Necesita aprobación",
   "775c4a4f12684201": "Necesita tu respuesta",
@@ -6651,6 +6658,8 @@
   "b10f802fa3f8a882": "Prueba a responder cuando se resuelva la conexión o la entrada pendiente.",
   "837993cecee361ca": "Conversación",
   "8199deb7ae65312b": "Hilo principal",
+  "da7eaac788ee189c": ["Bifurcado de ", ["title"]],
+  "9387a8ef7971f6fa": ["Iniciado por ", ["title"]],
   "0e6e50ef4a7327bf": "Paso de la ejecución del flujo de trabajo",
   "dbd3febb5f3e109a": "Abrir ejecución",
   "687716a9a272fdbc": ["No se pudo descargar ", ["name"]],
@@ -6660,6 +6669,8 @@
   "730483f0d07d3c11": "El cuadro de mensaje está ocupado; vuelve a intentarlo cuando esté listo.",
   "271a3606de81e9f3": "Los mensajes de apps necesitan un hilo iniciado.",
   "94dd8557c6472b2a": "No se pudo enviar el mensaje de la app.",
+  "b0cfab8608b4fb40": ["Abrir la ejecución del flujo de trabajo: ", ["title"]],
+  "06833c1a3d034eac": "Hilo de origen",
   "a3bf0c85c10be78d": "Los chats laterales no pueden iniciar chats laterales.",
   "809d0e3585ae77f9": "Los hilos de subagentes no pueden iniciar chats laterales.",
   "2bf8fbd744403f7e": "Los chats laterales aún no están listos. Vuelve a intentarlo en un momento.",
@@ -10423,7 +10434,6 @@
   "aa48b4d278b7fae5": "Editando en el cuadro de mensaje",
   "49414ffb9aed57ab": "Quitar de la cola",
   "de5c52c3f47ff209": "Enviado por T3 Code",
-  "ded43a280aed9f20": "Abrir hilo",
   "7635dd64bbbe10ec": "Abrir automatización",
   "6f0e108a57a89d78": "Pull requests no disponibles",
   "41a63028636d3638": "Actualiza el servidor de T3 Code de este entorno para explorar pull requests.",
@@ -10845,6 +10855,7 @@
   "70821a606b7a7b4f": "Detener todo el flujo de trabajo",
   "14172f88d51d8511": "Falló",
   "2a61b633ec5035a5": "Aún no hay agentes",
+  "ef739f0494c3851b": ["Abrir el hilo ", ["title"]],
   "46a1f59b084a6fbe": "Iniciando",
   "9d5919ee08628e3e": "En ejecución",
   "e5a415ec6e6134ad": "En cola",
@@ -10869,9 +10880,8 @@
   "a0670e2dc3d3c7af": ["Abrir en ", ["label"]],
   "658f0fb266dfb29d": "No se pudo abrir el hilo principal",
   "7e2cba596d81ca14": "El hilo principal se eliminó",
-  "d31763024acacb68": ["Delegado desde ", ["label"], ". Conéctate para abrir el hilo principal."],
-  "31c8f30f37ec949b": "Delegado desde un entorno vinculado. Conéctate a él para abrir el hilo principal.",
   "a11ac76703e592b9": ["Abrir el agente principal en ", ["label"]],
+  "d888e308d64709c6": "Abrir el agente principal en un entorno vinculado",
   "2f1833ad03b2c8e2": "Agentes anteriores",
   "a5e8accd9ab1ecdd": "No se pudo fusionar de vuelta",
   "23d9cb78e50a71b5": "No se pudo desconectar la sesión del agente",
@@ -10987,15 +10997,18 @@
   "ff8499f923b0d7d6": "Hilo movido desde",
   "f58539dda26ef3a3": "Hilo movido",
   "bec2ae5558e973aa": "desde otra máquina",
+  "dd551f89d570c20b": "Abrir el hilo original",
   "071df873d735b899": "Agente",
   "a15d535be88d2ed9": "La instantánea es demasiado grande para copiarla.",
   "dfcaa7a8efd41b6e": "Tú",
   "62ded9fcbceb5b7b": [["name"], " (invitado)"],
   "2f61fd8d7d7dc60d": "Esperando a que el agente lea esto. Lee las redirecciones entre pasos, cuando termina un comando en ejecución.",
+  "c200964be0b383bb": "Se detuvo antes de que el agente confirmara la lectura. Es posible que el mensaje no se haya entregado.",
   "90005ecaf617a07c": "Se puso en cola y luego se promovió para redirigir el turno activo",
   "ad7ed8b0d622f0f2": "Redirigió el turno activo",
   "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "7aed2deab99c1f43": "Redirección",
+  "70e007bc58648755": "Cancelado",
   "6e597eeb80483dda": "Editar desde aquí",
   "5b30ae788fdc4fd0": "Enviando…",
   "835b802a3c6cb7ef": [
@@ -11114,6 +11127,7 @@
     }
   ],
   "91aadfc843c600de": "Verificar cuenta de Google",
+  "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "respondido por" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "Abrir chat",
   "3a02a2fef4bc8115": "Actividad",
   "2e3883e61e916493": "imagen",
@@ -12876,7 +12890,15 @@
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Participación",
-  "5bcb1854d06fdb27": [["hidden"], " ocultos"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " ocultos"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Cualquiera",
   "2b234896c0ffea22": [
     [
@@ -13233,6 +13255,7 @@
   "43849f5989514f7f": "Configura tus agentes.",
   "5305bbc5e369b63b": ["Configura tus agentes en ", ["computer"], "."],
   "379879dcccc4b8de": "Instala, inicia sesión, pega un código.",
+  "da747dbbf25cb77b": ["Sin cambios: ", ["names"], "."],
   "1c91c20dd24869e1": ["No se pudo activar ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Activar: ", ["agent"]],
@@ -13337,17 +13360,13 @@
   ],
   "e91952ce5869d80c": "ahora",
   "216ab7514aea1d61": "Empezar sin agente",
-  "3ea437f214bc0c1d": "Volver",
-  "b089e0792d542bed": [
-    "T3 Code recopila datos de uso del producto seudonimizados para mejorar la app. Para desactivarlo, consulta la",
+  "eaedd21a082e28dd": [
+    "T3 Code recopila datos de uso del producto seudonimizados para mejorar la app. Para cambiar el nivel o desactivarlo, abre Ajustes. Para más detalles, consulta la",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "política de privacidad"
-    },
+    { "t": "a", "i": 1, "c": "política de privacidad" },
     "."
   ],
+  "3ea437f214bc0c1d": "Volver",
   "b33f35083757b42c": [
     "Consulta la",
     " ",
@@ -18955,6 +18974,7 @@
       "i": 1
     }
   ],
+  "95b576909ec269d0": ["Programada por", " ", { "i": 1, "v": "v" }],
   "f2a687289f3b3c81": "Entregas",
   "fdf273ca647a967f": "Eliminar",
   "bb8f728be563f991": [
@@ -19259,6 +19279,7 @@
   "62510e88066336b3": "Restablecer el idioma al valor predeterminado",
   "3f671ca6449aa067": "Restablecer el formato de hora al valor predeterminado",
   "f2450e56e5c042ec": "Formato de marca de tiempo",
+  "63d8ab81051a8bf2": "Privacidad y telemetría",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter para prompts de varias líneas"],
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter siempre"],
   "0c806b0d379af99e": "Muestra el Markdown con formato mientras escribes.",
@@ -20416,6 +20437,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Bloqueada por ", ["source"]],
+  "7f88501bdc37dd74": "Versión anterior",
+  "91918dfbe73ab070": "En pausa hasta que responda su shell de inicio de sesión",
+  "97f824a265ee1e18": "La telemetría está desactivada en este equipo.",
+  "6cbc054cf15f1091": "¿Desactivar la telemetría?",
+  "c80d8d0fee52ffa6": ["¿Usar la telemetría ", ["level"], "?"],
+  "f9a8bf7a0e75f97a": ["Se aplica a: ", ["names"], "."],
+  "688280f8a1e75025": "Desactivar",
+  "0ee7299e06421f87": ["Usar ", ["level"]],
+  "2521a9e6a981eb30": "Nivel de telemetría",
+  "5fbc215fa4304404": "Enviar más también desde",
+  "22b99825e8a1eb24": "Más información",
+  "16d979b18d797ea4": "Aplicar en todas partes",
   "97585565390197f6": "Descartar",
   "9d751177d2dfe094": "Conectar",
   "1be0173cb31a7f78": "Usarlo",
@@ -21335,6 +21369,8 @@
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
   "0aa70bdc67e51816": "notificación sonido silencio finalización terminado aprobación respuesta fallo",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
+  "6cb68f069d92ec24": "Telemetría",
+  "5d54f2709400fd46": "privacidad analítica datos de uso seguimiento exclusión diagnósticos informes de fallos desactivada mínima completa",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "marca de tiempo reloj configuración regional sistema navegador so 12 horas 24 horas",
   "91e5a5c66217e7d0": "salida token párrafo en búfer esperar turno heredado",

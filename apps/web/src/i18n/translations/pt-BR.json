@@ -3585,6 +3585,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Desativada",
+  "990b6a78dc878559": "Mínima",
+  "d4c47b2921ebb786": "Completa",
+  "928306326d4ebe04": "Não envia dados de uso, relatórios de erros nem diagnósticos.",
+  "e2975947d89f00fb": "Envia dados básicos de uso, como os provedores e modelos que você usa.",
+  "22f223ff60f70712": "Também envia relatórios de erros, dados de desempenho e nomes de modelos personalizados.",
+  "501567d807c92c56": "O T3 Code é de código aberto. A telemetria nos mostra quantas pessoas o usam e quais provedores e modelos elas utilizam.",
   "f5655e9e3559a718": "Trabalhando",
   "8f87dd57633cf866": "Precisa de aprovação",
   "775c4a4f12684201": "Precisa da sua resposta",
@@ -6658,6 +6665,8 @@
   "b10f802fa3f8a882": "Tente responder depois que a conexão ou a resposta pendente for resolvida.",
   "837993cecee361ca": "Conversa",
   "8199deb7ae65312b": "Thread principal",
+  "da7eaac788ee189c": ["Fork de ", ["title"]],
+  "9387a8ef7971f6fa": ["Iniciada por ", ["title"]],
   "0e6e50ef4a7327bf": "Etapa da execução do workflow",
   "dbd3febb5f3e109a": "Abrir execução",
   "687716a9a272fdbc": ["Não foi possível baixar ", ["name"]],
@@ -6667,6 +6676,8 @@
   "730483f0d07d3c11": "O editor de mensagens está ocupado; tente novamente quando estiver pronto.",
   "271a3606de81e9f3": "Mensagens de apps precisam de uma thread iniciada.",
   "94dd8557c6472b2a": "Não foi possível enviar a mensagem do app.",
+  "b0cfab8608b4fb40": ["Abrir a execução do workflow: ", ["title"]],
+  "06833c1a3d034eac": "Thread de origem",
   "a3bf0c85c10be78d": "Chats paralelos não podem iniciar chats paralelos.",
   "809d0e3585ae77f9": "Threads de subagentes não podem iniciar chats paralelos.",
   "2bf8fbd744403f7e": "Os chats paralelos ainda não estão prontos. Tente novamente em instantes.",
@@ -10464,7 +10475,6 @@
   "aa48b4d278b7fae5": "Editando no editor de mensagens",
   "49414ffb9aed57ab": "Remover da fila",
   "de5c52c3f47ff209": "Enviado pelo T3 Code",
-  "ded43a280aed9f20": "Abrir thread",
   "7635dd64bbbe10ec": "Abrir automação",
   "6f0e108a57a89d78": "Pull requests indisponíveis",
   "41a63028636d3638": "Atualize o servidor do T3 Code deste ambiente para navegar pelos pull requests.",
@@ -10885,6 +10895,7 @@
   "70821a606b7a7b4f": "Parar todo o workflow",
   "14172f88d51d8511": "Com falha",
   "2a61b633ec5035a5": "Nenhum agente ainda",
+  "ef739f0494c3851b": ["Abrir a thread ", ["title"]],
   "46a1f59b084a6fbe": "Iniciando",
   "9d5919ee08628e3e": "Executando",
   "e5a415ec6e6134ad": "Na fila",
@@ -10909,13 +10920,8 @@
   "a0670e2dc3d3c7af": ["Abrir em ", ["label"]],
   "658f0fb266dfb29d": "Não foi possível abrir a thread principal",
   "7e2cba596d81ca14": "A thread principal foi excluída",
-  "d31763024acacb68": [
-    "Delegada de ",
-    ["label"],
-    ". Conecte-se a ele para abrir a thread principal."
-  ],
-  "31c8f30f37ec949b": "Delegada de um ambiente vinculado. Conecte-se a ele para abrir a thread principal.",
   "a11ac76703e592b9": ["Abrir o agente principal em ", ["label"]],
+  "d888e308d64709c6": "Abrir o agente principal em um ambiente vinculado",
   "2f1833ad03b2c8e2": "Agentes anteriores",
   "a5e8accd9ab1ecdd": "Não foi possível mesclar de volta",
   "23d9cb78e50a71b5": "Não foi possível desconectar a sessão do agente",
@@ -11031,15 +11037,18 @@
   "ff8499f923b0d7d6": "Thread movida de",
   "f58539dda26ef3a3": "Thread movida",
   "bec2ae5558e973aa": "de outra máquina",
+  "dd551f89d570c20b": "Abrir a thread original",
   "071df873d735b899": "Agente",
   "a15d535be88d2ed9": "O snapshot é grande demais para copiar.",
   "dfcaa7a8efd41b6e": "Você",
   "62ded9fcbceb5b7b": [["name"], " (convidado)"],
   "2f61fd8d7d7dc60d": "Aguardando o agente ler isto. Ele lê os direcionamentos entre as etapas, depois que um comando em execução termina.",
+  "c200964be0b383bb": "Interrompido antes de o agente confirmar a leitura. A mensagem pode não ter sido entregue.",
   "90005ecaf617a07c": "Estava na fila e depois foi promovido para direcionar o turno ativo",
   "ad7ed8b0d622f0f2": "Direcionou o turno ativo",
   "5661986afecc9e5e": "Direcionamento · aguardando leitura",
   "7aed2deab99c1f43": "Direcionamento",
+  "70e007bc58648755": "Cancelado",
   "6e597eeb80483dda": "Editar a partir daqui",
   "5b30ae788fdc4fd0": "Enviando…",
   "835b802a3c6cb7ef": [
@@ -11154,6 +11163,7 @@
     }
   ],
   "91aadfc843c600de": "Verificar conta Google",
+  "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "respondida por" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "Abrir chat",
   "3a02a2fef4bc8115": "Atividade",
   "2e3883e61e916493": "imagem",
@@ -12918,7 +12928,15 @@
   "9d82ebf35bfb4043": "Nada aconteceu aqui ainda.",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Envolvimento",
-  "5bcb1854d06fdb27": [["hidden"], " ocultos"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " ocultos"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Qualquer",
   "2b234896c0ffea22": [
     [
@@ -13275,6 +13293,7 @@
   "43849f5989514f7f": "Configure seus agentes.",
   "5305bbc5e369b63b": ["Configure seus agentes em ", ["computer"], "."],
   "379879dcccc4b8de": "Instale, entre, cole um código.",
+  "da747dbbf25cb77b": ["Não alterado: ", ["names"], "."],
   "1c91c20dd24869e1": ["Não foi possível ativar ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Ativar: ", ["agent"]],
@@ -13371,17 +13390,13 @@
   ],
   "e91952ce5869d80c": "agora",
   "216ab7514aea1d61": "Começar sem agente",
-  "3ea437f214bc0c1d": "Voltar",
-  "b089e0792d542bed": [
-    "O T3 Code coleta dados de uso do produto pseudonimizados para melhorar o app. Para recusar, consulte a",
+  "eaedd21a082e28dd": [
+    "O T3 Code coleta dados de uso do produto pseudonimizados para melhorar o app. Para mudar o nível ou desativar, abra os Ajustes. Para mais detalhes, consulte a",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "política de privacidade"
-    },
+    { "t": "a", "i": 1, "c": "política de privacidade" },
     "."
   ],
+  "3ea437f214bc0c1d": "Voltar",
   "b33f35083757b42c": [
     "Consulte a",
     " ",
@@ -18986,6 +19001,7 @@
       "i": 1
     }
   ],
+  "95b576909ec269d0": ["Agendada por", " ", { "i": 1, "v": "v" }],
   "f2a687289f3b3c81": "Entregas",
   "fdf273ca647a967f": "Excluir",
   "bb8f728be563f991": [
@@ -19290,6 +19306,7 @@
   "62510e88066336b3": "Redefinir o idioma para o padrão",
   "3f671ca6449aa067": "Redefinir o formato de horário para o padrão",
   "f2450e56e5c042ec": "Formato de horário",
+  "63d8ab81051a8bf2": "Privacidade e telemetria",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter para prompts de várias linhas"],
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter sempre"],
   "0c806b0d379af99e": "Mostra o Markdown formatado enquanto você digita.",
@@ -20450,6 +20467,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Bloqueada por ", ["source"]],
+  "7f88501bdc37dd74": "Versão antiga",
+  "91918dfbe73ab070": "Pausada até o shell de login responder",
+  "97f824a265ee1e18": "A telemetria está desativada neste computador.",
+  "6cbc054cf15f1091": "Desativar a telemetria?",
+  "c80d8d0fee52ffa6": ["Usar a telemetria ", ["level"], "?"],
+  "f9a8bf7a0e75f97a": ["Aplica-se a: ", ["names"], "."],
+  "688280f8a1e75025": "Desativar",
+  "0ee7299e06421f87": ["Usar ", ["level"]],
+  "2521a9e6a981eb30": "Nível de telemetria",
+  "5fbc215fa4304404": "Enviar mais também de",
+  "22b99825e8a1eb24": "Saiba mais",
+  "16d979b18d797ea4": "Aplicar em todos",
   "97585565390197f6": "Descartar",
   "9d751177d2dfe094": "Conectar",
   "1be0173cb31a7f78": "Usar",
@@ -21374,6 +21404,8 @@
   "06fc34ffaa476b64": "notificação som alerta conclusão resposta aprovação desktop",
   "0aa70bdc67e51816": "notificação som silêncio conclusão concluído aprovação resposta falha",
   "e53926e46882fb86": "notificação aviso pop-up conclusão resposta aprovação falha",
+  "6cb68f069d92ec24": "Telemetria",
+  "5d54f2709400fd46": "privacidade análise dados de uso rastreamento desativar diagnósticos relatórios de falhas desativada mínima completa",
   "5ac8ffe5a0115823": "idioma localidade tradução inglês english deutsch alemão español espanhol français francês português portuguese brasil brasileiro chinês 中文 japonês 日本語 coreano 한국어 russo русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "horário relógio localidade sistema navegador so 12 horas 24 horas",
   "91e5a5c66217e7d0": "saída token parágrafo em buffer aguardar turno legado",
