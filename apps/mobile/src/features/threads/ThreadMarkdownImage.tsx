@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import {
+  type FaviconColorScheme,
+  resolveSvgColorScheme,
+} from "@t3tools/shared/projectFaviconColorScheme";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -9,7 +13,8 @@ import { T, useGT } from "gt-react-native";
 import { createContext, useContext, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
 import { parse, SvgAst, type JsxAST } from "react-native-svg";
-import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import { inlineStyles } from "react-native-svg/css";
+import { Pressable, processColor, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -20,6 +25,7 @@ import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useImageAssetUrlState } from "../../state/assets";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
@@ -28,6 +34,7 @@ import {
   INLINE_SVG_DATA_URL,
   SVG_BASE64_MARKER,
 } from "../../lib/svgDataUrl";
+import { withSvgStylesheet } from "../../lib/svgStylesheet";
 import {
   MARKDOWN_IMAGE_MAX_WIDTH,
   type MarkdownImageDisplaySize,
@@ -62,27 +69,30 @@ async function readSvgXml(uri: string, signal: AbortSignal): Promise<string> {
 }
 
 type SvgDocument = { readonly ast: JsxAST; readonly size: ImageSize | null };
+type SvgSource = { readonly uri: string; readonly scheme: FaviconColorScheme };
+
+const applySvgStylesheet = withSvgStylesheet(inlineStyles, (value) => processColor(value) != null);
 
 // Feed rows unmount as they scroll away. Only parsed documents outlive their
 // readers (for the row that scrolls back); a failed load is dropped with its last
 // reader so the next mount fetches again.
-const parsedSvgDocumentAtom = Atom.family((_uri: string) =>
+const parsedSvgDocumentAtom = Atom.family((_source: SvgSource) =>
   Atom.make<SvgDocument | null>(null).pipe(
     Atom.setIdleTTL(60_000),
     Atom.withLabel("mobile:thread-markdown-svg-parsed"),
   ),
 );
 
-const svgDocumentAtom = Atom.family((uri: string) =>
+const svgDocumentAtom = Atom.family((source: SvgSource) =>
   Atom.make((get) => {
-    const parsed = parsedSvgDocumentAtom(uri);
+    const parsed = parsedSvgDocumentAtom(source);
     const cached = get(parsed);
     if (cached !== null) return Effect.succeed(cached);
     return Effect.tryPromise({
       try: async (signal): Promise<SvgDocument> => {
-        const xml = await readSvgXml(uri, signal);
+        const xml = await readSvgXml(source.uri, signal);
         signal.throwIfAborted();
-        const ast = parse(xml);
+        const ast = parse(resolveSvgColorScheme(xml, source.scheme), applySvgStylesheet);
         if (!ast) throw new Error("SVG has no root element");
         return { ast, size: resolveSvgImageSize(ast.props) };
       },
@@ -117,8 +127,11 @@ export function ThreadMarkdownImageView(props: {
     measuredWidth > 0 && contextWidth > 0
       ? Math.min(contextWidth, measuredWidth)
       : contextWidth || measuredWidth;
+  const { themeAppearance } = useAppearancePreferences();
   const svg = useAtomValue(
-    props.format === "svg" && props.uri !== null ? svgDocumentAtom(props.uri) : noSvgDocumentAtom,
+    props.format === "svg" && props.uri !== null
+      ? svgDocumentAtom({ uri: props.uri, scheme: themeAppearance })
+      : noSvgDocumentAtom,
   );
   const svgDocument = AsyncResult.isSuccess(svg) ? svg.value : null;
   // Keyed by source so a new source drops the previous image's decoded dimensions.

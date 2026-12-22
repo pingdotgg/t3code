@@ -52,7 +52,12 @@ export function ThreadGroupTint(props: {
 export function ThreadGroupIcon({ icon, size }: { icon: ProjectIconOverride; size: number }) {
   if (icon.kind !== "lucide") return <ThreadGroupGlyph icon={icon} size={size} />;
   const uri = "data:image/svg+xml," + encodeURIComponent(groupIconSvg(icon));
-  return <Image image={svgImageLoaderFor(uri, size * 3)} layout={{ width: size, height: size }} />;
+  return (
+    <Image
+      image={svgImageLoaderFor(uri, { pixelSize: size * 3 })}
+      layout={{ width: size, height: size }}
+    />
+  );
 }
 
 const tile = { width: 44, height: 44, justifyContent: "center", alignItems: "center" } as const;

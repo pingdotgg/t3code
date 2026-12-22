@@ -112,7 +112,11 @@ export function ViewedImage(props: {
   return (
     <Image
       image={
-        bitmap ?? svgImageLoaderFor(state.url + props.asset.srcFragment, SVG_THUMBNAIL_PIXEL_SIZE)
+        bitmap ??
+        svgImageLoaderFor(state.url + props.asset.srcFragment, {
+          pixelSize: SVG_THUMBNAIL_PIXEL_SIZE,
+          scheme: theme.appearance,
+        })
       }
       resizeMode="contain"
       layout={size}

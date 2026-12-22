@@ -1,3 +1,7 @@
+import {
+  type FaviconColorScheme,
+  resolveSvgColorScheme,
+} from "@t3tools/shared/projectFaviconColorScheme";
 import { memo } from "react";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -65,9 +69,18 @@ export function imageLoaderFor(url: string): ImageLoader {
   return loader;
 }
 
-/** UIImage and Android BitmapFactory cannot decode SVG, so SVG sources are rasterized first. */
-export function svgImageLoaderFor(url: string, pixelSize = SVG_PIXEL_SIZE): ImageLoader {
-  const key = `${pixelSize}:${url}`;
+/**
+ * UIImage and Android BitmapFactory cannot decode SVG, so SVG sources are rasterized first.
+ * The rasterizers know no color scheme: pass `scheme` for an image that may style itself by one.
+ */
+export function svgImageLoaderFor(
+  url: string,
+  options: { readonly pixelSize?: number; readonly scheme?: FaviconColorScheme } = {},
+): ImageLoader {
+  const { pixelSize = SVG_PIXEL_SIZE, scheme } = options;
+  const forScheme = (svg: string) =>
+    scheme === undefined ? svg : resolveSvgColorScheme(svg, scheme);
+  const key = `${pixelSize}:${scheme ?? ""}:${url}`;
   const cached = svgLoaders.get(key);
   if (cached !== undefined) return cached;
   if (svgLoaders.size >= MAX_SVG_LOADERS) svgLoaders.delete(svgLoaders.keys().next().value!);
@@ -78,11 +91,11 @@ export function svgImageLoaderFor(url: string, pixelSize = SVG_PIXEL_SIZE): Imag
         if (svg === null || svg.trim().length === 0) {
           throw new Error("Invalid inline SVG data URI");
         }
-        return rasterizeSvg(svg, pixelSize);
+        return rasterizeSvg(forScheme(svg), pixelSize);
       }
       const response = await fetch(url);
       if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-      return rasterizeSvg(await response.text(), pixelSize);
+      return rasterizeSvg(forScheme(await response.text()), pixelSize);
     },
     { allowCaching: true },
   );

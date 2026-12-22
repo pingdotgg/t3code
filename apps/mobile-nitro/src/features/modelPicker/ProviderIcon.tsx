@@ -71,7 +71,7 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
   if (acpIconUrl !== null) {
     // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
     const loader = isSvgIconUrl(acpIconUrl)
-      ? svgImageLoaderFor(acpIconUrl, Math.max(48, Math.round(props.size * 3)))
+      ? svgImageLoaderFor(acpIconUrl, { pixelSize: Math.max(48, Math.round(props.size * 3)) })
       : imageLoaderFor(acpIconUrl);
     return (
       <Image
