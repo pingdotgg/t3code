@@ -1137,6 +1137,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
                     {
                       id: 6,
                       body: "already addressed",
+                      internal: true,
                       created_at: "2026-07-01T04:00:00Z",
                       resolvable: true,
                       resolved: true,
@@ -1199,7 +1200,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
         ]);
         expect(threads[1]).toMatchObject({ isResolved: false });
         expect(threads[1]?.comments.map(({ id }) => id)).toEqual(["4", "5"]);
-        expect(threads[2]).toMatchObject({ isResolved: true });
+        expect(threads[2]).toMatchObject({ isResolved: true, comments: [{ internal: true }] });
         expect([...diffRefsByThreadId]).toEqual([
           ["abc123", { baseSha: "base", startSha: "start", headSha: "head" }],
         ]);

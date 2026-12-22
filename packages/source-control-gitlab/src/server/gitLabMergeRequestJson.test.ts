@@ -285,17 +285,21 @@ describe("decodeNotesJson", () => {
             created_at: "2026-07-02T00:00:00Z",
           },
           { id: 3, body: "   ", created_at: "2026-07-03T00:00:00Z" },
+          { id: 4, body: "Team only.", internal: true, created_at: "2026-07-04T00:00:00Z" },
         ]),
       ),
     );
 
-    expect(notes.comments).toHaveLength(1);
+    expect(notes.comments.map(({ id, internal }) => [id, internal])).toEqual([
+      ["2", undefined],
+      ["4", true],
+    ]);
     expect(notes.comments[0]).toMatchObject({
       id: "2",
       kind: "issue-comment",
       body: "Looks good.",
     });
-    expect(notes.rawCount).toBe(3);
+    expect(notes.rawCount).toBe(4);
   });
 
   it("reads a line note as a review comment on its file", () => {

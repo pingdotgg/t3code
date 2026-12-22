@@ -120,6 +120,7 @@ const RawNoteSchema = Schema.Struct({
   author: Schema.optional(Schema.NullOr(RawUserSchema)),
   created_at: Schema.String,
   system: Schema.optional(Schema.Boolean),
+  internal: Schema.optional(Schema.NullOr(Schema.Boolean)),
   type: Schema.optional(Schema.NullOr(Schema.String)),
   position: Schema.optional(
     Schema.NullOr(
@@ -137,6 +138,7 @@ const RawDiscussionNoteSchema = Schema.Struct({
   author: Schema.optional(Schema.NullOr(RawUserSchema)),
   created_at: Schema.String,
   system: Schema.optional(Schema.Boolean),
+  internal: Schema.optional(Schema.NullOr(Schema.Boolean)),
   resolvable: Schema.optional(Schema.Boolean),
   resolved: Schema.optional(Schema.NullOr(Schema.Boolean)),
   position: Schema.optional(
@@ -881,6 +883,7 @@ export function decodeDiscussionsJson(
       body: note.body ?? "",
       createdAt: note.created_at,
       url: null,
+      ...(note.internal ? { internal: true } : {}),
     }));
     const position = root.position;
     if (!position) {
@@ -997,6 +1000,7 @@ export function decodeNotesJson(
       url: null,
       path: value.position?.new_path || value.position?.old_path || null,
       reviewState: null,
+      ...(value.internal ? { internal: true } : {}),
     });
   }
   return Result.succeed({ comments, rawCount: decoded.success.length });

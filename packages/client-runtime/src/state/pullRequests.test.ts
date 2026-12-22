@@ -1,15 +1,19 @@
-import { ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type PullRequestActivity } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
+  pullRequestActivityPersistence,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
   pullRequestRefreshMatchesStack,
 } from "./pullRequests.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
   const p1 = ProjectId.make("project-1");
@@ -595,5 +599,48 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
   );
   expect(pullRequestRefreshMatchesListStats(coldAzureMutation, { refs: [otherOrgLegacyRef] })).toBe(
     false,
+  );
+});
+
+it.effect("keeps no internal note in the saved timeline", () => {
+  const records = new Map<string, string>();
+  const environmentId = EnvironmentId.make("one");
+  const note = (internal: boolean) => ({
+    id: "1",
+    author: null,
+    body: "Hi",
+    createdAt: "2026-07-01T00:00:00Z",
+    url: null,
+    internal,
+  });
+  const comment = (internal: boolean) =>
+    ({ ...note(internal), kind: "issue-comment", path: null, reviewState: null }) as const;
+  const thread = (internal: boolean) =>
+    ({
+      id: "1",
+      line: null,
+      side: "right",
+      isResolved: false,
+      isOutdated: false,
+      comments: [note(internal)],
+    }) as const;
+  const timeline = (notes: ReadonlyArray<boolean>): PullRequestActivity => ({
+    comments: notes.map(comment),
+    commentCount: notes.length,
+    commentsTruncated: false,
+    reviewThreads: notes.map((internal) => ({ ...thread(internal), path: "a.ts" })),
+    overviewThreads: notes.map((internal) => ({ ...thread(internal), path: null })),
+    commits: [],
+  });
+  return Effect.gen(function* () {
+    yield* pullRequestActivityPersistence.save(environmentId, "key", timeline([false, true]));
+    expect(yield* pullRequestActivityPersistence.load(environmentId, "key")).toEqual(
+      Option.some(timeline([false])),
+    );
+  }).pipe(
+    Effect.provideService(EnvironmentQueryStore, {
+      load: (_, key) => Effect.sync(() => Option.fromUndefinedOr(records.get(key))),
+      save: (_, key, payload) => Effect.sync(() => void records.set(key, payload)),
+    }),
   );
 });

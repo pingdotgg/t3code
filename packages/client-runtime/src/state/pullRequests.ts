@@ -17,6 +17,7 @@ import {
   type ProjectId,
   type PullRequestActor,
   type PullRequestActionInput,
+  type PullRequestConversationThread,
   type PullRequestListInput,
   type PullRequestListStatsInput,
   type PullRequestListStatsResult,
@@ -1515,6 +1516,26 @@ export function pullRequestDetailToVcsStatus(
   };
 }
 
+const savedActivity = persistQuery(PullRequestActivity);
+const isPublicComment = (comment: { readonly internal?: boolean | undefined }) => !comment.internal;
+const isPublicThread = (thread: PullRequestConversationThread) =>
+  thread.comments.every(isPublicComment);
+
+/** The saved copy can outlast the reader's access, so notes only for the project's team stay out. */
+export const pullRequestActivityPersistence: QueryPersistence<PullRequestActivity> = {
+  ...savedActivity,
+  save: (environmentId, key, activity) => {
+    const comments = activity.comments.filter(isPublicComment);
+    return savedActivity.save(environmentId, key, {
+      ...activity,
+      comments,
+      commentCount: activity.commentCount - activity.comments.length + comments.length,
+      reviewThreads: activity.reviewThreads.filter(isPublicThread),
+      overviewThreads: activity.overviewThreads?.filter(isPublicThread),
+    });
+  },
+};
+
 export function createPullRequestEnvironmentAtoms<R, E>(
   runtime: PullRequestRefreshRuntime<PullRequestDiffLoader.PullRequestDiffLoader | R, E>,
   onAnswer: PullRequestAnswerHandlers = {},
@@ -1570,7 +1591,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   const activity = writableQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:activity",
-      persistence: persistQuery(PullRequestActivity),
+      persistence: pullRequestActivityPersistence,
       tag: WS_METHODS.pullRequestsActivity,
       execute: (input) => routedRequest(WS_METHODS.pullRequestsActivity, input),
       staleTimeMs: PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
