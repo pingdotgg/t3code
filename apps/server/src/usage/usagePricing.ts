@@ -10,7 +10,8 @@ import type { UsageRecord, UsageSpeed } from "@t3tools/provider-core/server/usag
 export interface TokenRates {
   readonly inputCostPerToken: number;
   readonly outputCostPerToken: number;
-  readonly cacheReadCostPerToken: number;
+  /** Null when unpublished; cost estimation falls back to input pricing while savings stay unknown. */
+  readonly cacheReadCostPerToken: number | null;
   readonly cacheCreationCostPerToken: number;
   /** Cache writes with a 1-hour TTL; the 5-minute rate when unpublished. */
   readonly cacheCreation1hCostPerToken: number;
@@ -66,7 +67,7 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-// Missing cache rates fall back to input pricing, and a missing 1-hour write rate to the 5-minute one.
+// Missing cache write rates fall back to input pricing (1-hour to 5-minute); an unpublished cache read rate stays null.
 function readTokenRates(
   entry: LiteLlmEntry,
   suffix: string,
@@ -76,25 +77,32 @@ function readTokenRates(
   const input = finiteNumber(entry[`input_cost_per_token${suffix}`]);
   const output = finiteNumber(entry[`output_cost_per_token${suffix}`]) ?? outputFallback ?? null;
   if (input === null || output === null) return null;
-  const cacheRate = (
+  const cacheWriteRate = (
     name: string,
-    field: "cacheReadCostPerToken" | "cacheCreationCostPerToken" | "cacheCreation1hCostPerToken",
+    field: "cacheCreationCostPerToken" | "cacheCreation1hCostPerToken",
     fallback = input,
   ) =>
     finiteNumber(entry[`${name}${suffix}`]) ??
     (standard !== undefined && standard.inputCostPerToken > 0
       ? (standard[field] / standard.inputCostPerToken) * input
       : fallback);
-  const cacheCreationCostPerToken = cacheRate(
+  const cacheReadCostPerToken =
+    finiteNumber(entry[`cache_read_input_token_cost${suffix}`]) ??
+    (standard !== undefined &&
+    standard.cacheReadCostPerToken !== null &&
+    standard.inputCostPerToken > 0
+      ? (standard.cacheReadCostPerToken / standard.inputCostPerToken) * input
+      : null);
+  const cacheCreationCostPerToken = cacheWriteRate(
     "cache_creation_input_token_cost",
     "cacheCreationCostPerToken",
   );
   return {
     inputCostPerToken: input,
     outputCostPerToken: output,
-    cacheReadCostPerToken: cacheRate("cache_read_input_token_cost", "cacheReadCostPerToken"),
+    cacheReadCostPerToken,
     cacheCreationCostPerToken,
-    cacheCreation1hCostPerToken: cacheRate(
+    cacheCreation1hCostPerToken: cacheWriteRate(
       "cache_creation_input_token_cost_above_1hr",
       "cacheCreation1hCostPerToken",
       cacheCreationCostPerToken,
@@ -106,7 +114,8 @@ function scaleTokenRates(rates: TokenRates, multiple: number): TokenRates {
   return {
     inputCostPerToken: rates.inputCostPerToken * multiple,
     outputCostPerToken: rates.outputCostPerToken * multiple,
-    cacheReadCostPerToken: rates.cacheReadCostPerToken * multiple,
+    cacheReadCostPerToken:
+      rates.cacheReadCostPerToken === null ? null : rates.cacheReadCostPerToken * multiple,
     cacheCreationCostPerToken: rates.cacheCreationCostPerToken * multiple,
     cacheCreation1hCostPerToken: rates.cacheCreation1hCostPerToken * multiple,
   };
@@ -159,9 +168,12 @@ const FIRST_PARTY_PROVIDERS = new Set([
   "deepseek",
   "gemini",
   "meta",
+  "minimax",
   "mistral",
+  "moonshot",
   "openai",
   "xai",
+  "zai",
 ]);
 
 /** Drops models missing input or output rates to avoid understating cost. */
@@ -169,26 +181,119 @@ export function parseRateTable(document: unknown): RateTable {
   const table = new Map<string, ModelRate>();
   if (typeof document !== "object" || document === null) return table;
 
+  const aliasTargets = new Map<string, string>();
   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as LiteLlmEntry;
-    const standard = readTokenRates(entry, "");
-    if (standard === null) continue;
-
     const key = normalizeRateKey(name);
     if (key.length === 0) continue;
+    const standard = readTokenRates(entry, "");
+    if (standard === null) {
+      const target = entry["alias_of"];
+      if (typeof target === "string") aliasTargets.set(key, normalizeRateKey(target));
+      continue;
+    }
     table.set(key, {
       ...readSpeedRates(entry, standard),
       contextTiers: readContextTiers(entry, standard),
     });
   }
+  const resellerNames = addBareNames(table);
+  const corrections = correctResellerNames(table, aliasTargets, resellerNames);
+  for (const [name, rate] of corrections) table.set(name, rate);
 
+  // Aliases come after priced entries so they cannot void or replace a bare name a priced entry already supplies.
+  const aliases = new Map<string, ModelRate>();
+  for (const key of aliasTargets.keys()) {
+    if (table.has(key)) continue;
+    const end = aliasChainEnd(table, aliasTargets, key);
+    if (end !== undefined) aliases.set(key, table.get(end)!);
+  }
+  for (const [key, rate] of aliases) table.set(key, rate);
+  addBareNames(table);
+
+  return table;
+}
+
+function isFirstParty(key: string): boolean {
+  const slash = key.indexOf("/");
+  return slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
+}
+
+function aliasChainEnd(
+  table: RateTable,
+  aliasTargets: ReadonlyMap<string, string>,
+  key: string,
+): string | undefined {
+  let next = aliasTargets.get(key);
+  // Bounded so a cyclic alias_of chain cannot loop forever.
+  for (let hops = 0; next !== undefined && hops <= aliasTargets.size; hops++) {
+    if (table.has(next)) return next;
+    next = aliasTargets.get(next);
+  }
+  return undefined;
+}
+
+/**
+ * A maker's own alias_of beats the bare name a reseller's price supplied. Names whose corrections
+ * depend on each other in a circle keep the reseller's price, as do names the makers disagree on,
+ * so the result never depends on entry order or on unrelated entries.
+ */
+function correctResellerNames(
+  table: RateTable,
+  aliasTargets: ReadonlyMap<string, string>,
+  resellerNames: ReadonlySet<string>,
+): Map<string, ModelRate> {
+  const makerTargets = new Map<string, Set<string>>();
+  for (const key of aliasTargets.keys()) {
+    const name = bareModelName(key);
+    if (table.has(key) || !isFirstParty(key) || !resellerNames.has(name)) continue;
+    const end = aliasChainEnd(table, aliasTargets, key);
+    if (end === undefined) continue;
+    const held = makerTargets.get(name);
+    if (held === undefined) makerTargets.set(name, new Set([end]));
+    else held.add(end);
+  }
+
+  const reaches = (from: string, to: string, seen: Set<string>): boolean => {
+    for (const target of makerTargets.get(from) ?? []) {
+      if (target === to) return true;
+      if (seen.has(target)) continue;
+      seen.add(target);
+      if (reaches(target, to, seen)) return true;
+    }
+    return false;
+  };
+  const corrections = new Map<string, ModelRate>();
+  for (const name of makerTargets.keys()) {
+    if (reaches(name, name, new Set())) corrections.set(name, table.get(name)!);
+  }
+
+  const correct = (name: string): ModelRate => {
+    const targets = makerTargets.get(name);
+    const settled = targets === undefined ? table.get(name)! : corrections.get(name);
+    if (settled !== undefined) return settled;
+    let merged: ModelRate | null | undefined;
+    for (const target of targets!) {
+      const rate = correct(target);
+      merged = merged === undefined ? rate : merged && mergeAliasRate(merged, rate);
+    }
+    const rate = merged ?? table.get(name)!;
+    corrections.set(name, rate);
+    return rate;
+  };
+  for (const name of makerTargets.keys()) correct(name);
+  return corrections;
+}
+
+/** Returns the bare names it took from a reseller's price rather than a model maker's. */
+function addBareNames(table: Map<string, ModelRate>): Set<string> {
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
     const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
     if (alias.length === 0 || alias === key || table.has(alias)) continue;
-    const firstParty = slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
+    const firstParty = isFirstParty(key);
     const held = aliasCandidates.get(alias);
     if (held === undefined || (firstParty && !held.firstParty)) {
       aliasCandidates.set(alias, { rate, firstParty });
@@ -196,11 +301,13 @@ export function parseRateTable(document: unknown): RateTable {
       aliasCandidates.set(alias, { rate: mergeAliasRate(held.rate, rate), firstParty });
     }
   }
-  for (const [alias, { rate }] of aliasCandidates) {
-    if (rate !== null) table.set(alias, rate);
+  const resellerNames = new Set<string>();
+  for (const [alias, { rate, firstParty }] of aliasCandidates) {
+    if (rate === null) continue;
+    table.set(alias, rate);
+    if (!firstParty) resellerNames.add(alias);
   }
-
-  return table;
+  return resellerNames;
 }
 
 function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
@@ -246,18 +353,45 @@ export function sameRateTable(a: RateTable, b: RateTable): boolean {
   return true;
 }
 
-// Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
-function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
-  const fast = a.fast ?? b.fast;
-  const ultrafast = a.ultrafast ?? b.ultrafast;
+// Alias merging compares effective cache read prices so an omitted rate matches an explicit input-rate entry while keeping savings unknown.
+function mergeTokenRates(a: TokenRates, b: TokenRates): TokenRates | null {
   if (
-    !sameTokenRates(a, b) ||
-    !sameTokenRates(fast, b.fast ?? fast) ||
-    !sameTokenRates(ultrafast, b.ultrafast ?? ultrafast)
+    a.inputCostPerToken !== b.inputCostPerToken ||
+    a.outputCostPerToken !== b.outputCostPerToken ||
+    (a.cacheReadCostPerToken ?? a.inputCostPerToken) !==
+      (b.cacheReadCostPerToken ?? b.inputCostPerToken) ||
+    a.cacheCreationCostPerToken !== b.cacheCreationCostPerToken ||
+    a.cacheCreation1hCostPerToken !== b.cacheCreation1hCostPerToken
   ) {
     return null;
   }
-  return { ...a, fast, ultrafast };
+  return {
+    inputCostPerToken: a.inputCostPerToken,
+    outputCostPerToken: a.outputCostPerToken,
+    cacheReadCostPerToken:
+      a.cacheReadCostPerToken === null || b.cacheReadCostPerToken === null
+        ? null
+        : a.cacheReadCostPerToken,
+    cacheCreationCostPerToken: a.cacheCreationCostPerToken,
+    cacheCreation1hCostPerToken: a.cacheCreation1hCostPerToken,
+  };
+}
+
+// Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
+function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
+  const base = mergeTokenRates(a, b);
+  if (base === null) return null;
+  const fast =
+    a.fast === null ? b.fast : b.fast === null ? a.fast : mergeTokenRates(a.fast, b.fast);
+  if (a.fast !== null && b.fast !== null && fast === null) return null;
+  const ultrafast =
+    a.ultrafast === null
+      ? b.ultrafast
+      : b.ultrafast === null
+        ? a.ultrafast
+        : mergeTokenRates(a.ultrafast, b.ultrafast);
+  if (a.ultrafast !== null && b.ultrafast !== null && ultrafast === null) return null;
+  return { ...base, fast, ultrafast };
 }
 
 function mergeContextTiers(
@@ -387,7 +521,7 @@ export interface PricedUsage {
 }
 
 export interface PricedUsageWithSavings extends PricedUsage {
-  readonly cacheSavingsUsd: number;
+  readonly cacheSavingsUsd: number | null;
 }
 
 function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
@@ -395,7 +529,7 @@ function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryC
   const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
   return {
     input: totals.uncachedInputTokens * rates.inputCostPerToken,
-    cacheRead: totals.cachedInputTokens * rates.cacheReadCostPerToken,
+    cacheRead: totals.cachedInputTokens * (rates.cacheReadCostPerToken ?? rates.inputCostPerToken),
     cacheWrite:
       (totals.cacheCreationTokens - oneHour) * rates.cacheCreationCostPerToken +
       oneHour * rates.cacheCreation1hCostPerToken,
@@ -405,6 +539,12 @@ function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryC
 
 function sumCategories(cost: UsageCategoryCost): number {
   return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
+}
+
+function recordCacheSavingsUsd(record: PricedRecord, rates: TokenRates): number | null {
+  return rates.cacheReadCostPerToken === null
+    ? null
+    : record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
 }
 
 /** Single-pass pricing and cache-savings calculation to avoid repeating rate resolution per record. */
@@ -425,7 +565,7 @@ export function priceUsageWithCacheSavings(
   const unsplit = (
     costUsd: number,
     costSource: UsageCostSource,
-    savings: number,
+    savings: number | null,
   ): PricedUsageWithSavings => ({
     costUsd,
     costSource,
@@ -435,13 +575,13 @@ export function priceUsageWithCacheSavings(
   });
   const rate = override ?? recordRate(table, record);
   if (rate === null) {
-    return reported === null ? unsplit(0, "unpriced", 0) : unsplit(reported, "providerReported", 0);
+    return reported === null
+      ? unsplit(0, "unpriced", null)
+      : unsplit(reported, "providerReported", null);
   }
 
   const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls);
-  const savings =
-    totals.cachedInputTokens *
-    (effectiveRates.inputCostPerToken - effectiveRates.cacheReadCostPerToken);
+  const savings = recordCacheSavingsUsd(record, effectiveRates);
   const listCost = costByCategory(record, effectiveRates);
   const listCostUsd = sumCategories(listCost);
   if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported", savings);
@@ -486,6 +626,8 @@ export function cacheSavingsUsd(
 ): number {
   const rate = overrides?.get(record.model.trim()) ?? recordRate(table, record);
   if (rate === null) return 0;
-  const rates = ratesAt(rate, record.speed, record.totals, record.modelCalls);
-  return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
+  return (
+    recordCacheSavingsUsd(record, ratesAt(rate, record.speed, record.totals, record.modelCalls)) ??
+    0
+  );
 }

@@ -26,6 +26,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 
 const assertSameCallback = (actual: string | null, expected: string | null) => {
@@ -261,17 +262,14 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     event: string;
     properties: Readonly<Record<string, unknown>> | undefined;
   }[] = [];
-  const analytics = AnalyticsService.AnalyticsService.of({
-    record: (event, properties) =>
-      failAnalytics
-        ? Effect.die("analytics unavailable")
-        : Effect.sync(() => {
-            analyticsEvents.push({ event, properties });
-            return true;
-          }),
-    flush: Effect.void,
-    recordOwners: () => Effect.void,
-  });
+  const analytics = makeTestAnalytics((event, properties) =>
+    failAnalytics
+      ? Effect.die("analytics unavailable")
+      : Effect.sync(() => {
+          analyticsEvents.push({ event, properties });
+          return true;
+        }),
+  );
   const auth = yield* makeCodexChatGptAuth({
     instanceId,
     discoveryUrl: `${origin}/discovery`,
@@ -670,7 +668,7 @@ it.effect(
           'content="1;url=http://localhost:7001/settings/providers?instanceId=codex_work"',
         );
         assert.notInclude(response.body, "secret-code");
-        assert.include(response.body, 'history.replaceState(null,"","/auth/callback")');
+        assert.match(response.body, /history\.replaceState\(null,\s*"",\s*"\/auth\/callback"\)/);
         assert.notInclude(response.body, "authorization-code");
         assert.notInclude(response.body, "initial-access");
         assert.notInclude(response.body, "hidden@example.test");

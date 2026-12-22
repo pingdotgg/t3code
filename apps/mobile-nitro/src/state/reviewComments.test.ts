@@ -205,3 +205,40 @@ it("restores saved comments after restart and merges edits made before load fini
   expect(mergedJson).toContain("Saved before restart");
   expect(mergedJson).toContain("Added before load");
 });
+
+it("moves pending comments to another thread, updates its draft keys, and saves the move", async () => {
+  const {
+    addReviewComment,
+    appAtomRegistry,
+    moveReviewComments,
+    pendingReviewCommentsAtom,
+    reviewCommentThreadKeysAtom,
+    waitForReviewCommentsLoaded,
+  } = await launch();
+  await waitForReviewCommentsLoaded();
+  const from = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("source") };
+  const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
+
+  let write = storage.nextWrite();
+  expect(addReviewComment(from, target, "Move with thread")).toBe(true);
+  await write;
+  expect(appAtomRegistry.get(reviewCommentThreadKeysAtom)).toEqual(["env:source"]);
+
+  write = storage.nextWrite();
+  moveReviewComments(from, to);
+  expect(appAtomRegistry.get(pendingReviewCommentsAtom(from))).toEqual([]);
+  expect(
+    appAtomRegistry.get(pendingReviewCommentsAtom(to)).map((item) => item.record.text),
+  ).toEqual(["Move with thread"]);
+  expect(appAtomRegistry.get(reviewCommentThreadKeysAtom)).toEqual(["destination:moved"]);
+  const persistedJson = await write;
+
+  const reloaded = await launch(persistedJson);
+  await reloaded.waitForReviewCommentsLoaded();
+  expect(reloaded.appAtomRegistry.get(reloaded.pendingReviewCommentsAtom(from))).toEqual([]);
+  expect(
+    reloaded.appAtomRegistry
+      .get(reloaded.pendingReviewCommentsAtom(to))
+      .map((item) => item.record.text),
+  ).toEqual(["Move with thread"]);
+});

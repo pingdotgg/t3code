@@ -35,7 +35,7 @@ import * as Stream from "effect/Stream";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import type { ProjectConflictError } from "./ProjectService.ts";
-import { cutGraphemes } from "./WorktreeSetupTracker.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 export class ProjectCloneTracker extends Context.Service<
   ProjectCloneTracker,
@@ -81,7 +81,7 @@ const STALL_AFTER = "20 seconds";
 
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  return `${cutGraphemes(text, maxLength - 1)}…`;
+  return `${graphemePrefix(text, maxLength - 1)}…`;
 }
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
