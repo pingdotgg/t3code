@@ -2,8 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
-import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import {
+  alertForTransitions,
   attentionTransitionRows,
   terminalTransitionRows,
   shouldAlertForActivity,
@@ -185,39 +185,26 @@ describe("shared agent activity policy", () => {
       phase: "waiting_for_approval" as const,
       status: "Approval",
     };
-    expect(
-      AgentActivityAlerts.alertForAttentionTransition({
-        previousAggregate: base,
-        nextAggregate: { ...base, activeCount: 2, activities: [...base.activities, attentionRow] },
-        preferences,
-      }),
-    ).toEqual({ title: "Blocked thread", body: "Approval: Project" });
-    expect(
-      AgentActivityAlerts.alertForAttentionTransition({
-        previousAggregate: null,
-        nextAggregate: { ...base, activities: [attentionRow] },
-        preferences,
-      }),
-    ).toBeNull();
-
     const doneRow = { ...base.activities[0]!, phase: "completed" as const, status: "Done" };
-    const next = { ...base, activeCount: 0, activities: [attentionRow, doneRow] };
+    const input = {
+      previousAggregate: base,
+      nextAggregate: { ...base, activities: [attentionRow, doneRow] },
+      preferences,
+      nowMs: 0,
+    };
+    expect(alertForTransitions(input).alert).toEqual({
+      title: "1 needs attention, 1 finished",
+      body: "Approval: Blocked thread, Done: Thread",
+    });
+    expect(alertForTransitions({ ...input, previousAggregate: null }).alert).toBeNull();
     expect(
-      AgentActivityAlerts.alertForNewlyTerminal({
-        previousAggregate: base,
-        nextAggregate: next,
-        preferences,
-        nowMs: 0,
-      }),
+      alertForTransitions({ ...input, preferences: { ...preferences, notifyOnApproval: false } })
+        .alert,
     ).toEqual({ title: "Thread", body: "Done: Project" });
     expect(
-      AgentActivityAlerts.alertForNewlyTerminal({
-        previousAggregate: base,
-        nextAggregate: next,
-        preferences: { ...preferences, notifyOnCompletion: false },
-        nowMs: 0,
-      }),
-    ).toBeNull();
+      alertForTransitions({ ...input, preferences: { ...preferences, notifyOnCompletion: false } })
+        .alert,
+    ).toEqual({ title: "Blocked thread", body: "Approval: Project" });
   });
 
   it("fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {

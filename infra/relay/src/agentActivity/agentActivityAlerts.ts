@@ -113,7 +113,7 @@ export function terminalTransitionRows(
   });
 }
 
-export function alertForActivityRows(
+function alertForActivityRows(
   rows: ReadonlyArray<RelayAgentActivityAggregateRow>,
 ): AgentActivityAlert | null {
   const first = rows[0];
@@ -127,14 +127,19 @@ export function alertForActivityRows(
   };
 }
 
-export function alertForAttentionTransition(input: TransitionInput): AgentActivityAlert | null {
-  return alertForActivityRows(attentionTransitionRows(input));
-}
-
-export function alertForNewlyTerminal(
-  input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
-): AgentActivityAlert | null {
-  return alertForActivityRows(terminalTransitionRows(input));
+// A successful delivery acknowledges every row on the card, not just the first kind of alert.
+export function alertForTransitions(input: TransitionInput & { readonly nowMs: number }) {
+  const attention = attentionTransitionRows(input);
+  const finished = terminalTransitionRows({ ...input, includeUnobserved: true });
+  const activities = [...attention, ...finished];
+  const alert =
+    attention.length && finished.length
+      ? {
+          title: `${attention.length} need${attention.length === 1 ? "s" : ""} attention, ${finished.length} finished`,
+          body: activities.map((row) => `${row.status}: ${row.threadTitle}`).join(", "),
+        }
+      : alertForActivityRows(activities);
+  return { activities, alert };
 }
 
 export function alertForTerminalAggregate(input: {

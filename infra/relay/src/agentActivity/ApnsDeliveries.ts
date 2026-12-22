@@ -47,9 +47,8 @@ import * as ApnsDeliveryQueue from "./ApnsDeliveryQueue.ts";
 import { withSpanAttributes } from "../observability.ts";
 
 import {
-  alertForAttentionTransition,
-  alertForNewlyTerminal,
   alertForTerminalAggregate,
+  alertForTransitions,
   rowPhasesChanged,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -258,18 +257,12 @@ function chooseLiveActivityDelivery(input: {
         aggregate: nextAggregate,
         alert: input.replay
           ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
+          : alertForTransitions({
               previousAggregate,
               nextAggregate,
               preferences,
               nowMs: input.nowMs,
-              includeUnobserved: true,
-            })),
+            }).alert,
       }
     : "suppressed";
 }
@@ -566,7 +559,7 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
+  const currentAlertRows = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
   }) {
@@ -578,20 +571,22 @@ const make = Effect.gen(function* () {
             current,
           ]),
         );
-        return input.aggregate.activities.every((row) => {
+        const alertRows = [];
+        for (const row of input.aggregate.activities) {
           const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
-          return (
-            current !== undefined &&
-            current.phase === row.phase &&
-            current.updatedAt === row.updatedAt
-          );
-        });
+          if (!current || current.phase !== row.phase || current.updatedAt !== row.updatedAt) {
+            return null;
+          }
+          // A link can show a row on the card without allowing it in a grouped alert.
+          if (current.notificationsEnabled) alertRows.push(row);
+        }
+        return alertRows;
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
           userId: input.userId,
-        }).pipe(Effect.as(false)),
+        }).pipe(Effect.as(null)),
       ),
     );
   });
@@ -688,37 +683,27 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
-    if (alert) {
-      const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
-      alert =
-        !preferences?.notificationsEnabled || !aggregate
-          ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-              nowMs: now.epochMilliseconds,
-              includeUnobserved: true,
-            }));
-    }
-    if (
-      aggregate !== null &&
-      !(yield* aggregateRowsAreCurrent({
-        userId: input.target.user_id,
-        aggregate,
-      }))
-    ) {
+    const alertRows = aggregate
+      ? yield* currentAlertRows({ userId: input.target.user_id, aggregate })
+      : null;
+    if (aggregate && !alertRows) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
         apnsReason: "Stale agent activity state skipped.",
       });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
+    if (alert) {
+      const preferences = parsePreferences(currentTarget.preferences_json);
+      alert =
+        !preferences?.notificationsEnabled || !aggregate || !alertRows
+          ? null
+          : alertForTransitions({
+              previousAggregate: parseAggregate(currentTarget.last_aggregate_json),
+              nextAggregate: { ...aggregate, activities: alertRows },
+              preferences,
+              nowMs: now.epochMilliseconds,
+            }).alert;
     }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.

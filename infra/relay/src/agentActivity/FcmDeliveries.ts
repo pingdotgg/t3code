@@ -25,12 +25,7 @@ import * as FcmClient from "./FcmClient.ts";
 import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
 import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
 import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
-import {
-  alertForActivityRows,
-  attentionTransitionRows,
-  terminalTransitionRows,
-  shouldAlertForActivity,
-} from "./agentActivityAlerts.ts";
+import { alertForTransitions, shouldAlertForActivity } from "./agentActivityAlerts.ts";
 
 export const FcmDeliveryJob = Schema.Struct({
   userId: Schema.String,
@@ -80,13 +75,8 @@ export function androidAlertForAggregate(input: {
   readonly nowMs: number;
 }) {
   if (!input.preferences.notificationsEnabled) return null;
-  const attention = attentionTransitionRows(input);
-  const activities =
-    attention.length > 0
-      ? attention
-      : terminalTransitionRows({ ...input, includeUnobserved: true });
+  const { activities, alert } = alertForTransitions(input);
   const first = activities[0];
-  const alert = alertForActivityRows(activities);
   if (!first || !alert) return null;
   if (activities.length === 1) {
     const notification = notificationForActivity(first);
