@@ -71,6 +71,7 @@ export function IssueFilterSearchScreen({
       notice={candidates.length > 0 ? known.error : null}
       pending={known.awaitingFirstAnswer && !loaded}
       loadError={known.error}
+      retrying={known.isPending}
       onRetry={() => refreshIssueFilterCandidates(scopes)}
       truncated={known.truncated}
       onToggle={(key) => {

@@ -757,7 +757,7 @@ export function createMergedIssueCandidatesAtoms<E>(
       for (const target of JSON.parse(key) as ReadonlyArray<IssueCandidatesTarget>) {
         const result = get(candidates(target));
         isPending ||= result.waiting;
-        awaitingFirstAnswer ||= result.waiting && result._tag !== "Failure";
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result._tag === "Failure" && failure === null) failure = result.cause;
         const value = Option.getOrNull(AsyncResult.value(result));
         if (value === null) continue;

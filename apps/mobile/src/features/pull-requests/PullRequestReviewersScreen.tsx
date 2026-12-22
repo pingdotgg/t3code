@@ -331,6 +331,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
                   {queryError ? (
                     <Button
                       label={gt`Retry`}
+                      loading={result.error ? result.isPending : searchResult.isPending}
                       onPress={result.error ? result.refresh : searchResult.refresh}
                     />
                   ) : null}

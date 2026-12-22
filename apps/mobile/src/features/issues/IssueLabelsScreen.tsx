@@ -96,6 +96,7 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
       }
       pending={result.isPending && !result.data && !result.error}
       loadError={result.data ? null : result.error}
+      retrying={result.isPending}
       onRetry={result.refresh}
       truncated={result.data?.truncated === true}
       onToggle={(name) => {

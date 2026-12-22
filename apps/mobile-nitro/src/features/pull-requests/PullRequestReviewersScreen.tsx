@@ -105,6 +105,7 @@ export function PullRequestReviewersScreen() {
   const loadError =
     result._tag === "Failure" && loaded === null ? formatQueryError(result.cause) : null;
   const queryError = loadError ?? view.searchError;
+  const retriesList = loadError !== null || hostQuery === null;
   const [draft, setDraft] = useState(emptySelection<PullRequestReviewerCandidate>);
 
   const latest = useRef({ draft, known: [] as ReadonlyArray<PullRequestReviewerCandidate> });
@@ -256,9 +257,10 @@ export function PullRequestReviewersScreen() {
               {queryError ? (
                 <TextButton
                   label={m(msg("Retry"))}
+                  busy={retriesList ? result.waiting : searchResult.waiting}
                   onPress={() =>
                     appAtomRegistry.refresh(
-                      loadError !== null || hostQuery === null
+                      retriesList
                         ? pullRequests.reviewerCandidates(target)
                         : pullRequests.reviewerSearch({
                             ...target,

@@ -76,6 +76,7 @@ export function IssueFilterSearchScreen() {
       notice={candidates.length > 0 ? error : null}
       pending={known.awaitingFirstAnswer && !loaded}
       loadError={error}
+      retrying={known.isPending}
       onRetry={() => mergedIssueCandidates.retry(appAtomRegistry, scopes)}
       truncated={known.truncated}
       onToggle={(key) => {

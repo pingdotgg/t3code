@@ -111,6 +111,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       }
       pending={(result.isPending && !result.data && !result.error) || view.pending}
       loadError={result.data ? view.error : result.error}
+      retrying={hostQuery === null ? result.isPending : search.isPending}
       onRetry={hostQuery === null ? result.refresh : search.refresh}
       truncated={result.data?.truncated === true}
       onToggle={(id) => {

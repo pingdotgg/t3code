@@ -86,6 +86,7 @@ export function useIssuePicker<T>(input: {
     candidatesPending:
       candidates._tag === "Initial" || (candidates.waiting && candidates._tag !== "Failure"),
     candidatesError: candidates._tag === "Failure" ? formatQueryError(candidates.cause) : null,
+    candidatesRetrying: candidates._tag === "Failure" && candidates.waiting,
     retry: () => appAtomRegistry.refresh(candidatesAtom),
   };
 }
