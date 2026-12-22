@@ -3,12 +3,13 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { expect as expectElement } from "vite-plus/test";
+import { expect as expectElement, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import * as Toast from "../../ui/Toast.ts";
+import { readPdfBinaryAsset } from "./pdfDocument.ts";
 import { PdfPreview } from "./PdfPreview.ts";
 
 /** Page 1's title is drawn in two runs with a font change, so pdf.js splits it into two spans. */
@@ -181,3 +182,12 @@ it.live("Shift+Enter goes back through matching pages, as apps/web", () =>
     yield* Effect.promise(() => expectElement.poll(status).toBe("2/3"));
   }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
 );
+
+it("decodes inlined PDF binary assets without fetch, which desktop's CSP blocks for data URLs, as apps/web (#62150)", async () => {
+  const bytes = new Uint8Array([0, 1, 2, 253, 254, 255]);
+  const dataUrl = `data:application/octet-stream;base64,${btoa(String.fromCharCode(...bytes))}`;
+  using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+
+  expect(await readPdfBinaryAsset(dataUrl, "cmaps")).toEqual(bytes);
+  expect(fetch).not.toHaveBeenCalled();
+});
