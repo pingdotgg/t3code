@@ -250,7 +250,8 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
   return skills;
 });
 
-const resolveProjectSkillDirectories = Effect.fnUntraced(function* (
+/** Like the Cursor SDK, treats the Git root as the workspace; closest directory first. */
+const resolveProjectSkillDirectories = Effect.fn("resolveCursorProjectSkillDirectories")(function* (
   cwd: string,
   userHome: string,
 ): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
