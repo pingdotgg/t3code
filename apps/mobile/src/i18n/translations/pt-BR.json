@@ -2405,6 +2405,8 @@
   "3506f333d9e42368": "Esta conexão não tem permissão para gerenciar o ambiente.",
   "4b600395ccdec9fc": "Conexão",
   "3bc87e304318762a": "Não foi possível concluir a ação. Tente novamente.",
+  "09b0e9220689edd5": "Compartilhar os endereços desta máquina",
+  "45d8be21b451ef1e": "O T3 Connect armazena os endereços LAN e Tailscale desta máquina para que um dispositivo recém-conectado à conta a encontre sem túnel. Só a sua conta pode vê-los.",
   "7f209eb6bb209579": "Rotas",
   "f162c234def3ab67": "Tentado nesta ordem. Adicione uma rota pareando este ambiente novamente com um link de outra rede.",
   "d6d44db75e57322b": "Em uso",

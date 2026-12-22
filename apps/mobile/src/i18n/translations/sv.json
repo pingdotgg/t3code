@@ -2383,6 +2383,8 @@
   "3506f333d9e42368": "Den här anslutningen har inte behörighet att hantera miljön.",
   "4b600395ccdec9fc": "Anslutning",
   "3bc87e304318762a": "Åtgärden kunde inte slutföras. Försök igen.",
+  "09b0e9220689edd5": "Dela datorns adresser",
+  "45d8be21b451ef1e": "T3 Connect lagrar datorns LAN- och Tailscale-adresser så att en nyinloggad enhet hittar den utan tunnel. Bara ditt konto kan se dem.",
   "7f209eb6bb209579": "Rutter",
   "f162c234def3ab67": "Provades i den här ordningen. Lägg till en väg genom att parkoppla miljön igen med en länk från ett annat nätverk.",
   "d6d44db75e57322b": "Används",

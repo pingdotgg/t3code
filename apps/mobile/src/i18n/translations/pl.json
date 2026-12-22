@@ -2516,6 +2516,8 @@
   "3506f333d9e42368": "To połączenie nie ma uprawnienia do zarządzania środowiskiem.",
   "4b600395ccdec9fc": "Połączenie",
   "3bc87e304318762a": "Nie udało się ukończyć akcji. Spróbuj ponownie.",
+  "09b0e9220689edd5": "Udostępnij adresy tego komputera",
+  "45d8be21b451ef1e": "T3 Connect przechowuje adresy LAN i Tailscale tego komputera, aby nowo zalogowane urządzenie mogło go znaleźć bez tunelu. Widzi je tylko Twoje konto.",
   "7f209eb6bb209579": "Trasy",
   "f162c234def3ab67": "Tried in this order. Add a route by pairing this environment again with a link from another network.",
   "d6d44db75e57322b": "W użyciu",

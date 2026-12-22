@@ -40,7 +40,7 @@ A new machine gets a tunnel while your account has one left. After that, machine
 
 To link a machine without a tunnel from the start, run `t3 connect link --no-tunnel`.
 
-T3 Connect stores each machine's LAN and Tailscale addresses so a newly signed-in device can find it. Only your account can see them. To stop sharing them, turn off **Settings → Sharing & access → Share this machine's addresses** on that machine. New devices then need its tunnel, or a route you add yourself.
+T3 Connect stores each machine's LAN and Tailscale addresses so a newly signed-in device can find it. Only your account can see them. To stop sharing them, turn off **Share this machine's addresses** in **Settings → Sharing & access** on that machine, or on its environment page in the mobile app. New devices then need its tunnel, or a route you add yourself.
 
 ### Name your environments
 

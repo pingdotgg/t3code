@@ -2367,6 +2367,8 @@
   "3506f333d9e42368": "Diese Verbindung hat keine Berechtigung, die Umgebung zu verwalten.",
   "4b600395ccdec9fc": "Verbindung",
   "3bc87e304318762a": "Die Aktion konnte nicht abgeschlossen werden. Versuch es erneut.",
+  "09b0e9220689edd5": "Adressen dieses Rechners teilen",
+  "45d8be21b451ef1e": "T3 Connect speichert die LAN- und Tailscale-Adressen dieses Rechners, damit ein neu angemeldetes Gerät ihn ohne Tunnel findet. Nur dein Konto kann sie sehen.",
   "7f209eb6bb209579": "Routen",
   "f162c234def3ab67": "In dieser Reihenfolge versucht. Füge eine Route hinzu, indem du diese Umgebung erneut mit einem Link aus einem anderen Netzwerk koppelst.",
   "d6d44db75e57322b": "In Verwendung",

@@ -22,6 +22,7 @@ import {
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import {
+  AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
@@ -53,7 +54,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ActionRow, ConfirmRow, Note, TextBlock } from "./controls.tsx";
+import { ActionRow, ConfirmRow, Note, TextBlock, ToggleRow } from "./controls.tsx";
 import { checkEnvironmentUpdate } from "./environmentUpdate.ts";
 
 function failureText(
@@ -65,6 +66,44 @@ function failureText(
   return failure instanceof Error
     ? (errorDisplayMessage(failure, resolve) ?? failure.message)
     : resolve(msg("The action could not be completed. Try again."));
+}
+
+/** Whether the machine reports its LAN and Tailscale addresses to its T3 Connect account. */
+export function ShareAddressesRow(props: { readonly environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const machine = useAtomValue(relayEnvironmentDiscovery.stateValueAtom).environments.get(
+    props.environmentId,
+  )?.environment;
+  const canWriteAccess = useEnvironmentScope(props.environmentId, AuthAccessWriteScope);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (config === null || machine?.directAccess !== true) return null;
+  const save = async (shareConnectAddresses: boolean) => {
+    setSaving(true);
+    const result = await runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+      environmentId: props.environmentId,
+      input: { patch: { shareConnectAddresses } },
+    });
+    setSaving(false);
+    setError(failureText(result, mNow));
+  };
+  return (
+    <>
+      <ToggleRow
+        title={m(msg("Share this machine's addresses"))}
+        description={m(
+          msg(
+            "T3 Connect stores this machine's LAN and Tailscale addresses, so a newly signed-in device can find it without a tunnel. Only your account can see them.",
+          ),
+        )}
+        value={config.settings.shareConnectAddresses}
+        disabled={!canWriteAccess || saving}
+        onChange={(enabled) => void save(enabled)}
+      />
+      {error === null ? null : <TextBlock lines={[error]} tone="danger" />}
+    </>
+  );
 }
 
 /** The saved routes in the order the client tries them, reorderable and removable. */

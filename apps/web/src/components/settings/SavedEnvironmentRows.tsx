@@ -663,7 +663,7 @@ function T3ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | 
   return (
     <>
       {meter || showLimitAlert ? (
-        <div className="flex flex-col gap-3 pb-3">
+        <div className="flex flex-col gap-3 pt-2 pb-3">
           {meter}
           {showLimitAlert ? (
             <TunnelLimitAlert
@@ -1002,7 +1002,11 @@ function ConfiguredCloudLinkRow({
           onSwitched={() => cloudLinkState.refresh()}
         />
       ) : null}
-      {connectOn && !signedOut && shareAddresses ? (
+      {/* An older server reports no directAccess, and no addresses either. */}
+      {connectOn &&
+      !signedOut &&
+      shareAddresses &&
+      cloudLinkState.data?.directAccess !== undefined ? (
         <SettingsRow
           title={setting("share-connect-addresses").title}
           description={gt`T3 Connect stores this machine's LAN and Tailscale addresses, so a newly signed-in device can find it without a tunnel. Only your account can see them.`}

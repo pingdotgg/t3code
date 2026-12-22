@@ -2410,6 +2410,8 @@
   "3506f333d9e42368": "Cette connexion n’est pas autorisée à gérer l’environnement.",
   "4b600395ccdec9fc": "Connexion",
   "3bc87e304318762a": "L’action n’a pas pu être effectuée. Réessayez.",
+  "09b0e9220689edd5": "Partager les adresses de cette machine",
+  "45d8be21b451ef1e": "T3 Connect enregistre les adresses LAN et Tailscale de cette machine pour qu’un appareil nouvellement connecté la trouve sans tunnel. Seul votre compte peut les voir.",
   "7f209eb6bb209579": "Routes",
   "f162c234def3ab67": "Essayées dans cet ordre. Ajoutez une route en appairant à nouveau cet environnement avec un lien provenant d’un autre réseau.",
   "d6d44db75e57322b": "Utilisée",
