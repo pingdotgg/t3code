@@ -142,7 +142,7 @@ export const HOSTING_CONFIG_KEYS = "branch\\..*\\.remote|remote\\..*\\.url";
 /** A key and its value; a key without a value has null. */
 export type GitConfigEntry = readonly [key: string, value: string | null];
 
-/** Every `HOSTING_CONFIG_KEYS` entry in Git's order, and when Git was asked for them. */
+/** Every `HOSTING_CONFIG_KEYS` entry in Git's order, and when they were last known current. */
 export interface GitHostingConfigRead {
   readonly readAtMs: number;
   readonly entries: ReadonlyArray<GitConfigEntry>;

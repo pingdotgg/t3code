@@ -2197,22 +2197,18 @@ export const make = Effect.gen(function* () {
         if (read === null) return;
         const { readAtMs } = read;
         const branchKey = branch === null ? null : `branch.${branch}.remote`;
-        let remote = "";
-        const urlsByKey = new Map<string, string[]>();
-        for (const [key, value] of read.entries) {
-          if (key === branchKey) {
-            remote = trimAsciiWhitespace(value ?? "");
-          } else if (key.startsWith("remote.")) {
-            const urls = urlsByKey.get(key);
-            if (urls === undefined) urlsByKey.set(key, [value ?? ""]);
-            else urls.push(value ?? "");
-          }
-        }
+        const remote =
+          branchKey === null
+            ? ""
+            : trimAsciiWhitespace(read.entries.findLast(([key]) => key === branchKey)?.[1] ?? "");
         if (branchKey !== null) {
           reads.configValues.set(branchKey, { readAtMs, value: remote || null });
         }
         for (const name of new Set([remote || "origin", "origin"])) {
-          const urls = urlsByKey.get(`remote.${name}.url`) ?? [];
+          const urlKey = `remote.${name}.url`;
+          const urls = read.entries
+            .filter(([key]) => key === urlKey)
+            .map(([, value]) => value ?? "");
           reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, urls) });
         }
       });

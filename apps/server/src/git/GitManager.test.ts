@@ -72,6 +72,7 @@ import type {
   SourceControlProvider,
   SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
@@ -1048,6 +1049,23 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       // Tracking a branch writes its remote into the repository's config.
       expect(yield* hostAfter("switch", "--track", "fork/tracked")).toBe("gitlab");
+
+      // The global config can name a branch's remote too, in a file that did not exist before.
+      yield* runGit(repoDir, ["switch", "topic"]);
+      const hostEnv = yield* HostProcess.Environment;
+      const previousGlobal = hostEnv.GIT_CONFIG_GLOBAL;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previousGlobal === undefined) delete hostEnv.GIT_CONFIG_GLOBAL;
+          else hostEnv.GIT_CONFIG_GLOBAL = previousGlobal;
+        }),
+      );
+      hostEnv.GIT_CONFIG_GLOBAL = NodePath.join(
+        yield* makeTempDir("t3code-git-global-"),
+        "gitconfig",
+      );
+      expect(yield* hostAfter("config", "--global", "branch.topic.remote", "fork")).toBe("gitlab");
+      yield* runGit(repoDir, ["config", "--global", "--unset", "branch.topic.remote"]);
 
       // An existing branch can gain its remote from a conditional include, with no file written.
       yield* runGit(repoDir, ["switch", "base"]);
