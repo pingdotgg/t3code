@@ -194,10 +194,12 @@ export function managedCapabilityDenial(
     : undefined;
 }
 
-export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Codex, Claude, Pi, OpenCode 1.x" }}. In Codex tests, pauses fell from 7–8 s to about 20 ms. Codex needs CLI 0.163+. ${{ openCode: "OpenCode 2.3.1+" }} applies changes on restart.`;
+export const backgroundCompactionDescription = msg(
+  "Summarize the conversation in the background before the context fills, so the agent doesn’t stop to compact. Uses extra tokens. Works with Codex (CLI 0.163+), Claude, Pi and OpenCode.",
+);
 
 export const mcpGatewayDescription = msg(
-  "T3 Code handles HTTP MCP sign-in; if you signed in elsewhere, sign in again here. Claude starts command servers on first use, or every session via Settings → Tools. Applies when the agent restarts.",
+  "Sign in to MCP servers once in T3 Code, and every agent can use them without keeping your token. Claude also starts command servers only when it first needs them.",
 );
 
 export const promptSuggestionsDescription = msg(
