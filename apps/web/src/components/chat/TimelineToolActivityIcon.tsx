@@ -25,6 +25,7 @@ import {
   ZapIcon,
 } from "lucide-react";
 import { useAssetUrlState } from "../../assets/assetUrls";
+import { LRUCache } from "~/lib/lruCache";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";
 
@@ -143,7 +144,7 @@ function NativeAppToolActivityIcon(props: {
   );
 }
 
-const loadedToolActivityIconSrcs = new Map<string, string>();
+const loadedToolActivityIconSrcs = new LRUCache<string>(512, 512 * 1024);
 
 function ToolActivityImageIcon(props: {
   cacheKey: string;
@@ -152,12 +153,12 @@ function ToolActivityImageIcon(props: {
   className: string;
   muted: boolean;
 }) {
-  const [displayedSrc, setDisplayedSrc] = useState<string | null>(
-    () => loadedToolActivityIconSrcs.get(props.cacheKey) ?? null,
+  const [displayedSrc, setDisplayedSrc] = useState<string | null>(() =>
+    loadedToolActivityIconSrcs.get(props.cacheKey),
   );
   const isLoading = displayedSrc !== props.src;
   const handleLoadError = (failedSrc: string) => {
-    if (loadedToolActivityIconSrcs.get(props.cacheKey) === failedSrc) {
+    if (loadedToolActivityIconSrcs.peek(props.cacheKey) === failedSrc) {
       loadedToolActivityIconSrcs.delete(props.cacheKey);
     }
     setDisplayedSrc((currentSrc) => (currentSrc === failedSrc ? null : currentSrc));
@@ -198,7 +199,11 @@ function ToolActivityImageIcon(props: {
           referrerPolicy="no-referrer"
           className="hidden"
           onLoad={() => {
-            loadedToolActivityIconSrcs.set(props.cacheKey, props.src);
+            loadedToolActivityIconSrcs.set(
+              props.cacheKey,
+              props.src,
+              (props.cacheKey.length + props.src.length) * 2,
+            );
             setDisplayedSrc(props.src);
           }}
           onError={() => handleLoadError(props.src)}

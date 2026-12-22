@@ -27,16 +27,18 @@ export class LRUCache<T> {
   }
 
   set(key: string, value: T, approximateSize: number): void {
-    const existing = this.cache.get(key);
-    if (existing) {
-      this.totalSize -= existing.approximateSize;
-      this.cache.delete(key);
-    }
-
+    this.delete(key);
     if (approximateSize > this.maxTotalSize) return;
     this.evictIfNeeded(approximateSize);
     this.cache.set(key, { value, approximateSize });
     this.totalSize += approximateSize;
+  }
+
+  delete(key: string): void {
+    const existing = this.cache.get(key);
+    if (!existing) return;
+    this.totalSize -= existing.approximateSize;
+    this.cache.delete(key);
   }
 
   clear(): void {
@@ -59,11 +61,7 @@ export class LRUCache<T> {
         break;
       }
 
-      const oldestEntry = this.cache.get(oldestKey);
-      if (oldestEntry) {
-        this.totalSize -= oldestEntry.approximateSize;
-      }
-      this.cache.delete(oldestKey);
+      this.delete(oldestKey);
     }
   }
 }
