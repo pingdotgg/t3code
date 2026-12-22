@@ -1605,6 +1605,7 @@ function ThreadDetailBody(
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
       if (
         scope.aborted ||
+        isSplitLayout ||
         Platform.OS !== "ios" ||
         !hasUserMessage ||
         !isAtEnd ||
@@ -1629,7 +1630,8 @@ function ThreadDetailBody(
       deliveryDeferred: props.connectionStateLabel !== "connected",
     });
     setAnchorMessageId(nextAnchorMessageId);
-    if (!dismissingKeyboard) composerEditorRef.current?.blur();
+    // A split layout has room for the keyboard, so it stays up for the next message.
+    if (!dismissingKeyboard && !isSplitLayout) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&
       (dismissingKeyboard || nextAnchorMessageId === messageId);
@@ -1637,8 +1639,8 @@ function ThreadDetailBody(
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {
         if (scope.aborted) return;
-        // Scrolling freezes the keyboard inset, so wait until dismissal has removed it.
-        void KeyboardController.dismiss()
+        // Scrolling freezes the keyboard inset, so wait until any dismissal has removed it.
+        void (isSplitLayout ? Promise.resolve() : KeyboardController.dismiss())
           .then(() => {
             if (!followSubmission || scope.aborted) return;
             return scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false });
