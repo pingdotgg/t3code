@@ -7,12 +7,12 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-/** A provider reported its model at capacity; the failure says nothing about the thread itself. */
-export const PROVIDER_CAPACITY_FAILURE_CODE = "serverOverloaded";
-
-/** Connection failures, including rate limits the provider's own retries outlasted; resending can succeed. */
+/**
+ * Model capacity and connection failures, including rate limits the provider's own retries
+ * outlasted. They say nothing about the thread itself, so resending can succeed.
+ */
 export const PROVIDER_TRANSIENT_FAILURE_CODES: ReadonlySet<string> = new Set([
-  PROVIDER_CAPACITY_FAILURE_CODE,
+  "serverOverloaded",
   "httpConnectionFailed",
   "responseStreamConnectionFailed",
   "responseStreamDisconnected",
