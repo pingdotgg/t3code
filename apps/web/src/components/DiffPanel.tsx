@@ -315,7 +315,10 @@ export default function DiffPanel({
   const [baseRefPickerOpen, setBaseRefPickerOpen] = useState(false);
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
-  const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
+  const [openCommitMenu, setOpenCommitMenu] = useState<{
+    readonly cwd: string;
+    readonly data: ReviewBranchCommitsResult;
+  } | null>(null);
 
   const activeThreadId = threadRef?.threadId ?? null;
   const serverThreadWorkspace = useThreadWorkspace(threadRef);
@@ -771,7 +774,8 @@ export default function DiffPanel({
       : null,
     messages,
   );
-  const branchCommits = openCommitMenu ?? branchCommitsQuery.data;
+  const branchCommits =
+    openCommitMenu && openCommitMenu.cwd === gitCwd ? openCommitMenu.data : branchCommitsQuery.data;
   const activeThreadRefreshKey = panelThreadRef
     ? `${panelThreadRef.environmentId}:${panelThreadRef.threadId}`
     : null;
@@ -1559,7 +1563,11 @@ export default function DiffPanel({
             {turnDiffsOnly ? null : (
               <DropdownMenuSub
                 onOpenChange={(open) => {
-                  setOpenCommitMenu(open ? (branchCommitsQuery.data ?? null) : null);
+                  setOpenCommitMenu(
+                    open && gitCwd && branchCommitsQuery.data
+                      ? { cwd: gitCwd, data: branchCommitsQuery.data }
+                      : null,
+                  );
                   if (!open || branchCommitsQuery.isPending) return;
                   // The menu keeps the list it opened with; the refreshed one shows next time.
                   branchCommitsQuery.refresh();
