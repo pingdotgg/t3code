@@ -154,6 +154,16 @@ describe("document preview contents", () => {
     expect(lateTableProperties.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>A B\t<br>E<br>F<br></p>",
     );
+    // A nested group's own table state stays out of the lines around it, and a text box keeps its own.
+    const nestedTableState = openRtf(
+      bytes(
+        String.raw`{\rtf1\trowd\pard\intbl A\line B{\pard}\cell\row\pard {\shp{\*\shpinst{\shptxt\pard C\line D}}}{\intbl E\cell\row}\par}`,
+      ),
+    );
+    if (nestedTableState.type !== "document") throw new Error("Expected document");
+    expect(nestedTableState.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A B\t<br>C<br>DE\t<br><br></p>",
+    );
     const unfinishedParagraph = openRtf(bytes(String.raw`{\rtf1 First\page Last\line}`));
     if (unfinishedParagraph.type !== "document") throw new Error("Expected document");
     expect(unfinishedParagraph.pages.map((page) => page.html)).toEqual([

@@ -8,10 +8,13 @@ import {
   rtfCodePageDecoder,
   rtfFontDecoder,
   rtfStyleFlag,
+  closeRtfParagraph,
+  isRtfTableParagraph,
   symbolGlyph,
   symbolText,
   type RtfCharacterStyle,
   type RtfDecoder,
+  type RtfParagraph,
 } from "@t3tools/shared/rtf";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import {
@@ -885,7 +888,7 @@ const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
 // Text on either side of these belongs to different paragraphs, cells or pages.
-const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page|footnote|shptxt)$/;
+const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page|footnote)$/;
 
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
@@ -907,7 +910,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     inheritedHidden: false,
     stylesheet: false,
     definedStyle: undefined as RtfCharacterStyle | undefined,
-    inTable: false,
+    paragraph: { inTable: false } as RtfParagraph,
     // A text box in a cell stays in that cell after its own \pard.
     storyInTable: false,
     pageBreakBefore: false,
@@ -946,24 +949,31 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let noteDepth: number | undefined;
   let noteParent = "";
   // A table cell's lines share its column, so the row stays on one line.
-  const lineBreak = () => (state.inTable ? " " : "<br>");
+  const lineBreak = (paragraph = state.paragraph) =>
+    isRtfTableParagraph(paragraph) ? " " : "<br>";
   // \pard and \intbl can follow the text they format, so the text before each \line waits here
   // until its paragraph ends.
-  let heldLines: string[] = [];
+  let heldLines: { html: string; paragraph: RtfParagraph }[] = [];
   const holdLine = () => {
-    heldLines.push(html);
-    completedLength += html.length + "<br>".length;
+    heldLines.push({ html, paragraph: state.paragraph });
+    // Count each break as a space until its paragraph ends.
+    completedLength += html.length + 1;
     html = "";
+  };
+  const checkLength = () => {
+    if (completedLength + html.length + run.length > 8 * 1024 * 1024)
+      throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const resolveLines = () => {
     if (!heldLines.length) return;
     let resolved = "";
     for (const line of heldLines) {
-      resolved += line + lineBreak();
-      completedLength -= line.length + "<br>".length;
+      resolved += line.html + lineBreak(line.paragraph);
+      completedLength -= line.html.length + 1;
     }
     html = resolved + html;
     heldLines = [];
+    checkLength();
   };
   const finishPage = () => {
     resolveLines();
@@ -1003,8 +1013,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const flush = () => {
     decodeBytes();
-    if (completedLength + html.length + run.length > 8 * 1024 * 1024)
-      throw new PreviewError({ code: "rtf-too-much-content" });
+    checkLength();
     if (!run) return;
     let span = run;
     if (state.bold) span = `<strong>${span}</strong>`;
@@ -1024,8 +1033,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     startParagraph();
     decodeBytes();
     run += escape(value);
-    if (completedLength + html.length + run.length > 8 * 1024 * 1024)
-      throw new PreviewError({ code: "rtf-too-much-content" });
+    checkLength();
   };
   const emitByte = (value: number) => {
     if (state.fontTable && fontName?.depth === stack.length) {
@@ -1070,6 +1078,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const enterGroup = () => {
     if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
     stack.push({ ...state });
+    state.paragraph = { inTable: state.paragraph.inTable };
     state.definedStyle = undefined;
     state.inheritedDeleted = state.styleDeleted;
     state.inheritedHidden = state.styleHidden;
@@ -1086,9 +1095,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     } else if (char === "}") {
       flush();
       fallback = 0;
-      if (noteDepth === stack.length || (!state.skip && stack.at(-1)?.inTable !== state.inTable))
-        resolveLines();
       if (noteDepth === stack.length) {
+        resolveLines();
         notes += `<p data-rtf-whitespace>${html}</p>`;
         completedLength += html.length;
         html = noteParent;
@@ -1096,6 +1104,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       }
       const parent = stack.pop();
       if (!parent) throw new PreviewError({ code: "rtf-damaged" });
+      closeRtfParagraph(state.paragraph, parent.paragraph);
       state = parent;
     } else if (char === "\\") {
       const next = source[i];
@@ -1252,10 +1261,12 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "v") (state.definedStyle ?? state).hiddenText = arg !== 0;
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
       else if (word === "intbl" || word === "pard") {
-        state.inTable = word === "intbl" || state.storyInTable;
+        state.paragraph.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
-      } else if (word === "shptxt") state.storyInTable = state.inTable;
-      else if (word === "plain") {
+      } else if (word === "shptxt") {
+        state.paragraph.textBox = true;
+        state.storyInTable = state.paragraph.inTable;
+      } else if (word === "plain") {
         if (state.definedStyle) state.definedStyle.deleted = state.definedStyle.hiddenText = false;
         state = {
           ...state,
@@ -1299,7 +1310,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         if (hidden() || noteDepth !== undefined) state.skip = true;
         else {
           [noteDepth, noteParent, html] = [stack.length, html, ""];
-          state.inTable = state.storyInTable = false;
+          state.paragraph.inTable = state.storyInTable = false;
         }
       } else if (word === "chftn" && !hidden()) {
         startParagraph();

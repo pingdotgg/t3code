@@ -15,6 +15,8 @@ import {
   RTF_CHARACTERS,
   RTF_LIST_BULLETS,
   RTF_TAB,
+  closeRtfParagraph,
+  isRtfTableParagraph,
   rtfCodePageDecoder,
   rtfFontDecoder,
   rtfStyleFlag,
@@ -22,6 +24,7 @@ import {
   symbolText,
   type RtfCharacterStyle,
   type RtfDecoder,
+  type RtfParagraph,
 } from "@t3tools/shared/rtf";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
@@ -3386,6 +3389,7 @@ function* rtf(source: string): Generator<TextPart, void> {
   }
 }
 
+type RtfBreak = { lineBreak: string; paragraph: RtfParagraph; text: string };
 type RtfPart =
   | string
   | ColumnGap
@@ -3398,35 +3402,39 @@ const RTF_ROW_BREAK = Symbol("rtf-row-break");
 // \pard and \intbl can follow the text they format. Stream the prefix and
 // defer only the suffix starting at the first encoded break.
 function* rtfParagraphs(source: string): Generator<RtfPart, void> {
-  const paragraph = { inTable: false };
-  let pending = "";
-  const resolve = () => {
-    const text = paragraph.inTable ? pending.replaceAll(/[\r\n]/g, " ") : pending;
-    pending = "";
-    return text;
-  };
+  let pending: RtfBreak[] = [];
+  let pendingLength = 0;
+  function* resolve() {
+    for (const { lineBreak, paragraph, text } of pending)
+      yield (isRtfTableParagraph(paragraph) ? " " : lineBreak) + text;
+    pending = [];
+    pendingLength = 0;
+  }
   try {
-    for (const part of rtfParts(source, paragraph)) {
-      if (typeof part !== "string") {
-        if (pending) yield resolve();
+    for (const part of rtfParts(source)) {
+      if (typeof part === "object" && "lineBreak" in part) {
+        pending.push(part);
+        pendingLength++;
+      } else if (typeof part !== "string") {
+        yield* resolve();
         if (part === RTF_ROW_BREAK) yield "\n";
         else if (part !== RTF_PARAGRAPH_END) yield part;
-      } else if (pending || part === "\n" || part === "\r") {
-        pending += part.slice(0, MAX_OUTPUT - pending.length);
-        if (pending.length >= MAX_OUTPUT) yield resolve();
+      } else if (pending.length) {
+        pending.at(-1)!.text += part;
+        pendingLength += part.length;
       } else yield part;
+      if (pendingLength >= MAX_OUTPUT) yield* resolve();
     }
   } catch (error) {
-    if (pending && error instanceof Truncation) yield resolve();
+    if (error instanceof Truncation) yield* resolve();
     throw error;
   }
-  if (pending) yield resolve();
+  yield* resolve();
 }
 
 function* rtfParts(
   source: string,
-  paragraph: { inTable: boolean },
-): Generator<RtfPart | typeof RTF_PARAGRAPH_END | typeof RTF_ROW_BREAK, void> {
+): Generator<RtfPart | RtfBreak | typeof RTF_PARAGRAPH_END | typeof RTF_ROW_BREAK, void> {
   if (!source.startsWith("{\\rtf")) throw new Error("Invalid RTF document");
   const ansiDecoder: RtfDecoder = new TextDecoder("windows-1252");
   let state = {
@@ -3437,7 +3445,7 @@ function* rtfParts(
     styleDeleted: false,
     inheritedHidden: false,
     inheritedDeleted: false,
-    inTable: false,
+    paragraph: { inTable: false } as RtfParagraph,
     // A note or text box in a cell stays in that cell after its own \pard.
     storyInTable: false,
     uc: 1,
@@ -3453,6 +3461,7 @@ function* rtfParts(
   const stack: Array<typeof state> = [];
   const openGroup = () => {
     stack.push({ ...state });
+    state.paragraph = { inTable: state.paragraph.inTable };
     state.definedStyle = undefined;
     state.inheritedHidden = state.styleHidden;
     state.inheritedDeleted = state.styleDeleted;
@@ -3478,12 +3487,18 @@ function* rtfParts(
     encodedLength = 0;
     yield decoder().decode(chunk);
   }
+  const lineBreak = (code: number): RtfBreak => ({
+    lineBreak: String.fromCharCode(code),
+    paragraph: state.paragraph,
+    text: "",
+  });
   // Tabs stay local to the cell. rtfParagraphs resolves line breaks at the paragraph boundary.
   const textCharacter = (code: number) => {
-    const char = state.inTable && code === 9 ? " " : String.fromCharCode(code);
+    if (code === 10 || code === 13) return lineBreak(code);
+    const char = state.paragraph.inTable && code === 9 ? " " : String.fromCharCode(code);
     return state.script ? scriptText(char, state.script) : char;
   };
-  function* emitByte(byte: number): Generator<string, void> {
+  function* emitByte(byte: number): Generator<string | RtfBreak, void> {
     const bullet =
       state.listText &&
       symbolCharsetFonts.has(state.font) &&
@@ -3527,7 +3542,7 @@ function* rtfParts(
         if (hidden() || footnoteDepth !== undefined) state.skip = true;
         else {
           footnoteDepth = stack.length;
-          state.storyInTable = state.inTable;
+          state.storyInTable = state.paragraph.inTable;
           yield RTF_NOTE_START;
         }
       }
@@ -3537,10 +3552,7 @@ function* rtfParts(
         yield RTF_NOTE_END;
       }
       const parent = stack.pop();
-      if (parent && parent.inTable !== paragraph.inTable) {
-        yield RTF_PARAGRAPH_END;
-        paragraph.inTable = parent.inTable;
-      }
+      if (parent) closeRtfParagraph(state.paragraph, parent.paragraph);
       state = parent ?? state;
     } else if (char === "\\") {
       const rest = source.slice(i + 1, i + 80);
@@ -3653,12 +3665,10 @@ function* rtfParts(
         if (control === "listtext" || control === "pntext") state.listText = true;
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl" || control === "pard") {
-          state.inTable = control === "intbl" || state.storyInTable;
-          if (!state.skip) paragraph.inTable = state.inTable;
+          state.paragraph.inTable = control === "intbl" || state.storyInTable;
         } else if (control === "shptxt") {
-          // Lines before a text box belong to the paragraph around it, not to the box's own.
-          if (!state.skip) yield RTF_PARAGRAPH_END;
-          state.storyInTable = state.inTable;
+          state.paragraph.textBox = true;
+          state.storyInTable = state.paragraph.inTable;
         }
         // Like Word and ODF runs, a raised or lowered run keeps its position only when it is a number.
         if (["super", "sub", "up", "dn"].includes(control))
@@ -3701,9 +3711,9 @@ function* rtfParts(
             (symbolFonts.has(state.font) && symbolGlyph(code));
           if (!hidden()) yield glyph || textCharacter(code);
           fallback = state.uc;
-        } else if (!hidden() && control === "line") yield "\n";
+        } else if (!hidden() && control === "line") yield lineBreak(10);
         else if (!hidden() && ["par", "sect", "page", "column"].includes(control)) {
-          if (state.inTable && control === "par") {
+          if (state.paragraph.inTable && control === "par") {
             yield RTF_PARAGRAPH_END;
             yield " ";
           } else yield RTF_ROW_BREAK;
@@ -3728,7 +3738,7 @@ function* rtfParts(
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r")) {
             yield RTF_PARAGRAPH_END;
-            yield state.inTable ? " " : RTF_ROW_BREAK;
+            yield state.paragraph.inTable ? " " : RTF_ROW_BREAK;
           } else if (!hidden() && RTF_CHARACTERS.has(rest[0]!)) yield RTF_CHARACTERS.get(rest[0]!)!;
         }
       }

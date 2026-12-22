@@ -710,8 +710,13 @@ describe("DocumentText", () => {
         ],
         [
           "table-reset-scope",
-          String.raw`{\rtf1\pard\intbl A\u10?B{\*\unknown\pard skipped}\cell\row {\pard C\u10?D}\par E\u10?F\cell\row}`,
+          String.raw`{\rtf1\pard\intbl A\u10?B{\*\unknown\pard skipped}{\pard}\cell\row {\pard C\u10?D}\par E\u10?F\cell\row}`,
           "A B\t\nC\nD E F",
+        ],
+        [
+          "text-box-before-cell",
+          String.raw`{\rtf1\pard Body {\shp{\*\shpinst{\shptxt\pard Box A\line Box B}}}{\intbl C\cell\row}\par}`,
+          "Body Box A\nBox BC",
         ],
         [
           "cell-note-and-text-box",
