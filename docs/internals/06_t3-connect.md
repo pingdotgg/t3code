@@ -53,14 +53,18 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   stops working for them. Updating fixes that on its own, because the updated server follows the
   manifests from the key it pinned. Otherwise the user must relink (`t3 connect link`), which pins
   the relay's current key. Relinking does not help once the relay signs only with a post-quantum
-  key, since links still pin an Ed25519 key, so those builds must update.
+  key, since those builds can pin only an Ed25519 one, so they must update.
 
 - **An unknown key means "retry", not "forged".** When a token names a key the environment has not
   discovered yet, webhooks get 503 so the relay retries with the same delivery id, and health and
   mint requests get 500 instead of 401.
 - **A stolen mint key works until it is rotated out.** Its holder can sign tokens and manifests.
   Rotating as above retires it, as long as the relay's origin is not also compromised. Relinking
-  is the fallback that needs nothing from the relay. Linking still pins an Ed25519 key.
+  is the fallback that needs no key the environment already trusts.
+- **A link pins the key the relay hands it.** The environment's signed link proof names the
+  algorithms it can pin (`mintKeyAlgorithms`), so the relay can return an ML-DSA key where it is
+  supported. Once an older key is no longer trusted, new links must pin its successor directly:
+  reaching it through a manifest means trusting the old key's signature.
 - **Explicit trust assumption & device approval.** DPoP protects an honest exchange, not a
   compromised relay signing key. Enabling `requireConnectDeviceApproval` shifts trust from the relay
   to approved DPoP key thumbprints: untrusted keys mint credentials that cannot be spent until

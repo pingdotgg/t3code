@@ -307,6 +307,11 @@ export const RelayEnvironmentLinkProofPayload = Schema.Struct({
   endpoint: RelayManagedEndpoint,
   origin: RelayManagedEndpointOrigin,
   scopes: Schema.Array(RelayEnvironmentLinkScope),
+  /**
+   * JOSE algorithms of the mint keys this environment can pin, so the relay knows which one to
+   * return as `cloudMintPublicKey`. Older environments omit it and can pin only `EdDSA`.
+   */
+  mintKeyAlgorithms: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type RelayEnvironmentLinkProofPayload = typeof RelayEnvironmentLinkProofPayload.Type;
 

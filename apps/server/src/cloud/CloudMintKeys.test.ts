@@ -59,7 +59,11 @@ const mlDsaKeyPair = Effect.gen(function* () {
   const publicKey = yield* Jwk.importPublic(pair.publicKey, "ML-DSA-65");
   const { kty, alg, pub } = pair.publicKey as { kty: string; alg: string; pub: string };
   const listed: RelayMintKey = { kid: yield* relayKeyId(publicKey), alg, jwk: { kty, alg, pub } };
-  return { privateKey: yield* Jwk.importPrivate(pair.privateKey, "ML-DSA-65"), listed };
+  return {
+    privateKey: yield* Jwk.importPrivate(pair.privateKey, "ML-DSA-65"),
+    publicKey: yield* Jwk.exportSpki(publicKey, { format: "pem" }),
+    listed,
+  };
 });
 
 const crypto = Layer.mergeAll(Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(
@@ -307,6 +311,36 @@ describe("CloudMintKeys", () => {
       expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
       expect(yield* accepts(a.privateKey, undefined)).toBe(false);
       expect(yield* accepts(next.privateKey, kid)).toBe(true);
+    }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
+  });
+
+  it.effect("a link that pins an ML-DSA key never trusts the Ed25519 one before it", () => {
+    const host = makeHost();
+    const a = keyPair();
+    const c = keyPair();
+    return Effect.gen(function* () {
+      const keyA = yield* a.listed;
+      const next = yield* mlDsaKeyPair;
+      const kid = next.listed.kid;
+      yield* host.pin(next.publicKey);
+      // The history the relay serves everyone, from before this link: A introduced the new key.
+      host.relay.manifests = [
+        yield* manifest(a, keyA.kid, 1, [keyA, next.listed]),
+        yield* manifest(a, keyA.kid, 2, [keyA]),
+      ];
+      expect(yield* proof(a.privateKey, keyA.kid)).toBe("Unavailable");
+      expect(host.relay.fetches).toBe(1);
+      expect(host.stored.has(CLOUD_MINT_KEY_MANIFEST)).toBe(false);
+      expect(yield* accepts(next.privateKey, kid)).toBe(true);
+
+      // It still follows later rotations signed by the key it pinned.
+      const keyC = yield* c.listed;
+      host.relay.manifests = [
+        ...host.relay.manifests,
+        yield* manifest(next, kid, 3, [next.listed, keyC]),
+      ];
+      yield* TestClock.adjust("1 minute");
+      expect(yield* accepts(c.privateKey, keyC.kid)).toBe(true);
     }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
   });
 

@@ -184,6 +184,7 @@ const make = Effect.gen(function* () {
         "relay.link.notifications_enabled": input.request.notificationsEnabled,
         "relay.link.live_activities_enabled": input.request.liveActivitiesEnabled,
         "relay.link.managed_tunnels_enabled": input.request.managedTunnelsEnabled,
+        "relay.link.mint_key_algorithms": (candidate.mintKeyAlgorithms ?? ["EdDSA"]).join(","),
       });
       if (candidate.exp <= nowSeconds) {
         return yield* new EnvironmentLinkProofExpired({
