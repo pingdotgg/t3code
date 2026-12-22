@@ -9,7 +9,14 @@ import {
   type XlsxRangeTarget,
 } from "@betteroffice/xlsx";
 import type { CellRange } from "@betteroffice/xlsx/headless";
-import { anchorRange, attempt, lastCell, parseRange, parseSpans } from "./sheet-cells";
+import {
+  anchorRange,
+  attempt,
+  isSignedNumberDisplay,
+  lastCell,
+  parseRange,
+  parseSpans,
+} from "./sheet-cells";
 import type { WorkbookView } from "../officePreviewProtocol";
 import { chartFonts, drawFrame, paintFrame } from "./sheet-frame";
 import { maximumColumnWidth, maximumRowHeight, minimumTrackSize } from "./sheet-sizing";
@@ -359,7 +366,5 @@ function visibleTabs(workbook: WorkbookHandle, info: SheetInfo): SheetTab[] {
  * with a sign, such as "-12.50", is safe, and quoting it would paste text instead of the number.
  */
 function literal(cell: XlsxCellRead) {
-  return (
-    cell.value.kind === "number" && /^[-+][\d\s.,%\p{Sc}]+(?:e[-+]\d+)?$/iu.test(cell.displayText)
-  );
+  return cell.value.kind === "number" && isSignedNumberDisplay(cell.displayText);
 }
