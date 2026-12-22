@@ -477,6 +477,7 @@ const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<R
 // Rejection without a message stops the whole execution, meaning Cancel.
 const DECLINED = "The user declined this request.";
 const DISMISSED = "The user dismissed this question. Continue without an answer.";
+const UNANSWERED = "Nobody answered this request in time. Continue without it.";
 
 // Steer before decline; otherwise the model sees only Unable to execute command and retries.
 const declinedNote = (action: string, resources: ReadonlyArray<string>) =>
@@ -978,6 +979,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
+    /** Subagent sessions still running from before their thread reopened; T3 cannot show what they ask. */
+    const leftovers = new Set<string>();
     const busy = new Set<string>();
     const commandStarts = new Map<string, Deferred.Deferred<void>>();
     const pending = new Map<RuntimeRequestId, PendingRequest>();
@@ -2815,6 +2818,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               sessionID: Session.ID.make(sessionId),
               requestID: Permission.ID.make(native.id),
               decision: "reject",
+              ...(leftovers.has(sessionId) ? { message: UNANSWERED } : {}),
             })
             .pipe(
               Effect.catchTags(permissionGone),
@@ -2822,7 +2826,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.ignore({ log: true }),
             )
         : client.session.form
-            .cancel({ sessionID: sessionId, formID: Form.ID.make(native.id) })
+            .cancel({
+              sessionID: sessionId,
+              formID: Form.ID.make(native.id),
+              ...(leftovers.has(sessionId) ? { message: UNANSWERED } : {}),
+            })
             .pipe(
               Effect.catchTags(formGone),
               Effect.timeout(REQUEST_REPLY_TIMEOUT),
@@ -2830,8 +2838,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
 
     // T3 expired pre-load requests and no longer shows them; stop them so OpenCode cannot wait forever.
-    const stopLeftoverRequests = Effect.fnUntraced(function* (state: ThreadState) {
-      const sessionID = Session.ID.make(state.sessionId);
+    const stopLeftoverRequests = Effect.fnUntraced(function* (
+      sessionId: string,
+      state?: ThreadState,
+    ) {
+      const sessionID = Session.ID.make(sessionId);
       const listed = yield* Effect.all([
         client.permission.list({ sessionID }),
         client.session.form.list({ sessionID }),
@@ -2841,14 +2852,37 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const [permissions, forms] = listed.value;
       if (permissions.length === 0 && forms.length === 0) return;
-      markUnsettled(state);
+      if (state !== undefined) markUnsettled(state);
       for (const request of permissions) {
-        yield* stopStaleRequest(state.sessionId, { type: "permission", id: request.id });
+        yield* stopStaleRequest(sessionId, { type: "permission", id: request.id });
       }
       for (const form of forms) {
-        yield* stopStaleRequest(state.sessionId, { type: "form", id: form.id });
+        yield* stopStaleRequest(sessionId, { type: "form", id: form.id });
       }
     });
+
+    const stopLeftoverChildRequests = Effect.fn("OpenCode2Adapter.stopLeftoverChildRequests")(
+      function* (state: ThreadState) {
+        const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
+        for (const sessionId of Object.keys(active)) {
+          if (threads.has(sessionId)) continue;
+          yield* Effect.gen(function* () {
+            let above: string | undefined = sessionId;
+            while (above !== undefined && above !== state.sessionId) {
+              const info: { readonly parentID?: string | undefined } = yield* client.session
+                .get({ sessionID: Session.ID.make(above) })
+                .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
+              above = info.parentID;
+            }
+            if (above === undefined) return;
+            // Before the lists are read, so a request opened meanwhile ends in `onAsked`.
+            leftovers.add(sessionId);
+            yield* stopLeftoverRequests(sessionId);
+          }).pipe(Effect.ignore({ log: true }));
+        }
+      },
+      Effect.ignore({ log: true }),
+    );
 
     const showRequest = Effect.fnUntraced(function* (
       sessionId: string,
@@ -3032,7 +3066,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         | { readonly type: "form"; readonly form: NativeForm },
     ) {
       const asking = asked.type === "permission" ? asked.request.sessionID : asked.form.sessionID;
-      if (strays.has(asking)) {
+      if (strays.has(asking) || (leftovers.has(asking) && ownerOf(asking) === undefined)) {
         return yield* stopStaleRequest(
           asking,
           asked.type === "permission"
@@ -3725,6 +3759,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           strays.set(event.data.sessionID, strayCaller);
           return;
         }
+        if (leftovers.has(event.data.parentID)) leftovers.add(event.data.sessionID);
         const owner = ownerOf(event.data.parentID);
         if (owner !== undefined) {
           childOwners.set(event.data.sessionID, owner);
@@ -5560,7 +5595,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const cwd = threadInput.runtimePolicy?.cwd;
           const loaded = threads.has(sessionId);
           const state = register(providerThread, native, cwd ?? native.location.directory);
-          if (!loaded) yield* stopLeftoverRequests(state);
+          if (!loaded) {
+            yield* stopLeftoverRequests(sessionId, state);
+            if (
+              threadInput.providerThread.pendingBackgroundTasks?.some(
+                (task) => task.kind === "subagent",
+              )
+            ) {
+              yield* stopLeftoverChildRequests(state);
+            }
+          }
           if (!loaded && supportsNativeGoals()) {
             yield* readGoal(state).pipe(
               Effect.timeout(INVENTORY_TIMEOUT),

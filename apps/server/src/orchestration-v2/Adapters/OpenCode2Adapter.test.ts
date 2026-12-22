@@ -2502,26 +2502,43 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect("ends requests a background child left open before its thread reopened", () =>
-    // The replay fails on teardown unless both of the child's requests were ended.
-    openResumed([
-      ...req(
-        "GET /api/session",
-        { parentID: SESSION, body: undefined },
-        { data: [sessionInfo({ id: CHILD, parentID: SESSION })], cursor: {} },
-      ),
-      ...req("session.active", undefined, { data: { [CHILD]: { type: "running" } } }),
-      ...openRequests(
-        [{ ...shellAsk, sessionID: CHILD }],
-        [{ ...colorForm, sessionID: CHILD }],
-        CHILD,
-      ),
-      ...permReply(shellAsk.id, CHILD, "reject"),
-      ...req("session.form.cancel", {
-        sessionID: CHILD,
-        formID: colorForm.id,
-        message: "<string>",
-      }),
-    ]),
+    Effect.gen(function* () {
+      const later = { ...colorForm, id: "frm_0eb79ab35002fkvFECSh3wYNVD", sessionID: CHILD };
+      const cancelForm = (formID: string) =>
+        req("session.form.cancel", { sessionID: CHILD, formID, message: "<string>" });
+      const ended = yield* Deferred.make<void>();
+      // The replay fails on teardown unless every request of the child was ended.
+      yield* openResumed(
+        [
+          ...req("session.active", undefined, { data: { [CHILD]: { type: "running" } } }),
+          ...reqData(
+            "session.get",
+            { sessionID: CHILD },
+            sessionInfo({ id: CHILD, parentID: SESSION }),
+          ),
+          ...openRequests(
+            [{ ...shellAsk, sessionID: CHILD }],
+            [{ ...colorForm, sessionID: CHILD }],
+            CHILD,
+          ),
+          ...req("permission.reply", {
+            sessionID: CHILD,
+            requestID: shellAsk.id,
+            decision: "reject",
+            message: "<string>",
+          }),
+          ...cancelForm(colorForm.id),
+          ev("form.created", { form: later }),
+          ...cancelForm(later.id),
+        ],
+        {
+          pendingBackgroundTasks: [{ taskId: "call-background", kind: "subagent" }],
+          beforeResponse: (p) =>
+            p.endsWith(`/form/${later.id}`) ? Deferred.succeed(ended, undefined) : Effect.void,
+        },
+      );
+      yield* Deferred.await(ended);
+    }),
   );
 
   it.effect.each(["completed-gap", "streaming-delta"] as const)(
