@@ -255,6 +255,18 @@ const reportAssistiveFocus = (event: FocusEvent): void => {
   if (navigator.userActivation.isActive && performance.now() >= ASSISTIVE_FOCUS_LOAD_MS)
     ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, true);
 };
+// What was typed in a field keeps the page activated for seconds after the keyboard leaves, which
+// would hide a screen reader entering again. A text input has no picker, so this only uses that up.
+// Buttons keep theirs: the page may still open a picker or go full screen.
+const endTypingActivation = (event: FocusEvent): void => {
+  if (event.target !== window || !document.activeElement?.matches(":read-write")) return;
+  if (!navigator.userActivation.isActive) return;
+  try {
+    document.createElement("input").showPicker();
+  } catch {
+    // Documents that are not HTML have no pickers.
+  }
+};
 const ASSISTIVE_FOCUS_LISTENERS = [
   ["pointerdown", markInput],
   ["mousedown", markInput],
@@ -262,6 +274,7 @@ const ASSISTIVE_FOCUS_LISTENERS = [
   ["keydown", markInput],
   ["focusin", markScript],
   ["focusin", reportAssistiveFocus],
+  ["blur", endTypingActivation],
 ] as const;
 
 // A guest without keyboard focus usually fires no focus event when a screen reader sets DOM focus,
