@@ -756,7 +756,7 @@ it.effect("--wait lasts until background work the agent waits on wakes it and th
       calls.filter((entry) => entry.tool === "t3_thread_wait").map((entry) => entry.args),
       [
         { threadId, runId, timeoutMs: 15_000 },
-        { threadId, runId, timeoutMs: 15_000, untilDelegatedWorkSettled: true },
+        { threadId, runId, timeoutMs: 1, untilDelegatedWorkSettled: true },
       ],
     );
     assert.deepStrictEqual(outcome, {

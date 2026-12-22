@@ -848,7 +848,9 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
   });
   let workOutlivedRun = false;
   while (true) {
-    const waited = yield* waitSlice(WAIT_SLICE_MS, true);
+    // The first wait only asks whether work is still open: once a longer one
+    // returns, work that ended during it looks like no work at all.
+    const waited = yield* waitSlice(workOutlivedRun ? WAIT_SLICE_MS : 1, true);
     // `resultRun` is the thread's latest finished run, whoever sent it.
     const result = waited.timedOut ? undefined : waited.resultRun;
     // A later run can submit the result the asked run owes, so read it again.
