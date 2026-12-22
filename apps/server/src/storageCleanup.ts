@@ -1670,6 +1670,7 @@ const make = Effect.gen(function* () {
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
+            INDEXED BY orchestration_v2_projection_threads_deleted_worktree_idx
           JOIN projection_projects p ON p.project_id = t.project_id
           WHERE t.deleted_at IS NOT NULL
             AND CASE WHEN json_valid(t.payload_json)
@@ -2554,10 +2555,23 @@ const make = Effect.gen(function* () {
   const deletedThreadProviderLogs = Effect.fn("StorageCleanup.deletedThreadProviderLogs")(
     function* (logsRoot: string) {
       const rows = yield* sql<Owner & { deleted: number }>`
-        SELECT thread_id AS "threadId", deleted_at IS NOT NULL AS deleted,
-          CASE WHEN deleted_at IS NOT NULL AND json_valid(payload_json)
+        SELECT thread_id AS "threadId", 0 AS deleted, NULL AS "parentThreadId"
+        FROM orchestration_v2_projection_threads
+          INDEXED BY orchestration_v2_projection_threads_project_settled_idx
+        WHERE deleted_at IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM orchestration_v2_projection_threads
+              INDEXED BY orchestration_v2_projection_threads_deleted_idx
+            WHERE deleted_at IS NOT NULL
+          )
+        UNION ALL
+        SELECT thread_id AS "threadId", 1 AS deleted,
+          CASE WHEN json_valid(payload_json)
             THEN json_extract(payload_json, '$.lineage.parentThreadId') END AS "parentThreadId"
         FROM orchestration_v2_projection_threads
+          INDEXED BY orchestration_v2_projection_threads_deleted_idx
+        WHERE deleted_at IS NOT NULL
       `.pipe(NodeSqliteClient.readOnly);
       const relative = (threadId: string) =>
         path.relative(logsRoot, providerThreadLogPath(config.providerEventLogPath, threadId));
@@ -2684,6 +2698,7 @@ const make = Effect.gen(function* () {
         json_extract(s.payload_json, '$.cwd') AS cwd,
         json_type(s.payload_json, '$.repositoryPath') = 'text' AS "repositoryScope"
       FROM orchestration_v2_projection_threads t
+        INDEXED BY orchestration_v2_projection_threads_deleted_idx
       LEFT JOIN projection_projects p ON p.project_id = t.project_id
       LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
       WHERE t.deleted_at IS NOT NULL
