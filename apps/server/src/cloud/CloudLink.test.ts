@@ -20,12 +20,13 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINKED_USER_ID,
@@ -56,35 +57,6 @@ const layerTestServerEnvironment = Layer.succeed(
       serverVersion: "0.0.0",
       capabilities: { repositoryIdentity: false },
     }),
-  }),
-);
-
-const layerUnusedAgentAwarenessRelay = Layer.succeed(
-  AgentAwarenessRelay.AgentAwarenessRelay,
-  AgentAwarenessRelay.AgentAwarenessRelay.of({
-    publishThread: () => Effect.void,
-    drain: Effect.void,
-    requestCatchUp: () => Effect.void,
-    start: () => Effect.void,
-  }),
-);
-
-const layerUnusedReachability = Layer.succeed(
-  ConnectReachability.ConnectReachability,
-  ConnectReachability.ConnectReachability.of({
-    check: Effect.die("unused"),
-    latest: () => Effect.succeedNone,
-  }),
-);
-
-const layerUnusedCliTokenManager = Layer.succeed(
-  CliTokenManager.CloudCliTokenManager,
-  CliTokenManager.CloudCliTokenManager.of({
-    get: Effect.die("unused"),
-    getExisting: Effect.succeedNone,
-    hasCredential: Effect.succeed(false),
-    store: () => Effect.void,
-    clear: Effect.void,
   }),
 );
 
@@ -151,6 +123,7 @@ const withService = <A, E>(
     readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
     readonly listSecretNames: () => Effect.Effect<ReadonlyArray<string>>;
     readonly relayCalls: Array<boolean>;
+    readonly awarenessLinkForgets: Array<true>;
     readonly connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
     >;
@@ -158,6 +131,7 @@ const withService = <A, E>(
 ) =>
   Effect.gen(function* () {
     const relayCalls: Array<boolean> = [];
+    const awarenessLinkForgets: Array<true> = [];
     const connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
     > = [];
@@ -249,15 +223,22 @@ const withService = <A, E>(
             }),
           ),
         );
+    const layerEndpointRuntime = makeEndpointRuntimeLayer();
     const layerDependencies = Layer.mergeAll(
       layerBase,
       layerSecrets,
       layerTestServerEnvironment,
-      layerUnusedAgentAwarenessRelay,
-      makeEndpointRuntimeLayer(),
-      layerUnusedReachability,
+      layerEndpointRuntime,
+      ConnectReachability.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(layerEndpointRuntime, layerSecrets, layerHttpClient, layerBase),
+        ),
+      ),
       layerAuth,
-      layerUnusedCliTokenManager,
+      CliTokenManager.layer.pipe(
+        Layer.provide(ExternalLauncher.layer),
+        Layer.provide(Layer.mergeAll(layerSecrets, layerHttpClient, layerBase)),
+      ),
       layerTestHttpServer,
       layerHttpClient,
     );
@@ -280,14 +261,17 @@ const withService = <A, E>(
         secrets,
         listSecretNames,
         relayCalls,
+        awarenessLinkForgets,
         connectCredentialRequests,
       });
     }).pipe(
       Effect.provide(
-        CloudLink.layer.pipe(
-          Layer.provideMerge(EnvironmentKeys.layer),
-          Layer.provideMerge(layerDependencies),
-        ),
+        CloudLink.layerWithAwarenessCatchUp(
+          undefined,
+          Effect.sync(() => {
+            awarenessLinkForgets.push(true);
+          }),
+        ).pipe(Layer.provideMerge(EnvironmentKeys.layer), Layer.provideMerge(layerDependencies)),
       ),
     );
   });
@@ -376,25 +360,33 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       }),
       Layer.provide(layerBase),
     );
+    const layerEndpointRuntime = makeEndpointRuntimeLayer((config) =>
+      Effect.sync(() => {
+        appliedConfigs.push(config);
+        return { status: "disabled" as const };
+      }),
+    );
+    const layerHttpClient = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("unused")),
+    );
     const layerDependencies = Layer.mergeAll(
       layerBase,
       layerSecrets,
       layerTestServerEnvironment,
-      layerUnusedAgentAwarenessRelay,
-      makeEndpointRuntimeLayer((config) =>
-        Effect.sync(() => {
-          appliedConfigs.push(config);
-          return { status: "disabled" as const };
-        }),
+      layerEndpointRuntime,
+      ConnectReachability.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(layerEndpointRuntime, layerSecrets, layerHttpClient, layerBase),
+        ),
       ),
-      layerUnusedReachability,
       EnvironmentAuth.layer.pipe(Layer.provide(layerSecrets), Layer.provide(layerBase)),
-      layerUnusedCliTokenManager,
-      layerTestHttpServer,
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make(() => Effect.die("unused")),
+      CliTokenManager.layer.pipe(
+        Layer.provide(ExternalLauncher.layer),
+        Layer.provide(Layer.mergeAll(layerSecrets, layerHttpClient, layerBase)),
       ),
+      layerTestHttpServer,
+      layerHttpClient,
     );
     yield* Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
@@ -416,7 +408,7 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       assert.equal(mintError._tag, "ManagedPolicyRefusedError");
     }).pipe(
       Effect.provide(
-        CloudLink.layer.pipe(
+        CloudLink.layerWithAwarenessCatchUp().pipe(
           Layer.provideMerge(EnvironmentKeys.layer),
           Layer.provideMerge(layerDependencies),
         ),
@@ -458,7 +450,7 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
           });
         }),
     },
-    ({ unlink, linkFromHostRequest, secrets }) =>
+    ({ unlink, linkFromHostRequest, secrets, awarenessLinkForgets }) =>
       Effect.gen(function* () {
         const makeRecord = (requestId: string) =>
           encode(
@@ -473,8 +465,11 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
             }),
           );
         yield* secrets.set(CLOUD_HOST_REQUEST_SECRET, makeRecord("hr_pending_1"));
+        yield* secrets.set(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, encode('["thread-stale"]'));
         yield* unlink();
         assert.isTrue(Option.isNone(yield* secrets.get(CLOUD_HOST_REQUEST_SECRET)));
+        assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
+        assert.equal(awarenessLinkForgets.length, 1);
         assert.deepEqual(seenUrls, ["https://relay.test/v1/host-requests/hr_pending_1/cancel"]);
 
         // An in-flight host enrollment step that lost the race to unlink must not contact the relay.

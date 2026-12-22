@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskBaseBranches,
+  scheduledTaskWorktreeBaseRef,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   trimAsciiWhitespace,
   type EnvironmentId,
@@ -9,7 +13,7 @@ import {
   type VcsListRefsResult,
   type VcsRef,
 } from "@t3tools/contracts";
-import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -155,7 +159,7 @@ export function ScheduledTaskBranchScreen() {
   const session = useAtomValue(scheduledTaskEditorAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const [query, setQuery] = useState("");
-  const sanitizedQuery = sanitizeNewRefName(query.trim());
+  const sanitizedQuery = sanitizeNewRefName(query);
 
   const project =
     session === null
@@ -172,10 +176,7 @@ export function ScheduledTaskBranchScreen() {
 
   if (session === null) return <MissingDraft />;
 
-  const needle = query.trim();
-  const visibleBranches = pages.branches.filter(
-    (branch) => !branch.isRemote && refSearchMatches(branch.name, needle),
-  );
+  const visibleBranches = scheduledTaskBaseBranches(pages.branches, query);
   const selectedBranchName =
     trimAsciiWhitespace(session.draft.baseRef) || sanitizedQuery.length > 0 || !pages.loaded
       ? session.draft.baseRef
@@ -213,7 +214,7 @@ export function ScheduledTaskBranchScreen() {
                   ? m(msg("This project is no longer available."))
                   : pages.error !== null
                     ? m(msg("Couldn't load branches"))
-                    : query.trim().length > 0
+                    : sanitizedQuery.length > 0
                       ? m(msg("No matching branches"))
                       : m(msg("No branches found"))
             }
@@ -278,12 +279,15 @@ export function ScheduledTaskBranchScreen() {
   );
 }
 
+// Only this screen reads it, so it reseeds from live rows each time the screen opens.
+const destinationThreadShellsAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom);
+
 export function ScheduledTaskThreadScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
   const session = useAtomValue(scheduledTaskEditorAtom);
-  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const shells = useAtomValue(destinationThreadShellsAtom);
   const [query, setQuery] = useState("");
 
   const environmentId = session?.environmentId ?? null;

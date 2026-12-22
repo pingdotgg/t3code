@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
+import type {
+  EnvironmentConnectionPresentation,
+  EnvironmentPresentation,
+} from "@t3tools/client-runtime/connection";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
@@ -11,7 +14,11 @@ import { Atom } from "effect/reactivity";
 import { shallow } from "zustand/shallow";
 
 import { environmentCatalog } from "../connection/catalog";
-import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import {
+  environmentServerConfigsAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "./server";
 import { expectsPrimaryEnvironment } from "./shell";
 
 const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -32,7 +39,7 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
 
 export const mcpFailuresByEnvironmentAtom = Atom.make((get) => {
   const presentations = get(environmentPresentations.presentationsAtom);
-  return [...get(environmentPresentations.providersByEnvironmentAtom)].flatMap(
+  return [...get(providersByEnvironmentIgnoringCheckedAtAtom)].flatMap(
     ([environmentId, providers]) => {
       const environment = presentations.get(environmentId);
       if (environment?.connection.phase !== "connected") return [];
@@ -96,6 +103,10 @@ export const environmentUnreachableAtom = Atom.family((environmentId: Environmen
   }),
 );
 
+const EMPTY_ENVIRONMENT_CONNECTION_ATOM = Atom.make<EnvironmentConnectionPresentation | null>(
+  null,
+).pipe(Atom.withLabel("web-environment-connection:empty"));
+
 export function useEnvironmentPresentation(environmentId: EnvironmentId | null) {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const presentation = useAtomValue(
@@ -107,4 +118,14 @@ export function useEnvironmentPresentation(environmentId: EnvironmentId | null) 
     isReady: catalog.isReady,
     presentation,
   };
+}
+
+export function useEnvironmentConnection(environmentId: EnvironmentId | null) {
+  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+  const connection = useAtomValue(
+    environmentId === null
+      ? EMPTY_ENVIRONMENT_CONNECTION_ATOM
+      : environmentPresentations.connectionAtom(environmentId),
+  );
+  return { isReady, connection };
 }

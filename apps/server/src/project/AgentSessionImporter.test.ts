@@ -30,7 +30,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -1047,6 +1047,24 @@ it.effect("skips the native history when a run starts while it loads", () =>
     ]);
     expect(result.imported).toBe(0);
     expect(result.runs).toHaveLength(1);
+    expect(result.thread.historyOrigin).toBeUndefined();
+    expect(result.items).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("skips the native history when the thread is deleted while it loads", () =>
+  Effect.gen(function* () {
+    const result = yield* importDuringCommand("deleted-during-load", (thread) => [
+      {
+        id: EventId.make(`${thread.id}:deleted`),
+        type: "thread.deleted",
+        threadId: thread.id,
+        occurredAt: now,
+        payload: { ...thread, deletedAt: now, updatedAt: now },
+      },
+    ]);
+    expect(result.imported).toBe(0);
+    expect(result.thread.deletedAt).toEqual(now);
     expect(result.thread.historyOrigin).toBeUndefined();
     expect(result.items).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),

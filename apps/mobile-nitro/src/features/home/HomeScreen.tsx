@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -7,8 +8,10 @@ import {
   buildThreadListItems,
   buildThreadListRowItems,
   getThreadListOrderedSection,
+  resolveOlderSettledScopes,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadGroupHeadingPermissions,
   threadGroupHeadingsEqual,
   threadListInboxReturns,
   threadListLayoutTime,
@@ -56,7 +59,10 @@ import {
   toProjectFolderGroups,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  pickableProjectGroups,
+  sameProjects,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
@@ -83,9 +89,8 @@ import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
-  type ListDataSource,
   type ListDataSourceConfig,
   type ListItem,
   type ListRenderers,
@@ -96,12 +101,28 @@ import {
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import {
+  useAtomValueWhileVisible,
+  useSyncExternalStoreWhileVisible,
+} from "../../lib/useAtomValueWhileVisible.ts";
+import {
   markEnvironmentShellSubmitted,
   markFirstThreadRowsSubmitted,
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  beginNewChat,
+  newChatDraftAtom,
+  type PendingTask,
+  pendingTasksAtom,
+  selectNewChatProject,
+} from "../../state/newChat.ts";
+import {
+  showMoreOlderSettled,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../../state/olderSettledShelf.ts";
+import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
@@ -113,12 +134,7 @@ import {
   workspaceConnections,
   workspaceStateAtom,
 } from "../../state/threadList.ts";
-import {
-  launchingChatsAtom,
-  type PendingTask,
-  pendingTasksAtom,
-  withLaunchingThreads,
-} from "../../state/threadOutbox.ts";
+import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
@@ -135,12 +151,14 @@ import {
   filterGroup,
   filterMenu,
   NavigationBar,
+  useSearchField,
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
+import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
 import {
   openAppLink,
   openNewChatWithDraft,
@@ -172,12 +190,12 @@ import {
 } from "./threadSearchHistory.ts";
 import {
   ENVIRONMENT_MACHINE_SYMBOLS,
-  sameProjects,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
   type ThreadRowData,
 } from "./ThreadListRow.tsx";
+import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type ShelfKind = "working" | "snoozed" | "settled";
@@ -193,13 +211,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 type Rows = {
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
-  group: {
-    readonly heading: ThreadListGroupHeading;
-    readonly sharedWakeLabelText: string | undefined;
-    readonly canEdit: boolean;
-    readonly sidebarPane: boolean;
-    readonly onToggle: () => void;
-  };
+  group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
   thread: ThreadRowData;
   threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
@@ -235,6 +247,7 @@ type Rows = {
   };
   showMore: {
     readonly hiddenCount: number;
+    readonly state: "loading" | "failed" | undefined;
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
@@ -281,12 +294,17 @@ const chatRenderers: ListRenderers<Rows> = {
   showMore: ({ item }) => (
     <ShowMoreRow
       hiddenCount={item.data.hiddenCount}
+      state={item.data.state}
       onPress={item.data.onPress}
       sidebarPane={item.data.sidebarPane}
     />
   ),
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
 };
+
+// Android's list holds its first visible row in place, also at rest at its top, where a new thread
+// would then go in out of sight. A row that never moves, first in the list, is held there instead.
+const ANDROID_TOP_ROW_HEIGHT = 1;
 
 // Keep every thread in its own native cell so inserts above the viewport preserve the
 // visible thread. Only lists that could fit need to measure their remaining space.
@@ -373,6 +391,10 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
     left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
     left.data.canEdit === right.data.canEdit &&
+    left.data.canPin === right.data.canPin &&
+    left.data.canSettle === right.data.canSettle &&
+    left.data.canSnooze === right.data.canSnooze &&
+    left.data.snoozePresetSettings === right.data.snoozePresetSettings &&
     left.data.sidebarPane === right.data.sidebarPane,
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
@@ -403,6 +425,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.sidebarPane === right.data.sidebarPane,
   showMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.state === right.data.state &&
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
@@ -497,6 +520,38 @@ function observeInbox(
   return threadListInboxReturns.observe(threads);
 }
 
+const tracksInboxReturns = (preferences: Preferences) =>
+  preferences.workingShelfEnabled && !preferences.boringSidebarEnabled;
+
+/**
+ * Covered Chats holds its rows, but a thread's place in the inbox is set when it is seen to stop
+ * working. These keep seeing that, and read the setting live: Settings can change it meanwhile.
+ */
+function HiddenInboxObserver(props: { readonly searching: boolean }) {
+  const tracked = useAtomValue(preferencesAtom, tracksInboxReturns);
+  useLayoutEffect(() => {
+    if (!tracked) threadListInboxReturns.observe(null);
+  }, [tracked]);
+  return tracked ? <HiddenInboxThreads searching={props.searching} /> : null;
+}
+
+function HiddenInboxThreads(props: { readonly searching: boolean }) {
+  const shells = useAtomValue(
+    props.searching
+      ? environmentThreadShells.liveNavigationThreadShellsAtom
+      : steadyNavigationThreadShellsAtom,
+  );
+  const launching = useAtomValue(launchingChatsAtom);
+  const inboxVersion = useSyncExternalStore(
+    threadListInboxReturns.subscribe,
+    threadListInboxReturns.getSnapshot,
+  );
+  useLayoutEffect(() => {
+    observeInbox(withLaunchingThreads(shells, launching), inboxVersion);
+  }, [shells, launching, inboxVersion]);
+  return null;
+}
+
 const STATUS_SHOW_DELAY_MS = 800;
 
 /**
@@ -534,7 +589,7 @@ export function HomeScreen() {
 
 function ChatsStartupTrace() {
   const focused = useIsFocused();
-  const threadShellSync = useAtomValue(threadShellSyncAtom);
+  const threadShellSync = useAtomValueWhileVisible(threadShellSyncAtom, focused);
   // This sibling's effect runs after ChatsContent submits its rows.
   useLayoutEffect(() => {
     if (!focused) return;
@@ -547,10 +602,12 @@ function ChatsStartupTrace() {
 }
 
 function ChatsContent() {
+  // Chats stays mounted under a thread and behind other tabs. What changes often is read only
+  // while it is focused, which is also when its keyboard commands are registered.
   const focused = useIsFocused();
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "top", "bottom");
+  const horizontalInsets = useSafeArea("left", "right");
   const { height, width } = useScreenSize();
   const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
@@ -570,29 +627,34 @@ function ChatsContent() {
   const searching = searchQuery !== "";
   // Results read live rows, so the held list is off screen and catches up meanwhile.
   useThreadListOnScreen(focused && !searching);
-  const shells = useAtomValue(
+  const shells = useAtomValueWhileVisible(
     searching
       ? environmentThreadShells.liveNavigationThreadShellsAtom
       : steadyNavigationThreadShellsAtom,
+    focused,
   );
-  const launching = useAtomValue(launchingChatsAtom);
+  const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
-  const allPendingTasks = useAtomValue(pendingTasksAtom);
+  const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
+    inSidebar && selectedSplitDetail?.name === "NewChat" && draft !== null
+      ? `${draft.environmentId}:${draft.threadId}`
+      : undefined,
+  );
+  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom(activeDraftKey), focused);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
-  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
   const workspaceState = useAtomValue(workspaceStateAtom);
-  const environments = useAtomValue(workspaceConnections.environmentsAtom);
-  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
-  const operateScopes = useAtomValue(environmentOperateScopesAtom);
-  const preferences = useAtomValue(preferencesAtom);
+  const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, focused);
+  const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, focused);
+  const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, focused);
+  const preferences = useAtomValueWhileVisible(preferencesAtom, focused);
   const connectionStatus = useConnectionStatus();
-  // The native field cannot be filled from here, so a recalled search shows as a chip instead.
-  const [recalledQuery, setRecalledQuery] = useState<string | null>(null);
-  const changeQuery = useCallback((text: string, recalled = false) => {
+  const changeQuery = useCallback((text: string) => {
     setActiveThreadSearch(text);
     setQuery(text);
-    setRecalledQuery(recalled ? text : null);
   }, []);
+  const searchField = useSearchField();
+  const [searchOpen, setSearchOpen] = useState(false);
 
   // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
   const connectedEnvironments = environments.filter(
@@ -653,39 +715,6 @@ function ChatsContent() {
       }),
     [],
   );
-  const searchHistory = preferences.threadSearchHistory;
-  const searchHistoryGroup = useMemo((): FilterGroup | null => {
-    if (searchHistory.length === 0) return null;
-    const group = m(msg("Recent searches"));
-    return {
-      items: [
-        ...searchHistory.map((entry) => ({
-          id: `search:${entry}`,
-          title: entry,
-          group,
-          on: entry === recalledQuery,
-        })),
-        {
-          id: "clear-search-history",
-          title: m(msg("Clear search history")),
-          group,
-          on: false,
-        },
-      ],
-      select: (id) => {
-        if (id === "clear-search-history") {
-          if (recalledQuery !== null) changeQuery("");
-          void savePreferences({ threadSearchHistory: [] });
-          return true;
-        }
-        if (!id.startsWith("search:")) return false;
-        const entry = id.slice("search:".length);
-        // Choosing the running search again ends it.
-        changeQuery(entry === recalledQuery ? "" : entry, entry !== recalledQuery);
-        return true;
-      },
-    };
-  }, [changeQuery, m, recalledQuery, searchHistory]);
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
@@ -725,22 +754,7 @@ function ChatsContent() {
     projectOptions,
     saveFilters,
   ]);
-  const listChips = useMemo(
-    (): ReadonlyArray<FilterGroup | ChipButton> =>
-      recalledQuery === null
-        ? chipGroups
-        : [
-            {
-              id: "recalled-search",
-              label: recalledQuery,
-              active: true,
-              dismisses: true,
-              onPress: () => changeQuery(""),
-            },
-            ...chipGroups,
-          ],
-    [changeQuery, chipGroups, recalledQuery],
-  );
+  const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 
   const searchEnvironmentIds =
     environmentFilter === "all"
@@ -790,7 +804,7 @@ function ChatsContent() {
     setSettledVisibleCount(THREAD_LIST_SETTLED_INITIAL_COUNT);
   }
 
-  const now = useThreadListNow(threads);
+  const now = useThreadListNow(threads, focused);
   const layoutTime = threadListLayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
@@ -822,13 +836,15 @@ function ChatsContent() {
     showAllFolderKeys,
   ]);
   // A thread can stop working when the threads change, or when its exit grace expires.
-  const inboxVersion = useSyncExternalStore(
+  const inboxVersion = useSyncExternalStoreWhileVisible(
     threadListInboxReturns.subscribe,
     threadListInboxReturns.getSnapshot,
+    focused,
   );
+  const inboxTracked = tracksInboxReturns(preferences);
   const inbox = useMemo(
-    () => observeInbox(workingShelfEnabled && !boringSidebarEnabled ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, boringSidebarEnabled, inboxVersion],
+    () => observeInbox(inboxTracked ? threads : null, inboxVersion),
+    [threads, inboxTracked, inboxVersion],
   );
   const {
     settlementEnvironmentIds,
@@ -853,8 +869,6 @@ function ChatsContent() {
             section,
             pendingOrder,
             now: layoutTime,
-            settlementEnvironmentIds,
-            snoozeEnvironmentIds,
           }),
         }),
       ]),
@@ -866,8 +880,6 @@ function ChatsContent() {
     activeReorderEnvironmentIds,
     pendingOrder,
     layoutTime,
-    settlementEnvironmentIds,
-    snoozeEnvironmentIds,
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
@@ -878,6 +890,38 @@ function ChatsContent() {
   const toggledGroupKeys = useMemo(
     () => new Set(threadListToggledGroups),
     [threadListToggledGroups],
+  );
+  // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
+  const olderSettledScopes = useMemo(
+    () =>
+      resolveOlderSettledScopes({
+        environmentIds:
+          environmentFilter === "all" ? [...settlementEnvironmentIds] : [environmentFilter],
+        projectRefs,
+      }),
+    [environmentFilter, projectRefs, settlementEnvironmentIds],
+  );
+  const olderSettledShelf = useOlderSettledShelf({
+    scopes: olderSettledScopes,
+    expanded: settledShelfExpanded,
+    // A search lists only matches, so the shelf would page forever; loaded pages stay.
+    visibleCount: searchQuery.length === 0 ? settledVisibleCount : 0,
+  });
+  const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
+  const unloadedSettledCount = useMemo(
+    () =>
+      countUnloadedSettled(
+        threads.filter(
+          (thread) =>
+            thread.archivedAt === null &&
+            olderSettledScopes.some(
+              (scope) =>
+                scope.environmentId === thread.environmentId &&
+                (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
+            ),
+        ),
+      ),
+    [countUnloadedSettled, threads, olderSettledScopes],
   );
   const layout = useMemo(
     () =>
@@ -892,8 +936,6 @@ function ChatsContent() {
         ...(searchEnvironmentLabelById === undefined
           ? {}
           : { environmentLabelById: searchEnvironmentLabelById }),
-        settlementEnvironmentIds,
-        snoozeEnvironmentIds,
         settledLimit: settledVisibleCount,
         now: layoutTime,
         workingShelfEnabled,
@@ -905,6 +947,8 @@ function ChatsContent() {
         settledShelfExpanded,
         selectedThreadKey,
         toggledGroupKeys,
+        isListedSettled,
+        unloadedSettledCount,
       }),
     [
       pendingOrder,
@@ -916,8 +960,6 @@ function ChatsContent() {
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
       selectedThreadKey,
-      settlementEnvironmentIds,
-      snoozeEnvironmentIds,
       settledVisibleCount,
       layoutTime,
       workingShelfEnabled,
@@ -927,20 +969,26 @@ function ChatsContent() {
       snoozedShelfExpanded,
       settledShelfExpanded,
       toggledGroupKeys,
+      isListedSettled,
+      unloadedSettledCount,
     ],
+  );
+  const olderSettledFailed = useOlderSettledShelfGrowth(
+    olderSettledShelf,
+    layout.listedSettledThreads,
   );
   const pendingTasks = useMemo(() => {
     const scopedProjectKeys =
       projectRefs === null
         ? null
         : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-    const foldedQuery = searchQuery.toLocaleLowerCase();
+    const foldedQuery = foldSearchText(searchQuery);
     return allPendingTasks.filter(
       (task) =>
         (environmentFilter === "all" || task.environmentId === environmentFilter) &&
         (scopedProjectKeys === null ||
           scopedProjectKeys.has(`${task.environmentId}:${task.projectId}`)) &&
-        (foldedQuery === "" || task.title.toLocaleLowerCase().includes(foldedQuery)),
+        (foldedQuery === "" || foldSearchText(task.title).includes(foldedQuery)),
     );
   }, [allPendingTasks, environmentFilter, projectRefs, searchQuery]);
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
@@ -960,7 +1008,6 @@ function ChatsContent() {
         settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
         snoozeLabelNow,
-        snoozeEnvironmentIds,
         moveAvailability,
         groupHeadings: layout.groupHeadings,
         resolve: m,
@@ -972,7 +1019,6 @@ function ChatsContent() {
       snoozedShelfExpanded,
       settledShelfExpanded,
       snoozeLabelNow,
-      snoozeEnvironmentIds,
       moveAvailability,
       m,
     ],
@@ -1124,7 +1170,7 @@ function ChatsContent() {
       ),
     [preferences.threadRowLayout],
   );
-  const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
+  const syncingEnvironmentIds = useAtomValueWhileVisible(staleThreadRowEnvironmentIdsAtom, focused);
   const contextFor = useCallback(
     (item: ThreadListThreadRow): ThreadRowContext => {
       const { thread, pinned } = item.item;
@@ -1160,6 +1206,7 @@ function ChatsContent() {
           : undefined,
         searchQuery: rowSearchQuery,
         threadSwipes: preferences.threadSwipes,
+        titleQuery: searchQuery,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
@@ -1186,6 +1233,7 @@ function ChatsContent() {
       layout.contentOnlyThreadKeys,
       searchMatches,
       rowSearchQuery,
+      searchQuery,
       threadRowLayout,
       preferences.threadSwipes,
       selectedThreadKey,
@@ -1227,9 +1275,18 @@ function ChatsContent() {
     selectNewChatProject(project.environmentId, project.id);
     openNewChatWithDraft();
   }, []);
+  const olderSettledState = olderSettledShelf.loading
+    ? "loading"
+    : olderSettledFailed
+      ? "failed"
+      : undefined;
+  const retryOlderSettled = olderSettledShelf.retry;
   const showMoreSettled = useCallback(
-    () => setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT),
-    [],
+    () =>
+      showMoreOlderSettled({ retry: retryOlderSettled }, olderSettledFailed, () =>
+        setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT),
+      ),
+    [retryOlderSettled, olderSettledFailed],
   );
 
   const selectedEnvironmentLabel =
@@ -1270,18 +1327,24 @@ function ChatsContent() {
                   detail: m(msg("Create a task to start a new coding session.")),
                 };
 
-  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
   const [noticeClearance, setNoticeClearance] = useState(0);
-  const listBottomPadding = Math.max(
-    noticeClearance,
-    Platform.OS === "android" ? insets.bottom + 88 : 16,
-  );
-  const listHeight =
-    height - listBottomPadding - (Platform.OS === "ios" ? insets.top + insets.bottom : 0);
-  const [shelfGap, setShelfGap] = useState(0);
-  const canFit =
-    items.length * SHELF_MIN_HEIGHT < listHeight &&
+  // Only subscribe to the top safe area on iOS when rows could fit in one screen (shelf gap),
+  // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
+  const mightFitShelves =
+    items.length * SHELF_MIN_HEIGHT < height &&
     (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+  const topInset = useSafeArea(
+    ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
+  ).top;
+  const bottomInset = useBottomInset();
+  const listBottomPadding = useListBottomPadding(16, noticeClearance);
+  const listHeight =
+    height -
+    listBottomPadding -
+    (Platform.OS === "ios" ? topInset + bottomInset : ANDROID_TOP_ROW_HEIGHT);
+  const [shelfGap, setShelfGap] = useState(0);
+  const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
@@ -1297,15 +1360,15 @@ function ChatsContent() {
         renderers={renderers}
         estimatedItemSize={72}
         contentPadding={{
-          left: insets.left,
-          right: insets.right,
+          left: horizontalInsets.left,
+          right: horizontalInsets.right,
           top: 0,
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
       />
     ),
-    [rows, renderers, insets.left, insets.right, listBottomPadding],
+    [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
   );
 
   const hasAnyThreads =
@@ -1333,17 +1396,13 @@ function ChatsContent() {
   useLayoutEffect(() => {
     if (!focused || !hasAnyThreads) return;
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
-    // A recalled search has no other visible sign, so its chip shows on Android too.
-    const shownChips =
-      Platform.OS === "android"
-        ? rowChips.filter((chip) => "id" in chip && chip.id === "recalled-search")
-        : rowChips;
+    const shownChips = Platform.OS === "android" ? [] : rowChips;
     const chips =
       environmentCount > 0 && shownChips.length > 0
         ? [
             {
               type: "chips" as const,
-              key: `chips:${recalledQuery ?? ""}:${rowChipsKey}`,
+              key: `chips:${rowChipsKey}`,
               data: { groups: shownChips },
             },
           ]
@@ -1365,8 +1424,16 @@ function ChatsContent() {
           data: {
             heading: entry.heading,
             sharedWakeLabelText: entry.sharedWakeLabelText,
-            canEdit: entry.heading.environmentIds.every(
-              (id) => operateScopes.get(id)?.canOperate === true,
+            ...threadGroupHeadingPermissions({
+              heading: entry.heading,
+              canOperate: (id) => operateScopes.get(id)?.canOperate === true,
+              canTriage: (id) => operateScopes.get(id)?.denied !== true,
+              pinningEnvironmentIds: listEnvironments.pinningEnvironmentIds,
+              settlementEnvironmentIds,
+              snoozeEnvironmentIds,
+            }),
+            snoozePresetSettings: listEnvironments.snoozePresetsByEnvironmentId.get(
+              entry.heading.environmentIds[0]!,
             ),
             sidebarPane: inSidebar,
             onToggle: () => toggleThreadGroup(entry.heading),
@@ -1455,7 +1522,12 @@ function ChatsContent() {
       listRows.push({
         type: "showMore",
         key: "show-more",
-        data: { hiddenCount: hiddenSettledCount, onPress: showMoreSettled, sidebarPane: inSidebar },
+        data: {
+          hiddenCount: hiddenSettledCount,
+          state: olderSettledState,
+          onPress: showMoreSettled,
+          sidebarPane: inSidebar,
+        },
       });
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
@@ -1464,6 +1536,9 @@ function ChatsContent() {
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }
+    }
+    if (Platform.OS === "android") {
+      next.unshift({ type: "shelfGap", key: "top", height: ANDROID_TOP_ROW_HEIGHT, data: null });
     }
     // Retained row versions still incur a native snapshot apply when the source publishes.
     const changed =
@@ -1493,13 +1568,15 @@ function ChatsContent() {
     rowChipsKey,
     rowChips,
     gap,
-    recalledQuery,
     items,
     contextFor,
     labelByEnvironmentId,
     machineByEnvironmentId,
     projectIconFallbacksByKey,
     operateScopes,
+    listEnvironments,
+    settlementEnvironmentIds,
+    snoozeEnvironmentIds,
     folderScopeByKey,
     preferredFolderProjectRef,
     toggleProjectFolder,
@@ -1511,6 +1588,7 @@ function ChatsContent() {
     emptyDetail,
     settledShelfExpanded,
     hiddenSettledCount,
+    olderSettledState,
     showMoreSettled,
     rows,
     inSidebar,
@@ -1518,16 +1596,15 @@ function ChatsContent() {
 
   // Cancel and the clear button empty the field in one step; apps/mobile remembers the search then.
   const handleSearchChange = (text: string) => {
-    if (text.trim() === "" && recalledQuery === null && searchQuery.length > 1) {
+    if (text.trim() === "" && searchQuery.length > 1) {
       rememberThreadSearch(searchQuery);
     }
     changeQuery(text);
   };
   // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
-  const headerFilterGroups = [
-    ...(Platform.OS === "android" && environmentCount > 0 ? chipGroups : []),
-    ...(searchHistoryGroup === null ? [] : [searchHistoryGroup]),
-  ];
+  const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
+  const searchHistory = preferences.threadSearchHistory;
+  const showSearchRecents = searchOpen && query === "" && searchHistory.length > 0;
   const openEnvironments = () =>
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const openAddEnvironment = () =>
@@ -1659,6 +1736,7 @@ function ChatsContent() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
+      {focused ? null : <HiddenInboxObserver searching={searching} />}
       <NavigationBar
         title={{
           text: "T3 Code",
@@ -1677,6 +1755,8 @@ function ChatsContent() {
         search={{
           placeholder: m(msg("Search threads")),
           onChange: handleSearchChange,
+          onActiveChange: setSearchOpen,
+          field: searchField,
         }}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
         {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
@@ -1709,6 +1789,19 @@ function ChatsContent() {
             : {})}
         />
       )}
+      {showSearchRecents ? (
+        <View
+          layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+          style={{ background: inSidebar ? theme.drawer : theme.screen }}
+        >
+          <ThreadSearchRecents
+            searches={searchHistory}
+            sidebarPane={inSidebar}
+            onSelect={searchField.setText}
+            onClear={() => void savePreferences({ threadSearchHistory: [] })}
+          />
+        </View>
+      ) : null}
       {selectionMode ? (
         <ThreadListSelectionBar
           plan={bulkPlan}

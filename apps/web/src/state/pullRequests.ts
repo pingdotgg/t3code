@@ -1,4 +1,8 @@
 import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
+import {
+  mergePullRequestLists,
+  type MergedPullRequestList,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
@@ -52,9 +56,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   UNDATED_PULL_REQUEST_UPDATED_AT,
-  mergePullRequestLists,
   type EnvironmentPullRequestStat,
-  type MergedPullRequestList,
 } from "../components/pullRequest/pullRequestList.logic";
 import {
   readPullRequestDetailSnapshot,
@@ -234,6 +236,11 @@ const observedMetadataAtom = Atom.family((key: string) =>
   Atom.make((get) => get(pullRequestObservationsAtom(key)).metadata?.summary),
 );
 
+const observedMergeabilityRows = new WeakMap<
+  PullRequestListEntry,
+  WeakMap<PullRequestSummary, PullRequestListEntry>
+>();
+
 // A detail read can settle a conflict while the page still holds an older list or continuation.
 export function withObservedMergeability<Entry extends PullRequestListEntry>(
   get: <A>(atom: Atom.Atom<A>) => A,
@@ -245,9 +252,21 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
     ? entry
     : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
   const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference)));
-  return summary?.mergeability === undefined || !acceptsObservedMergeability(entry, summary)
-    ? entry
-    : { ...entry, mergeability: summary.mergeability };
+  if (summary?.mergeability === undefined || !acceptsObservedMergeability(entry, summary)) {
+    return entry;
+  }
+  // The same row for the same observation, so list readers can compare rows by identity.
+  let bySummary = observedMergeabilityRows.get(entry);
+  if (bySummary === undefined) {
+    bySummary = new WeakMap();
+    observedMergeabilityRows.set(entry, bySummary);
+  }
+  let row = bySummary.get(summary) as Entry | undefined;
+  if (row === undefined) {
+    row = { ...entry, mergeability: summary.mergeability };
+    bySummary.set(summary, row);
+  }
+  return row;
 }
 
 export function observePullRequestChecks(
@@ -922,6 +941,7 @@ export interface EnvironmentQueryTarget<Input> {
 interface EnvironmentQueryError {
   readonly environmentId: EnvironmentId;
   readonly message: string;
+  readonly failure: unknown;
 }
 
 interface MergedEnvironmentQueryView<Input, A> {
@@ -1042,6 +1062,7 @@ function createMergedEnvironmentQuery<Input, A>(
         : {
             environmentId: view.error.environmentId,
             message: formatEnvironmentQueryError(view.error.cause, m),
+            failure: Cause.squash(view.error.cause),
           };
     return { ...view, error, refresh, retry };
   };

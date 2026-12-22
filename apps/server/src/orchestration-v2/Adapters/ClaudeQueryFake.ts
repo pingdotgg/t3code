@@ -214,7 +214,7 @@ export const ClaudeSdkFrames = {
       readonly subtype?: string;
       readonly isError?: boolean;
       readonly numTurns?: number;
-      readonly origin?: { readonly kind: "task-notification" };
+      readonly origin?: { readonly kind: "task-notification"; readonly runId?: string };
       readonly errors?: ReadonlyArray<string>;
       readonly apiErrorStatus?: number;
       readonly terminalReason?: SDKResultMessage["terminal_reason"] | null;
@@ -294,6 +294,7 @@ export const ClaudeSdkFrames = {
     readonly summary?: string;
     readonly outputFile?: string;
     readonly ownedBySubagent?: boolean;
+    readonly runId?: string;
     readonly uuid?: string;
     readonly sessionId?: string;
   }): SDKMessage =>
@@ -301,6 +302,7 @@ export const ClaudeSdkFrames = {
       type: "system",
       subtype: "task_notification",
       task_id: i.taskId,
+      run_id: i.runId,
       tool_use_id: i.toolUseId,
       status: i.status ?? "completed",
       output_file: i.outputFile ?? `/tmp/${i.taskId}.output`,
@@ -508,6 +510,7 @@ export interface FakeClaudeQueryOptions {
   readonly mcp?: Partial<
     Pick<
       ClaudeAdapter.ClaudeAgentSdkQuerySession,
+      | "lostStdioRoute"
       | "mcpServerStatus"
       | "readMcpResource"
       | "callMcpTool"
@@ -927,6 +930,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
           }).pipe(
             Effect.andThen(options.onStopTask?.(taskId, controller, processIndex) ?? Effect.void),
           ),
+        lostStdioRoute: options.mcp?.lostStdioRoute ?? (() => false),
         mcpServerStatus: options.mcp?.mcpServerStatus ?? Effect.succeed([]),
         readMcpResource:
           options.mcp?.readMcpResource ??
