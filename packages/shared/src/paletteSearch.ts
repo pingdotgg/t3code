@@ -1398,18 +1398,21 @@ function messagePhraseFinder(query: string) {
   const phrase = wordsTogether(words, exact);
   // Accents typed or left out still read as written together: "cafe open"
   // in "Café open".
-  const foldedPhrase = wordsTogether(
-    words.map((word) => stripCombiningAccents(foldInPlace(word))),
-    exact,
-  );
+  const foldedWords = words.map((word) => stripCombiningAccents(foldInPlace(word)));
+  const foldedPhrase = wordsTogether(foldedWords, exact);
+  let voicedPhrase: RegExp | null | undefined;
   const queryNonAscii = NON_ASCII.test(query);
   // Apostrophes are straight in the query, and straightening keeps offsets.
   const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
-  return (text: string, plain: string, folded: () => string): SearchRange | null =>
-    (phrase && findPhrase(text, straight(plain), phrase)) ??
-    (foldedPhrase && (queryNonAscii || NON_ASCII.test(text))
-      ? findPhrase(text, straight(folded()), foldedPhrase)
-      : null);
+  return (text: string, plain: string, folded: () => string): SearchRange | null => {
+    const match = phrase && findPhrase(text, straight(plain), phrase);
+    if (match) return match;
+    if (!foldedPhrase || !(queryNonAscii || NON_ASCII.test(text))) return null;
+    const pattern = KANA_VOICING_MARK.test(text)
+      ? (voicedPhrase ??= wordsTogether(foldedWords, exact, true))
+      : foldedPhrase;
+    return pattern ? findPhrase(text, straight(folded()), pattern) : null;
+  };
 }
 
 // "İ" lowercases to two units, which would shift every offset after it.
@@ -1648,7 +1651,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     return {
       token,
       folded,
-      accented: new RegExp(accentedWordPattern(folded), "gu"),
+      accented: new RegExp(accentedWordPattern(folded, true), "gu"),
       nonAscii: NON_ASCII.test(token),
       mustStartWord: Array.from(token).length < MESSAGE_WORD_START_LENGTH,
       // Too short to search, so it only narrows: grading by it would reorder
@@ -1677,8 +1680,10 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
         const foldedFound = findMessageToken(
           text,
           (folded ??= foldInPlace(text)),
-          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent test per text, the first time a token needs it, like the folded text on the line above
-          (decomposed ??= DROPPED_ACCENT.test(text)) ? accented : foldedToken,
+          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent or kana-voicing-mark test per text, the first time a token needs it, like the folded text on the line above
+          (decomposed ??= DROPPED_ACCENT.test(text) || KANA_VOICING_MARK.test(text))
+            ? accented
+            : foldedToken,
           tokens.length === 1,
         );
         if (foldedFound !== null && (found === null || foldedFound.quality >= found.quality)) {
