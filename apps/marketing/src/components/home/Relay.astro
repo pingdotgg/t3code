@@ -1,0 +1,235 @@
+---
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+import { fitLines } from "../../lib/fitLines";
+import { HARNESSES } from "./harnesses";
+import PromptBox from "./PromptBox.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+const icon = (id: string) => HARNESSES.find((harness) => harness.id === id)?.icon;
+const machines = [t.relayMachines.phone, t.relayMachines.linux, "Mac mini"];
+
+/** `row` is the computer, `col` is the place in time, and `from` is when it arrives in the scroll. */
+const steps = [
+  { row: 2, col: 2, from: 0.3, icon: icon("claude"), who: "Opus", text: t.relaySteps.ask },
+  { row: 2, col: 4, from: 0.42, icon: icon("codex"), who: "Astra", text: t.relaySteps.review },
+  { row: 2, col: 6, from: 0.54, icon: icon("claude"), who: "Opus", text: t.relaySteps.fix },
+  { row: 3, col: 7, from: 0.66, icon: icon("antigravity"), who: "Neon", text: t.relaySteps.build },
+  { row: 1, col: 8, from: 0.84, who: t.relayDone, text: t.relaySteps.done, done: true },
+];
+const wires = [
+  { id: "a", from: 0.25, to: 0.31 },
+  { id: "b", from: 0.38, to: 0.44 },
+  { id: "c", from: 0.5, to: 0.56 },
+  { id: "d", from: 0.62, to: 0.68 },
+  { id: "e", from: 0.74, to: 0.86 },
+];
+---
+
+<section class="relay">
+  <div class="stage">
+    <h2 style={`--fit: ${fitLines(t.relayTitle, messagesFor("en").home.relayTitle, 0.7)}`}>
+      {t.relayTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
+    </h2>
+    <div class="lanes">
+      {machines.map((machine, index) => (
+        <div class="lane" style={`grid-row:${index + 1}`} aria-hidden="true"><span>{machine}</span></div>
+      ))}
+      <div class="wires" aria-hidden="true">
+        {wires.map(({ id, from, to }) => <i class={id} data-from={from} data-to={to}></i>)}
+      </div>
+      <div class="box" data-from="0" data-to="0.22"><PromptBox prompt={t.relayPrompt} /></div>
+      <ol>
+        {steps.map((step) => (
+          <li
+            class:list={{ done: step.done }}
+            data-from={step.from}
+            data-to={step.from + 0.09}
+            style={`grid-row:${step.row};grid-column:${step.col + 1}/span 2`}
+          >
+            {step.icon && <span class="tile"><img src={step.icon} alt="" /></span>}
+            <div>
+              <b>{step.who}</b> <span class="where">· {machines[step.row - 1]}</span>
+              <p>{step.text}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </div>
+</section>
+
+<script>
+  const section = document.querySelector<HTMLElement>(".relay")!;
+  const stage = section.querySelector<HTMLElement>(".stage")!;
+  const parts = [...section.querySelectorAll<HTMLElement>("[data-from]")];
+  // The same conditions as in the styles below.
+  const pins = matchMedia("(min-width: 1081px) and (min-height: 700px)");
+  const stacks = matchMedia("(max-width: 1080px)");
+  const clamp = (value: number) => Math.min(1, Math.max(0, value));
+
+  /** Layout position, without the transforms that `draw` causes. */
+  function pageTop(el: HTMLElement) {
+    let top = 0;
+    for (let at: Element | null = el; at instanceof HTMLElement; at = at.offsetParent) top += at.offsetTop;
+    return top;
+  }
+
+  function draw() {
+    const scrolled = pins.matches
+      ? clamp((scrollY - pageTop(section)) / (section.offsetHeight - stage.offsetHeight))
+      : 1;
+    for (const part of parts) {
+      const from = Number(part.dataset.from);
+      const progress = stacks.matches
+        ? clamp((innerHeight * 0.92 - (pageTop(part) - scrollY)) / (innerHeight * 0.26))
+        : clamp((scrolled - from) / (Number(part.dataset.to) - from));
+      part.style.setProperty("--p", (1 - (1 - progress) ** 3).toFixed(4));
+    }
+    section.style.setProperty("--scrolled", scrolled.toFixed(4));
+  }
+
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    let frame = 0;
+    const queue = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        draw();
+      });
+    };
+    addEventListener("scroll", queue, { passive: true });
+    addEventListener("resize", queue);
+    draw();
+  }
+</script>
+
+<style>
+  .relay {
+    --p: 1;
+    --scrolled: 1;
+    padding-top: 170px;
+  }
+
+  h2 { font-size: calc(clamp(38px, min(6vw, 10.5vh), 88px) * var(--fit)); }
+  h2 span { display: block; text-wrap: balance; }
+  h2 span + span { margin-left: 0.7em; }
+
+  .lanes {
+    --phone: 236px;
+    --computer: 112px;
+    display: grid;
+    grid-template: var(--phone) var(--computer) var(--computer) / 116px repeat(9, minmax(0, 1fr));
+    margin-top: 56px;
+  }
+
+  .lane { grid-column: 1 / -1; display: flex; align-items: center; border-top: 1px solid var(--border); }
+  .lane span { width: 108px; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; }
+
+  .box { z-index: 2; grid-area: 1 / 2 / 2 / 7; align-self: center; margin: 0 8px; }
+
+  /* The wires run between the middles of the cards. The nine columns set where those are. */
+  .wires { position: relative; grid-area: 1 / 2 / 4 / 11; }
+  .wires i { position: absolute; width: 1.5px; background: #5a5a60; transform-origin: 0 0; scale: 1 var(--p); }
+  .wires .a { left: calc(100% * 1.5 / 9); top: calc(var(--phone) / 2); height: calc((var(--phone) + var(--computer)) / 2); }
+  .wires .d { left: calc(100% * 6.5 / 9); top: calc(var(--phone) + var(--computer) / 2); height: var(--computer); }
+  .wires .e { left: calc(100% * 7.5 / 9); top: calc(var(--phone) / 2); height: calc(var(--phone) / 2 + var(--computer) * 1.5); transform-origin: 0 100%; }
+  .wires :is(.b, .c) { top: calc(var(--phone) + var(--computer) / 2); width: calc(100% * 0.3 / 9); height: 1.5px; scale: var(--p) 1; }
+  .wires .b { left: calc(100% * 2.85 / 9); }
+  .wires .c { left: calc(100% * 4.85 / 9); }
+
+  ol { display: contents; list-style: none; }
+
+  li {
+    z-index: 1;
+    display: flex;
+    align-self: center;
+    align-items: center;
+    gap: 14px;
+    margin: 0 8px;
+    padding: 13px 18px;
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    background: #111;
+    font-size: 16px;
+    line-height: 1.3;
+  }
+
+  li b { font-weight: 600; }
+  li p { color: var(--fg-muted); text-wrap: pretty; }
+
+  /* The row says it here. A screen reader still needs it. */
+  .where { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  .tile { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 25%; background: #1d1d1f; }
+  .tile img { width: 58%; height: 58%; object-fit: contain; }
+
+  .done { border-color: #2c6b43; }
+  .done b { color: #4ade80; }
+  .done p { color: var(--fg); }
+
+  @media (min-width: 1081px) and (max-width: 1280px) {
+    .lanes { grid-template-columns: 96px repeat(9, minmax(0, 1fr)); }
+    .lane span { width: 88px; font-size: 15px; }
+    li { gap: 10px; padding: 11px 12px; font-size: 15px; }
+    .tile { width: 34px; height: 34px; }
+  }
+
+  /* The page holds still. The prompt starts big, shrinks into the phone row, and the rest follows. */
+  @media (min-width: 1081px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
+    :global(.js) .relay { height: 330vh; padding-top: 0; }
+
+    :global(.js) .stage {
+      position: sticky;
+      top: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      height: 100vh;
+      padding-top: 56px;
+    }
+
+    :global(.js) .lanes {
+      --phone: clamp(190px, 27vh, 236px);
+      --computer: clamp(84px, 13vh, 112px);
+      margin-top: clamp(24px, 5vh, 56px);
+    }
+
+    :global(.js) .lane { opacity: calc(var(--scrolled) * 7 - 0.9); }
+
+    :global(.js) .box {
+      transform-origin: 0 0;
+      translate: calc((1 - var(--p)) * 40px) calc((1 - var(--p)) * 34px);
+      scale: calc(1 + (1 - var(--p)) * 0.62);
+      rotate: calc((1 - var(--p)) * -1.5deg);
+    }
+
+    :global(.js) li {
+      opacity: calc(var(--p) * 3);
+      translate: 0 calc((1 - var(--p)) * -70px);
+      rotate: calc((1 - var(--p)) * 7deg);
+    }
+  }
+
+  @media (max-width: 1080px) {
+    .relay { padding-top: 120px; }
+    .lanes, ol { display: grid; grid-template: none; justify-items: start; gap: 12px; }
+    .lanes { margin-top: 34px; }
+    .lane, .wires { display: none; }
+    .box { grid-area: auto; width: 100%; max-width: 640px; margin: 0 0 14px; }
+    li { grid-area: auto !important; margin: 0; }
+    .where { position: static; width: auto; height: auto; clip-path: none; color: var(--fg-muted); font-size: 14px; }
+  }
+
+  @media (max-width: 1080px) and (prefers-reduced-motion: no-preference) {
+    :global(.js) li {
+      opacity: calc(var(--p) * 2);
+      translate: 0 calc((1 - var(--p)) * 40px);
+      rotate: calc((1 - var(--p)) * 5deg);
+    }
+  }
+</style>

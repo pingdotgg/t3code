@@ -24,16 +24,15 @@ export const fr: Messages = {
     title: "T3 Code | Le poste de pilotage open source pour agents de codage",
     description: "T3 Code. Le poste de pilotage open source pour agents de codage.",
     heroTitle: ["La meilleure façon", "de gérer", "vos agents."],
-    heroLead: "Apportez votre abonnement.",
-    heroSub:
-      "Utilisez Claude Code, Codex et d'autres avec les abonnements que vous payez déjà. Depuis votre bureau ou votre téléphone.",
+    heroSub: "Conçu pour vos ordinateurs, vos agents et {subs}. T3 Code fonctionne avec tout.",
+    heroSubs: "vos abonnements",
     downloadForMac: "Télécharger pour macOS",
     downloadForWindows: "Télécharger pour Windows",
     downloadForLinux: "Télécharger pour Linux",
     downloadForIos: "Télécharger pour iOS",
     downloadForAndroid: "Télécharger pour Android",
     desktop: "Ordinateur",
-    openSource: "Open source sur GitHub",
+    heroSource: "Volez notre code",
     appOfTheYear: "App de l'année",
     sourceLink: "Volez notre code (légalement)",
     screenshotAlt:
@@ -55,14 +54,18 @@ export const fr: Messages = {
     },
     liveActivityAlt:
       "Activité en direct sur l'écran verrouillé : 3 agents actifs, 2 demandent votre attention",
-    gitVisualLabel:
-      "Illustration du flux Git de T3 Code : relire un diff, commiter et pousser les modifications, puis ouvrir une pull request.",
-    prReady: "Prête",
-    viewDiff: "Voir le diff",
-    commitPush: "Commit, push et PR",
-    gitTitle: "Un bouton pour commiter, pousser et ouvrir une PR.",
-    gitBody:
-      "Chaque fil d'agent écrit dans sa propre branche. Quand c'est bon, un bouton ouvre la PR sur GitHub avec un titre, une description et un changelog générés. Plus besoin de jongler dans le terminal.",
+    relayTitle: ["Un seul prompt.", "Tous vos ordinateurs."],
+    relayPrompt:
+      "J'aime ta proposition. Demande à {astra} de la relire et à {neon} de la coder sur {mac}",
+    relayMachines: { phone: "Votre téléphone", linux: "PC Linux" },
+    relaySteps: {
+      ask: "Demande une relecture à Astra",
+      review: "Trouve une faille dans le plan",
+      fix: "La corrige et passe le plan à Neon",
+      build: "Construit le tout",
+      done: "C'est prêt à essayer.",
+    },
+    relayDone: "Terminé",
     openTitle: "Si quelque chose ne vous plaît pas, forkez-le.",
     openLead: "Chaque ligne est open source.",
     openPoints: [

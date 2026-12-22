@@ -24,16 +24,15 @@ export const de: Messages = {
     title: "T3 Code | Die Open-Source-Steuerzentrale für Coding-Agenten",
     description: "T3 Code. Die Open-Source-Steuerzentrale für Coding-Agenten.",
     heroTitle: ["Die beste Art,", "deine Agenten", "zu steuern."],
-    heroLead: "Bring dein eigenes Abo mit.",
-    heroSub:
-      "Nutze Claude Code, Codex und mehr mit den Abos, für die du schon zahlst. Am Schreibtisch oder am Handy.",
+    heroSub: "Gemacht für deine Rechner, deine Agenten und {subs}. T3 Code funktioniert mit allem.",
+    heroSubs: "deine Abos",
     downloadForMac: "Für macOS herunterladen",
     downloadForWindows: "Für Windows herunterladen",
     downloadForLinux: "Für Linux herunterladen",
     downloadForIos: "Für iOS herunterladen",
     downloadForAndroid: "Für Android herunterladen",
     desktop: "Desktop",
-    openSource: "Open Source auf GitHub",
+    heroSource: "Klau unseren Code",
     appOfTheYear: "App des Jahres",
     sourceLink: "Klau unseren Code (legal)",
     screenshotAlt:
@@ -54,14 +53,18 @@ export const de: Messages = {
       terminal: "Ein echtes Terminal für die Hosentasche.",
     },
     liveActivityAlt: "Live-Aktivität auf dem Sperrbildschirm: 3 aktive Agenten, 2 brauchen dich",
-    gitVisualLabel:
-      "Illustration des Git-Workflows in T3 Code: Diff prüfen, Änderungen committen und pushen, Pull Request öffnen.",
-    prReady: "Bereit",
-    viewDiff: "Diff ansehen",
-    commitPush: "Commit, Push & PR",
-    gitTitle: "Ein Klick für Commit, Push und PR.",
-    gitBody:
-      "Jeder Agenten-Thread schreibt in seinen eigenen Branch. Wenn alles passt, öffnet ein Klick den PR auf GitHub, mit generiertem Titel, Beschreibung und Changelog. Kein Terminal-Gefrickel nötig.",
+    relayTitle: ["Ein Prompt.", "Alle deine Rechner."],
+    relayPrompt:
+      "Dein Vorschlag gefällt mir. Lass {astra} ihn prüfen und {neon} ihn auf {mac} bauen",
+    relayMachines: { phone: "Dein Handy", linux: "Linux-Rechner" },
+    relaySteps: {
+      ask: "Bittet Astra um ein Review",
+      review: "Findet eine Lücke im Plan",
+      fix: "Behebt sie und gibt an Neon ab",
+      build: "Baut es",
+      done: "Gebaut und bereit zum Testen.",
+    },
+    relayDone: "Fertig",
     openTitle: "Wenn dir etwas nicht gefällt, forke es.",
     openLead: "Jede Zeile ist Open Source.",
     openPoints: [

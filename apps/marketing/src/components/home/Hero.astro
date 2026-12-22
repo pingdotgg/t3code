@@ -2,11 +2,10 @@
 import { Image } from "astro:assets";
 import desktopScreenshot from "../../assets/app-desktop.webp";
 import { messagesFor } from "../../i18n";
-import type { Locale } from "../../i18n/locales";
+import { type Locale, templateParts } from "../../i18n/locales";
 import { fitLines } from "../../lib/fitLines";
 import { MACSTORIES_AWARD } from "../../lib/macstories";
 import { GITHUB_REPOSITORY_URL } from "../../lib/site";
-import { MARKETING_STATS } from "../../lib/stats";
 import DownloadButtons from "./DownloadButtons.astro";
 import FloatingLogos from "./FloatingLogos.astro";
 import GithubMark from "./GithubMark.astro";
@@ -27,13 +26,12 @@ const t = messagesFor(locale).home;
     <h1 data-rise style={`--fit: ${fitLines(t.heroTitle, messagesFor("en").home.heroTitle)}`}>
       {t.heroTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
     </h1>
-    <p data-rise style="--d:90ms"><strong>{t.heroLead}</strong> {t.heroSub}</p>
+    <p data-rise style="--d:90ms">{templateParts(t.heroSub).map((part) => (typeof part === "string" ? part : <strong>{t.heroSubs}</strong>))}</p>
     <div data-rise style="--d:180ms"><DownloadButtons locale={locale} /></div>
     <div class="proof" data-rise style="--d:240ms">
       <a class="source" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">
         <GithubMark />
-        <span>{t.openSource}</span>
-        <span class="stars">★ {MARKETING_STATS.githubStars}</span>
+        <span>{t.heroSource}</span>
       </a>
       <a class="award" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
         <span class="wreath">
@@ -96,7 +94,7 @@ const t = messagesFor(locale).home;
   h1 span { display: block; width: max-content; }
 
   .hero-copy p {
-    width: max(calc(var(--u) * 430), 340px);
+    width: max(calc(var(--u) * 430), 316px);
     margin: 30px 0 28px;
     color: var(--fg-muted);
     font-size: 18px;
@@ -124,8 +122,7 @@ const t = messagesFor(locale).home;
   }
 
   .source :global(svg) { width: 22px; height: 22px; flex: none; }
-  .source:hover span:not(.stars) { text-decoration: underline; text-underline-offset: 4px; }
-  .stars { color: var(--fg-muted); font-weight: 500; }
+  .source:hover span { text-decoration: underline; text-underline-offset: 4px; }
 
   .award {
     display: grid;

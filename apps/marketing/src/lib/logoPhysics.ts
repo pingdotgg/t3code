@@ -78,7 +78,7 @@ function letterBoxes(heading: HTMLElement) {
  */
 export function startLogoPhysics() {
   const hero = document.querySelector<HTMLElement>(".hero");
-  const landing = document.querySelector<HTMLElement>(".phones h2");
+  const landing = document.querySelector<HTMLElement>(".byo + section h2");
   const originals = [...document.querySelectorAll<HTMLElement>(".hero-float-mark")];
   if (!hero || !landing || originals.length === 0) return;
 
