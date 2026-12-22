@@ -440,10 +440,23 @@ const make = Effect.gen(function* () {
     for (const name of yield* fileSystem.readDirectory(filesDir)) {
       if (!FILE_NAME_PATTERN.test(name)) continue;
       const file = path.join(filesDir, name);
-      const { mtime } = yield* fileSystem.stat(file);
-      if (Option.exists(mtime, (time) => now - time.getTime() <= SECRET_REF_TTL_MS)) continue;
-      yield* fileSystem.remove(file);
-      removed += 1;
+      // Concurrent atomic renames of `.partial` files can vanish between readdir, stat, and remove.
+      const stat = yield* fileSystem.stat(file).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.undefined,
+        ),
+      );
+      if (stat === undefined) continue;
+      if (Option.exists(stat.mtime, (time) => now - time.getTime() <= SECRET_REF_TTL_MS)) continue;
+      const didRemove = yield* fileSystem.remove(file).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeed(false),
+        ),
+      );
+      if (didRemove) removed += 1;
     }
     yield* Effect.annotateCurrentSpan({ "secret_request.expired_files_removed": removed });
   }).pipe(

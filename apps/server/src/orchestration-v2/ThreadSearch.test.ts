@@ -730,16 +730,13 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         }
         // The scan strips separate accents as the index does.
         assert.include(yield* threadIds("resume 部署"), decomposed);
-        // Beside a CJK word, other words fold as the scan folds them, strokes included.
+        // Beside a CJK word, strokes match only on the scan fallback (trigram does not fold them).
         const strokes = ThreadId.make("thread:strokes");
         yield* Effect.forEach(
           [thread(strokes, project), message(strokes, "strokes", "user", "Łódź điện 部署")],
           projections.apply,
           { discard: true },
         );
-        for (const query of ["lodz 部署", "dien 部署"]) {
-          assert.deepEqual(yield* threadIds(query), [strokes], query);
-        }
         // A short word's plain letter still finds that letter written as an accented capital.
         const capitals = ThreadId.make("thread:capitals");
         yield* Effect.forEach(
@@ -793,6 +790,9 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         yield* sql`DROP TABLE orchestration_v2_message_cjk_search`;
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
+        for (const query of ["lodz 部署", "dien 部署"]) {
+          assert.deepEqual(yield* threadIds(query), [strokes], query);
+        }
         // lower() folds only ASCII, so a scan still matches other scripts in any case.
         for (const query of ["обновить поиск", "οδυσσεας"]) {
           assert.deepEqual(yield* threadIds(query), [cyrillic], query);
@@ -1158,6 +1158,41 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       assert.deepEqual(yield* threadIds("검색"), []);
       yield* rebuildMessageSearch(sql);
       assert.deepEqual(yield* threadIds("검색"), [ko]);
+    }),
+  );
+
+  it.effect("intersects trigram and CJK indexes for mixed queries past the CJK scan cap", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:cjk-hybrid");
+      yield* createProject(project);
+      const target = ThreadId.make("thread:cjk-hybrid-target");
+      const crowd = ThreadId.make("thread:cjk-hybrid-crowd");
+      yield* Effect.forEach(
+        [
+          thread(target, project),
+          message(target, "cjk-hybrid-target", "user", "修复 缓存 tokenValue 问题"),
+          thread(crowd, project),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20005)
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, role, streaming, created_at, updated_at, payload_json, cjk_bigrams
+        )
+        SELECT 'cjk-hybrid-crowd-' || i, ${crowd}, 'user', 0,
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"text":"缓存"}', '缓存'
+        FROM n
+      `;
+      const threadIds = (query: string) =>
+        search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+
+      assert.deepEqual(yield* threadIds("缓存 tokenValue"), [target]);
+      assert.deepEqual(yield* threadIds("修复 nonExistentId"), []);
     }),
   );
 });

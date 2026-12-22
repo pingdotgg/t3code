@@ -219,6 +219,12 @@ function buildMessageSearch(
   const cjkPairs = cjkWords.flatMap((word) =>
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
+  // Reuse the trigram index alongside the CJK pair index so common pairs cannot exhaust
+  // the candidate cap before 3+ character tokens are checked.
+  const trigramTokens =
+    !indexed && hasIndex && cjkPairs.length > 0
+      ? long.filter((token) => Array.from(token).length >= 3)
+      : [];
   const narrowing = short.filter(isLatinSubstringToken);
   const phrases = quoted(long);
   // An exact query's words sit together, so the index reads only hits that hold them that
@@ -228,7 +234,13 @@ function buildMessageSearch(
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
   return {
-    match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    match: indexed
+      ? near === null
+        ? phrases
+        : `NEAR(${phrases}, ${near})`
+      : trigramTokens.length === 0
+        ? null
+        : quoted(trigramTokens),
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
@@ -461,15 +473,31 @@ export const messageHitsQuery = (
         `
         : sql`,
           fts_hits AS (
-            SELECT ${index}.rowid AS rowid
-            FROM ${index}
-            WHERE ${index} MATCH ${indexMatch}
-            ORDER BY ${index}.rowid DESC
-            -- A CJK pair is common, and the words beside it are only checked below: a limit
-            -- here would drop an older message holding all of them behind newer ones holding
-            -- only the pair. Pair hits are read until enough pass, at most every message
-            -- holding the pair.
-            ${cjkMatch === null ? sql`LIMIT ${MESSAGE_CANDIDATE_LIMIT}` : sql``}
+            ${
+              cjkMatch !== null && match !== null
+                ? sql`
+                  -- INTERSECT lets SQLite merge both FTS5 posting lists by rowid before reading messages.
+                  SELECT rowid FROM (
+                    SELECT orchestration_v2_message_search.rowid AS rowid
+                    FROM orchestration_v2_message_search
+                    WHERE orchestration_v2_message_search MATCH ${match}
+                    INTERSECT
+                    SELECT orchestration_v2_message_cjk_search.rowid AS rowid
+                    FROM orchestration_v2_message_cjk_search
+                    WHERE orchestration_v2_message_cjk_search MATCH ${cjkMatch}
+                  )
+                  ORDER BY rowid DESC
+                  LIMIT ${MESSAGE_SCAN_LIMIT}
+                `
+                : sql`
+                  SELECT ${index}.rowid AS rowid
+                  FROM ${index}
+                  WHERE ${index} MATCH ${indexMatch}
+                  ORDER BY ${index}.rowid DESC
+                  -- Cap CJK-only lookups to prevent full-table message reads on common bigrams.
+                  LIMIT ${cjkMatch === null ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_SCAN_LIMIT}
+                `
+            }
           )
           SELECT
             messages.message_id AS "messageId",
