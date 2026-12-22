@@ -14549,6 +14549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    return queuedMessage?.delegatedCompletion?.parentRunId;
   });
 
   const dispatchRunOutputSubmit = Effect.fn("Orchestrator.dispatchRunOutputSubmit")(function* (
@@ -19222,7 +19223,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchQueuedRunReorder(command, events);
         break;
       case "queued-run.cancel":
-        yield* dispatchQueuedRunCancel(command, events);
+        updateDelegatedCompletionOnlyRunId = yield* dispatchQueuedRunCancel(command, events);
         break;
       case "queued-run.edit":
         yield* dispatchQueuedRunEdit(command, events, effects);
