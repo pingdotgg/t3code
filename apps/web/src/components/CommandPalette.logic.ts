@@ -96,7 +96,11 @@ export interface WorkspaceFolderPickerTarget {
 }
 
 export type CommandPaletteOpenIntent =
-  | { readonly kind: "new-thread-in"; readonly environmentId?: EnvironmentId | undefined }
+  | {
+      readonly kind: "new-thread-in";
+      readonly environmentId?: EnvironmentId | undefined;
+      readonly excludedEnvironmentIds?: readonly EnvironmentId[] | undefined;
+    }
   | { readonly kind: "change-theme" }
   | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
   | {
@@ -130,7 +134,11 @@ export type CommandPaletteUiAction =
       readonly linkedThreads?: CommandPaletteLinkedThreads;
     }
   | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
-  | { readonly _tag: "OpenNewThreadIn"; readonly environmentId?: EnvironmentId | undefined }
+  | {
+      readonly _tag: "OpenNewThreadIn";
+      readonly environmentId?: EnvironmentId | undefined;
+      readonly excludedEnvironmentIds?: readonly EnvironmentId[] | undefined;
+    }
   | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
   | { readonly _tag: "OpenChangeTheme" }
   | {
@@ -200,6 +208,9 @@ export function reduceCommandPaletteUiState(
       return openWithIntent({
         kind: "new-thread-in",
         ...(action.environmentId === undefined ? {} : { environmentId: action.environmentId }),
+        ...(action.excludedEnvironmentIds?.length
+          ? { excludedEnvironmentIds: action.excludedEnvironmentIds }
+          : {}),
       });
     case "OpenChangeTheme":
       return openWithIntent({ kind: "change-theme" });

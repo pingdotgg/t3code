@@ -140,7 +140,7 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
         ) : null}
       </div>
       <div className="flex items-center justify-between gap-2">
-        <code className="break-all">
+        <code className="break-all" data-broadcast-private>
           {revealed ? item.value : `•••• •••• ${item.value.slice(-4)}`}
         </code>
         <Button

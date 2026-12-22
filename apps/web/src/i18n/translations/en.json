@@ -16913,6 +16913,15 @@
     }
   ],
   "6cecf6b05caea42f": "No environments",
+  "bb7ff5b1fc40f519": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
   "2a75a0477e58f02c": ["Projects: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],

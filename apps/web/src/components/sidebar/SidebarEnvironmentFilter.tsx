@@ -24,7 +24,6 @@ export function useEnvironmentFilterLabel(
         : gt`${plural(
             { count: selected.length },
             {
-              one: part`${{ count: selected.length }} environments`,
               other: part`${{ count: selected.length }} environments`,
             },
           )}`;

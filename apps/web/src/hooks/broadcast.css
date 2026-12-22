@@ -19,7 +19,8 @@
     background-color: Canvas;
   }
 
-  :where([data-broadcast-highlight]:not([contenteditable])) > :not([data-broadcast-highlight]) {
+  :where([data-broadcast-highlight]:not([contenteditable]:not([contenteditable="false" i])))
+    > :not([data-broadcast-highlight]) {
     forced-color-adjust: auto;
   }
 }
@@ -40,7 +41,12 @@
   visibility: hidden;
 }
 
-[data-broadcast-mask]:not(input, textarea) {
+[data-broadcast-mask]:not(input, textarea, [contenteditable]) {
   clip-path: inset(50%);
   pointer-events: none;
+}
+
+[data-broadcast-mask][contenteditable] {
+  color: transparent;
+  caret-color: var(--foreground);
 }

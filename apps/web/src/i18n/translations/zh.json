@@ -15899,6 +15899,15 @@
     " 中新建会话"
   ],
   "6cecf6b05caea42f": "没有环境",
+  "bb7ff5b1fc40f519": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个环境"]
+      }
+    ]
+  ],
   "2a75a0477e58f02c": ["项目：", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "a39800db88f2d5c6": [["project"], " 的项目设置"],

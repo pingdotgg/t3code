@@ -3955,10 +3955,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleScopeGroupsCount,
     visibleProjectGroupsCount,
   );
+  const remainingEnvironmentIds =
+    environmentFilterId === null && excludedEnvironmentIds.size > 0
+      ? environments
+          .filter((environment) => !excludedEnvironmentIds.has(environment.environmentId))
+          .map((environment) => environment.environmentId)
+      : null;
+  const effectiveEnvironmentId =
+    environmentFilterId ??
+    (remainingEnvironmentIds?.length === 1 ? remainingEnvironmentIds[0]! : null);
+  const openNewThreadPicker = () =>
+    openCommandPalette(
+      effectiveEnvironmentId !== null
+        ? { open: "new-thread-in", environmentId: effectiveEnvironmentId }
+        : excludedEnvironmentIds.size > 0
+          ? { open: "new-thread-in", excludedEnvironmentIds: [...excludedEnvironmentIds] }
+          : { open: "new-thread-in" },
+    );
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
-      environmentId: environmentFilterId,
+      environmentId: effectiveEnvironmentId,
       scopedProjectGroups:
         excludedEnvironmentIds.size > 0 && visibleScopeGroupsCount === 1
           ? scopeGroups.filter((group) => !hiddenBotProjectGroupKeys.has(group.projectKey))
@@ -3976,13 +3993,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       void handleNewThread(scopedProjectRef);
       return;
     }
-    if (environmentFilterId !== null) {
+    if (effectiveEnvironmentId !== null) {
       if (isMobile) setOpenMobile(false);
-      openCommandPalette({ open: "new-thread-in", environmentId: environmentFilterId });
+      openNewThreadPicker();
       return;
     }
     if (event?.shiftKey || canReuseCurrentProject) {
       if (isMobile) setOpenMobile(false);
+      if (excludedEnvironmentIds.size > 0) {
+        const viewedRef = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
+        const candidateRef =
+          viewedRef && !excludedEnvironmentIds.has(viewedRef.environmentId)
+            ? viewedRef
+            : newThreadContext.defaultProjectRef &&
+                !excludedEnvironmentIds.has(newThreadContext.defaultProjectRef.environmentId)
+              ? newThreadContext.defaultProjectRef
+              : null;
+        if (candidateRef) {
+          void handleNewThread(scopeProjectRef(candidateRef.environmentId, candidateRef.projectId));
+          return;
+        }
+        openNewThreadPicker();
+        return;
+      }
       // With no current or open project, such as when every project is archived, pick one.
       void startNewThreadFromContext({
         activeDraftThread: newThreadContext.activeDraftThread,
@@ -3990,12 +4023,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         defaultProjectRef: newThreadContext.defaultProjectRef,
         handleNewThread,
       }).then((started) => {
-        if (!started) openCommandPalette({ open: "new-thread-in" });
+        if (!started) openNewThreadPicker();
       });
       return;
     }
     if (isMobile) setOpenMobile(false);
-    openCommandPalette({ open: "new-thread-in" });
+    openNewThreadPicker();
   };
 
   const newThreadShortcutLabel =

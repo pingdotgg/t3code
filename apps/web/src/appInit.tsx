@@ -44,7 +44,7 @@ import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLoca
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
   getClientSettings,
-  isClientSettingsHydrated,
+  getClientSettingsHydrationStatusSnapshot,
   startModelPreferencesMigration,
   subscribeClientSettings,
   subscribeClientSettingsHydration,
@@ -166,7 +166,10 @@ function startDocumentTitle(router: AppRouter): void {
   let writeSeq = 0;
   const write = () => {
     const seq = ++writeSeq;
-    if (!isClientSettingsHydrated() || getClientSettings().broadcastMode) {
+    if (
+      getClientSettingsHydrationStatusSnapshot() === "pending" ||
+      getClientSettings().broadcastMode
+    ) {
       if (document.title !== APP_DISPLAY_NAME) document.title = APP_DISPLAY_NAME;
       return;
     }

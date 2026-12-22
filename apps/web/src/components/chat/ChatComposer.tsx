@@ -336,7 +336,6 @@ import {
   getPendingKeys,
   hasPendingKeys,
   isPendingKey,
-  usePastedSecretSaveQueue,
   usePendingKeys,
 } from "./pendingKeys";
 import { PastedSecretChips } from "./PastedSecretChips";
@@ -4143,15 +4142,89 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
     }
   };
-  const { savingKeys, secureKeys, secureKeysStable } = usePastedSecretSaveQueue({
+  const [savingKeysTargetKey, setSavingKeysTargetKey] = useState<string | null>(null);
+  const savingKeys = savingKeysTargetKey === attachmentTargetKey;
+  const savingKeysRef = useRef(false);
+  const queuedKeySaveRef = useRef<{
+    readonly targetKey: string;
+    readonly insertAt?: Parameters<typeof saveKeys>[1];
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drop queued secret saves for a previous draft after switching threads
+  useLayoutEffect(() => {
+    if (
+      queuedKeySaveRef.current !== null &&
+      queuedKeySaveRef.current.targetKey !== attachmentTargetKey
+    ) {
+      queuedKeySaveRef.current = null;
+    }
+  }, [attachmentTargetKey]);
+  const readLatestKeySave = useStableCallback(() => ({
     targetKey: attachmentTargetKey,
     canSave: canStorePastedSecrets && !duplicateNames,
-    isMountedRef: composerMountedRef,
-    targetKeyRef: attachmentTargetKeyRef,
-    onBegin: (draftKey) => pendingDraftWork.begin(draftKey),
-    onEnd: (draftKey) => pendingDraftWork.end(draftKey),
-    runSave: saveKeys,
-  });
+    saveKeys,
+  }));
+  const secureKeys = (
+    initialPending: typeof keys = getPendingKeys(attachmentTargetKey),
+    initialInsertAt?: Parameters<typeof saveKeys>[1],
+  ) => {
+    if (!canStorePastedSecrets || duplicateNames || initialPending.length === 0) return;
+    if (savingKeysRef.current) {
+      queuedKeySaveRef.current =
+        initialInsertAt === undefined
+          ? { targetKey: attachmentTargetKey }
+          : { targetKey: attachmentTargetKey, insertAt: initialInsertAt };
+      return;
+    }
+    savingKeysRef.current = true;
+    const first = {
+      draftKey: attachmentTargetKey,
+      pending: initialPending,
+      insertAt: initialInsertAt,
+      runSave: saveKeys,
+    };
+    void (async () => {
+      try {
+        let next: typeof first | null = first;
+        while (next !== null) {
+          const { draftKey, pending, insertAt, runSave } = next;
+          setSavingKeysTargetKey(draftKey);
+          let began = false;
+          try {
+            pendingDraftWork.begin(draftKey);
+            began = true;
+            await runSave(pending, insertAt);
+          } catch {}
+          if (began) {
+            try {
+              pendingDraftWork.end(draftKey);
+            } catch {}
+          }
+          setSavingKeysTargetKey((current) => (current === draftKey ? null : current));
+          const queued = queuedKeySaveRef.current;
+          queuedKeySaveRef.current = null;
+          next = null;
+          if (
+            queued !== null &&
+            composerMountedRef.current &&
+            queued.targetKey === attachmentTargetKeyRef.current
+          ) {
+            const latest = readLatestKeySave();
+            const nextPending = getPendingKeys(queued.targetKey);
+            if (latest.canSave && nextPending.length > 0 && latest.targetKey === queued.targetKey) {
+              next = {
+                draftKey: queued.targetKey,
+                pending: nextPending,
+                insertAt: queued.insertAt,
+                runSave: latest.saveKeys,
+              };
+            }
+          }
+        }
+      } catch {}
+      savingKeysRef.current = false;
+    })();
+  };
+  const secureKeysStable = useStableCallback(secureKeys);
   const openAddSecret = useStableCallback(() =>
     startAddingSecret(readLiveComposerSelection().start),
   );

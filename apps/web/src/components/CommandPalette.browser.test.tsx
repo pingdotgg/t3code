@@ -239,4 +239,22 @@ describe("CommandPalette open intents", () => {
       }),
     );
   });
+
+  it("hides projects from excluded environments in new-thread-in intent", async () => {
+    const remoteId = EnvironmentId.make("remote");
+    setup({
+      projects: [
+        makeProject("visible-local"),
+        { ...makeProject("hidden-remote"), environmentId: remoteId },
+      ],
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in", excludedEnvironmentIds: [remoteId] });
+
+    await expect.element(page.getByRole("option", { name: /visible-local/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: /hidden-remote/ }))
+      .not.toBeInTheDocument();
+  });
 });

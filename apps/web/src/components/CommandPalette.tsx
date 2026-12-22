@@ -784,14 +784,41 @@ function OpenCommandPaletteDialog(props: {
     defaultProjectRef,
     handleNewThread,
   });
-  const newThreadEnvironmentId =
+  const newThreadIntent =
     props.openIntent?.kind === "new-thread-in" &&
     currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
-      ? props.openIntent.environmentId
+      ? props.openIntent
+      : undefined;
+  const newThreadEnvironmentId = newThreadIntent?.environmentId;
+  const newThreadExcludedEnvironmentIds =
+    newThreadEnvironmentId === undefined && newThreadIntent?.excludedEnvironmentIds?.length
+      ? new Set(newThreadIntent.excludedEnvironmentIds)
       : undefined;
   const selectionEnvironmentId = newThreadEnvironmentId ?? newThreadSelection?.environmentId;
+  const allowedProjectGroups = newThreadExcludedEnvironmentIds
+    ? projectGroups.flatMap((group) => {
+        const memberProjects = group.memberProjects.filter(
+          (project) => !newThreadExcludedEnvironmentIds.has(project.environmentId),
+        );
+        if (memberProjects.length === 0) return [];
+        const memberProjectRefs = memberProjects.map((project) =>
+          scopeProjectRef(project.environmentId, project.id),
+        );
+        const fallback = memberProjects[0]!;
+        const keepsPrimary = !newThreadExcludedEnvironmentIds.has(group.environmentId);
+        return [
+          {
+            ...group,
+            environmentId: keepsPrimary ? group.environmentId : fallback.environmentId,
+            id: keepsPrimary ? group.id : fallback.id,
+            memberProjects,
+            memberProjectRefs,
+          },
+        ];
+      })
+    : projectGroups;
   const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
+    groups: pickableProjectGroups(allowedProjectGroups),
     preferredProjectRef: contextualProjectRef,
     ...(selectionEnvironmentId === undefined ? {} : { selectionEnvironmentId }),
   }).filter(
@@ -1008,7 +1035,7 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
   const scratchTargetEnvironmentId =
     newThreadEnvironmentId === undefined
-      ? scratchEnvironmentId(currentProjectEnvironmentId)
+      ? scratchEnvironmentId(currentProjectEnvironmentId, newThreadExcludedEnvironmentIds)
       : scratchWorkspaceRootFor(newThreadEnvironmentId) !== null
         ? newThreadEnvironmentId
         : null;
@@ -1195,6 +1222,7 @@ function OpenCommandPaletteDialog(props: {
             contextualProjectRef !== null &&
             (newThreadEnvironmentId === undefined ||
               contextualProjectRef.environmentId === newThreadEnvironmentId) &&
+            !newThreadExcludedEnvironmentIds?.has(contextualProjectRef.environmentId) &&
             group?.memberProjects.some(
               (member) =>
                 member.environmentId === contextualProjectRef.environmentId &&

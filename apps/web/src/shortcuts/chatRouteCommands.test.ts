@@ -193,4 +193,72 @@ describe("new thread commands", () => {
     expect(handleNewThread).not.toHaveBeenCalled();
     expect(openPicker).toHaveBeenCalledWith({ open: "new-thread-in" });
   });
+
+  it("propagates excluded environments for chat.new and avoids excluded targets in chat.newLocal", async () => {
+    const localId = EnvironmentId.make("local");
+    const studioId = EnvironmentId.make("studio");
+    const miniId = EnvironmentId.make("mini");
+    const localProject = project("local-app");
+    const studioProject = { ...project("studio-app"), environmentId: studioId };
+    const miniProject = { ...project("mini-app"), environmentId: miniId };
+    using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+    });
+    using _projects = vi
+      .spyOn(entities, "readProjects")
+      .mockReturnValue([localProject, studioProject, miniProject]);
+    using _storedProject = vi
+      .spyOn(storage, "getLocalStorageItem")
+      .mockReturnValue(`${localId}:local-app`);
+    using _ready = vi
+      .spyOn(projectsState, "defaultProjectFallbackReadyAtom")
+      .mockReturnValue(Atom.make(true));
+    const get = appAtomRegistry.get.bind(appAtomRegistry);
+    using _catalog = vi.spyOn(appAtomRegistry, "get").mockImplementation((atom) =>
+      atom === environmentSummaries.identitiesAtom
+        ? ([
+            { environmentId: localId, label: "Local" },
+            { environmentId: studioId, label: "Studio" },
+            { environmentId: miniId, label: "Mini" },
+          ] as never)
+        : get(atom),
+    );
+    using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+    const handleNewThread = vi.fn(async () => {});
+    using _handler = vi
+      .spyOn(newThread, "createNewThreadHandler")
+      .mockReturnValue(handleNewThread as never);
+    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    const router = { state: { matches: [] } } as unknown as AnyRouter;
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    const previous = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(previous, true));
+    const event = {
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent;
+
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [],
+      sidebarExcludedEnvironmentIds: [localId],
+    });
+    const commands = register.mock.calls[0]![0];
+    commands["chat.new"]!(event);
+    expect(openPicker).toHaveBeenLastCalledWith({
+      open: "new-thread-in",
+      excludedEnvironmentIds: [localId],
+    });
+
+    openPicker.mockClear();
+    commands["chat.newLocal"]!(event);
+    expect(handleNewThread).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(openPicker).toHaveBeenCalledWith({
+        open: "new-thread-in",
+        excludedEnvironmentIds: [localId],
+      }),
+    );
+  });
 });

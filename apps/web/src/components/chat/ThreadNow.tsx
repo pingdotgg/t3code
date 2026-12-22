@@ -69,7 +69,11 @@ function ThreadNowLine({
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const textRef = useRef<HTMLSpanElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
+  const measuredContentRef = useRef<{
+    readonly title: ReactNode;
+    readonly description: ReactNode;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe element resizes once so streaming updates do not rebind ResizeObserver
   useLayoutEffect(() => {
     const text = textRef.current;
     if (!text) return;
@@ -77,7 +81,17 @@ function ThreadNowLine({
       text.parentElement?.toggleAttribute("data-text-cut-off", text.scrollWidth > text.clientWidth);
     measure();
     return observeResize(text, measure);
-  });
+  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
+  useLayoutEffect(() => {
+    const text = textRef.current;
+    const prev = measuredContentRef.current;
+    if (!text || (prev && prev.title === item.title && prev.description === item.description)) {
+      return;
+    }
+    measuredContentRef.current = { title: item.title, description: item.description };
+    text.parentElement?.toggleAttribute("data-text-cut-off", text.scrollWidth > text.clientWidth);
+  }, [item.title, item.description]);
   return (
     <ThreadNowDisclosureContext value={{ open, setOpen, panelId }}>
       <div className="mx-auto w-full max-w-(--chat-content-max-width)">

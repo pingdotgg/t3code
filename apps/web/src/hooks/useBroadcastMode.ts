@@ -1,7 +1,7 @@
 import broadcastCss from "./broadcast.css?inline";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { useLayoutEffect } from "react";
-import { useClientSettings, useClientSettingsHydrated } from "./useSettings";
+import { useClientSettings, useClientSettingsHydrationStatus } from "./useSettings";
 
 const textBlock = "p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
 
@@ -34,11 +34,17 @@ function inlineText(root: Node) {
   return { text, parts };
 }
 
+const hexGroup = "[\\da-f]{1,4}";
+const ipv4Address = "(?:\\d{1,3}\\.){3}\\d{1,3}";
+const ipv6Address = new RegExp(
+  `(?<![\\w:])(?:(?:${hexGroup}:){6}${ipv4Address}|(?:${hexGroup}:){1,4}:${ipv4Address}|:(?:(?::${hexGroup}){0,5}:${ipv4Address}|(?::${hexGroup}){1,7})|(?:${hexGroup}:){7}${hexGroup}|(?:${hexGroup}:){1,5}(?::${hexGroup}){1,2}|(?:${hexGroup}:){1,4}(?::${hexGroup}){1,3}|(?:${hexGroup}:){1,3}(?::${hexGroup}){1,4}|(?:${hexGroup}:){1,2}(?::${hexGroup}){1,5}|${hexGroup}:(?::${hexGroup}){1,6}|(?:${hexGroup}:){1,6}:${hexGroup}|(?:${hexGroup}:){1,7}:)(?![\\w:]|\\.\\d)`,
+);
+
 const sensitive = new RegExp(
   [
     /[\w.+%-]{1,64}@[\w.-]+\.[a-z]{2,}/,
     /\b(?:\d{1,3}\.){3}\d{1,3}\b/,
-    /(?:[\da-f]{0,4}:){3,7}[\da-f]{0,4}|[\da-f]{0,4}::[\da-f]{1,4}\b/,
+    ipv6Address,
     /\b(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|npm_|hf_)[\w-]{8,}/,
     /\b(?:bearer\s+|[\w-]{0,64}(?:api[_-]?key|token|password|secret)\b["']?\s*[:=]\s*["']?)[\w.+/%=~-]{6,}/,
     /(?:US\$|[$€£])\s?\d[\d,.\u00a0\u202f]*|\b\d[\d,.\u00a0\u202f]{0,32}\s?(?:US\$|\$US\b|[$€£]|USD\b)/,
@@ -256,9 +262,9 @@ export function maskBroadcastText(doc: Document) {
 }
 
 export function useBroadcastModeEnabled() {
-  const hydrated = useClientSettingsHydrated();
+  const hydrationStatus = useClientSettingsHydrationStatus();
   const enabled = useClientSettings((settings) => settings.broadcastMode);
-  return !hydrated || enabled;
+  return hydrationStatus === "pending" || enabled;
 }
 
 export function useBroadcastMode(view: Window) {

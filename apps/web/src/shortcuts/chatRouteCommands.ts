@@ -144,10 +144,39 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       resolveEnvironmentLabel: () => null,
     });
   };
-  const readSidebarEnvironmentId = () =>
-    resolveSidebarEnvironmentId(
+  const readActiveEnvironmentSelection = () => {
+    const liveEnvironments = appAtomRegistry.get(environmentSummaries.identitiesAtom);
+    const environmentId = resolveSidebarEnvironmentId(
       readSidebarPreferences().environmentId,
-      appAtomRegistry.get(environmentSummaries.identitiesAtom),
+      liveEnvironments,
+    );
+    const excludedEnvironmentIds =
+      environmentId === null
+        ? resolveActiveExcludedEnvironmentIds(
+            useUiStateStore.getState().sidebarExcludedEnvironmentIds,
+            liveEnvironments.map((environment) => environment.environmentId),
+          )
+        : new Set<EnvironmentId>();
+    const remainingEnvironmentIds =
+      environmentId === null && excludedEnvironmentIds.size > 0
+        ? liveEnvironments
+            .filter((environment) => !excludedEnvironmentIds.has(environment.environmentId))
+            .map((environment) => environment.environmentId)
+        : null;
+    const singleEnvironmentId =
+      environmentId ?? (remainingEnvironmentIds?.length === 1 ? remainingEnvironmentIds[0]! : null);
+    return { environmentId, excludedEnvironmentIds, singleEnvironmentId };
+  };
+  const openNewThreadPicker = (
+    singleEnvironmentId: EnvironmentId | null,
+    excludedEnvironmentIds: ReadonlySet<EnvironmentId>,
+  ) =>
+    openCommandPalette(
+      singleEnvironmentId !== null
+        ? { open: "new-thread-in", environmentId: singleEnvironmentId }
+        : excludedEnvironmentIds.size > 0
+          ? { open: "new-thread-in", excludedEnvironmentIds: [...excludedEnvironmentIds] }
+          : { open: "new-thread-in" },
     );
   const canOperatePreview = (environmentId: EnvironmentId) =>
     readEnvironmentScope(environmentId, AuthPreviewOperateScope);
@@ -179,14 +208,36 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
 
   const startNewLocal: CommandHandler = (event) => {
     claim(event);
-    const environmentId = readSidebarEnvironmentId();
-    if (environmentId !== null) {
-      startNewInEnvironment(environmentId, true);
+    const { excludedEnvironmentIds, singleEnvironmentId } = readActiveEnvironmentSelection();
+    if (singleEnvironmentId !== null) {
+      startNewInEnvironment(singleEnvironmentId, true);
       return;
     }
+    const context = readThreadContext();
+    const visibleContext =
+      excludedEnvironmentIds.size === 0
+        ? context
+        : {
+            ...context,
+            activeThread:
+              context.activeThread &&
+              !excludedEnvironmentIds.has(context.activeThread.environmentId)
+                ? context.activeThread
+                : undefined,
+            activeDraftThread:
+              context.activeDraftThread &&
+              !excludedEnvironmentIds.has(context.activeDraftThread.environmentId)
+                ? context.activeDraftThread
+                : null,
+            defaultProjectRef:
+              context.defaultProjectRef &&
+              !excludedEnvironmentIds.has(context.defaultProjectRef.environmentId)
+                ? context.defaultProjectRef
+                : null,
+          };
     // With no current or open project, such as when every project is archived, pick one.
-    void startNewThreadFromContext(readThreadContext()).then((started) => {
-      if (!started) openCommandPalette({ open: "new-thread-in" });
+    void startNewThreadFromContext(visibleContext).then((started) => {
+      if (!started) openNewThreadPicker(null, excludedEnvironmentIds);
     });
   };
 
@@ -204,32 +255,26 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
         const { activeThread, activeDraftThread } = readThreadContext();
-        const scopedId = readSidebarEnvironmentId();
+        const { excludedEnvironmentIds, singleEnvironmentId } = readActiveEnvironmentSelection();
+        const activeEnvironmentId =
+          activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
         const environmentId =
-          scopedId ??
-          scratch.scratchEnvironmentId(
-            activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
-          );
+          singleEnvironmentId ??
+          scratch.scratchEnvironmentId(activeEnvironmentId, excludedEnvironmentIds);
         if (environmentId === null || scratch.scratchWorkspaceRootFor(environmentId) === null)
           return;
         claim(event);
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
-        const environmentId = readSidebarEnvironmentId();
+        const { environmentId, excludedEnvironmentIds, singleEnvironmentId } =
+          readActiveEnvironmentSelection();
         if (environmentId !== null) {
           claim(event);
           startNewInEnvironment(environmentId, false);
           return;
         }
-        const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
-          useUiStateStore.getState();
-        const excludedEnvironmentIds = resolveActiveExcludedEnvironmentIds(
-          sidebarExcludedEnvironmentIds,
-          appAtomRegistry
-            .get(environmentSummaries.identitiesAtom)
-            .map((environment) => environment.environmentId),
-        );
+        const { sidebarProjectScopeKeys } = useUiStateStore.getState();
         const groups = readProjectGroups(null, excludedEnvironmentIds);
         const settings = getClientSettings();
         const scopeKeys = resolveSidebarProjectScopeKeys({
@@ -263,7 +308,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           )
         ) {
           claim(event);
-          openCommandPalette({ open: "new-thread-in" });
+          openNewThreadPicker(singleEnvironmentId, excludedEnvironmentIds);
           return;
         }
         startNewLocal(event);
