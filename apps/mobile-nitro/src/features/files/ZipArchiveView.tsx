@@ -7,6 +7,12 @@ import {
 } from "@t3tools/client-runtime/zip/bounded-zip";
 import { isZipError } from "@t3tools/client-runtime/zip/error";
 import { zipErrorText } from "@t3tools/client-runtime/zip/error-messages";
+import {
+  buildZipTree,
+  flattenZipTree,
+  zipFolderLabel,
+  type ZipEntry,
+} from "@t3tools/client-runtime/zip/tree";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
@@ -34,13 +40,7 @@ import { openElsewhereHint } from "./FilePreviews.tsx";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
-import {
-  buildZipTree,
-  flattenZipTree,
-  zipDownloadTimeLeft,
-  zipFolderLabel,
-  type ZipEntry,
-} from "./zipTree.ts";
+import { zipDownloadTimeLeft } from "./zipFile.ts";
 
 function bytesToBase64(bytes: Uint8Array): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

@@ -56,6 +56,11 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.runs(t, ["completed", "completed", "failed"]),
       Story.when(Thread.send(t, "yes")),
       Story.turnStarts(t, /Should I retry the build\?[\s\S]*yes$/),
+      // Delivery is the first write of a retry handoff, so it must carry the body.
+      Story.projection(t, ({ contextHandoffs }) => {
+        assert.equal(contextHandoffs.at(-1)?.delivery?.status, "inline");
+        assert.isNotEmpty(contextHandoffs.at(-1)?.history?.messages ?? []);
+      }),
       Story.emit(Provider.assistantMessage(t, "Which action do you mean?")),
       Story.emit(Provider.turnCompleted(t)),
       Story.when(Thread.send(t, "Retry the build")),
@@ -308,6 +313,24 @@ describe("Spec: Provider Switch & Context Handoff", () => {
           const handoff = p.contextHandoffs.at(-1);
           assert.isDefined(handoff);
           assert.notInclude(handoff.summaryText, "TOP_SECRET_EARLIER_CONTEXT");
+          // Delivery events leave the body out; the stored record keeps it.
+          assert.equal(handoff.delivery?.status, "inline");
+          assert.include(handoff.summaryText, "Fresh answer only");
+          assert.isNotEmpty(handoff.history?.messages ?? []);
+          assert.isUndefined(handoff.bodyOmitted);
+        }),
+        Story.events(t1, (events) => {
+          const written = events.flatMap((event) =>
+            event.type === "context-handoff.updated" ? [event.payload] : [],
+          );
+          assert.deepEqual(
+            written.map(({ delivery, history }) => [delivery?.status, history !== undefined]),
+            [
+              [undefined, true],
+              ["pending", false],
+              ["inline", false],
+            ],
+          );
         }),
       );
     },

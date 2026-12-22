@@ -377,6 +377,7 @@ export interface DiscoveredMount {
   readonly mount: string;
   readonly label?: string;
   readonly isT3Storage: boolean;
+  readonly isWslDrive?: boolean;
 }
 
 const LINUX_STORAGE_FS_TYPES = new Set([
@@ -399,7 +400,6 @@ const LINUX_STORAGE_FS_TYPES = new Set([
   "hfsplus",
   "ufs",
   "nilfs2",
-  "drvfs",
 ]);
 
 const LINUX_IGNORED_MOUNT_PREFIXES = [
@@ -470,7 +470,7 @@ export function parseLinuxMounts(
     readonly fsType: string;
     readonly source: string;
     readonly options: ReadonlyArray<string>;
-    readonly superOptions: ReadonlyArray<string>;
+    readonly isWslDrive: boolean;
     readonly key: string;
   }
 
@@ -494,7 +494,11 @@ export function parseLinuxMounts(
       fsType,
       source,
       options,
-      superOptions,
+      isWslDrive:
+        fsType === "drvfs" ||
+        (fsType === "9p" &&
+          superOptions.includes("aname=drvfs") &&
+          superOptions.some((option) => /^path=[A-Za-z]:\\?$/.test(option))),
       key: linuxMountDedupKey(majorMinor, fsType, source, mount),
     });
   }
@@ -512,11 +516,7 @@ export function parseLinuxMounts(
 
   const kept = new Map<string, RawLinuxMount>();
   for (const entry of visible) {
-    const isWslDrive =
-      entry.fsType === "9p" &&
-      entry.superOptions.includes("aname=drvfs") &&
-      entry.superOptions.some((option) => /^path=[A-Za-z]:\\?$/.test(option));
-    if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !isWslDrive) continue;
+    if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !entry.isWslDrive) continue;
     if (/^\/dev\/(?:loop|zram|ram|sr)\d*/.test(entry.source)) continue;
     if (entry.options.includes("ro") && entry.mount !== "/") continue;
     const isT3 = t3Keys.has(entry.key);
@@ -536,6 +536,7 @@ export function parseLinuxMounts(
   return [...kept.values()].map((entry) => ({
     mount: entry.mount,
     isT3Storage: t3Keys.has(entry.key),
+    ...(entry.isWslDrive ? { isWslDrive: true } : {}),
   }));
 }
 
@@ -666,6 +667,19 @@ function parseWindowsDrives(
 function cgroupNumber(text: string, pattern: RegExp): number | null {
   const value = pattern.exec(text)?.[1];
   return value === undefined ? null : Number(value);
+}
+
+/** What stopping a cgroup frees: its memory without the cache the kernel reclaims by itself. */
+function cgroupHeldMemory(current: string, stat: string): number {
+  const reclaimable =
+    (cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0) +
+    (cgroupNumber(stat, /^active_file (\d+)$/m) ?? 0) +
+    (cgroupNumber(stat, /^slab_reclaimable (\d+)$/m) ?? 0);
+  // The files are read apart, and cache can shrink by gigabytes in between.
+  return Math.max(
+    cgroupNumber(stat, /^anon (\d+)$/m) ?? 0,
+    (cgroupNumber(current, /^(\d+)$/m) ?? 0) - reclaimable,
+  );
 }
 
 function parseCgroupMemoryLimit(text: string): number {
@@ -1015,6 +1029,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         freeBytes: stats.free,
         totalBytes: stats.total,
         ...(entry.isT3Storage ? { isT3Storage: true } : {}),
+        ...(entry.isWslDrive ? { isWslDrive: true } : {}),
       });
     }
     disks.sort((left, right) => {
@@ -1263,14 +1278,17 @@ const make = Effect.fn("makeHostResources")(function* () {
       agents === undefined || (next.memory === "none" && next.cpu === "none")
         ? macAgents
         : yield* Effect.forEach(agents.scopes, (scope) =>
-            readFile(`${root}${scope.path}/memory.current`).pipe(
-              Effect.map((text): HostPressureAgent => {
+            Effect.all([
+              readFile(`${root}${scope.path}/memory.current`),
+              readFile(`${root}${scope.path}/memory.stat`),
+            ]).pipe(
+              Effect.map(([current, stat]): HostPressureAgent => {
                 const usage = cpuUsage.get(scope.path);
                 const before = previousCpu?.usage.get(scope.path);
                 return {
                   threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
                   agent: scope.agent,
-                  memoryBytes: Number(text.trim()) || 0,
+                  memoryBytes: cgroupHeldMemory(current, stat),
                   cpuCores:
                     elapsedMicros === null ||
                     elapsedMicros <= 0 ||

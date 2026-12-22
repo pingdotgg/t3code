@@ -383,6 +383,88 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("[#62637] stops a run that keeps repeating its answer without turn-ended", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ emitDelta, agentId, runId }) =>
+          Effect.succeed({
+            agentId,
+            runId,
+            // Cursor's SDK resumes from its checkpoint whenever the stream drops before turn-ended,
+            // so each pass is a new step with no tool, prompt or steer behind it.
+            wait: Effect.gen(function* () {
+              for (let stepId = 0; stepId < 10 && !cancelled; stepId++) {
+                yield* emitDelta({ type: "step-started", stepId });
+                yield* emitDelta({ type: "text-delta", text: "The work is done." });
+                yield* emitDelta({ type: "step-completed", stepId, stepDurationMs: 1 });
+              }
+              return cursorRunResult(cancelled ? "cancelled" : "finished", { id: runId });
+            }),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.isTrue(cancelled, "the run repeated its answer until the SDK gave up");
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("lets a run continue past its answer after turn-ended, a tool call or a steer", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const answered = yield* Deferred.make<void>();
+      const steered = yield* Deferred.make<void>();
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ emitDelta, agentId, runId }) => {
+          let stepId = 0;
+          const answerTwice = Effect.gen(function* () {
+            for (let pass = 0; pass < 2; pass++) {
+              yield* emitDelta({ type: "step-started", stepId });
+              yield* emitDelta({ type: "text-delta", text: "The work is done." });
+              yield* emitDelta({ type: "step-completed", stepId: stepId++, stepDurationMs: 1 });
+            }
+          });
+          const call = {
+            callId: "read",
+            modelCallId: "model-call",
+            toolCall: { type: "read" as const, args: { path: "a.ts" } },
+          };
+          return Effect.succeed({
+            agentId,
+            runId,
+            wait: Effect.gen(function* () {
+              yield* answerTwice;
+              yield* emitDelta({ type: "turn-ended" });
+              yield* answerTwice;
+              yield* emitDelta({ type: "tool-call-started", ...call });
+              yield* emitDelta({ type: "tool-call-completed", ...call });
+              yield* answerTwice;
+              yield* Deferred.succeed(answered, undefined);
+              yield* Deferred.await(steered);
+              yield* answerTwice;
+              yield* emitDelta({ type: "turn-ended" });
+              return cursorRunResult("finished", { id: runId });
+            }),
+            steer: () =>
+              Deferred.succeed(steered, undefined).pipe(Effect.as("complete_delivered" as const)),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          });
+        },
+      });
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(answered);
+      yield* turn.steer("One more thing.");
+      const terminal = yield* turn.awaitTerminal();
+      assert.isFalse(cancelled);
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
@@ -1569,7 +1651,7 @@ describe("CursorAdapter", () => {
               delivery: "message_text",
               detail: "Background command completed (exit 0): sleep 6",
               notification: {
-                source: { kind: "command" },
+                source: { kind: "command", commandCount: 1 },
                 outcome: "completed",
                 summary: 'Command "sleep 6" finished (exit 0)',
                 detail: "sleep 6",
@@ -1581,7 +1663,7 @@ describe("CursorAdapter", () => {
               delivery: "message_text",
               detail: "Background command completed (exit 1): sleep 8\n\nOutput: /terminals/8.txt",
               notification: {
-                source: { kind: "command" },
+                source: { kind: "command", commandCount: 1 },
                 outcome: "failed",
                 summary: 'Command "sleep 8" failed (exit 1)',
                 detail: "sleep 8",
