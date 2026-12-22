@@ -192,6 +192,15 @@ function odfFieldHidden(field: XmlNode): boolean | undefined {
   if (/^true$/i.test(condition)) return true;
   return /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(condition) ? Number(condition) !== 0 : undefined;
 }
+// Links render as their contents. One with its own character style gives each part a span in that style,
+// so a frame inside it is still split out of the marks around it.
+const odfLinkContents = (link: XmlNode): XmlNode[] =>
+  link.attrs["text:style-name"]
+    ? link.children.map((child) => ({ ...link, name: "text:span", children: [child] }))
+    : link.children;
+const isOdfFrame = (node: XmlNode): boolean =>
+  node.name.startsWith("draw:") ||
+  (node.name === "text:span" && node.children.length > 0 && node.children.every(isOdfFrame));
 async function odfHtml(
   node: XmlNode,
   archive: JSZip,
@@ -378,10 +387,9 @@ async function odfHtml(
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
   if (odfSlide && (node.name.startsWith("draw:") || node.name === "table:table-cell")) endOdpRun();
-  // Links render as their contents, so a frame inside one is still split out of these marks.
-  for (const child of inline
-    ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
-    : node.children) {
+  for (const child of node.children.flatMap((item) =>
+    item.name === "text:a" ? odfLinkContents(item) : [item],
+  )) {
     const html = await odfHtml(
       child,
       archive,
@@ -400,12 +408,7 @@ async function odfHtml(
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
     // it around them, so frames sit outside the marks of the paragraph or span they are anchored in.
     // Writer gives a frame inside formatted text a span of its own.
-    const frame =
-      inline &&
-      (child.name.startsWith("draw:") ||
-        (child.name === "text:span" &&
-          child.children.length > 0 &&
-          child.children.every((item) => item.name.startsWith("draw:"))));
+    const frame = inline && isOdfFrame(child);
     const last = runs.at(-1);
     if (last && last[1] === frame) last[0] += html;
     else if (html) runs.push([html, frame]);
@@ -539,7 +542,7 @@ function withOdsScriptNumbers(
     return value ? { ...node, text: value } : node;
   }
   const own =
-    node.name === "text:span"
+    node.name === "text:span" || node.name === "text:a"
       ? odfStyleMarks(styles, "text", node.attrs["text:style-name"]).script
       : undefined;
   const childScript = own === undefined ? script : own;
