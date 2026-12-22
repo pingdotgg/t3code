@@ -32,6 +32,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2PendingThreadHandoff,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShellSnapshot,
@@ -232,8 +233,8 @@ export interface ThreadManagementWaitResult {
 }
 
 export interface ThreadManagementInterruptInput {
-  /** Auto's move with this id stops the run: refused unless nothing would be lost by it. */
-  readonly forMove?: string;
+  /** Auto stops the run for this move, recorded with the stop: refused if anything would be lost. */
+  readonly forMove?: OrchestrationV2PendingThreadHandoff;
   readonly projectId: ProjectId;
   readonly commandId: CommandId;
   readonly threadId: ThreadId;

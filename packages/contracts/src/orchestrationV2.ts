@@ -283,6 +283,10 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
   }),
 ]);
 export type OrchestrationV2ThreadHandoff = typeof OrchestrationV2ThreadHandoff.Type;
+export type OrchestrationV2PendingThreadHandoff = Extract<
+  OrchestrationV2ThreadHandoff,
+  { readonly state: "pending" }
+>;
 
 export const OrchestrationV2NativeRefStrength = Schema.Literals(["strong", "weak", "none"]);
 export type OrchestrationV2NativeRefStrength = typeof OrchestrationV2NativeRefStrength.Type;
@@ -4361,6 +4365,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     expected: Schema.NullOr(Schema.Literals(["pending", "departing", "departed", "failed"])),
     handoff: Schema.NullOr(OrchestrationV2ThreadHandoff),
+    /** With `handoff: null`, the one move this may clear. */
+    clears: Schema.optional(TrimmedNonEmptyString),
     acceptRequestId: Schema.optional(TurnItemId),
   }),
   /**

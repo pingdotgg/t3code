@@ -52,6 +52,7 @@ const pick = (overrides: Partial<Parameters<typeof pickRebalanceMove>[0]> = {}) 
     weights: {},
     overloadedSince: new Map([[mb, NOW - 6 * MINUTE]]),
     lastTryFrom: new Map(),
+    lastTryOf: new Map(),
     now: NOW,
     ...overrides,
   });
@@ -59,6 +60,39 @@ const pick = (overrides: Partial<Parameters<typeof pickRebalanceMove>[0]> = {}) 
 describe("pickRebalanceMove", () => {
   it("moves one working Auto thread off a machine that stays overloaded", () => {
     expect(pick()).toMatchObject({ threads: [{ id: "t1" }], targets: [tp] });
+  });
+
+  it("reaches every thread on every overloaded machine while none of them can move", () => {
+    const linz = EnvironmentId.make("linz");
+    const threads = [
+      ...Array.from({ length: 6 }, (_, index) =>
+        thread(`mb-${index}`, { createdAt: new Date(NOW - index * MINUTE).toISOString() }),
+      ),
+      thread("linz-0", { environmentId: linz }),
+    ];
+    const lastTryOf = new Map<string, number>();
+    const tried: string[] = [];
+    // As in the app: each try waits two minutes for its moment, and the next check starts a third.
+    for (let now = NOW; now < NOW + 24 * MINUTE; now += 3 * MINUTE) {
+      const move = pick({
+        threads,
+        samples: [sample(mb, 1, 8), sample(linz, 1, 8), sample(tp, 0.02, 0)].map((read) => ({
+          ...read,
+          receivedAt: now,
+        })),
+        overloadedSince: new Map([
+          [mb, NOW - 20 * MINUTE],
+          [linz, NOW - 6 * MINUTE],
+        ]),
+        lastTryOf,
+        now,
+      });
+      const next = move?.threads[0];
+      if (next === undefined) continue;
+      tried.push(next.id);
+      lastTryOf.set(`${next.environmentId}:${next.id}`, now);
+    }
+    expect(new Set(tried)).toEqual(new Set(threads.map(({ id }) => id)));
   });
 
   it.each([

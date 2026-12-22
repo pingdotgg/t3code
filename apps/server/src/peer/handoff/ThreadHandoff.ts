@@ -13,7 +13,7 @@ import {
   type OrchestrationV2ConversationMessage,
   RUN_STOPPED_TO_MOVE_REASON,
   type OrchestrationV2Run,
-  type RunId,
+  type OrchestrationV2PendingThreadHandoff,
   type OrchestrationV2ThreadHandoff,
   type OrchestrationV2ThreadHandoffScratchFolder,
   type OrchestratorMcpImportedMessage,
@@ -28,6 +28,7 @@ import {
   type ThreadId,
   type ThreadPullRequestLink,
   TurnItemId,
+  type RunId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -134,7 +135,7 @@ export class ThreadHandoff extends Context.Service<
       readonly autoPlaced?: boolean | undefined;
       /**
        * With `autoPlaced`, does not wait for a running turn to end: stops it between tool calls
-       * and goes on there. A turn that ends first moves the thread idle.
+       * and goes on there. Refused as `busy`, with nothing changed, when that finds no moment.
        */
       readonly midTurn?: boolean | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
@@ -194,6 +195,8 @@ const rewatchPrompt = (watched: ReadonlyArray<ThreadPullRequestLink>) =>
       ].join("\n");
 
 const WAKE_GRACE_MS = 10_000;
+/** How long a mid-turn move looks for a moment between two tool calls before it gives up. */
+const MID_TURN_WAIT = "2 minutes";
 
 const HELD_WAKE =
   "The agent's provider failed before it read the result of its background work. Resume the thread here, then move it.";
@@ -357,7 +360,7 @@ const make = Effect.gen(function* () {
     expected: HandoffState | null,
     handoff: OrchestrationV2ThreadHandoff | null,
     step: string,
-    /** The move a clear ends, so clearing a later one is its own command. */
+    /** The move a clear ends; one that took its place stays. */
     clearing?: string,
     acceptRequestId?: TurnItemId,
   ) =>
@@ -370,6 +373,7 @@ const make = Effect.gen(function* () {
         threadId,
         expected,
         handoff,
+        ...(clearing === undefined ? {} : { clears: clearing }),
         ...(acceptRequestId === undefined ? {} : { acceptRequestId }),
       })
       .pipe(
@@ -1720,26 +1724,36 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Stops `runId` for a mid-turn move right after one of its tool calls ends, when the model has
+   * Stops the turn `runId` for a mid-turn move right after one of its tool calls ends, when the model has
    * written nothing yet that a stop would lose. The orchestrator refuses while other work is open,
-   * and the next tool call to end tries again. A restart forgets this, and the move waits for the
-   * turn to end.
+   * and the next tool call to end tries again. It records the move together with the stop, so one
+   * that finds no such moment in time leaves nothing behind. Returns whether it stopped the run.
    */
   const stopBetweenToolCalls = Effect.fn("ThreadHandoff.stopBetweenToolCalls")(function* (
     threadId: ThreadId,
-    handoffId: string,
     runId: RunId,
-    afterSequence: number,
+    move: OrchestrationV2PendingThreadHandoff,
   ) {
-    const { thread } = yield* threads.getThreadRecords(threadId, []);
-    if (thread.handoff?.state !== "pending" || thread.handoff.handoffId !== handoffId) return;
-    yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
+    // Read before the run, so a run that ends in between is seen to end.
+    const afterSequence = yield* threads.getThreadEventSequence(threadId);
+    const { thread, runs, providerThreads } = yield* threads.getThreadRecords(threadId, [
+      "runs",
+      "providerThreads",
+    ]);
+    const active = runs.some((run) => run.id === runId && ThreadManagement.isActiveRun(run));
+    // The thread's shell leaves these out while a turn runs. Stopping would lose them.
+    const background = providerThreads.some(
+      (owner) => (owner.pendingBackgroundTasks ?? []).length > 0,
+    );
+    if (!active || background) return false;
+    const end = yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
       Stream.mapEffect(({ event, sequence }) => {
         if (event.type === "run.updated") {
-          return Effect.succeed(event.payload.id === runId && event.payload.completedAt !== null);
-        }
-        if (event.type === "thread.metadata-updated") {
-          return Effect.succeed(event.payload.handoff?.state !== "pending");
+          return Effect.succeed(
+            event.payload.id === runId && event.payload.completedAt !== null
+              ? ("over" as const)
+              : undefined,
+          );
         }
         if (
           event.type !== "turn-item.updated" ||
@@ -1747,27 +1761,36 @@ const make = Effect.gen(function* () {
           event.payload.completedAt === null ||
           !isToolCall(event.payload.type)
         ) {
-          return Effect.succeed(false);
+          return Effect.undefined;
         }
         return threads
           .interruptThread({
             projectId: thread.projectId,
             commandId: CommandId.make(
-              `command:handoff:${threadId}:${handoffId}:stop-turn:${sequence}`,
+              `command:handoff:${threadId}:${move.handoffId}:stop-turn:${sequence}`,
             ),
             threadId,
             runId,
             reason: RUN_STOPPED_TO_MOVE_REASON,
-            forMove: handoffId,
+            forMove: move,
           })
           .pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
+            Effect.map(({ type }) =>
+              type === "interrupt_requested" ? ("stopped" as const) : ("over" as const),
+            ),
+            Effect.orElseSucceed(() => undefined),
+            // Running out of time must not report a stop that commits as one that did not.
+            Effect.uninterruptible,
           );
       }),
-      Stream.takeUntil((done) => done),
-      Stream.runDrain,
+      Stream.filter((end) => end !== undefined),
+      Stream.runHead,
+      Effect.timeoutOption(MID_TURN_WAIT),
+      Effect.map((result) => Option.getOrUndefined(Option.flatten(result))),
     );
+    if (end !== undefined) return end === "stopped";
+    const { thread: now } = yield* threads.getThreadRecords(threadId, []);
+    return now.handoff?.handoffId === move.handoffId;
   });
 
   const start: ThreadHandoff["Service"]["start"] = Effect.fn("ThreadHandoff.start")(
@@ -1870,27 +1893,33 @@ const make = Effect.gen(function* () {
       };
       // Once the move starts, the server owns it even if the client stops waiting.
       return yield* Effect.gen(function* () {
+        if (input.midTurn === true && activeRun !== undefined) {
+          const move = { state: "pending" as const, ...base, ...autoPlaced, idle: true as const };
+          const stopped = yield* stopBetweenToolCalls(input.threadId, activeRun.id, move).pipe(
+            Effect.mapError(notFound),
+          );
+          if (stopped) {
+            yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
+            return move;
+          }
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: "This thread's turn cannot be stopped without losing work.",
+            refusal: "busy",
+          });
+        }
         if (busy) {
           // It moves once the turn ends, as a model picked mid-turn applies from the next one.
           const pending: OrchestrationV2ThreadHandoff =
             request === undefined
               ? { state: "pending", ...base, ...autoPlaced, idle: true }
               : { state: "pending", ...base, acceptedAt: DateTime.formatIso(yield* DateTime.now) };
-          const sequence = yield* threads
-            .getThreadEventSequence(input.threadId)
-            .pipe(Effect.mapError(notFound));
           yield* setHandoff(input.threadId, current, pending, "pending", undefined, request?.id);
           if (request === undefined) {
             yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
           }
           // The turn may have ended while the other machine was asked about its projects.
           yield* settle(input.threadId);
-          if (input.midTurn === true && activeRun !== undefined) {
-            yield* stopBetweenToolCalls(input.threadId, handoffId, activeRun.id, sequence).pipe(
-              Effect.ignoreCause({ log: true }),
-              Effect.forkIn(handoffs),
-            );
-          }
           const settled = yield* threads
             .getThreadRecords(input.threadId, [])
             .pipe(Effect.mapError(notFound));
