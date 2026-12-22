@@ -1,3 +1,4 @@
+import type { RelayEnvironmentAvailability } from "./relay/discovery.ts";
 import type { ConnectionRouteKind, EnvironmentConnectionPhase } from "./connection/index.ts";
 import { linkBackOffer } from "./linkBatch.ts";
 import { peerLinkHealth, type PeerLinkHealth } from "./state/peerLinks.ts";
@@ -55,7 +56,7 @@ export interface FleetConnectMachineInput {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly machine: EnvironmentMachineKind | null;
-  readonly availability: "checking" | "online" | "offline" | "error";
+  readonly availability: RelayEnvironmentAvailability;
 }
 
 /**

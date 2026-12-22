@@ -11,7 +11,7 @@ import {
   RelayConnectionTarget,
   orchestrationProtocolCompatibilityError,
 } from "@t3tools/client-runtime/connection";
-import { relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
+import { connectMachineAccess, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -218,8 +218,11 @@ export function CloudEnvironmentConnectRows({
     !desktopLocalIds.has(environmentId) &&
     (showSavedEnvironments || !savedById.has(environmentId)) &&
     !(selection && savedWithoutRelay.has(environmentId));
-  const visibleEnvironments = [...discovered.values()].filter(({ environment }) =>
-    isVisibleEnvironment(environment.environmentId),
+  const visibleEnvironments = [...discovered.values()].filter(
+    ({ environment }) =>
+      isVisibleEnvironment(environment.environmentId) &&
+      // A machine that only publishes activity lets no device in.
+      connectMachineAccess(environment) !== "none",
   );
   // Discovery clears its list on refresh, so poll only until a machine appears.
   const shouldRefreshWhileEmpty =
@@ -359,10 +362,12 @@ export function CloudEnvironmentConnectRows({
               ? `T3 Connect · ${notAdded} · ${gt`Relay online`}`
               : availability === "offline"
                 ? `T3 Connect · ${notAdded} · ${gt`Relay offline`}`
-                : availability === "checking"
-                  ? `T3 Connect · ${notAdded} · ${gt`Checking relay status…`}`
-                  : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                    `T3 Connect · ${notAdded} · ${gt`Relay status unavailable`}`);
+                : availability === "unchecked"
+                  ? `T3 Connect · ${notAdded} · ${gt`No tunnel, LAN or Tailscale only`}`
+                  : availability === "checking"
+                    ? `T3 Connect · ${notAdded} · ${gt`Checking relay status…`}`
+                    : (errorDisplayMessage(Option.getOrNull(error), m) ??
+                      `T3 Connect · ${notAdded} · ${gt`Relay status unavailable`}`);
     if (selection) {
       return (
         <label
@@ -411,9 +416,11 @@ export function CloudEnvironmentConnectRows({
                     ? gt`Available`
                     : availability === "offline"
                       ? gt`Offline`
-                      : availability === "error"
-                        ? gt`Unavailable`
-                        : gt`Checking…`))}
+                      : availability === "unchecked"
+                        ? gt`No tunnel`
+                        : availability === "error"
+                          ? gt`Unavailable`
+                          : gt`Checking…`))}
             </TooltipTrigger>
             <TooltipPopup>{unsupportedDetail ?? statusText}</TooltipPopup>
           </Tooltip>
@@ -444,10 +451,12 @@ export function CloudEnvironmentConnectRows({
                           ? gt`Relay online`
                           : availability === "offline"
                             ? gt`Relay offline`
-                            : availability === "checking"
-                              ? gt`Checking relay status`
-                              : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                                gt`Relay status unavailable`)
+                            : availability === "unchecked"
+                              ? gt`No tunnel, LAN or Tailscale only`
+                              : availability === "checking"
+                                ? gt`Checking relay status`
+                                : (errorDisplayMessage(Option.getOrNull(error), m) ??
+                                  gt`Relay status unavailable`)
                 }
               />
               <EnvironmentMachineIcon

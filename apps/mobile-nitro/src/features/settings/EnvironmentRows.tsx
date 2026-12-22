@@ -702,9 +702,11 @@ function availablePresentation(
   return {
     phase: "available",
     statusText:
-      entry.availability === "checking"
-        ? resolve(msg("Available · Checking relay status..."))
-        : resolve(msg("Available · Relay status unknown")),
+      entry.availability === "unchecked"
+        ? resolve(msg("Available · LAN or Tailscale only"))
+        : entry.availability === "checking"
+          ? resolve(msg("Available · Checking relay status..."))
+          : resolve(msg("Available · Relay status unknown")),
     error: null,
     traceId: null,
   };

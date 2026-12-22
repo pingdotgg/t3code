@@ -1,9 +1,13 @@
-import { T3CHAT_PLAN_TUNNEL_LIMITS } from "@t3tools/contracts/relay";
+import type { ManagedTunnelUpgrade } from "@t3tools/client-runtime/relay";
+import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  type RelayClientEnvironmentRecord,
+  T3CHAT_PLAN_TUNNEL_LIMITS,
+} from "@t3tools/contracts/relay";
 import { TriangleAlertIcon } from "lucide-react";
 import { mSource, msg, T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
-import type { ManagedTunnelUpgrade } from "../../cloud/managedRelayState";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
@@ -98,6 +102,100 @@ export function TunnelUsageMeter({
   );
 }
 
+/** Confirms turning off a tunnel, or picks the machine that gives up its tunnel for another. */
+function TunnelPanel({
+  title,
+  description,
+  children,
+}: {
+  readonly title: string;
+  readonly description: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={title}
+      className="rounded-lg border border-input bg-muted/32 px-4 py-3 shadow-xs/5"
+    >
+      <p className="text-sm font-medium text-foreground">{title}</p>
+      <p className="mt-1 max-w-xl text-xs leading-4.5 text-muted-foreground">{description}</p>
+      <div className="mt-3 flex flex-wrap justify-end gap-2">{children}</div>
+    </div>
+  );
+}
+
+export function TunnelOffConfirmation({
+  machine,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  readonly machine: string;
+  readonly pending: boolean;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <TunnelPanel
+      title={gt`Turn off the tunnel for ${{ machine }}?`}
+      description={gt`Your devices reach it over LAN or Tailscale only. Its webhooks, guest links and cloud MCP apps stop working until you turn the tunnel on again.`}
+    >
+      <Button size="sm" variant="ghost" disabled={pending} onClick={onCancel}>
+        <T>Cancel</T>
+      </Button>
+      <Button size="sm" disabled={pending} onClick={onConfirm}>
+        {pending ? gt`Turning off…` : gt`Turn off tunnel`}
+      </Button>
+    </TunnelPanel>
+  );
+}
+
+/** Offers the account's other tunnels when a machine wants one and none is left. */
+export function TunnelSwapPicker({
+  machine,
+  limit,
+  candidates,
+  pending,
+  onCancel,
+  onPick,
+}: {
+  readonly machine: string;
+  readonly limit: number;
+  readonly candidates: ReadonlyArray<RelayClientEnvironmentRecord>;
+  readonly pending: boolean;
+  readonly onCancel: () => void;
+  readonly onPick: (environmentId: EnvironmentId) => void;
+}) {
+  const gt = useGT();
+  return (
+    <TunnelPanel
+      title={gt`All ${{ limit }} tunnels are in use`}
+      description={
+        candidates.length > 0
+          ? gt`Choose a machine to turn its tunnel off, so ${{ machine }} can have one. You can still reach that machine over LAN or Tailscale. Its webhooks, guest links and cloud MCP apps stop working.`
+          : gt`The machines using them need a T3 Code update before they can work without a tunnel.`
+      }
+    >
+      <Button size="sm" variant="ghost" disabled={pending} onClick={onCancel}>
+        <T>Cancel</T>
+      </Button>
+      {candidates.map((candidate) => (
+        <Button
+          key={candidate.environmentId}
+          size="sm"
+          variant="outline"
+          disabled={pending}
+          onClick={() => onPick(candidate.environmentId)}
+        >
+          {gt`Turn off ${{ machine: candidate.label }}`}
+        </Button>
+      ))}
+    </TunnelPanel>
+  );
+}
+
 /** Shown when the relay refuses a new tunnel because the account is at its cap. */
 export function TunnelLimitAlert({
   upgrade,
@@ -137,7 +235,7 @@ export function TunnelLimitAlert({
           ? gt`Switch to Tailscale or get more tunnels by linking your T3 Chat sub (sorry!)`
           : upgrade
             ? gt`Switch to Tailscale or get more tunnels by upgrading your T3 Chat sub (sorry!)`
-            : gt`Switch to Tailscale or deregister an environment you no longer use (sorry!)`}
+            : gt`Switch to Tailscale or turn off a tunnel on another machine (sorry!)`}
       </AlertDescription>
       {action ? <AlertAction>{action}</AlertAction> : null}
     </Alert>

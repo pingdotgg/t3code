@@ -8,6 +8,7 @@ import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
 } from "@t3tools/contracts/relay";
+import { connectMachineAccess, type Discovery } from "@t3tools/client-runtime/relay";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
@@ -25,7 +26,7 @@ import { relayManagedEnvironmentIds } from "./environmentSections";
 
 export interface RelayEnvironmentView {
   readonly environment: RelayClientEnvironmentRecord;
-  readonly availability: "checking" | "online" | "offline" | "error";
+  readonly availability: Discovery.RelayEnvironmentAvailability;
   readonly status: RelayEnvironmentStatusResponse | null;
   readonly error: string | null;
   readonly traceId: string | null;
@@ -60,13 +61,16 @@ export function useConnectionController() {
   );
   const relayEnvironments = useMemo<ReadonlyArray<RelayEnvironmentView>>(
     () =>
-      [...discovery.environments.values()].map((entry) => ({
-        environment: entry.environment,
-        availability: entry.availability,
-        status: Option.getOrNull(entry.status),
-        error: errorDisplayMessage(Option.getOrNull(entry.error), messages),
-        traceId: Option.getOrNull(entry.error)?.traceId ?? null,
-      })),
+      [...discovery.environments.values()]
+        // A machine that only publishes activity lets no device in.
+        .filter((entry) => connectMachineAccess(entry.environment) !== "none")
+        .map((entry) => ({
+          environment: entry.environment,
+          availability: entry.availability,
+          status: Option.getOrNull(entry.status),
+          error: errorDisplayMessage(Option.getOrNull(entry.error), messages),
+          traceId: Option.getOrNull(entry.error)?.traceId ?? null,
+        })),
     [discovery.environments, messages],
   );
   const availableRelayEnvironments = useMemo(

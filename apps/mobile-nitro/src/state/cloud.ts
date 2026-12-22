@@ -4,12 +4,15 @@ import {
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import {
+  connectMachineAccess,
+  type ConnectTunnelSwitchInput,
   createManagedRelayQueryManager,
   deregisterManagedRelayEnvironment,
   ManagedRelay,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
   setManagedRelaySession,
+  switchConnectTunnel,
 } from "@t3tools/client-runtime/relay";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
 import {
@@ -60,7 +63,10 @@ export const availableRelayEnvironmentsAtom = Atom.make((get) => {
     if (hasRelayRoute(entry)) registered.add(environmentId);
   }
   return [...discovery.environments.values()].filter(
-    (entry) => !registered.has(entry.environment.environmentId),
+    (entry) =>
+      !registered.has(entry.environment.environmentId) &&
+      // A machine that only publishes activity lets no device in.
+      connectMachineAccess(entry.environment) !== "none",
   );
 }).pipe(Atom.withLabel("nitro:available-relay-environments"));
 
@@ -84,6 +90,12 @@ export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRun
       input.accountId,
   },
   execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
+});
+
+export const switchEnvironmentTunnelCommand = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:cloud:switch-tunnel",
+  concurrency: { mode: "serial", key: (input: ConnectTunnelSwitchInput) => input.accountId },
+  execute: (input, registry) => switchConnectTunnel(registry, input),
 });
 
 export const decideManagedRelayHostRequestCommand = createRuntimeCommand(relayAtomRuntime, {

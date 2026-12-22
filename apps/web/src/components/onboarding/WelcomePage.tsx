@@ -51,6 +51,7 @@ import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
+import { isConnectOn } from "../../cloud/t3ConnectState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -1303,13 +1304,8 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
     return () => window.clearInterval(interval);
   }, []);
   const link = linkState.data;
-  // The phone reaches this computer through its tunnel; older servers leave that flag out.
   const shared =
-    link !== null &&
-    link.linked &&
-    link.linkRevoked !== true &&
-    link.cloudUserId === userId &&
-    link.managedTunnelActive !== false;
+    link !== null && link.linked && link.cloudUserId === userId && isConnectOn(link, undefined);
   // The server checks the tunnel on its own; until it has, the result is unknown.
   const reachability = shared ? link.reachability?.status : undefined;
   const settingsLink = (label: string) => (
@@ -1339,6 +1335,17 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
       <p className="flex gap-1.5 text-sm text-foreground">
         <CheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
         <T>Your phone can reach this computer. Sign in to the app with the same account.</T>
+      </p>
+    );
+  }
+  if (isSignedIn && shared && link.managedTunnelActive === false) {
+    return (
+      <p className="flex gap-1.5 text-sm text-foreground">
+        <CheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
+        <T>
+          Your phone can reach this computer over the same Wi-Fi or Tailscale. Sign in to the app
+          with the same account.
+        </T>
       </p>
     );
   }

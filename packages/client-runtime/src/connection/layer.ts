@@ -122,7 +122,7 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 
 /**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
- * connects to all of them, at the addresses the account lists for it too. Each state carries the relay generation captured when its refresh
+ * connects to all of them. Each state carries the relay generation captured when its refresh
  * started, so a listing queued across sign-out cannot re-adopt old environments.
  */
 const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
@@ -147,14 +147,11 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
             if (connectMachineAccess(environment) === "none") continue;
-            if (saved.has(environmentId)) {
-              yield* registry.offerRoutes(environmentId, environment.routes);
-              continue;
-            }
             // A machine saved over another route gets no T3 Connect route. An incompatible host
             // is saved when a later health check accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
             if (
+              saved.has(environmentId) ||
               availability === "checking" ||
               (descriptor !== undefined &&
                 orchestrationProtocolCompatibilityError(descriptor) !== null)
@@ -169,7 +166,6 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
                 { adopt: generation },
               )
               .pipe(
-                Effect.andThen(registry.offerRoutes(environmentId, environment.routes)),
                 Effect.catch((error) =>
                   Effect.logWarning("Could not save a discovered T3 Connect environment.", {
                     environmentId,
@@ -183,6 +179,36 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
     );
   },
 );
+
+/**
+ * Gives saved machines the addresses their T3 Connect account lists, so the first connection needs
+ * no tunnel. Follows the catalog too: a machine the user adds back is listed long before.
+ */
+const offerListedRoutes = Effect.fn("connection.offerListedRoutes")(function* () {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+  const offered = new Map<string, unknown>();
+  yield* Stream.merge(
+    SubscriptionRef.changes(discovery.state),
+    SubscriptionRef.changes(registry.entries),
+  ).pipe(
+    Stream.runForEach(
+      Effect.fnUntraced(function* () {
+        const listed = (yield* SubscriptionRef.get(discovery.state)).environments;
+        const saved = yield* SubscriptionRef.get(registry.entries);
+        for (const { environment } of listed.values()) {
+          const { environmentId, routes } = environment;
+          if (!saved.has(environmentId)) {
+            offered.delete(environmentId);
+          } else if (offered.get(environmentId) !== routes) {
+            offered.set(environmentId, routes);
+            yield* registry.offerRoutes(environmentId, routes);
+          }
+        }
+      }),
+    ),
+  );
+});
 
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
@@ -223,6 +249,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
+      yield* offerListedRoutes().pipe(Effect.forkScoped);
       // Platform environments are applied first, or this machine's own environment, which the
       // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend
       // that has not answered yet. The wait is bounded so a dead one does not block the rest.

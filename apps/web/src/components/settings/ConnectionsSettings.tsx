@@ -1450,6 +1450,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                         canManage: canWriteAccess,
                       }
                 }
+                shareAddresses={
+                  accessServerConfig?.settings.shareConnectAddresses === undefined
+                    ? null
+                    : {
+                        enabled: accessServerConfig.settings.shareConnectAddresses,
+                        canManage: canWriteAccess,
+                      }
+                }
               />
             ) : null}
             {isPrimaryAccess && accessEnvironment ? (

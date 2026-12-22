@@ -1173,17 +1173,22 @@ export const make = Effect.gen(function* () {
         entry &&
         connectionRoutes(entry).find((route) => route.target._tag === "RelayConnectionTarget");
       if (activeRoute === undefined) return;
-      const supervisor = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId)?.supervisor;
-      if (
-        supervisor !== undefined &&
-        (yield* SubscriptionRef.get(supervisor.state)).phase === "connected"
-      ) {
-        return;
-      }
+      const readPhase = Effect.gen(function* () {
+        const supervisor = (yield* SubscriptionRef.get(serviceScopes)).get(
+          environmentId,
+        )?.supervisor;
+        return supervisor === undefined
+          ? undefined
+          : { supervisor, phase: (yield* SubscriptionRef.get(supervisor.state)).phase };
+      });
+      if ((yield* readPhase)?.phase === "connected") return;
       const learned = yield* learnRoutes({ environmentId, activeRoute, reported: listed });
-      if (Option.isNone(learned) || supervisor === undefined) return;
-      if ((yield* SubscriptionRef.get(supervisor.state)).phase === "backoff") {
-        yield* supervisor.retryNow;
+      if (Option.isNone(learned)) return;
+      // Read again: a machine just added gets its supervisor while learnRoutes waits for the lock.
+      const current = yield* readPhase;
+      // An attempt under way started without these addresses, and may have no other way in.
+      if (current?.phase === "backoff" || current?.phase === "connecting") {
+        yield* current.supervisor.retryNow;
       }
     },
     // learnRoutes logs its own failures.

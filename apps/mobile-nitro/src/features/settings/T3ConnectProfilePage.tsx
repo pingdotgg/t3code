@@ -1,9 +1,13 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, findErrorTraceId } from "@t3tools/client-runtime/errors";
 import {
+  connectMachineAccess,
+  connectMachineNetworks,
+  connectTunnelCap,
   hostRequestObservedLabel,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
+  tunnelsToFree,
   verifiedHostRequestCode,
   type HostRequestDecision,
 } from "@t3tools/client-runtime/relay";
@@ -13,7 +17,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
+import type {
+  RelayClientEnvironmentRecord,
+  RelayHostRequest,
+  RelayT3ChatLinkResponse,
+} from "@t3tools/contracts/relay";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
@@ -30,7 +38,9 @@ import {
   managedRelayQueries,
   presentCloudAccount,
   relayEnvironmentDiscovery,
+  switchEnvironmentTunnelCommand,
 } from "../../state/cloud.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -38,6 +48,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
+import { Switch } from "./controls.tsx";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 
 const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -49,13 +60,35 @@ function linkedAtLabel(value: string, resolve: MessageResolver): string {
     : resolve(msg`Linked ${{ date: linkedAtFormatter.format(linkedAt) }}`);
 }
 
-function endpointLabel(
+/** "Linked Dec 1 · LAN, Tailscale": how devices reach the machine besides its tunnel. */
+function machineDetails(
   environment: RelayClientEnvironmentRecord,
   resolve: MessageResolver,
 ): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
-    ? resolve(msg("Managed tunnel"))
-    : resolve(msg("Activity publishing only"));
+  const networks = connectMachineNetworks(environment);
+  return [
+    linkedAtLabel(environment.linkedAt, resolve),
+    ...(connectMachineAccess(environment) === "none"
+      ? [resolve(msg("Activity publishing only"))]
+      : networks.length > 0
+        ? [networks.join(", ")]
+        : []),
+  ].join(" · ");
+}
+
+const EMPTY_T3CHAT_LINK_ATOM = Atom.make(AsyncResult.initial<RelayT3ChatLinkResponse>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:managed-relay:t3chat-link:none"),
+);
+
+/** The account's tunnel limit, or null until it loads. */
+function useConnectTunnelLimit(accountId: string | null): number | null {
+  const link = readManagedRelaySnapshotState(
+    useAtomValue(
+      accountId === null ? EMPTY_T3CHAT_LINK_ATOM : managedRelayQueries.t3ChatLinkAtom(accountId),
+    ),
+  ).data;
+  return link === null ? null : connectTunnelCap(link).limit;
 }
 
 const EMPTY_ENVIRONMENTS_ATOM = Atom.make(
@@ -234,6 +267,8 @@ function T3ConnectProfilePage() {
   const environmentsState = useManagedRelayEnvironments();
   const sheetOpen = useAtomValue(accountSheetOpenAtom);
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
+  const [switchingId, setSwitchingId] = useState<EnvironmentId | null>(null);
+  const tunnelLimit = useConnectTunnelLimit(environmentsState.accountId);
   const pending = useRef(false);
   // Hide cached rows by linkedAt until refresh; re-linking changes linkedAt and restores them.
   const [removed, setRemoved] = useState<{
@@ -286,6 +321,106 @@ Trace ID: ${{ traceId }}`)
     if (traceId && choice === 0) copyText(traceId);
   };
 
+  const alertOk = (title: string, message: string) =>
+    showAlert(title, message, [{ title: mNow(msg("OK")), style: "cancel" }]);
+
+  const runTunnelSwitch = async (
+    environment: RelayClientEnvironmentRecord,
+    enabled: boolean,
+    insteadOf?: EnvironmentId,
+  ): Promise<void> => {
+    const accountId = environmentsState.accountId;
+    if (accountId === null || pending.current) return;
+    pending.current = true;
+    setSwitchingId(environment.environmentId);
+    const result = await runAtomCommand(appAtomRegistry, switchEnvironmentTunnelCommand, {
+      accountId,
+      environmentId: environment.environmentId,
+      enabled,
+      ...(insteadOf === undefined ? {} : { insteadOf }),
+    });
+    pending.current = false;
+    setSwitchingId(null);
+    environmentsState.refresh();
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
+    if (result._tag === "Success") {
+      if (result.value._tag === "Switched") return;
+      const { limit } = result.value;
+      const candidates = tunnelsToFree(environments, environment.environmentId);
+      if (candidates.length === 0) {
+        await alertOk(
+          mNow(msg`All ${{ limit }} tunnels are in use`),
+          mNow(
+            msg`The machines using them need a ${{ product: "T3 Code" }} update before they can work without a tunnel.`,
+          ),
+        );
+        return;
+      }
+      const index = await chooseOption(
+        mNow(
+          msg`All ${{ limit }} tunnels are in use. Turn one off for ${{ machine: environment.label }}?`,
+        ),
+        candidates.map((candidate) => ({
+          title: mNow(msg`Turn off ${{ machine: candidate.label }}`),
+          selected: false,
+        })),
+      );
+      const picked = candidates[index];
+      if (picked !== undefined) await runTunnelSwitch(environment, true, picked.environmentId);
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    const cause = squashAtomCommandFailure(result);
+    await alertOk(
+      enabled
+        ? mNow(msg("Could not turn on the tunnel"))
+        : mNow(msg("Could not turn off the tunnel")),
+      cause instanceof Error
+        ? (errorDisplayMessage(cause) ?? cause.message)
+        : mNow(msg("Try again in a moment.")),
+    );
+  };
+
+  const toggleTunnel = async (environment: RelayClientEnvironmentRecord, enabled: boolean) => {
+    const machine = environment.label;
+    if (!enabled && !environment.directAccess) {
+      await alertOk(
+        mNow(msg`Update ${{ product: "T3 Code" }} first`),
+        mNow(msg`The version on ${{ machine }} only accepts devices through a tunnel.`),
+      );
+      return;
+    }
+    if (enabled) {
+      // Only the machine can start its tunnel, so this device has to be connected to it.
+      const phase = appAtomRegistry.get(
+        environmentPresentations.connectionPhaseAtom(environment.environmentId),
+      );
+      if (phase !== "connected") {
+        await alertOk(
+          mNow(msg`Connect to ${{ machine }} first`),
+          mNow(
+            msg(
+              "Only the machine can start its tunnel, so this device has to reach it over LAN or Tailscale.",
+            ),
+          ),
+        );
+        return;
+      }
+      await runTunnelSwitch(environment, true);
+      return;
+    }
+    const confirmed = await confirmAlert({
+      title: mNow(msg`Turn off the tunnel for ${{ machine }}?`),
+      message: mNow(
+        msg(
+          "Your devices reach it over LAN or Tailscale only. Its webhooks, guest links and cloud MCP apps stop working until you turn the tunnel on again.",
+        ),
+      ),
+      confirmTitle: mNow(msg("Turn off tunnel")),
+    });
+    if (confirmed) await runTunnelSwitch(environment, false);
+  };
+
   const openActions = async (environment: RelayClientEnvironmentRecord) => {
     if (deregisteringId !== null) return;
     const index = await chooseOption(environment.label, [
@@ -295,7 +430,7 @@ Trace ID: ${{ traceId }}`)
     const confirmed = await confirmAlert({
       title: mNow(msg("Deregister server?")),
       message: mNow(
-        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked and any tunnel will be removed. Local connections on your devices are not changed.`,
       ),
       confirmTitle: mNow(msg("Deregister")),
       destructive: true,
@@ -354,26 +489,51 @@ Trace ID: ${{ traceId }}`)
       />,
     );
   } else {
+    const used = environments.filter((environment) => environment.tunnelActive).length;
+    rows.push(
+      <ClerkCell key="tunnel-usage">
+        <Text fontSize={14} color={theme.clerkForegroundMuted} numberOfLines={0}>
+          {tunnelLimit === null
+            ? m(msg("Turn on a server's tunnel to reach it from anywhere."))
+            : m(
+                msg`Turn on a server's tunnel to reach it from anywhere. ${{ used }} of ${{ limit: tunnelLimit }} tunnels in use.`,
+              )}
+        </Text>
+      </ClerkCell>,
+    );
     for (const environment of environments) {
       const busy = deregisteringId === environment.environmentId;
+      const switching = switchingId === environment.environmentId;
+      const access = connectMachineAccess(environment);
       rows.push(
         <ClerkRow
           key={environment.environmentId}
           title={environment.label}
-          subtitle={`${linkedAtLabel(environment.linkedAt, m)} · ${endpointLabel(environment, m)}`}
+          subtitle={machineDetails(environment, m)}
           accessory={
             busy ? (
               <Text fontSize={14} color={theme.clerkForegroundMuted}>
                 {m(msg("Deregistering…"))}
               </Text>
             ) : (
-              <Pressable
-                onPress={() => void openActions(environment)}
-                layout={{ width: 30, height: 30, alignItems: "center", justifyContent: "center" }}
-                style={{ opacity: deregisteringId === null ? 1 : 0.5 }}
-              >
-                <Icon name="ellipsis" size={18} color={theme.clerkForegroundMuted} />
-              </Pressable>
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                {access === "none" ? null : (
+                  <Switch
+                    key="tunnel"
+                    value={access === "tunnel"}
+                    disabled={switching || switchingId !== null}
+                    onChange={(enabled) => void toggleTunnel(environment, enabled)}
+                  />
+                )}
+                <Pressable
+                  key="actions"
+                  onPress={() => void openActions(environment)}
+                  layout={{ width: 30, height: 30, alignItems: "center", justifyContent: "center" }}
+                  style={{ opacity: deregisteringId === null ? 1 : 0.5 }}
+                >
+                  <Icon name="ellipsis" size={18} color={theme.clerkForegroundMuted} />
+                </Pressable>
+              </View>
             )
           }
         />,

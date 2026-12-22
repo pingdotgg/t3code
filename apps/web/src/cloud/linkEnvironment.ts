@@ -181,7 +181,8 @@ const MANAGED_ENDPOINT_PROVIDER_KIND =
 function ensureLinkedEnvironmentMatches(
   input: {
     readonly expectedEnvironmentId: string;
-    readonly expectedProviderKind: RelayManagedEndpointProviderKind;
+    /** Null accepts any: at the tunnel limit a link asking for a tunnel is saved without one. */
+    readonly expectedProviderKind: RelayManagedEndpointProviderKind | null;
     readonly link: RelayEnvironmentLinkResponse;
   },
   m: M,
@@ -191,7 +192,10 @@ function ensureLinkedEnvironmentMatches(
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
-  if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
+  if (
+    input.expectedProviderKind !== null &&
+    input.link.endpoint.providerKind !== input.expectedProviderKind
+  ) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
     });
@@ -393,7 +397,7 @@ export const linkEnvironmentToCloud: (input: {
   readonly clerkToken: string;
   readonly mode?: CloudLinkMode;
 }) => Effect.Effect<
-  void,
+  { readonly tunnelLimitReached: number | null },
   CloudEnvironmentLinkError,
   CloudLinkServices | ManagedRelay.ManagedRelayClient
 > = Effect.fn("linkEnvironment.linkEnvironmentToCloud")(function* (input: {
@@ -449,6 +453,7 @@ export const linkEnvironmentToCloud: (input: {
             relayIssuer: configuredRelayUrl,
             endpoint: { ...endpoint, providerKind },
             origin: endpointOrigin(endpoint.httpBaseUrl),
+            directAccess: managedTunnelsEnabled,
           },
         }),
     },
@@ -466,6 +471,7 @@ export const linkEnvironmentToCloud: (input: {
         notificationsEnabled: true,
         liveActivitiesEnabled: true,
         managedTunnelsEnabled,
+        directAccessEnabled: managedTunnelsEnabled,
       },
     })
     .pipe(
@@ -479,7 +485,7 @@ export const linkEnvironmentToCloud: (input: {
   yield* ensureLinkedEnvironmentMatches(
     {
       expectedEnvironmentId: input.target.environmentId,
-      expectedProviderKind: providerKind,
+      expectedProviderKind: link.tunnelLimitReached === undefined ? providerKind : null,
       link,
     },
     m,
@@ -500,6 +506,7 @@ export const linkEnvironmentToCloud: (input: {
             environmentCredential: link.environmentCredential,
             cloudMintPublicKey: link.cloudMintPublicKey,
             endpointRuntime: link.endpointRuntime,
+            ...(link.directAccess === undefined ? {} : { directAccess: link.directAccess }),
           },
         }),
     },
@@ -509,4 +516,5 @@ export const linkEnvironmentToCloud: (input: {
         msg`Could not configure environment relay access: ${{ detail }}`,
     },
   );
+  return { tunnelLimitReached: link.tunnelLimitReached ?? null };
 });

@@ -3,6 +3,8 @@ import {
   createRuntimeCommand,
 } from "@t3tools/client-runtime/state/runtime";
 
+import { type ConnectTunnelSwitchInput, switchConnectTunnel } from "@t3tools/client-runtime/relay";
+
 import { connectionAtomRuntime } from "../connection/runtime";
 import {
   checkCloudReachability,
@@ -37,6 +39,16 @@ export const unlinkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   concurrency: cloudLinkConcurrency,
   execute: (input: { readonly target: CloudLinkTarget; readonly clerkToken: string | null }) =>
     unlinkEnvironmentFromCloud(input),
+});
+
+export const switchEnvironmentTunnel = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:switch-tunnel",
+  scheduler: cloudLinkScheduler,
+  concurrency: {
+    mode: "serial",
+    key: (input: ConnectTunnelSwitchInput) => input.accountId,
+  },
+  execute: (input, registry) => switchConnectTunnel(registry, input),
 });
 
 export const updateEnvironmentPreferences = createRuntimeCommand(connectionAtomRuntime, {
