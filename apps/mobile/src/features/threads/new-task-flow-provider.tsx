@@ -1,3 +1,4 @@
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
@@ -36,7 +37,6 @@ import {
   resolveDefaultableModelSelection,
   resolveNewTaskModelSelection,
   resolveSelectableModelSelection,
-  serverConfigForCwd,
 } from "../../lib/modelOptions";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";

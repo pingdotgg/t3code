@@ -7,7 +7,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
+import { serverConfigForCwd, skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
@@ -124,7 +124,6 @@ import {
   buildModelOptions,
   findSelectedModel,
   isModelSelectionUnavailable,
-  serverConfigForCwd,
 } from "../../lib/modelOptions";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";

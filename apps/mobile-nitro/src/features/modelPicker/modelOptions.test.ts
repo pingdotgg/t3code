@@ -1,8 +1,9 @@
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildModelOptions, groupByProvider } from "./modelOptions.ts";
+import { buildModelOptions, groupByProvider, optionDescriptors } from "./modelOptions.ts";
 
 const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
   ({
@@ -44,6 +45,43 @@ describe("buildModelOptions", () => {
       "codex:c",
     ]);
     expect(keys(buildModelOptions(config, select("b"), null))).toEqual(["codex:a", "codex:b"]);
+  });
+
+  it("offers a project's own options on a model the machine catalog also lists", () => {
+    const base = makeConfig([]);
+    const model = (agents: ReadonlyArray<string>) => ({
+      slug: "a",
+      name: "a",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "agent",
+            label: "Agent",
+            type: "select",
+            options: agents.map((id) => ({ id, label: id })),
+          },
+        ],
+      },
+    });
+    const config = {
+      ...base,
+      providers: [
+        {
+          ...base.providers[0],
+          models: [model(["build"])],
+          workspaceSnapshots: [{ cwd: "/project", models: [model(["build", "reviewer"])] }],
+        },
+      ],
+    } as unknown as ServerConfig;
+    const agentsIn = (cwd: string) => {
+      const [option] = buildModelOptions(serverConfigForCwd(config, cwd), select("a"), null);
+      return optionDescriptors(option ?? null, select("a")).flatMap((descriptor) =>
+        descriptor.type === "select" ? descriptor.options.map(({ id }) => id) : [],
+      );
+    };
+    expect(agentsIn("/project")).toEqual(["build", "reviewer"]);
+    expect(agentsIn("/other")).toEqual(["build"]);
   });
 
   it("preserves official ACP provider icon URLs on options and groups", () => {

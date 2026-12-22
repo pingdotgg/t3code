@@ -81,6 +81,7 @@ import {
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { usePreparedConnection } from "../../state/session";
 import { buildModelOptions } from "../../lib/modelOptions";
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -753,8 +754,10 @@ function TaskForm({
   const shownSelection =
     draft.threadId === null ? draft.modelSelection : (boundThread?.modelSelection ?? null);
   // Includes hidden models so the row can name a task's model that was hidden later.
+  const projectCwd =
+    projects.find((project) => project.id === draft.projectId)?.workspaceRoot ?? null;
   const modelOptions = buildModelOptions(
-    config,
+    serverConfigForCwd(config, projectCwd),
     null,
     undefined,
     draft.projectId,
