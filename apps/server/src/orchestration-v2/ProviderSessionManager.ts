@@ -287,6 +287,7 @@ export interface ProviderSessionManagerV2Shape {
   }) => Effect.Effect<void, ProviderSessionOpenError>;
   readonly get: (
     providerSessionId: ProviderSessionId,
+    options?: { readonly touchActivity?: boolean },
   ) => Effect.Effect<
     Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>,
     ProviderSessionManagerV2Error
@@ -4062,12 +4063,12 @@ export const layerWithOptions = (
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
-          function* (providerSessionId) {
+          function* (providerSessionId, options) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
             if (entry === undefined) {
               return Option.none<ProviderAdapter.ProviderAdapterSessionRuntime>();
             }
-            yield* touchActivity(providerSessionId);
+            if (options?.touchActivity !== false) yield* touchActivity(providerSessionId);
             return Option.some(entry.exposedRuntime);
           },
           (effect, providerSessionId) =>
