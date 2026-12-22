@@ -466,7 +466,7 @@ const openHeldStream = Effect.fn("openHeldStream")(function* (
 
 it.live("points every agent at the gateway while Labs is on", () =>
   Effect.gen(function* () {
-    const { route, upstream, gateway } = yield* setup;
+    const { route, upstream, gateway, servers } = yield* setup;
     {
       const tools = yield* route();
       const routed = tools.servers.find((server) => server.name === "logs");
@@ -487,56 +487,55 @@ it.live("points every agent at the gateway while Labs is on", () =>
         tools.servers.find((server) => server.name === "files")?.transport.type,
         "stdio",
       );
+      const renewed = yield* gateway.route({
+        enabled: true,
+        providerInstanceId: claude,
+        threadId: threadA,
+        credentialId: "credential-renewed",
+        endpoint: "http://127.0.0.1:3774/mcp",
+        authorizationHeader: "Bearer session-renewed",
+        tools: agentTools(servers, []),
+      });
+      const approvalKey = tools.upstreamFingerprints?.get("logs");
+      assert.isString(approvalKey);
+      assert.equal(renewed.upstreamFingerprints?.get("logs"), approvalKey);
     }
-    // A server T3 hasn't signed in to keeps its client, but never the secret from settings.
-    const unrouted = yield* gateway.route({
-      enabled: true,
-      providerInstanceId: claude,
-      threadId: threadB,
-      credentialId: "credential-b",
-      endpoint: "http://127.0.0.1:3773/mcp",
-      authorizationHeader: "Bearer session-b",
-      tools: agentTools(
-        [
-          {
-            name: "mail",
-            transport: {
-              type: "http",
-              url: `${upstream.base}/mcp`,
-              headers: [],
-              oauth: { clientId: "mine", clientSecret: { value: "mail-secret", sensitive: true } },
+    // The provider sees the same public client after a secret rotation, but the approval must change.
+    const routeUnsigned = (url: string, value: string) =>
+      gateway.route({
+        enabled: true,
+        providerInstanceId: claude,
+        threadId: threadB,
+        credentialId: "credential-b",
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer session-b",
+        tools: agentTools(
+          [
+            {
+              name: "mail",
+              transport: {
+                type: "http",
+                url,
+                headers: [],
+                oauth: { clientId: "mine", clientSecret: { value, sensitive: true } },
+              },
             },
-          },
-        ],
-        [],
-      ),
-    });
-    assert.notInclude(JSON.stringify(unrouted), "mail-secret");
-    // Nor one T3 can't relay at all, such as plain HTTP off this machine.
-    const unrelayable = yield* gateway.route({
-      enabled: true,
-      providerInstanceId: claude,
-      threadId: threadB,
-      credentialId: "credential-b",
-      endpoint: "http://127.0.0.1:3773/mcp",
-      authorizationHeader: "Bearer session-b",
-      tools: agentTools(
-        [
-          {
-            name: "plain",
-            transport: {
-              type: "http",
-              url: "http://mcp.example/mcp",
-              headers: [],
-              oauth: { clientId: "mine", clientSecret: { value: "plain-secret", sensitive: true } },
-            },
-          },
-        ],
-        [],
-      ),
-    });
-    assert.notInclude(JSON.stringify(unrelayable), "plain-secret");
-    assert.include(JSON.stringify(unrouted), '"clientId":"mine"');
+          ],
+          [],
+        ),
+      });
+    for (const url of [`${upstream.base}/mcp`, "http://mcp.example/mcp"]) {
+      const before = yield* routeUnsigned(url, "mail-secret");
+      const after = yield* routeUnsigned(url, "rotated-secret");
+      assert.notInclude(JSON.stringify(before), "mail-secret");
+      assert.notInclude(JSON.stringify(after), "rotated-secret");
+      assert.include(JSON.stringify(before), '"clientId":"mine"');
+      assert.deepStrictEqual(before.servers, after.servers);
+      assert.notEqual(
+        before.upstreamFingerprints?.get("mail"),
+        after.upstreamFingerprints?.get("mail"),
+      );
+    }
     assert.include(JSON.stringify(yield* route(false)), upstream.base);
   }).pipe(Effect.scoped),
 );

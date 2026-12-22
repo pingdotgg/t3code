@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import { hashToolInput } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -175,19 +176,19 @@ const make = Effect.gen(function* () {
     }
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
+    const upstreamFingerprints = new Map<string, string>();
     const servers: Array<ResolvedMcpServer> = [];
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
-      if (upstream === undefined) {
-        servers.push(withoutConfiguredSecret(server));
-        continue;
-      }
-      candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
-        servers.push(withoutConfiguredSecret(server));
+      if (upstream !== undefined) candidates.set(server.name, upstream);
+      if (upstream === undefined || !(yield* oauth.holdsToken(server))) {
+        const direct = withoutConfiguredSecret(server);
+        if (direct !== server) upstreamFingerprints.set(server.name, hashToolInput(server));
+        servers.push(direct);
         continue;
       }
       routed.add(server.name);
+      upstreamFingerprints.set(server.name, hashToolInput(server));
       servers.push({
         name: server.name,
         transport: {
@@ -223,7 +224,10 @@ const make = Effect.gen(function* () {
         ? Deferred.succeed(displaced.previous.revoked, undefined)
         : revoke(displaced.previous);
     }
-    return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
+    return {
+      ...agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers),
+      ...(upstreamFingerprints.size > 0 ? { upstreamFingerprints } : {}),
+    };
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (
