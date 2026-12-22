@@ -450,9 +450,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                     setEditStatus({ dirty: false, saving: false });
                   };
                   if (renewedSrc || asset?.resource._tag !== "media-file") return fail();
-                  void renewSrc().then((src) => {
-                    if (src) setRenewedSrcs((current) => ({ ...current, [index]: src }));
-                    else fail();
+                  void renewSrc().then((url) => {
+                    if (!url) return fail();
+                    const src = url + new URL(item.src ?? url).hash;
+                    setRenewedSrcs((current) => ({ ...current, [index]: src }));
                   }, fail);
                 }}
                 overlay={
