@@ -111,6 +111,8 @@ export const AppModel = Schema.Struct({
   overlayOpen: Schema.Boolean,
   /** Whether the window is below md, where the sidebar overlays the page; null until known. */
   narrow: Schema.NullOr(Schema.Boolean),
+  /** At 980px and narrower an unmaximized right panel is a sheet over the chat and its drawer. */
+  panelSheet: Schema.optional(Schema.Boolean),
   /** Workflows collapsed the open sidebar, which opens again when the page is left. */
   workflowsCollapsedSidebar: Schema.Boolean,
   /** A drag of the sidebar's edge is past the collapse threshold, previewing the collapse. */
@@ -381,6 +383,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String, line: Schema.Number },
   PressedShortcut: { command: Schema.String },
   ChangedViewport: { narrow: Schema.Boolean },
+  ChangedPanelSheet: { sheet: Schema.Boolean },
   ChangedRouteShortcuts: { values: Schema.Record(Schema.String, Schema.Boolean) },
   ChangedFocus: {
     focus: Schema.Struct({
