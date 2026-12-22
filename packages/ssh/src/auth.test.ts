@@ -205,8 +205,15 @@ describe("ssh auth", () => {
               ),
             ),
           );
-        assert.equal(yield* ask({ DISPLAY: ":0" }), "system: Bastion OTP: \n");
+        for (const baseEnv of [
+          { DISPLAY: ":0" },
+          { WAYLAND_DISPLAY: "wayland-0" },
+          { SSH_ASKPASS_REQUIRE: "force" },
+        ]) {
+          assert.equal(yield* ask(baseEnv), "system: Bastion OTP: \n");
+        }
         assert.equal(yield* ask({}), "");
+        assert.equal(yield* ask({ DISPLAY: ":0", SSH_ASKPASS_REQUIRE: "never" }), "");
       }).pipe(
         Effect.scoped,
         Effect.provide(

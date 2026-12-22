@@ -364,13 +364,15 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
   }
 
   const platform = yield* HostProcess.Platform;
-  const hostDisplay = input.baseEnv
-    ? input.baseEnv.DISPLAY
-    : yield* Config.String("DISPLAY").pipe(
-        Config.option,
-        Effect.orElseSucceed(() => Option.none<string>()),
-        Effect.map(Option.getOrUndefined),
-      );
+  const hostEnv = (name: string) =>
+    input.baseEnv
+      ? Effect.succeed(input.baseEnv[name])
+      : Config.String(name).pipe(
+          Config.option,
+          Effect.orElseSucceed(() => Option.none<string>()),
+          Effect.map(Option.getOrUndefined),
+        );
+  const hostDisplay = yield* hostEnv("DISPLAY");
   const securityKeyPin = input.securityKey?.pin ?? null;
   const authSecretEnv = {
     ...(input.authSecret === undefined ? {} : { T3_SSH_AUTH_SECRET: input.authSecret ?? "" }),
@@ -383,11 +385,16 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
   };
 
   if (batchAskpass !== null) {
+    // ssh's own rule for whether it may use its askpass; WAYLAND_DISPLAY counts since OpenSSH 10.
+    const require = (yield* hostEnv("SSH_ASKPASS_REQUIRE"))?.toLowerCase();
+    const useSystemAskpass =
+      require === "force" ||
+      (require !== "never" && Boolean(hostDisplay || (yield* hostEnv("WAYLAND_DISPLAY"))));
     return {
       ...baseEnv,
       SSH_ASKPASS: batchAskpass,
       SSH_ASKPASS_REQUIRE: "force",
-      ...(hostDisplay ? { T3_SSH_SYSTEM_ASKPASS: "1" } : { DISPLAY: "t3code" }),
+      ...(useSystemAskpass ? { T3_SSH_SYSTEM_ASKPASS: "1" } : { DISPLAY: "t3code" }),
       ...authSecretEnv,
     };
   }
