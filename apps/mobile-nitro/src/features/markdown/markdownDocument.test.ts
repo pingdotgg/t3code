@@ -552,5 +552,9 @@ describe("a streaming reply", () => {
       ),
     ).toBe("> ![\n![ok](https://example.com/a.png)\n> ![ok2](https://example.com/b.png)\nend");
     expect(markdownWithHtml("<!-- <!-- <kbd>end</kbd>")).toBe("<!-- <!-- end");
+    expect(markdownWithHtml('<img-foo src="a.png">hi</img-foo>')).toBe("hi");
+    expect(extractInlineMarkdownImageUrls('<img-foo src="a.png">')).toEqual([]);
+    expect(markdownWithHtml(`<img a="<img alt=it's src=a.png>`)).toBe(`<img a="![it's](<a.png>)`);
+    expect(markdownWithHtml("\\`` \\`` <kbd>end</kbd>")).toBe("\\`` \\`` end");
   });
 });

@@ -331,7 +331,7 @@ const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{
 const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
-const HTML_IMG_OPEN = /<img\b/iy;
+const HTML_IMG_OPEN = /<img(?=[\s/>])/iy;
 const HTML_IMG_ATTR_UNQUOTED = /[^\s>]+/y;
 
 /** `indent` is the content column of the list item a fence opened in. */
@@ -410,12 +410,14 @@ function decodeHtmlAttr(value: string): string {
  * The `<img>` tag starting at `start`, through the `>` that closes it. A quoted attribute value
  * may hold `>`, and a quote only opens a value right after `=`: `alt=it's` is one bare value.
  */
-function htmlImgTagAt(text: string, start: number): string | null {
+function htmlImgTagAt(text: string, start: number, failedStarts?: Set<number>): string | null {
+  if (failedStarts?.has(start)) return null;
   HTML_IMG_OPEN.lastIndex = start;
   if (!HTML_IMG_OPEN.test(text)) return null;
+  const scanFrom = HTML_IMG_OPEN.lastIndex;
   let quote: string | null = null;
   let afterEquals = false;
-  for (let index = HTML_IMG_OPEN.lastIndex; index < text.length; index += 1) {
+  for (let index = scanFrom; index < text.length; index += 1) {
     const ch = text[index]!;
     if (quote !== null) {
       if (ch === quote) quote = null;
@@ -423,8 +425,28 @@ function htmlImgTagAt(text: string, start: number): string | null {
       return text.slice(start, index + 1);
     } else if ((ch === '"' || ch === "'") && afterEquals) {
       quote = ch;
-    } else if (ch !== " " && ch !== "\t") {
-      afterEquals = ch === "=";
+    } else {
+      if (ch === "<" && failedStarts?.has(index)) break;
+      if (ch !== " " && ch !== "\t") afterEquals = ch === "=";
+    }
+  }
+  if (failedStarts !== undefined) {
+    failedStarts.add(start);
+    quote = null;
+    afterEquals = false;
+    for (let index = scanFrom; index < text.length; index += 1) {
+      const ch = text[index]!;
+      if (quote !== null) {
+        if (ch === quote) quote = null;
+      } else if ((ch === '"' || ch === "'") && afterEquals) {
+        quote = ch;
+      } else {
+        if (ch === "<") {
+          if (failedStarts.has(index)) break;
+          failedStarts.add(index);
+        }
+        if (ch !== " " && ch !== "\t") afterEquals = ch === "=";
+      }
     }
   }
   return null;
@@ -766,7 +788,6 @@ function parseMarkdownImageAt(
   const altEnd = findMatchingImageBracket(text, start + 1, multilineQuoteDepth, bracketCache);
   if (altEnd < 0) return null;
   const pos = altEnd + 1;
-  const alt = unescapeMarkdownText(text.slice(start + 2, altEnd));
 
   // Inline destination: ![alt](...)
   if (text[pos] === "(") {
@@ -778,12 +799,17 @@ function parseMarkdownImageAt(
       destStart: tail.destStart,
       destEnd: tail.destEnd,
       angled: tail.angled,
-      image: { alt, url: imageDestination(tail.url) },
+      image: {
+        alt: unescapeMarkdownText(text.slice(start + 2, altEnd)),
+        url: imageDestination(tail.url),
+      },
     };
   }
 
+  if (definitions.size === 0) return null;
+
   // Reference image: ![alt][ref] or ![alt][]
-  if (definitions.size > 0 && text[pos] === "[") {
+  if (text[pos] === "[") {
     const refStart = pos + 1;
     let refPos = refStart;
     while (refPos < text.length && text[refPos] !== "]") {
@@ -808,8 +834,25 @@ function parseMarkdownImageAt(
     }
     if (refPos >= refStart && text[refPos] === "]") {
       const refRaw = text.slice(refStart, refPos);
-      const key = normalizeRefLabel(refRaw.length > 0 ? refRaw : alt);
-      const resolved = definitions.get(key);
+      if (refRaw.length > 0) {
+        const resolved = definitions.get(normalizeRefLabel(refRaw));
+        if (resolved !== undefined) {
+          return {
+            start,
+            end: refPos + 1,
+            destStart: -1,
+            destEnd: -1,
+            angled: false,
+            image: {
+              alt: unescapeMarkdownText(text.slice(start + 2, altEnd)),
+              url: resolved,
+            },
+          };
+        }
+        return null;
+      }
+      const alt = unescapeMarkdownText(text.slice(start + 2, altEnd));
+      const resolved = definitions.get(normalizeRefLabel(alt));
       if (resolved !== undefined) {
         return {
           start,
@@ -825,18 +868,17 @@ function parseMarkdownImageAt(
   }
 
   // Shortcut reference image: ![label]
-  if (definitions.size > 0) {
-    const resolved = definitions.get(normalizeRefLabel(alt));
-    if (resolved !== undefined) {
-      return {
-        start,
-        end: altEnd + 1,
-        destStart: -1,
-        destEnd: -1,
-        angled: false,
-        image: { alt, url: resolved },
-      };
-    }
+  const alt = unescapeMarkdownText(text.slice(start + 2, altEnd));
+  const resolved = definitions.get(normalizeRefLabel(alt));
+  if (resolved !== undefined) {
+    return {
+      start,
+      end: altEnd + 1,
+      destStart: -1,
+      destEnd: -1,
+      angled: false,
+      image: { alt, url: resolved },
+    };
   }
 
   return null;
@@ -875,6 +917,8 @@ function findLineImages(
   definitions: ReadonlyMap<string, string>,
 ): ReadonlyArray<LineImageToken> {
   const tokens: LineImageToken[] = [];
+  let lastGt: number | undefined;
+  let failedImgStarts: Set<number> | undefined;
   let pos = 0;
   while (pos < line.length) {
     const ch = line[pos]!;
@@ -909,14 +953,21 @@ function findLineImages(
         continue;
       }
     }
-    const tag = ch === "<" ? htmlImgTagAt(line, pos) : null;
-    if (tag !== null) {
-      const parsed = parseHtmlImgTag(tag);
-      if (parsed !== null) {
-        tokens.push({ start: pos, end: pos + tag.length, image: parsed });
+    if (ch === "<") {
+      lastGt ??= line.lastIndexOf(">");
+      HTML_IMG_OPEN.lastIndex = pos;
+      const tag =
+        pos + 4 <= lastGt && HTML_IMG_OPEN.test(line)
+          ? htmlImgTagAt(line, pos, (failedImgStarts ??= new Set()))
+          : null;
+      if (tag !== null) {
+        const parsed = parseHtmlImgTag(tag);
+        if (parsed !== null) {
+          tokens.push({ start: pos, end: pos + tag.length, image: parsed });
+        }
+        pos += tag.length;
+        continue;
       }
-      pos += tag.length;
-      continue;
     }
     pos += 1;
   }
@@ -1115,6 +1166,8 @@ export function rewriteInlineMarkdownImageUrls(
 
     let out = "";
     let cursor = 0;
+    let lastGt: number | undefined;
+    let failedImgStarts: Set<number> | undefined;
     let pos = 0;
     while (pos < line.length) {
       const ch = line[pos]!;
@@ -1149,17 +1202,24 @@ export function rewriteInlineMarkdownImageUrls(
           continue;
         }
       }
-      const tag = ch === "<" ? htmlImgTagAt(line, pos) : null;
-      if (tag !== null) {
-        const parsed = parseHtmlImgTag(tag);
-        if (parsed !== null) {
-          out += source.slice(cursor, pos);
-          const destination = mediaDestination(replacements.get(parsed.url) ?? parsed.url);
-          out += mediaMarkdown(parsed.alt, destination, "image");
-          cursor = pos + tag.length;
+      if (ch === "<") {
+        lastGt ??= line.lastIndexOf(">");
+        HTML_IMG_OPEN.lastIndex = pos;
+        const tag =
+          pos + 4 <= lastGt && HTML_IMG_OPEN.test(line)
+            ? htmlImgTagAt(line, pos, (failedImgStarts ??= new Set()))
+            : null;
+        if (tag !== null) {
+          const parsed = parseHtmlImgTag(tag);
+          if (parsed !== null) {
+            out += source.slice(cursor, pos);
+            const destination = mediaDestination(replacements.get(parsed.url) ?? parsed.url);
+            out += mediaMarkdown(parsed.alt, destination, "image");
+            cursor = pos + tag.length;
+          }
+          pos += tag.length;
+          continue;
         }
-        pos += tag.length;
-        continue;
       }
       pos += 1;
     }
@@ -1263,6 +1323,19 @@ function androidAnchorImageLabel(alt: string, quoteDepth = 0): string {
   return (normalized || "image").replace(/[\\[\]|]/g, "\\$&");
 }
 
+function findBacktickSpanClose(text: string, from: number, ticks: number, limit: number): number {
+  const delim = ticks === 1 ? "`" : "`".repeat(ticks);
+  let s = from;
+  while (s + ticks <= limit) {
+    const idx = text.indexOf(delim, s);
+    if (idx < 0 || idx + ticks > limit) break;
+    if (text[idx - 1] !== "`" && text[idx + ticks] !== "`") return idx;
+    s = idx + ticks;
+    while (text[s] === "`") s += 1;
+  }
+  return -1;
+}
+
 function escapeLinkLabel(
   text: string,
   definitions: ReadonlyMap<string, string>,
@@ -1274,6 +1347,7 @@ function escapeLinkLabel(
   let pos = 0;
   let bracketCache: ImageBracketCache | undefined;
   let linkTailCache: InlineLinkTailCache | undefined;
+  let noBacktickClose: Set<number> | undefined;
   while (pos < text.length) {
     const ch = text[pos]!;
     if (ch === "\\") {
@@ -1295,16 +1369,10 @@ function escapeLinkLabel(
     if (ch === "`") {
       let ticks = 1;
       while (text[pos + ticks] === "`") ticks += 1;
-      const delim = "`".repeat(ticks);
-      let s = pos + ticks;
-      let close = -1;
-      while ((s = text.indexOf(delim, s)) >= 0) {
-        if (text[s - 1] !== "`" && text[s + ticks] !== "`") {
-          close = s;
-          break;
-        }
-        s += 1;
-      }
+      const close = noBacktickClose?.has(ticks)
+        ? -1
+        : findBacktickSpanClose(text, pos + ticks, ticks, text.length);
+      if (close < 0) (noBacktickClose ??= new Set()).add(ticks);
       if (close >= 0 && !preserveAnchorImages) {
         const end = close + ticks;
         const span = text.slice(pos, end);
@@ -1747,10 +1815,13 @@ function maskHtmlComments(source: string): string {
     }
 
     const ranges: Array<readonly [number, number]> = [];
+    const scanLastGt = current.lastIndexOf(">");
     let inTable = false;
     let prevEnd = -1;
     let skipUntil = -1;
     let noCommentClose = false;
+    let noBacktickCloseParaEnd = -1;
+    let noBacktickClose: Set<number> | undefined;
     for (let i = 0; i < lines.length; i += 1) {
       const { line, start, code, boundary, containerLine } = lines[i]!;
       const hadBlank = prevEnd >= 0 && start > prevEnd + 1;
@@ -1789,6 +1860,12 @@ function maskHtmlComments(source: string): string {
       const { quoteDepth } = lineContinuationPrefix(sourceLine, containerLine !== undefined);
       const allowMultiline = boundary !== "around" && !inTableCell;
       const lineParaEnd = paraEnd[i]!;
+      if (lineParaEnd !== noBacktickCloseParaEnd) {
+        noBacktickCloseParaEnd = lineParaEnd;
+        noBacktickClose = undefined;
+      }
+      let lastGt: number | undefined;
+      let failedImgStarts: Set<number> | undefined;
       const advanceTo = (end: number): boolean => {
         if (end > start + line.length) {
           skipUntil = end;
@@ -1817,21 +1894,15 @@ function maskHtmlComments(source: string): string {
         if (ch === "`") {
           let ticks = 1;
           while (line[pos + ticks] === "`") ticks += 1;
-          const delim = "`".repeat(ticks);
-          let s = start + pos + ticks;
-          let close = -1;
-          while (s + ticks <= lineParaEnd) {
-            const idx = current.indexOf(delim, s);
-            if (idx < 0 || idx + ticks > lineParaEnd) break;
-            if (current[idx - 1] !== "`" && current[idx + ticks] !== "`") {
-              close = idx;
-              break;
-            }
-            s = idx + 1;
-          }
+          const close = noBacktickClose?.has(ticks)
+            ? -1
+            : findBacktickSpanClose(current, start + pos + ticks, ticks, lineParaEnd);
           if (close >= 0) {
             if (advanceTo(close + ticks)) break;
-          } else pos += ticks;
+          } else {
+            (noBacktickClose ??= new Set()).add(ticks);
+            pos += ticks;
+          }
         } else if (ch === "<" && line.startsWith("<!--", pos)) {
           const close = noCommentClose ? -1 : current.indexOf("-->", start + pos + 4);
           if (close >= 0) {
@@ -1842,21 +1913,37 @@ function maskHtmlComments(source: string): string {
             pos += 4;
           }
         } else if (ch === "<") {
-          AUTOLINK.lastIndex = HTML_INLINE_TAG.lastIndex = pos;
-          if (AUTOLINK.test(line)) pos = AUTOLINK.lastIndex;
-          else if (HTML_INLINE_TAG.test(line)) pos = HTML_INLINE_TAG.lastIndex;
-          else {
-            const imgTag = line.indexOf(">", pos + 4) >= 0 ? htmlImgTagAt(line, pos) : null;
-            if (imgTag !== null && /^<img[\s/>]/i.test(imgTag)) pos += imgTag.length;
-            else {
-              const mlEnd = allowMultiline
-                ? matchMultilineHtmlTag(current, start + pos, quoteDepth)
-                : -1;
-              if (mlEnd > start + pos) {
-                if (advanceTo(mlEnd)) break;
-              } else pos += 1;
+          if (start + pos >= scanLastGt) {
+            pos += 1;
+            continue;
+          }
+          lastGt ??= line.lastIndexOf(">");
+          if (pos < lastGt) {
+            AUTOLINK.lastIndex = HTML_INLINE_TAG.lastIndex = pos;
+            if (AUTOLINK.test(line)) {
+              pos = AUTOLINK.lastIndex;
+              continue;
+            }
+            if (HTML_INLINE_TAG.test(line)) {
+              pos = HTML_INLINE_TAG.lastIndex;
+              continue;
+            }
+            HTML_IMG_OPEN.lastIndex = pos;
+            const imgTag =
+              pos + 4 <= lastGt && HTML_IMG_OPEN.test(line)
+                ? htmlImgTagAt(line, pos, (failedImgStarts ??= new Set()))
+                : null;
+            if (imgTag !== null) {
+              pos += imgTag.length;
+              continue;
             }
           }
+          const mlEnd = allowMultiline
+            ? matchMultilineHtmlTag(current, start + pos, quoteDepth)
+            : -1;
+          if (mlEnd > start + pos) {
+            if (advanceTo(mlEnd)) break;
+          } else pos += 1;
         } else pos += 1;
       }
     }
@@ -1897,6 +1984,7 @@ function scanMarkdownHtml(
 ): boolean {
   const bracketCache = createImageBracketCache();
   const linkTailCache = createInlineLinkTailCache();
+  const scanLastGt = scan.lastIndexOf(">");
   let inTable = false;
   let commentStart = -1;
   let noCommentClose = false;
@@ -1968,6 +2056,9 @@ function scanMarkdownHtml(
       containerLine !== undefined,
     );
     const allowMultiline = boundary !== "around" && !inTableCell;
+    let lastGt: number | undefined;
+    let failedImgStarts: Set<number> | undefined;
+    let noBacktickClose: Set<number> | undefined;
     const advanceTo = (end: number): boolean => {
       if (end > start + line.length) {
         skipUntil = end;
@@ -2011,14 +2102,11 @@ function scanMarkdownHtml(
       if (ch === "`") {
         let ticks = 1;
         while (line[pos + ticks] === "`") ticks += 1;
-        const delim = "`".repeat(ticks);
-        let s = pos + ticks;
-        while (
-          (s = line.indexOf(delim, s)) >= 0 &&
-          (line[s - 1] === "`" || line[s + ticks] === "`")
-        )
-          s += 1;
-        pos = s >= 0 ? s + ticks : pos + ticks;
+        const close = noBacktickClose?.has(ticks)
+          ? -1
+          : findBacktickSpanClose(line, pos + ticks, ticks, line.length);
+        if (close < 0) (noBacktickClose ??= new Set()).add(ticks);
+        pos = close >= 0 ? close + ticks : pos + ticks;
       } else if (ch === "<" && line.startsWith("<!--", pos)) {
         if (noCommentClose) {
           pos += 4;
@@ -2039,26 +2127,38 @@ function scanMarkdownHtml(
           }
         }
       } else if (ch === "<") {
-        AUTOLINK.lastIndex = HTML_INLINE_TAG.lastIndex = pos;
-        if (AUTOLINK.test(line)) pos = AUTOLINK.lastIndex;
-        else if (HTML_INLINE_TAG.test(line)) {
-          if (emit(start + pos, start + HTML_INLINE_TAG.lastIndex)) return;
-          pos = HTML_INLINE_TAG.lastIndex;
-        } else {
-          const imgTag = line.indexOf(">", pos + 4) >= 0 ? htmlImgTagAt(line, pos) : null;
-          if (imgTag !== null && /^<img[\s/>]/i.test(imgTag)) {
+        if (start + pos >= scanLastGt) {
+          pos += 1;
+          continue;
+        }
+        lastGt ??= line.lastIndexOf(">");
+        if (pos < lastGt) {
+          AUTOLINK.lastIndex = HTML_INLINE_TAG.lastIndex = pos;
+          if (AUTOLINK.test(line)) {
+            pos = AUTOLINK.lastIndex;
+            continue;
+          }
+          if (HTML_INLINE_TAG.test(line)) {
+            if (emit(start + pos, start + HTML_INLINE_TAG.lastIndex)) return;
+            pos = HTML_INLINE_TAG.lastIndex;
+            continue;
+          }
+          HTML_IMG_OPEN.lastIndex = pos;
+          const imgTag =
+            pos + 4 <= lastGt && HTML_IMG_OPEN.test(line)
+              ? htmlImgTagAt(line, pos, (failedImgStarts ??= new Set()))
+              : null;
+          if (imgTag !== null) {
             if (emit(start + pos, start + pos + imgTag.length)) return;
             pos += imgTag.length;
-          } else {
-            const mlEnd = allowMultiline
-              ? matchMultilineHtmlTag(scan, start + pos, quoteDepth)
-              : -1;
-            if (mlEnd > start + pos) {
-              if (emit(start + pos, mlEnd)) return;
-              if (advanceTo(mlEnd)) return;
-            } else pos += 1;
+            continue;
           }
         }
+        const mlEnd = allowMultiline ? matchMultilineHtmlTag(scan, start + pos, quoteDepth) : -1;
+        if (mlEnd > start + pos) {
+          if (emit(start + pos, mlEnd)) return;
+          if (advanceTo(mlEnd)) return;
+        } else pos += 1;
       } else pos += 1;
     }
     if (boundary === "around" && commentStart < 0) onFlush();
