@@ -818,41 +818,55 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       Effect.provideService(HostProcess.Platform, hostPlatform),
     );
     const packageDir = path.dirname(path.dirname(entryPath));
+    const recordedStartTime = Option.isSome(recorded)
+      ? recorded.value.processStartTime?.trim()
+      : undefined;
     const daemonPid =
-      hostPlatform !== "win32" && Option.isSome(recorded) && recorded.value.pid
-        ? yield* runner
-            .run({
+      hostPlatform !== "win32" && Option.isSome(recorded) && recorded.value.pid && recordedStartTime
+        ? yield* Effect.all([
+            runner.run({
+              command: "ps",
+              args: ["-o", "lstart=", "-p", String(recorded.value.pid)],
+              timeout: Duration.seconds(5),
+              timeoutBehavior: "timedOutResult",
+            }),
+            runner.run({
               command: "ps",
               args: ["-o", "pgid=,command=", "-p", String(recorded.value.pid)],
               timeout: Duration.seconds(5),
               timeoutBehavior: "timedOutResult",
-            })
-            .pipe(
-              Effect.map((result) => {
-                const match = /^\s*(\d+)\s+(.*)$/s.exec(result.stdout);
-                if (!match) return undefined;
-                const [, pgid, command] = match;
-                return Number(pgid) === recorded.value.pid && command?.includes(packageDir)
-                  ? recorded.value.pid
-                  : undefined;
-              }),
-              Effect.orElseSucceed(() => undefined),
-            )
+            }),
+          ]).pipe(
+            Effect.map(([startResult, procResult]) => {
+              if (startResult.stdout.trim() !== recordedStartTime) return undefined;
+              const match = /^\s*(\d+)\s+(.*)$/s.exec(procResult.stdout);
+              if (!match) return undefined;
+              const [, pgid, command] = match;
+              return Number(pgid) === recorded.value.pid && command?.includes(packageDir)
+                ? recorded.value.pid
+                : undefined;
+            }),
+            Effect.orElseSucceed(() => undefined),
+          )
         : undefined;
-    yield* runner.run({
-      command: nodePath,
-      args: [
-        entryPath,
-        "daemon",
-        "stop",
-        "--state-dir",
-        agentDeviceStateDir(path, config.stateDir),
-      ],
-      env: { ...hostEnvironment, AGENT_DEVICE_NO_UPDATE_NOTIFIER: "1" },
-      timeout: Duration.seconds(10),
-      timeoutBehavior: "timedOutResult",
-    });
-    if (daemonPid !== undefined) {
+    yield* runner
+      .run({
+        command: nodePath,
+        args: [
+          entryPath,
+          "daemon",
+          "stop",
+          "--state-dir",
+          agentDeviceStateDir(path, config.stateDir),
+        ],
+        env: { ...hostEnvironment, AGENT_DEVICE_NO_UPDATE_NOTIFIER: "1" },
+        timeout: Duration.seconds(10),
+        timeoutBehavior: "timedOutResult",
+      })
+      .pipe(Effect.ignore);
+    // Only reap the daemon's process group after the verified leader has exited so we never
+    // interrupt an in-progress graceful teardown or kill a recycled PID.
+    if (daemonPid !== undefined && !(yield* isProcessAlive(daemonPid))) {
       yield* Effect.sync(() => {
         try {
           process.kill(-daemonPid, "SIGKILL");

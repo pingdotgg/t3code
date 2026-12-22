@@ -8,6 +8,49 @@ const root = path.join(os.homedir(), ".t3", "device");
 const state = path.join(root, "hosts", owner);
 const run = (command, args, options = {}) =>
   spawnSync(command, args, { encoding: "utf8", timeout: 30000, ...options });
+const runBounded = (command, args, timeoutMs) =>
+  new Promise((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    let child;
+    try {
+      child = spawn(command, args, {
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      finish({ status: null, stdout, stderr, error });
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        if (child.pid) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+      }
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      finish({ status: null, stdout, stderr, error: { code: "ETIMEDOUT" } });
+    }, timeoutMs);
+    child.stdout?.on("data", (chunk) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.once("error", (error) => finish({ status: null, stdout, stderr, error }));
+    child.once("close", (status) => finish({ status, stdout, stderr, error: null }));
+  });
 const read = (file) => {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -207,8 +250,8 @@ async function install(name, version, entry) {
 (async () => {
   let ios = false;
   let iosReason = "iOS needs macOS with Xcode and working xcrun simctl.";
-  if (process.platform === "darwin") {
-    const firstLaunch = run("xcodebuild", ["-checkFirstLaunchStatus"], { timeout: 5000 });
+  if (process.platform === "darwin" && mode !== "stop" && mode !== "stop-agent") {
+    const firstLaunch = await runBounded("xcodebuild", ["-checkFirstLaunchStatus"], 5000);
     if (firstLaunch.error && firstLaunch.error.code === "ENOENT") {
       iosReason = "iOS needs macOS with Xcode installed and selected.";
     } else if (firstLaunch.error && firstLaunch.error.code === "ETIMEDOUT") {
@@ -220,7 +263,7 @@ async function install(name, version, entry) {
         output.includes("requires xcode") || output.includes("command line tools")
           ? "iOS needs macOS with Xcode installed and selected."
           : "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) to complete it, then retry.";
-    } else if (run("xcrun", ["simctl", "help"], { timeout: 5000 }).status === 0) {
+    } else if ((await runBounded("xcrun", ["simctl", "help"], 5000)).status === 0) {
       ios = true;
     }
   }
