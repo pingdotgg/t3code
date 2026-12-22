@@ -1,3 +1,7 @@
+import {
+  otherChangesLabel,
+  type SharedCheckout,
+} from "@t3tools/client-runtime/state/thread-repositories";
 import { wordDiffCannotStayWithinCoverage } from "@t3tools/client-runtime/word-diff-coverage";
 import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
 import { diffChangeMarker, findDiffExcerptInRows } from "@t3tools/shared/diffExcerpt";
@@ -173,12 +177,15 @@ export interface BuildNativeReviewDiffDataInput {
   readonly locale?: string;
   readonly parsedDiff: ReviewParsedDiff;
   readonly comments?: ReadonlyArray<ReviewInlineComment>;
+  /** Set for a turn during which another thread worked in the same folder. */
+  readonly sharedCheckout?: SharedCheckout | undefined;
 }
 
 interface CachedNativeReviewDiffData {
   readonly locale: string | undefined;
   readonly prepared: PreparedNativeReviewDiffData;
   readonly commentsKey: string;
+  readonly sharedCheckout: SharedCheckout | undefined;
   readonly data: NativeReviewDiffData;
 }
 
@@ -663,6 +670,7 @@ function pickCommentedFile(
 function buildCommentedNativeReviewDiffData(
   prepared: PreparedNativeReviewDiffData,
   comments: ReadonlyArray<ReviewInlineComment>,
+  otherChanges: ReturnType<typeof otherChangesLabel>,
 ): NativeReviewDiffData {
   const filesByPath = new Map<string, PreparedNativeReviewFileRows[]>();
   for (const file of comments.length > 0 ? prepared.fileRows : []) {
@@ -686,10 +694,17 @@ function buildCommentedNativeReviewDiffData(
     }
   }
   return {
-    rows: Arr.flatMap(prepared.fileRows, (file) =>
-      insertFileComments(file, commentsByFile.get(file) ?? []),
-    ),
-    files: prepared.files,
+    rows: Arr.flatMap(prepared.fileRows, (file) => {
+      const rows = insertFileComments(file, commentsByFile.get(file) ?? []);
+      const note = otherChanges?.(file.filePath);
+      return note === undefined
+        ? rows
+        : [rows[0]!, createNoticeRow(file.fileId, "other-changes", note), ...rows.slice(1)];
+    }),
+    files: prepared.files.map((file) => {
+      const note = otherChanges?.(file.path);
+      return note === undefined ? file : { ...file, note };
+    }),
     commentTargetsByRowId: prepared.commentTargetsByRowId,
     rowIdByCommentLineId: prepared.rowIdByCommentLineId,
     additions: prepared.additions,
@@ -705,10 +720,12 @@ export function buildNativeReviewDiffData(
     comments = [],
     resolve = mSource,
     locale,
+    sharedCheckout,
   } = "parsedDiff" in input ? input : { parsedDiff: input };
   return buildCommentedNativeReviewDiffData(
     prepareNativeReviewDiffData(parsedDiff, resolve, locale),
     comments,
+    otherChangesLabel(sharedCheckout, resolve),
   );
 }
 
@@ -719,17 +736,22 @@ export function getCachedNativeReviewDiffData(
   const commentsKey = buildReviewCommentsCacheKey(comments);
   const previous = nativeReviewDiffDataCache.get(input.parsedDiff);
   const cached = previous?.locale === input.locale ? previous : undefined;
-  if (cached?.commentsKey === commentsKey) {
+  const { sharedCheckout, resolve = mSource } = input;
+  if (cached?.commentsKey === commentsKey && cached.sharedCheckout === sharedCheckout) {
     return cached.data;
   }
 
   const prepared =
-    cached?.prepared ??
-    prepareNativeReviewDiffData(input.parsedDiff, input.resolve ?? mSource, input.locale);
-  const data = buildCommentedNativeReviewDiffData(prepared, comments);
+    cached?.prepared ?? prepareNativeReviewDiffData(input.parsedDiff, resolve, input.locale);
+  const data = buildCommentedNativeReviewDiffData(
+    prepared,
+    comments,
+    otherChangesLabel(sharedCheckout, resolve),
+  );
   nativeReviewDiffDataCache.set(input.parsedDiff, {
     prepared,
     commentsKey,
+    sharedCheckout,
     data,
     locale: input.locale,
   });

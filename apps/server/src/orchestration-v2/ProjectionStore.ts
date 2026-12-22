@@ -373,11 +373,25 @@ const ProjectionCheckpointContext = Schema.Struct({
         appRunOrdinal,
         status,
         ref,
+        // The stored ISO text, which sorts by time.
+        capturedAt: Schema.String,
+        snapshotAt: Schema.NullOr(Schema.String),
       }),
     ),
   ),
 });
 export type ProjectionCheckpointContext = typeof ProjectionCheckpointContext.Type;
+
+/** What two of a thread's checkpoints span: the runs after the first, up to the second's. */
+export interface ProjectionTurnRange {
+  readonly threadId: ThreadId;
+  readonly afterOrdinal: number;
+  readonly throughOrdinal: number;
+  /** No later than the first snapshot. */
+  readonly since: string;
+  /** No earlier than the second snapshot. */
+  readonly until: string;
+}
 const decodeCheckpointContext = Schema.decodeUnknownEffect(ProjectionCheckpointContext);
 
 const ProjectionCheckpointRefreshScope = Schema.Struct({
@@ -1244,6 +1258,17 @@ export interface ProjectionStoreV2Shape {
   readonly getCheckpointContext: (
     threadId: ThreadId,
   ) => Effect.Effect<ProjectionCheckpointContext, ProjectionStoreV2Error>;
+  /** Folders of the other threads that had a run going at some point in the range. */
+  readonly getOverlappingFolders: (
+    range: ProjectionTurnRange,
+  ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
+  /**
+   * Paths, as the provider named them, of file edits it reported as completed for the range,
+   * native subagents' included.
+   */
+  readonly getRangeFileEdits: (
+    range: ProjectionTurnRange,
+  ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
   /** Every thread's checkpoint scope folders, unordered, read at once for restore checks. */
   readonly getCheckpointScopeCwds: () => Effect.Effect<
     ReadonlyMap<ThreadId, ReadonlyArray<{ readonly cwd: string }>>,
@@ -9187,8 +9212,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               sql`
               SELECT scope_id AS "scopeId", run_id AS "runId",
                 ordinal_within_scope AS "ordinalWithinScope",
-                app_run_ordinal AS "appRunOrdinal", status,
-                json_extract(payload_json, '$.ref') AS ref
+                app_run_ordinal AS "appRunOrdinal", status, captured_at AS "capturedAt",
+                json_extract(payload_json, '$.ref') AS ref,
+                json_extract(payload_json, '$.snapshotAt') AS "snapshotAt"
               FROM orchestration_v2_projection_checkpoints
               WHERE thread_id = ${threadId}
               ORDER BY scope_id ASC, ordinal_within_scope ASC
@@ -9204,6 +9230,93 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : new ProjectionStoreReadError({ threadId, cause }),
           ),
         );
+
+    const getOverlappingFolders: ProjectionStoreV2Shape["getOverlappingFolders"] = (range) =>
+      sql<{ readonly cwd: string }>`
+        WITH others AS (
+          SELECT r.thread_id
+          FROM orchestration_v2_projection_runs r
+          -- The first two terms select runs_last_executed_idx, which has the columns that rule out
+          -- most runs. A queued or unstarted run changed nothing.
+          WHERE r.status <> 'queued'
+            AND NOT (r.status = 'cancelled' AND json_extract(r.payload_json, '$.startedAt') IS NULL)
+            AND r.thread_id <> ${range.threadId}
+            AND (r.completed_at IS NULL OR r.completed_at >= ${range.since})
+            -- Runs start after they are requested, so this skips the JSON of later ones.
+            AND r.requested_at <= ${range.until}
+            AND json_extract(r.payload_json, '$.startedAt') <= ${range.until}
+            -- A rollback restamps completed_at; the run's checkpoint keeps when it really ended.
+            AND (
+              r.status <> 'rolled_back'
+              OR coalesce(
+                (
+                  SELECT max(c.captured_at) FROM orchestration_v2_projection_checkpoints c
+                  WHERE c.run_id = r.run_id
+                ),
+                r.completed_at
+              ) >= ${range.since}
+            )
+        )
+        SELECT DISTINCT json_extract(s.payload_json, '$.cwd') AS cwd
+        FROM orchestration_v2_projection_checkpoint_scopes s
+        WHERE s.thread_id IN (SELECT thread_id FROM others)
+          AND json_type(s.payload_json, '$.cwd') = 'text'
+      `.pipe(
+        Effect.map((rows) => rows.map((row) => row.cwd)),
+        Effect.mapError(controlReadError(range.threadId)),
+        Effect.withSpan("ProjectionStore.getOverlappingFolders"),
+      );
+
+    const getRangeFileEdits: ProjectionStoreV2Shape["getRangeFileEdits"] = Effect.fn(
+      "ProjectionStore.getRangeFileEdits",
+    )(function* (range) {
+      const rows = yield* sql<{
+        readonly path: string | null;
+        readonly oldPath: string | null;
+      }>`
+        WITH RECURSIVE own AS MATERIALIZED (
+          SELECT r.run_id FROM orchestration_v2_projection_runs r
+          WHERE r.thread_id = ${range.threadId}
+            AND r.ordinal > ${range.afterOrdinal} AND r.ordinal <= ${range.throughOrdinal}
+        ),
+        native_children(thread_id) AS (
+          SELECT child_thread_id FROM orchestration_v2_projection_subagents
+          WHERE thread_id = ${range.threadId} AND origin = 'provider_native'
+            AND child_thread_id IS NOT NULL
+          UNION
+          SELECT s.child_thread_id FROM orchestration_v2_projection_subagents s
+          JOIN native_children c ON s.thread_id = c.thread_id
+          WHERE s.origin = 'provider_native' AND s.child_thread_id IS NOT NULL
+        ),
+        edits AS (
+          SELECT item.payload_json
+          FROM own CROSS JOIN orchestration_v2_projection_turn_items item
+            ON item.run_id = own.run_id
+          WHERE item.thread_id = ${range.threadId}
+            AND item.type = 'file_change' AND item.status = 'completed'
+          UNION ALL
+          -- A native subagent's items carry no run, so the range's time bounds them.
+          SELECT item.payload_json
+          FROM native_children c CROSS JOIN orchestration_v2_projection_turn_items item
+            ON item.thread_id = c.thread_id
+          WHERE item.type = 'file_change' AND item.status = 'completed' AND item.run_id IS NULL
+            AND item.updated_at >= ${range.since}
+            AND item.updated_at <= ${range.until}
+        )
+        -- With several changes, fileName is only a label for the card.
+        SELECT DISTINCT
+          CASE WHEN change.key IS NULL THEN json_extract(edits.payload_json, '$.fileName')
+            ELSE json_extract(change.value, '$.path') END AS path,
+          json_extract(change.value, '$.oldPath') AS "oldPath"
+        FROM edits LEFT JOIN json_each(edits.payload_json, '$.changes') change
+        WHERE json_extract(edits.payload_json, '$.toolNonExecutionKind') IS NULL
+      `.pipe(Effect.mapError(controlReadError(range.threadId)));
+      return rows.flatMap(({ path, oldPath }) =>
+        [path, oldPath].filter(
+          (value): value is string => typeof value === "string" && value !== "",
+        ),
+      );
+    });
 
     const getCheckpointRefresh: ProjectionStoreV2Shape["getCheckpointRefresh"] = Effect.fn(
       "ProjectionStore.getCheckpointRefresh",
@@ -14461,6 +14574,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadProviderContext: readOnReader(getThreadProviderContext),
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),
       getCheckpointContext: readOnReader(getCheckpointContext),
+      getOverlappingFolders: readOnReader(getOverlappingFolders),
+      getRangeFileEdits: readOnReader(getRangeFileEdits),
       getCheckpointScopeCwds: readOnReader(getCheckpointScopeCwds),
       getRestoreIsolationThreads: readOnReader(getRestoreIsolationThreads),
       getCheckpointRefresh: readOnReader(getCheckpointRefresh),

@@ -1,7 +1,11 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { turnChanges, turnHasChanges } from "@t3tools/client-runtime/state/thread-repositories";
+import {
+  type SharedCheckout,
+  turnChanges,
+  turnHasChanges,
+} from "@t3tools/client-runtime/state/thread-repositories";
 import type { ReviewDiffPreviewSource } from "@t3tools/contracts";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
@@ -44,6 +48,14 @@ export interface ReviewSectionItem {
   readonly repositoryGroups?: ReadonlyArray<ReviewRepositoryGroup>;
   /** Repositories the turn changed that have nothing recorded before it to compare with. */
   readonly unlistedRepositories?: ReadonlyArray<string>;
+  /** Set for a turn during which another thread worked in the same folder. */
+  readonly sharedCheckout?: SharedCheckout | undefined;
+}
+
+/** What review shows of a turn's answered diff. */
+export interface ReviewTurnDiff {
+  readonly diff: string;
+  readonly sharedCheckout: SharedCheckout | undefined;
 }
 
 export interface ReviewRenderableHunkRow {
@@ -583,8 +595,8 @@ export function getReadyReviewCheckpoints(
 
 export function reviewTurnDiffsBySectionId(
   checkpoints: ReadonlyArray<Pick<ThreadCheckpointSummary, "checkpointTurnCount">>,
-  diffByTurnCount: Readonly<Record<number, string | undefined>>,
-): Readonly<Record<string, string | undefined>> {
+  diffByTurnCount: Readonly<Record<number, ReviewTurnDiff | undefined>>,
+): Readonly<Record<string, ReviewTurnDiff | undefined>> {
   return Object.fromEntries(
     checkpoints.map((checkpoint) => [
       getReviewSectionIdForCheckpoint(checkpoint),
@@ -596,7 +608,7 @@ export function reviewTurnDiffsBySectionId(
 export function buildReviewSectionItems(input: {
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
   readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
-  readonly turnDiffById: Readonly<Record<string, string | undefined>>;
+  readonly turnDiffById: Readonly<Record<string, ReviewTurnDiff | undefined>>;
   readonly gitSectionStates: Readonly<Record<ReviewGitSectionKind, "loading" | "failed" | null>>;
   /** Names the thread folder's own files beside its repositories. */
   readonly rootName?: string;
@@ -615,7 +627,8 @@ export function buildReviewSectionItems(input: {
         kind: "turn",
         title: checkpointTitle(checkpoint, resolve),
         subtitle: checkpointSubtitle(checkpoint, resolve),
-        diff: input.turnDiffById[id] ?? null,
+        diff: input.turnDiffById[id]?.diff ?? null,
+        sharedCheckout: input.turnDiffById[id]?.sharedCheckout,
         isLoading: false,
         ...(repositoryGroups.length === 0 ? {} : { repositoryGroups }),
         ...(unlistedRepositories.length === 0 ? {} : { unlistedRepositories }),

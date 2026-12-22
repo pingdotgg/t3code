@@ -216,6 +216,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       }),
     [diffText, files, truncated, sectionKey, m],
   );
+  const sharedCheckout = section?.kind === "turn" ? turnDiff?.sharedCheckout : undefined;
   const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
   const sectionId = section?.id;
   // Pending comments live in an app atom; a refreshed diff moves the lines they quote.
@@ -234,8 +235,15 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     [pending, section?.id],
   );
   const data = useMemo(
-    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments, locale, resolve: m }),
-    [parsed, comments, locale, m],
+    () =>
+      getCachedNativeReviewDiffData({
+        parsedDiff: parsed,
+        comments,
+        sharedCheckout,
+        locale,
+        resolve: m,
+      }),
+    [parsed, comments, sharedCheckout, locale, m],
   );
 
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
@@ -399,7 +407,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       scrollToChangedFile(file.id);
     });
   };
-  const filesRevision = `${sectionKey}:${data.files.length}:${viewed.size}:${selectedFileId ?? ""}`;
+  const notes = data.files.flatMap((file) => (file.note ? [file.id, file.note] : []));
+  const filesRevision = `${sectionKey}:${data.files.length}:${viewed.size}:${selectedFileId ?? ""}:${notes.join()}`;
   const inspectorConfig: SplitInspectorConfig | null =
     !canUseInspector || data.files.length === 0
       ? null

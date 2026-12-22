@@ -144,6 +144,7 @@ import { DiffFileStatus } from "./diffs/DiffFileStatus";
 import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
 import {
   isRelativePathInsideFolder,
+  otherChangesLabel,
   repositorySectionForPath,
   threadChangedRepositories,
   threadGitRepositories,
@@ -223,6 +224,7 @@ const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
 const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
   filePath,
   workspaceRoot,
+  otherChanges,
   hasStat,
   error,
   truncated,
@@ -230,6 +232,7 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
 }: {
   filePath: string;
   workspaceRoot: string | undefined;
+  otherChanges: string | undefined;
   hasStat: boolean;
   error: boolean;
   truncated: boolean;
@@ -242,6 +245,19 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
       </span>
       {hasStat && (error || truncated) ? (
         <DiffFileStatus error={error} retry={() => onRetry(filePath)} />
+      ) : null}
+      {otherChanges ? (
+        <SharedTooltipTrigger
+          render={
+            <span
+              data-diff-file-note
+              className="min-w-0 truncate text-2xs leading-4 text-muted-foreground"
+            />
+          }
+          label={otherChanges}
+        >
+          {otherChanges}
+        </SharedTooltipTrigger>
       ) : null}
     </>
   );
@@ -1066,6 +1082,10 @@ export default function DiffPanel({
   );
   const allDiffFilesCollapsed = areAllDiffFilesCollapsed(shownFileKeys, collapsedDiffFileKeys);
   const diffLineStat = sourceLineStat ?? getDiffLineStat(renderableFiles);
+  const otherChangesOf = otherChangesLabel(
+    selectedTurn ? checkpointDiffData?.sharedCheckout : undefined,
+    messages,
+  );
   const fileTreeEntries = fileTreeOpen
     ? diffFileTreeEntries(shownFileEntries.map((entry) => entry.fileDiff))
     : EMPTY_FILE_TREE_ENTRIES;
@@ -2049,7 +2069,8 @@ export default function DiffPanel({
             ) : lazySource || renderablePatch?.kind === "files" ? (
               <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div
-                  className="min-h-0 min-w-0 flex-1"
+                  // Where a file name and its note do not both fit, the note is cut short first.
+                  className="min-h-0 min-w-0 flex-1 [&_[slot]:has(>[data-diff-file-note])]:flex [&_[slot]:has(>[data-diff-file-note])]:min-w-22 [&_[slot]:has(>[data-diff-file-note])]:shrink-1000000 [&_[slot]:has(>[data-diff-file-note])]:items-center"
                   aria-keyshortcuts="Space Shift+Space"
                   onWheelCapture={codeViewReveal.cancel}
                   onTouchStartCapture={codeViewReveal.cancel}
@@ -2108,6 +2129,7 @@ export default function DiffPanel({
                         <DiffFileHeaderSuffix
                           filePath={path}
                           workspaceRoot={activeCwd}
+                          otherChanges={otherChangesOf?.(path)}
                           hasStat={fileStats.has(path)}
                           error={state?.error ?? false}
                           truncated={state?.truncated ?? false}
@@ -2174,6 +2196,7 @@ export default function DiffPanel({
                     <DiffFileTree
                       ariaLabel={gt`${{ section: reviewSectionTitle }} files`}
                       entries={fileTreeEntries}
+                      noteOf={otherChangesOf}
                       selectedPath={selectedFilePath}
                       revealRequestId={selectedFileRevealRequestId}
                       onSelectFile={revealDiffFile}

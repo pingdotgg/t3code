@@ -5,14 +5,17 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  EventId,
   NodeId,
   OrchestrationGetTurnDiffResult,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
   ProviderThreadId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
@@ -21,6 +24,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -31,7 +35,10 @@ import {
   makeRun,
   makeThread,
   runEvent,
+  TEST_PROVIDER_DRIVER,
+  TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
+  turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
@@ -902,4 +909,331 @@ it.effect("resolves full-thread and multi-turn diffs after initializing Git mid-
       }),
     ),
   );
+});
+
+const minute = (minutes: number) => DateTime.add(NOW, { minutes });
+
+/** Three turns in one folder, captured at minutes 10, 20 and 30; a baseline is never earlier. */
+const seedThreeTurns = (tid: ThreadId, cwd: string, snapshotAt?: DateTime.Utc) => {
+  const scopeId = CheckpointScopeId.make(`scope:${tid}`);
+  const ordinals = [1, 2, 3];
+  return seedCheckpointThread({
+    threadId: tid,
+    runs: ordinals.map((ordinal) =>
+      makeRun(tid, RunId.make(`run:${tid}:${ordinal}`), minute(ordinal * 10 - 5), {
+        ordinal,
+        completedAt: minute(ordinal * 10),
+      }),
+    ),
+    scopes: [makeCheckpointScope(tid, scopeId, NOW, { cwd })],
+    checkpoints: ordinals.map((ordinal) =>
+      makeCheckpoint(tid, scopeId, ordinal, minute(ordinal * 10), {
+        runId: RunId.make(`run:${tid}:${ordinal}`),
+        appRunOrdinal: ordinal,
+        ...(snapshotAt === undefined || ordinal !== 2 ? {} : { snapshotAt }),
+      }),
+    ),
+  });
+};
+
+it.effect("marks a turn only when another thread's run could have changed its folder", () => {
+  // Turn 2 spans minutes 10 to 20.
+  const peers: ReadonlyArray<{
+    readonly name: string;
+    readonly run: Partial<OrchestrationV2Run>;
+    readonly cwd?: string;
+    readonly snapshotAt?: DateTime.Utc;
+    readonly shared: boolean;
+  }> = [
+    { name: "running", run: { status: "running", startedAt: minute(1) }, shared: true },
+    { name: "ended in it", run: { startedAt: minute(1), completedAt: minute(11) }, shared: true },
+    {
+      name: "cancelled after starting",
+      run: { status: "cancelled", startedAt: minute(12), completedAt: minute(13) },
+      shared: true,
+    },
+    { name: "ended before", run: { startedAt: minute(1), completedAt: minute(9) }, shared: false },
+    {
+      name: "started after",
+      run: { startedAt: minute(21), completedAt: minute(22) },
+      shared: false,
+    },
+    {
+      name: "started while the snapshot waited for the folder",
+      run: { startedAt: minute(21), completedAt: minute(22) },
+      snapshotAt: minute(23),
+      shared: true,
+    },
+    { name: "queued", run: { status: "queued" }, shared: false },
+    {
+      name: "cancelled in the queue",
+      run: { status: "cancelled", startedAt: null, completedAt: minute(15) },
+      shared: false,
+    },
+    {
+      name: "another folder",
+      run: { status: "running", startedAt: minute(1) },
+      cwd: "/elsewhere",
+      shared: false,
+    },
+  ];
+  return Effect.gen(function* () {
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    for (const [index, peer] of peers.entries()) {
+      const tid = ThreadId.make(`thread:shared:${index}`);
+      const peerId = ThreadId.make(`thread:peer:${index}`);
+      yield* seedThreeTurns(tid, `/shared/${index}`, peer.snapshotAt);
+      yield* seedCheckpointThread({
+        threadId: peerId,
+        runs: [makeRun(peerId, RunId.make(`run:${peerId}`), NOW, peer.run)],
+        scopes: [
+          makeCheckpointScope(peerId, CheckpointScopeId.make(`scope:${peerId}`), NOW, {
+            cwd: peer.cwd ?? `/shared/${index}`,
+          }),
+        ],
+        checkpoints: [],
+      });
+      const turn = yield* query.getTurnDiff({ threadId: tid, fromTurnCount: 1, toTurnCount: 2 });
+      assert.strictEqual(turn.sharedCheckout !== undefined, peer.shared, peer.name);
+    }
+  }).pipe(Effect.provide(queryLayer({})));
+});
+
+it.effect(
+  "lists the edits this thread's provider completed in the range, or no split at all",
+  () => {
+    const childId = ThreadId.make("thread:checkpoint-diff-v2:child");
+    const peerId = ThreadId.make("thread:checkpoint-diff-v2:peer");
+    return Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+      yield* seedThreeTurns(threadId, "/repo");
+      yield* projections.apply(threadCreatedEvent("seed:child", makeThread(childId, NOW)));
+      yield* seedCheckpointThread({
+        threadId: peerId,
+        runs: [makeRun(peerId, RunId.make("run:peer"), NOW, { status: "running" })],
+        scopes: [makeCheckpointScope(peerId, CheckpointScopeId.make("scope:peer"), NOW)],
+        checkpoints: [],
+      });
+      yield* projections.apply({
+        id: EventId.make("seed:subagent"),
+        type: "subagent.updated",
+        threadId,
+        occurredAt: NOW,
+        payload: {
+          id: NodeId.make("node:subagent"),
+          threadId,
+          runId: null,
+          parentNodeId: NodeId.make("node:parent"),
+          origin: "provider_native",
+          createdBy: "agent",
+          driver: TEST_PROVIDER_DRIVER,
+          providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+          providerThreadId: null,
+          childThreadId: childId,
+          nativeTaskRef: null,
+          prompt: "",
+          title: null,
+          model: null,
+          status: "running",
+          result: null,
+          startedAt: NOW,
+          completedAt: null,
+          updatedAt: NOW,
+        },
+      });
+      const edits: ReadonlyArray<
+        readonly [
+          thread: ThreadId,
+          turn: number | null,
+          at: number,
+          edit: Partial<Extract<OrchestrationV2TurnItem, { type: "file_change" }>>,
+        ]
+      > = [
+        [threadId, 1, 6, { fileName: "turn-1.ts" }],
+        [threadId, 2, 16, { fileName: "src/turn-2.ts" }],
+        [threadId, 3, 26, { fileName: "/repo/turn-3.ts" }],
+        [
+          threadId,
+          3,
+          26,
+          {
+            fileName: "2 files",
+            changes: [
+              { operation: "rename", path: "new.ts", oldPath: "old.ts" },
+              { operation: "delete", path: "gone.ts" },
+            ],
+          },
+        ],
+        [threadId, 3, 27, { fileName: "failed.ts", status: "failed" }],
+        [threadId, 3, 27, { fileName: "/outside.ts" }],
+        [childId, null, 7, { fileName: "earlier-subagent.ts" }],
+        [childId, null, 27, { fileName: "subagent.ts" }],
+        [peerId, null, 27, { fileName: "peer.ts" }],
+      ];
+      for (const [index, [tid, turn, at, edit]] of edits.entries()) {
+        yield* projections.apply(
+          turnItemUpdatedEvent(`seed:edit:${index}`, {
+            id: TurnItemId.make(`item:edit:${index}`),
+            threadId: tid,
+            runId: turn === null ? null : RunId.make(`run:${tid}:${turn}`),
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: index,
+            status: "completed",
+            title: null,
+            startedAt: minute(at),
+            completedAt: minute(at),
+            updatedAt: minute(at),
+            type: "file_change",
+            fileName: "",
+            ...edit,
+          }),
+        );
+      }
+
+      const range = { threadId, fromTurnCount: 1, toTurnCount: 3 };
+      const { sharedCheckout, ...plain } = yield* query.getTurnDiff(range);
+      assert.sameMembers(
+        [...(sharedCheckout?.editedPaths ?? [])],
+        ["src/turn-2.ts", "turn-3.ts", "new.ts", "old.ts", "gone.ts", "subagent.ts"],
+      );
+
+      // Rows it cannot read cost the split, never the diff.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{'
+      WHERE turn_item_id = 'item:edit:1'`;
+      assert.deepEqual(yield* query.getTurnDiff(range), plain);
+    }).pipe(Effect.provide(queryLayer({})));
+  },
+);
+
+/** Another thread at work in `cwd` throughout, and edits this thread's provider reported in turn 2. */
+const seedPeerAndEdits = Effect.fnUntraced(function* (cwd: string, edits: ReadonlyArray<string>) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const peerId = ThreadId.make("thread:checkpoint-diff-v2:peer");
+  yield* seedCheckpointThread({
+    threadId: peerId,
+    runs: [makeRun(peerId, RunId.make("run:peer"), NOW, { status: "running" })],
+    scopes: [makeCheckpointScope(peerId, CheckpointScopeId.make("scope:peer"), NOW, { cwd })],
+    checkpoints: [],
+  });
+  for (const [index, fileName] of edits.entries()) {
+    yield* projections.apply(
+      turnItemUpdatedEvent(`seed:own:${index}`, {
+        id: TurnItemId.make(`item:own:${index}`),
+        threadId,
+        runId: RunId.make(`run:${threadId}:2`),
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: index,
+        status: "completed",
+        title: null,
+        startedAt: minute(16),
+        completedAt: minute(16),
+        updatedAt: minute(16),
+        type: "file_change",
+        fileName,
+      }),
+    );
+  }
+});
+
+it.effect("follows a link to the thread's folder, never one inside it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    const temporary = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
+    const real = path.join(temporary, "real");
+    const linked = path.join(temporary, "linked");
+    yield* fs.makeDirectory(path.join(real, ".git"), { recursive: true });
+    yield* fs.makeDirectory(path.join(real, "one"));
+    yield* fs.symlink(real, linked);
+    yield* fs.writeFileString(path.join(real, "one", "x.ts"), "");
+    yield* fs.symlink(path.join(real, "one"), path.join(real, "alias"));
+    yield* seedThreeTurns(threadId, linked);
+    yield* seedPeerAndEdits(real, [
+      path.join(linked, "a.ts"),
+      path.join(real, "b.ts"),
+      "c.ts",
+      "alias/x.ts",
+    ]);
+    const turn = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+    // The link inside may point elsewhere by now, or may have when the edit was made.
+    assert.sameMembers(
+      [...(turn.sharedCheckout?.editedPaths ?? [])],
+      ["a.ts", "b.ts", "c.ts", "alias/x.ts"],
+    );
+  }).pipe(Effect.scoped, Effect.provide(queryLayer({}))),
+);
+
+it.effect("confirms no name that also stands for a file only another thread edited", () => {
+  // Below a checkout's root, `lib/x` is `lib/x` in the checkout's patch and `app/lib/x` in the
+  // repository's. A name can also hold ` b/`, which Git leaves unquoted in a header.
+  const patchOf = (...files: ReadonlyArray<string>) =>
+    files.map((file) => `diff --git a/${file} b/${file}\n`).join("");
+  const layer = queryLayer({
+    diffCheckpoints: ({ cwd, format }) =>
+      Effect.succeed(
+        format === "numstat"
+          ? "1\t0\tfile\0"
+          : cwd.endsWith("lib")
+            ? patchOf("peer-in-repository", "peer b/in-checkout", "both", "own")
+            : patchOf("lib/peer b/in-checkout", "lib/both"),
+      ),
+  });
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const root = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
+    const app = path.join(root, "app");
+    const library = path.join(app, "lib");
+    yield* fs.makeDirectory(path.join(root, ".git"));
+    yield* fs.makeDirectory(path.join(library, ".git"), { recursive: true });
+    yield* seedThreeTurns(threadId, app);
+    const scopeId = CheckpointScopeId.make("scope:library");
+    yield* projections.apply(
+      checkpointScopeCreatedEvent(
+        "seed:library",
+        makeCheckpointScope(threadId, scopeId, NOW, {
+          kind: "manual",
+          advancesAppRunCount: false,
+          cwd: library,
+          label: "lib",
+          repositoryPath: library,
+        }),
+      ),
+    );
+    for (const ordinal of [1, 2]) {
+      yield* projections.apply(
+        checkpointCapturedEvent(
+          `seed:library:${ordinal}`,
+          makeCheckpoint(threadId, scopeId, ordinal, NOW, {
+            runId: ordinal === 1 ? null : RunId.make(`run:${threadId}:2`),
+          }),
+        ),
+      );
+    }
+    yield* seedPeerAndEdits(root, [
+      path.join(root, "lib", "peer-in-repository"),
+      path.join(library, "peer b/in-checkout"),
+      path.join(root, "lib", "both"),
+      path.join(library, "both"),
+      path.join(library, "own"),
+    ]);
+    const turn = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+    assert.deepEqual(
+      turn.sharedCheckout?.editedPaths.filter((name) => name.startsWith("lib/")),
+      ["lib/both", "lib/own"],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer));
 });

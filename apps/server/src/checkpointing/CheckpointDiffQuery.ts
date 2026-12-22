@@ -9,11 +9,20 @@ import {
   type ThreadId,
   type ThreadTurnRepositoryDiff,
 } from "@t3tools/contracts";
+import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import {
+  isSameOrInsideProjectPath,
+  isWindowsAbsolutePath,
+  isWslSharePath,
+  normalizeProjectPathForComparison,
+} from "@t3tools/shared/path";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -22,7 +31,7 @@ import {
   checkpointRefForScopeOrdinal,
   nestedScopePaths,
 } from "../orchestration-v2/CheckpointService.ts";
-import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import {
   CheckpointDiffResultInvalidError,
@@ -93,7 +102,7 @@ function buildTurnDiffResult(
   };
 }
 
-type ContextCheckpoint = ProjectionCheckpointContext["checkpoints"][number];
+type ContextCheckpoint = ProjectionStore.ProjectionCheckpointContext["checkpoints"][number];
 
 /**
  * A repository's checkpoints for a turn range. Only turns that changed it are recorded, each with
@@ -117,13 +126,149 @@ function repositoryDiffRange(
   return from === undefined || to === undefined || from === to ? undefined : { from, to };
 }
 
+/**
+ * No later than the snapshot behind a baseline checkpoint. A run's own checkpoint says when it was
+ * captured, but a baseline row only says when the next run was requested. When the runs before it
+ * were steered into an earlier run, its ref is a copy of that earlier run's checkpoint.
+ */
+function baselineSnapshotAt(
+  projection: ProjectionStore.ProjectionCheckpointContext,
+  baseline: ContextCheckpoint,
+): string {
+  const cancelled = new Set(
+    projection.runs.filter((run) => run.status === "cancelled").map((run) => run.ordinal),
+  );
+  let ordinal = baseline.ordinalWithinScope;
+  const capturedBy = (at: number) =>
+    projection.checkpoints.find(
+      (checkpoint) =>
+        checkpoint.scopeId === baseline.scopeId &&
+        checkpoint.ordinalWithinScope === at &&
+        checkpoint.runId !== null,
+    );
+  while (cancelled.has(ordinal) && capturedBy(ordinal) === undefined) ordinal -= 1;
+  const captured = capturedBy(ordinal);
+  if (captured !== undefined && captured.capturedAt < baseline.capturedAt) {
+    return captured.capturedAt;
+  }
+  return baseline.capturedAt;
+}
+
+/**
+ * The files a patch lists, as `caseKey` spells them. Git leaves a name that holds ` b/` unquoted, so
+ * every way to read a header counts.
+ */
+function patchFileNames(patch: string, caseKey: (name: string) => string): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const [header] of patch.matchAll(/^diff --git [^\r\n]+/gm)) {
+    const quoted = header.endsWith('"') ? header.lastIndexOf(' "b/') : -1;
+    const line = caseKey(
+      quoted === -1 ? header : ` ${unquoteGitPatchPath(header.slice(quoted + 1))}`,
+    );
+    for (let at = line.indexOf(" b/"); at !== -1; at = line.indexOf(" b/", at + 1)) {
+      names.add(line.slice(at + 3));
+    }
+  }
+  return names;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const checkpointStore = yield* CheckpointStore.CheckpointStore;
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
+  const canonicalPath = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)));
+
+  // Git names files from the checkout's root even when the provider runs in a folder below it. A
+  // nested worktree has its own `.git`, so it does not share its parent's changes.
+  const checkoutRoot = Effect.fnUntraced(function* (cwd: string) {
+    const exists = (target: string) =>
+      fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
+    // The parents of a removed worktree say nothing about which checkout it was.
+    if (!(yield* exists(cwd))) return cwd;
+    for (let folder = cwd; ; folder = path.dirname(folder)) {
+      if (yield* exists(path.join(folder, ".git"))) return folder;
+      if (path.dirname(folder) === folder) return cwd;
+    }
+  });
+
+  // Git cannot tell who changed a file, so a range another thread worked through is only marked
+  // with the files this thread's provider reported editing. Read once the patch is built, so no
+  // message or checkpoint waits on it.
+  const sharedCheckout = Effect.fn("CheckpointDiffQuery.sharedCheckout")(function* (
+    cwd: string,
+    range: ProjectionStore.ProjectionTurnRange,
+    threadDiff: string,
+    repositories: ReadonlyArray<ThreadTurnRepositoryDiff>,
+  ) {
+    const others = yield* projections.getOverlappingFolders(range);
+    if (others.length === 0) return {};
+    const folder = yield* canonicalPath(cwd);
+    const root = yield* checkoutRoot(folder);
+    const comparable = normalizeProjectPathForComparison;
+    const repositoryFolders = yield* Effect.forEach(repositories, ({ relativePath }) =>
+      canonicalPath(path.resolve(cwd, relativePath)),
+    );
+    const checkouts = new Set([root, ...repositoryFolders].map(comparable));
+    const shared = yield* Effect.findFirst(others, (other) =>
+      Effect.flatMap(canonicalPath(other), checkoutRoot).pipe(
+        Effect.map((otherRoot) => checkouts.has(comparable(otherRoot))),
+      ),
+    );
+    if (Option.isNone(shared)) return {};
+
+    // Only the checkout itself is resolved, for a thread that reaches it through a link. A link
+    // inside it may have pointed elsewhere when the edit was made, so that edit confirms no file.
+    const spelledRoot = path.resolve(cwd, path.relative(folder, root));
+    const roots =
+      comparable(yield* canonicalPath(spelledRoot)) === comparable(root)
+        ? [root, spelledRoot]
+        : [root];
+    const fromRoot = (target: string) => {
+      const base = roots.find((candidate) => isSameOrInsideProjectPath(candidate, target));
+      return base === undefined ? target : path.resolve(root, path.relative(base, target));
+    };
+    const ignoreCase = isWindowsAbsolutePath(cwd) && !isWslSharePath(cwd);
+    const caseKey = (value: string) => (ignoreCase ? value.toLowerCase() : value);
+    // Git names the checkout's files from its root; a repository's are listed from the thread's
+    // folder. So one name can stand for a file in each.
+    const patches = [
+      { relativePath: "", folder: root, diff: threadDiff },
+      ...repositories.map(({ relativePath, diff }) => ({
+        relativePath,
+        folder: fromRoot(path.resolve(cwd, relativePath)),
+        diff,
+      })),
+    ].map(({ relativePath, folder, diff }) => ({
+      folder,
+      prefix: relativePath && `${relativePath}/`,
+      names: repositories.length === 0 ? new Set<string>() : patchFileNames(diff, caseKey),
+    }));
+    const edits = (yield* projections.getRangeFileEdits(range)).map((edit) =>
+      fromRoot(path.resolve(cwd, edit)),
+    );
+    const edited = new Set(edits.map(caseKey));
+    const standsForAnotherFile = (name: string) =>
+      patches.some(({ folder, prefix, names }) => {
+        if (!name.startsWith(caseKey(prefix))) return false;
+        const file = name.slice(caseKey(prefix).length);
+        return names.has(file) && !edited.has(caseKey(path.resolve(folder, file)));
+      });
+    const editedPaths = new Set<string>();
+    for (const file of edits) {
+      for (const { folder, prefix } of patches) {
+        if (!isSameOrInsideProjectPath(folder, file)) continue;
+        const name = prefix + path.relative(folder, file).split(path.sep).join("/");
+        if (!standsForAnotherFile(caseKey(name))) editedPaths.add(name);
+      }
+    }
+    return { sharedCheckout: { editedPaths: [...editedPaths], ignoreCase } };
+  });
 
   interface Comparison {
     readonly cwd: string;
@@ -193,7 +338,7 @@ export const make = Effect.gen(function* () {
   // read: a marker-only section cannot be parsed and makes clients show the whole turn as raw
   // text. The last patch returned carries the marker when authored changes are left out.
   const repositoryDiffs = Effect.fn("CheckpointDiffQuery.repositoryDiffs")(function* (input: {
-    readonly projection: ProjectionCheckpointContext;
+    readonly projection: ProjectionStore.ProjectionCheckpointContext;
     readonly threadCwd: string;
     readonly fromTurnCount: number;
     readonly toTurnCount: number;
@@ -394,7 +539,10 @@ export const make = Effect.gen(function* () {
             Effect.provideService(Path.Path, path),
           )
         : undefined;
-      const withRepositories = Effect.fnUntraced(function* (diff: string) {
+      const withRepositories = Effect.fnUntraced(function* (
+        diff: string,
+        fromCheckpointRef?: CheckpointRef,
+      ) {
         const withTracked =
           nested === undefined
             ? undefined
@@ -407,11 +555,42 @@ export const make = Effect.gen(function* () {
                 nested,
                 threadDiff: diff,
               });
-        const turnDiff = buildTurnDiffResult(
-          input,
-          withTracked?.threadDiff ?? diff,
-          withTracked?.repositories,
+        const repositories = withTracked?.repositories;
+        const baseline = projection.checkpoints.find((checkpoint) =>
+          // A thread folder that is not a Git repository has no ref to compare from.
+          fromCheckpointRef === undefined
+            ? checkpoint.scopeId === toCheckpoint.scopeId &&
+              checkpoint.ordinalWithinScope === input.fromTurnCount
+            : checkpoint.ref === fromCheckpointRef,
         );
+        const shared =
+          baseline === undefined || toCheckpoint.runId === null || (!diff && !repositories?.length)
+            ? {}
+            : yield* sharedCheckout(
+                toScope.cwd,
+                {
+                  threadId: input.threadId,
+                  afterOrdinal: baseline.ordinalWithinScope,
+                  throughOrdinal: toCheckpoint.ordinalWithinScope,
+                  since: baselineSnapshotAt(projection, baseline),
+                  until: toCheckpoint.snapshotAt ?? toCheckpoint.capturedAt,
+                },
+                withTracked?.threadDiff ?? diff,
+                repositories ?? [],
+              ).pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterrupts(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning("checkpoint shared checkout lookup failed", {
+                        threadId: input.threadId,
+                        cause: Cause.pretty(cause),
+                      }).pipe(Effect.as({})),
+                ),
+              );
+        const turnDiff = {
+          ...buildTurnDiffResult(input, withTracked?.threadDiff ?? diff, repositories),
+          ...shared,
+        };
         if (!isTurnDiffResult(turnDiff)) {
           return yield* new CheckpointDiffResultInvalidError({
             operation,
@@ -520,7 +699,7 @@ export const make = Effect.gen(function* () {
         },
         CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
       );
-      return yield* withRepositories(diff);
+      return yield* withRepositories(diff, fromCheckpointRef);
     },
   );
 

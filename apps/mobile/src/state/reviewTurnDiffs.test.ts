@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationGetTurnDiffResult, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 
@@ -12,7 +12,10 @@ const threadId = ThreadId.make("thread-1");
 
 const answer = (
   registry: AtomRegistry.AtomRegistry,
-  range: { fromTurnCount: number; toTurnCount: number; diff: string },
+  range: Pick<
+    OrchestrationGetTurnDiffResult,
+    "fromTurnCount" | "toTurnCount" | "diff" | "sharedCheckout"
+  >,
   ignoreWhitespace = false,
 ) =>
   recordReviewTurnDiffAnswer(
@@ -93,7 +96,10 @@ describe("recordReviewTurnDiffAnswer", () => {
     Effect.gen(function* () {
       const registry = AtomRegistry.make();
       yield* answer(registry, { fromTurnCount: 0, toTurnCount: 1, diff: "turn one" });
-      yield* answer(registry, { fromTurnCount: 1, toTurnCount: 2, diff: "turn two" });
+      const second = { fromTurnCount: 1, toTurnCount: 2, diff: "turn two" };
+      const sharedCheckout = { editedPaths: ["a.ts"], ignoreCase: false };
+      yield* answer(registry, second);
+      yield* answer(registry, { ...second, sharedCheckout });
 
       // A disconnected sheet mounts no turn query; every loaded turn still has its diff.
       const cached = registry.get(lastReviewTurnDiffsAtom(environmentId, threadId));
@@ -102,7 +108,11 @@ describe("recordReviewTurnDiffAnswer", () => {
           [{ checkpointTurnCount: 1 }, { checkpointTurnCount: 2 }, { checkpointTurnCount: 3 }],
           cached,
         ),
-      ).toEqual({ "turn:1": "turn one", "turn:2": "turn two", "turn:3": undefined });
+      ).toEqual({
+        "turn:1": { diff: "turn one" },
+        "turn:2": { diff: "turn two", sharedCheckout },
+        "turn:3": undefined,
+      });
       registry.dispose();
     }),
   );

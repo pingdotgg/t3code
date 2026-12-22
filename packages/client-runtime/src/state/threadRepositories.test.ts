@@ -16,6 +16,7 @@ import { deriveThreadCheckpointSummaries } from "./threadCheckpoints.ts";
 import {
   addableTaskFolderRepositories,
   deriveTurnRepositoryChanges,
+  otherChangesLabel,
   repositoryCheckpointScopeIds,
   repositoryFilePath,
   repositorySectionForPath,
@@ -444,6 +445,18 @@ describe("turnDiffSections", () => {
     expect(repositorySectionForPath(sections, "../shared/x.ts")?.path).toBe("x.ts");
     expect(repositorySectionForPath(sections, "README.md")).toBeNull();
     expect(repositorySectionForPath(sections, "apiary/x.ts")).toBeNull();
+  });
+});
+
+describe("otherChangesLabel", () => {
+  it("labels each file of a shared turn whose path is not among this thread's edits", () => {
+    const labeled = (editedPaths: ReadonlyArray<string>, ignoreCase = false) =>
+      ["README.md", "src/App.ts"].map(otherChangesLabel({ editedPaths, ignoreCase })!);
+    const other = "Other changes in this folder";
+    expect(labeled(["src/app.ts", "README.md", "gone.ts"])).toEqual([undefined, other]);
+    expect(labeled(["src/app.ts"], true)).toEqual([other, undefined]);
+    // A server without the field, or no other thread at work, leaves the list as it was.
+    expect(otherChangesLabel(undefined)).toBeUndefined();
   });
 });
 

@@ -48,7 +48,7 @@ Select **Cancel** during **Push** or **Commit & push** to stop the action. This 
 
 ## Review turn changes
 
-A turn's diff shows only that turn's own edits, commits, and conflict fixes—excluding unrelated files brought in by a pull, merge, or rebase. Use the branch comparison to view everything changed against your base branch.
+A turn's diff shows what changed in the thread's folder during that turn, excluding unrelated files brought in by a pull, merge, or rebase. If another thread worked in the same folder meanwhile, files this thread's agent did not report editing are marked **Other changes in this folder**. They can include files this thread changed with a command. Line counts cover every change to a file. Edits you make yourself while no other thread is working are not marked. Use the branch comparison to view everything changed against your base branch.
 
 - **Commits view** (web/desktop): Switch the Diff pane source picker to **Commits** to inspect the latest 100 local commits one by one.
 - **Commit links**: Links to local commits open in the Diff pane (follows **Settings → Diffs → Open pull requests in T3 Code**; `Cmd/Ctrl+Click` opens in browser).

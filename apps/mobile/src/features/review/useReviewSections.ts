@@ -32,6 +32,7 @@ import {
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
   reviewTurnDiffsBySectionId,
+  type ReviewTurnDiff,
   type ReviewGitSectionKind,
   type ReviewSectionItem,
 } from "./reviewModel";
@@ -41,7 +42,7 @@ const NO_GIT_SECTIONS_ATOM = Atom.make<ReadonlyArray<ReviewDiffPreviewSource>>([
   Atom.keepAlive,
   Atom.withLabel("mobile:review:git-sections:null"),
 );
-const NO_TURN_DIFFS_ATOM = Atom.make<Readonly<Record<number, string>>>({}).pipe(
+const NO_TURN_DIFFS_ATOM = Atom.make<Readonly<Record<number, ReviewTurnDiff>>>({}).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:review:turn-diffs:null"),
 );
@@ -175,6 +176,9 @@ export function useReviewSections(input: {
         ? {
             ...section,
             diff: activeTurnDiffText ?? section.diff,
+            sharedCheckout: activeTurnDiffData
+              ? activeTurnDiffData.sharedCheckout
+              : section.sharedCheckout,
             isLoading: activeTurnDiff.isPending,
           }
         : section;

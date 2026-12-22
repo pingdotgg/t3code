@@ -1,9 +1,12 @@
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentId, OrchestrationGetTurnDiffResult, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
-const EMPTY_TURN_DIFFS = Object.freeze<Readonly<Record<number, string>>>({});
+import type { ReviewTurnDiff } from "../features/review/reviewModel";
+
+const EMPTY_TURN_DIFFS = Object.freeze<Readonly<Record<number, ReviewTurnDiff>>>({});
 
 // The last answered diff of each single turn, keyed by its turn count, so review keeps showing
 // turns it already loaded while the environment is disconnected and no turn query is mounted.
@@ -34,7 +37,7 @@ export const recordReviewTurnDiffAnswer = (
     }
     const atom = lastReviewTurnDiffsAtom(target.environmentId, value.threadId);
     const current = registry.get(atom);
-    const diff = reviewTurnDiffText(value);
-    if (current[value.toTurnCount] === diff) return;
-    registry.set(atom, { ...current, [value.toTurnCount]: diff });
+    const next = { diff: reviewTurnDiffText(value), sharedCheckout: value.sharedCheckout };
+    if (Equal.equals(current[value.toTurnCount], next)) return;
+    registry.set(atom, { ...current, [value.toTurnCount]: next });
   });

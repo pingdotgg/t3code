@@ -1881,6 +1881,8 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   files: Schema.Array(OrchestrationV2CheckpointFileSummary),
   filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
   capturedAt: Schema.DateTimeUtc,
+  /** When a run's snapshot existed. `capturedAt` is before the capture waited on the folder's lock. */
+  snapshotAt: Schema.optionalKey(Schema.DateTimeUtc),
 });
 export type OrchestrationV2Checkpoint = typeof OrchestrationV2Checkpoint.Type;
 
@@ -3301,6 +3303,7 @@ export type OrchestrationV2ConversationMessageJson =
 export const OrchestrationV2CheckpointJson = OrchestrationV2Checkpoint.mapFields((fields) => ({
   ...fields,
   capturedAt: Schema.DateTimeUtcFromString,
+  snapshotAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2CheckpointJson = typeof OrchestrationV2CheckpointJson.Type;
 

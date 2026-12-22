@@ -211,6 +211,7 @@ export const layer: Layer.Layer<
           ],
           { concurrency: 2 },
         );
+      const snapshotAt = yield* DateTime.now;
       const commandId = CommandId.make(`command:effect:checkpoint.capture:${run.id}`);
       const checkpointEvent = (payload: OrchestrationV2Checkpoint) =>
         Effect.map(ids.allocate.event({ threadId: input.threadId, commandId }), (id) => ({
@@ -332,7 +333,7 @@ export const layer: Layer.Layer<
                 driver: providerThread.driver,
                 providerInstanceId: run.providerInstanceId,
                 occurredAt: capturedAt,
-                payload: checkpoint,
+                payload: { ...checkpoint, snapshotAt },
               },
               {
                 id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),

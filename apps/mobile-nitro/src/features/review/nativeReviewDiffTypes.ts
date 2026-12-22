@@ -12,6 +12,8 @@ export interface NativeReviewDiffFile {
   readonly language: string;
   readonly additions: number;
   readonly deletions: number;
+  /** Shown with the file, as for one another thread may have changed. */
+  readonly note?: string;
   readonly loadContents?: (signal?: AbortSignal) => Promise<NativeReviewDiffSource | null>;
 }
 

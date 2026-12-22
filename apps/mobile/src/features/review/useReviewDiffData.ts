@@ -352,6 +352,7 @@ export function useReviewDiffData(input: {
   const nativeReviewDiffData = getCachedNativeReviewDiffData({
     parsedDiff: fileFilter.parsed,
     comments: selectedSectionInlineComments,
+    sharedCheckout: selectedSection?.sharedCheckout,
     locale,
     resolve: messages,
   });

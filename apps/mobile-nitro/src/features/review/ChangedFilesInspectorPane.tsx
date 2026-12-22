@@ -31,6 +31,7 @@ export interface ChangedInspectorFile {
   readonly path: string;
   readonly additions: number;
   readonly deletions: number;
+  readonly note?: string;
 }
 
 type Rows = {
@@ -84,6 +85,11 @@ function ChangedFileRow(props: Rows["file"]) {
               {dir}
             </Text>
           ) : null}
+          {file.note ? (
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+              {file.note}
+            </Text>
+          ) : null}
         </View>
         <Text fontSize={12} fontWeight="semibold" color={theme.online}>{`+${file.additions}`}</Text>
         <Text fontSize={12} fontWeight="semibold" color={theme.danger}>{`−${file.deletions}`}</Text>
@@ -125,6 +131,7 @@ export function ChangedFilesInspectorPane(props: {
           file: (left, right) =>
             left.data.file.id === right.data.file.id &&
             left.data.file.path === right.data.file.path &&
+            left.data.file.note === right.data.file.note &&
             left.data.file.additions === right.data.file.additions &&
             left.data.file.deletions === right.data.file.deletions &&
             left.data.viewed === right.data.viewed &&

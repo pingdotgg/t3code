@@ -1,4 +1,4 @@
-import type { GitStatusEntry } from "@pierre/trees";
+import type { FileTreeRowDecorationContext, GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { T, useGT } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
@@ -34,8 +34,14 @@ export type { DiffFileTreeEntry } from "./diffFileTree.logic";
 // including folders from later diff pages once they load again.
 const collapsedDirectoriesByExpansionKey = new Map<string, ReadonlyArray<string>>();
 
+// Pierre lays a row's note out as a flex box, which cuts long text at its start with no ellipsis.
+const DIFF_FILE_TREE_CSS = `${PIERRE_TREE_UNSAFE_CSS}
+[data-item-section="decoration"] > span { display: block; }`;
+
 interface DiffFileTreeProps {
   readonly entries: ReadonlyArray<DiffFileTreeEntry>;
+  /** Text at the end of a file's row, cut short when the row is narrow. */
+  readonly noteOf?: ((path: string) => string | undefined) | undefined;
   readonly expansionKey?: string | undefined;
   readonly onSelectFile: (path: string) => void;
   readonly selectedPath?: string | null;
@@ -48,6 +54,7 @@ interface DiffFileTreeProps {
 
 export function DiffFileTree({
   entries,
+  noteOf,
   expansionKey,
   onSelectFile,
   selectedPath = null,
@@ -94,6 +101,12 @@ export function DiffFileTree({
     }
   });
 
+  const drawnNoteOfRef = useRef(noteOf);
+  const renderRowDecoration = useStableCallback(({ item }: FileTreeRowDecorationContext) => {
+    if (item.kind === "directory") return null;
+    const note = noteOf?.(presented.selectionPath(item.path));
+    return note === undefined ? null : { text: note, title: note };
+  });
   const { model } = useFileTree({
     density: "compact",
     flattenEmptyDirectories: true,
@@ -101,9 +114,10 @@ export function DiffFileTree({
     icons,
     onSelectionChange: handleSelectionChange,
     paths: [],
+    renderRowDecoration,
     search: false,
     sort: ordering.sort,
-    unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
+    unsafeCSS: DIFF_FILE_TREE_CSS,
   });
   // The folders shown under expansionKey that already have their saved state applied.
   const appliedDirectories = useRef<{ key: string; paths: ReadonlySet<string> } | null>(null);
@@ -134,6 +148,13 @@ export function DiffFileTree({
   useEffect(() => {
     model.setIcons(icons);
   }, [icons, model]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the Pierre tree model draw its rows again when their notes change
+  useEffect(() => {
+    if (drawnNoteOfRef.current === noteOf) return;
+    drawnNoteOfRef.current = noteOf;
+    model.setComposition(model.getComposition());
+  }, [model, noteOf]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies path updates, ordering and git status to the imperative Pierre file tree model
   useEffect(() => {
@@ -229,7 +250,7 @@ export function DiffFileTree({
   }, [model, presented, revealRequestId, selectedPath]);
 
   return (
-    <div className={cn("flex min-h-0 flex-1 flex-col bg-background", className)}>
+    <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col bg-background", className)}>
       <div
         className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 text-xs text-muted-foreground in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent"
         data-surface-subheader

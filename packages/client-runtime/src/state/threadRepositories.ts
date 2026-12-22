@@ -12,12 +12,31 @@ import type {
   OrchestrationV2CheckpointScope,
   OrchestrationV2ThreadProjection,
   RunId,
+  OrchestrationGetTurnDiffResult,
   ThreadTurnRepositoryDiff,
   VcsStatusResult,
   WorkspaceFolder,
 } from "@t3tools/contracts";
 import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { fileBasename, isAbsolutePath } from "@t3tools/shared/path";
+
+export type SharedCheckout = NonNullable<OrchestrationGetTurnDiffResult["sharedCheckout"]>;
+
+/**
+ * Labels a turn's files when another thread worked in the same folder during the turn: each one
+ * this thread's provider did not report editing. Git cannot tell who changed those, so the label
+ * blames nobody and no file is left out. Undefined for any other turn.
+ */
+export function otherChangesLabel(
+  sharedCheckout: SharedCheckout | null | undefined,
+  resolve: (message: string) => string = mSource,
+): ((path: string) => string | undefined) | undefined {
+  if (sharedCheckout == null) return undefined;
+  const key = (path: string) => (sharedCheckout.ignoreCase ? path.toLowerCase() : path);
+  const editedPaths = new Set(sharedCheckout.editedPaths.map(key));
+  const label = resolve(msg("Other changes in this folder"));
+  return (path) => (editedPaths.has(key(path)) ? undefined : label);
+}
 
 type ChangedFiles = OrchestrationV2Checkpoint["files"];
 

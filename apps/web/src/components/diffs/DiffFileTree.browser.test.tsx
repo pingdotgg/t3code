@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
 import { render } from "../../../test/render";
 import { DiffFileTree } from "./DiffFileTree";
 
@@ -73,4 +74,28 @@ it("keeps a collapsed folder from a later page collapsed when that page loads ag
   await screen.rerender(paged(allPages));
   await vi.waitFor(() => expect(findTreeRow("late/")).not.toBeNull());
   expect(findTreeRow("late/a.ts")).toBeNull();
+});
+
+it("shows a file's note on its own row, and draws it again when the notes change", async () => {
+  const noted = (path?: string) => (
+    <div className="flex h-[400px] w-[300px]">
+      <DiffFileTree
+        ariaLabel="Files"
+        entries={[
+          { path: "src/one.ts", status: "modified" },
+          { path: "src/two.ts", status: "modified" },
+        ]}
+        noteOf={(file) => (file === path ? "Note" : undefined)}
+        onSelectFile={() => {}}
+      />
+    </div>
+  );
+  const notedRows = () =>
+    ["src/", "src/one.ts", "src/two.ts"].filter((path) =>
+      findTreeRow(path)?.textContent?.includes("Note"),
+    );
+  await using screen = await render(noted("src/one.ts"));
+  await vi.waitFor(() => expect(notedRows()).toEqual(["src/one.ts"]));
+  await screen.rerender(noted("src/two.ts"));
+  await vi.waitFor(() => expect(notedRows()).toEqual(["src/two.ts"]));
 });

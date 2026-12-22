@@ -23,6 +23,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
@@ -505,7 +506,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   checkpointStoreTestLayer({
                     isGitRepository: () => Effect.succeed(true),
                     hasCheckpointRef: () => Effect.succeed(true),
-                    captureCheckpoint: () => Effect.succeed(null),
+                    captureCheckpoint: () => TestClock.adjust("1 minute").pipe(Effect.as(null)),
                     diffCheckpoints: () => Effect.succeed(""),
                     listAuthoredPaths: () => Effect.succeed(null),
                   }),
@@ -519,6 +520,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       yield* CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
         service.execute({ threadId: lateThreadId, runId: lateRunId, scopeId: lateScopeId }),
       ).pipe(Effect.provide(layerCapture));
+
+      // Another thread's run may start while the snapshot waits, so its real time is kept too.
+      const { checkpoints } = yield* projectionStore.getThreadProjection(lateThreadId);
+      const snapshot = checkpoints.find(({ runId }) => runId === lateRunId);
+      assert.deepEqual(snapshot?.snapshotAt, yield* DateTime.now);
+      assert.notDeepEqual(snapshot?.snapshotAt, snapshot?.capturedAt);
 
       const baselines = (yield* Ref.get(committed)).flatMap((event) =>
         event.type === "checkpoint.captured" && event.payload.runId === null ? [event] : [],
@@ -743,6 +750,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               layerNode,
               layerCheckpointStore,
               Layer.succeed(ThreadManagement.ThreadManagementService, realThreads),
+              Layer.succeed(ProjectionStore.ProjectionStoreV2, projectionStore),
             ),
           ),
         ),

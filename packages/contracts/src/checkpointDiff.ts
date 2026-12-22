@@ -38,6 +38,14 @@ export const ThreadTurnDiff = TurnCountRange.mapFields(
     threadId: ThreadId,
     /** The thread folder's own patch; empty when that folder is not a Git repository. */
     diff: Schema.String,
+    /**
+     * Set when another thread's run used the same checkout during the range, so the patch may hold
+     * its changes too. `editedPaths` are files this thread's provider reported editing, named as in
+     * the patch; any other file may still be this thread's, edited by a command. Never hide one.
+     */
+    sharedCheckout: Schema.optionalKey(
+      Schema.Struct({ editedPaths: Schema.Array(Schema.String), ignoreCase: Schema.Boolean }),
+    ),
     /** Tracked repositories that changed in the range. Absent when the thread has none. */
     repositories: Schema.optionalKey(Schema.Array(ThreadTurnRepositoryDiff)),
   }),

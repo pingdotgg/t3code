@@ -352,6 +352,7 @@ interface ReviewNavigatorFile {
   readonly path: string;
   readonly additions: number;
   readonly deletions: number;
+  readonly note?: string;
 }
 
 const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
@@ -376,6 +377,7 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
       >
         {file.path}
       </Text>
+      {file.note ? <Text className="text-2xs text-foreground-muted">{file.note}</Text> : null}
       {file.additions > 0 || file.deletions > 0 ? (
         <View className="mt-1 flex-row gap-2">
           {file.additions > 0 ? (
