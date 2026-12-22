@@ -377,10 +377,38 @@ function isValidRange(value: string, start: number, end: number): boolean {
   );
 }
 
-function lineStartAt(value: string, index: number): number {
-  let start = 0;
-  for (let line = 0; line < index; line += 1) start = value.indexOf("\n", start) + 1;
-  return start;
+function lineStarts(value: string): number[] {
+  const starts = [0];
+  for (let start = 0; start < value.length;) {
+    const nextBreak = value.indexOf("\n", start);
+    if (nextBreak === -1) break;
+    start = nextBreak + 1;
+    starts.push(start);
+  }
+  return starts;
+}
+
+// Edits keep the same number of lines. The index updates line starts as edits move through the
+// selection, so moving many selected children does not repeatedly rescan the whole composer.
+class LineStartIndex {
+  private starts: number[];
+
+  constructor(value: string) {
+    this.starts = lineStarts(value);
+  }
+
+  at(index: number): number {
+    return this.starts[index] ?? this.starts[this.starts.length - 1] ?? 0;
+  }
+
+  shiftAfter(index: number, delta: number): void {
+    for (let line = index + 1; line < this.starts.length; line += 1)
+      this.starts[line] = this.starts[line]! + delta;
+  }
+
+  refresh(value: string): void {
+    this.starts = lineStarts(value);
+  }
 }
 
 // Applies a one-line edit to every list line the selection touches, as a single edit. A line
@@ -394,6 +422,7 @@ function editSelectedLines(
   editLine: (value: string, cursor: number, selectedEnd: number) => ComposerListEdit | null,
 ): ComposerListEdit | null {
   const tokens = inlineTokenRanges(value);
+  const originalLineStarts = lineStarts(value);
   const roots: Array<{ index: number; width: number }> = [];
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
@@ -402,18 +431,19 @@ function editSelectedLines(
   let endFromLineEnd = 0;
   let endAtLineStart = false;
   let lastSelected = 0;
-  for (let lineStart = 0, index = 0; lineStart <= value.length; index += 1) {
-    const nextBreak = value.indexOf("\n", lineStart);
-    const lineEnd = nextBreak === -1 ? value.length : nextBreak;
-    if (lineStart <= end && end <= lineEnd) {
+  for (let index = 0; index < originalLineStarts.length; index += 1) {
+    const lineStart = originalLineStarts[index]!;
+    const lineEnd = originalLineStarts[index + 1];
+    const lineEndOrValue = lineEnd === undefined ? value.length : lineEnd - 1;
+    if (lineStart <= end && end <= lineEndOrValue) {
       endLine = index;
-      endFromLineEnd = lineEnd - end;
+      endFromLineEnd = lineEndOrValue - end;
       endAtLineStart = end === lineStart;
     }
     // A selection ending at the start of a line does not select that line.
-    if (lineEnd >= start && lineStart < end) {
+    if (lineEndOrValue >= start && lineStart < end) {
       lastSelected = index;
-      const parsed = parseListMarker(value.slice(lineStart, lineEnd));
+      const parsed = parseListMarker(value.slice(lineStart, lineEndOrValue));
       if (parsed && (parsed.marker.indent || parsed.marker.kind === "ordered")) flatBullets = false;
       if (!parsed || isInsideInlineToken(tokens, lineStart)) {
         open.length = 0;
@@ -426,10 +456,10 @@ function editSelectedLines(
         open.push({ index, width, root: parent?.root ?? index });
       }
     }
-    if (nextBreak === -1 || lineStart > end) break;
-    lineStart = nextBreak + 1;
+    if (lineStart > end) break;
   }
   let next = value;
+  const currentLineStarts = new LineStartIndex(value);
   const shifts = new Map<number, number>();
   // Children follow their parent's content column, which moves further than its indent when
   // renumbering widens or narrows the marker (9. -> 10.).
@@ -438,13 +468,18 @@ function editSelectedLines(
   // Shifts are measured from the original text, where children's widths were recorded, because
   // an earlier edit can already have moved a line by renumbering its siblings.
   const shiftAt = (index: number) =>
-    contentColumnAt(next, lineStartAt(next, index)) -
-    contentColumnAt(value, lineStartAt(value, index));
+    contentColumnAt(next, currentLineStarts.at(index)) -
+    contentColumnAt(value, originalLineStarts[index] ?? value.length);
   const editAt = (index: number) => {
-    const lineStart = lineStartAt(next, index);
-    const edit = editLine(next, lineStart, currentLine(next, lineStartAt(next, lastSelected)).end);
+    const lineStart = currentLineStarts.at(index);
+    const edit = editLine(
+      next,
+      lineStart,
+      currentLine(next, currentLineStarts.at(lastSelected)).end,
+    );
     if (!edit) return;
     next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
+    currentLineStarts.refresh(next);
     shifts.set(index, shiftAt(index));
   };
   const moveChild = (child: (typeof children)[number]) => {
@@ -457,12 +492,11 @@ function editSelectedLines(
       shifts.set(child.index, 0);
       return;
     }
-    const lineStart = lineStartAt(next, child.index);
+    const lineStart = currentLineStarts.at(child.index);
     const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
-    next =
-      next.slice(0, lineStart) +
-      " ".repeat(Math.max(0, child.width + shift)) +
-      next.slice(indentEnd);
+    const replacementIndent = " ".repeat(Math.max(0, child.width + shift));
+    next = next.slice(0, lineStart) + replacementIndent + next.slice(indentEnd);
+    currentLineStarts.shiftAfter(child.index, replacementIndent.length - (indentEnd - lineStart));
     // Tab padding after the marker can widen or narrow as the line moves, so descendants
     // follow this line's own content column rather than its parent's shift.
     shifts.set(child.index, shiftAt(child.index));
@@ -483,6 +517,7 @@ function editSelectedLines(
       lines[index] = indent + lines[index];
     }
     next = lines.join("\n");
+    currentLineStarts.refresh(next);
   } else {
     roots.sort((left, right) => left.width - right.width || left.index - right.index);
     for (const root of roots) {
@@ -503,7 +538,7 @@ function editSelectedLines(
   ) {
     suffix += 1;
   }
-  const endLineStart = lineStartAt(next, endLine);
+  const endLineStart = currentLineStarts.at(endLine);
   const endLineBreak = next.indexOf("\n", endLineStart);
   const endLineEnd = endLineBreak === -1 ? next.length : endLineBreak;
   return {
