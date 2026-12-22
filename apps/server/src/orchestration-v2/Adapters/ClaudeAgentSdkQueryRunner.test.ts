@@ -7,7 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it, vi } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,7 +16,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -32,7 +31,6 @@ import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import * as LaunchedChild from "../../process/launchedChild.ts";
 import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkBindings,
@@ -742,133 +740,38 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  it.effect("suppresses sigkill OOM attribution when normal close triggers SIGKILL", () =>
+  it.effect("reports a CLI's SIGKILL to its scope, but not the one that closes the session", () =>
     Effect.gen(function* () {
-      const cli = fakeClaudeCli(["trap 'kill -KILL $$' TERM", "cat > /dev/null"].join("\n"));
-      const dir = NodePath.dirname(cli);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-      );
-      const stopped = yield* Deferred.make<{
-        readonly unit: string;
-        readonly sigkill: boolean | undefined;
-      }>();
-      const session = yield* openFakeCli(cli).pipe(
-        Effect.provide(
-          realQueryRunner.pipe(
-            Layer.provide(
-              Layer.succeed(AgentScope, {
-                ...AgentScope.defaultValue(),
-                wrap: ({ command, args }) =>
-                  Effect.succeed({ command, args, unit: "t3code-claude-close.scope" }),
-                stop: (unit, options) =>
-                  Deferred.succeed(stopped, { unit, sigkill: options?.sigkill }).pipe(
-                    Effect.asVoid,
-                  ),
-              }),
-            ),
-          ),
-        ),
-      );
-      yield* session.close;
-      const result = yield* Deferred.await(stopped);
-      assert.strictEqual(result.unit, "t3code-claude-close.scope");
-      assert.strictEqual(result.sigkill, false);
-    }),
-  );
-
-  it.effect("forwards sigkill true when an unexpected CLI exits with SIGKILL", () =>
-    Effect.gen(function* () {
-      const cli = fakeClaudeCli("kill -KILL $$");
-      const dir = NodePath.dirname(cli);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-      );
-      const stopped = yield* Deferred.make<{
-        readonly unit: string;
-        readonly sigkill: boolean | undefined;
-        readonly pid: number | undefined;
-      }>();
-      yield* openFakeCli(cli).pipe(
-        Effect.provide(
-          realQueryRunner.pipe(
-            Layer.provide(
-              Layer.succeed(AgentScope, {
-                ...AgentScope.defaultValue(),
-                wrap: ({ command, args }) =>
-                  Effect.succeed({ command, args, unit: "t3code-claude-sigkill.scope" }),
-                stop: (unit, options) =>
-                  Deferred.succeed(stopped, {
-                    unit,
-                    sigkill: options?.sigkill,
-                    pid: options?.pid,
-                  }).pipe(Effect.asVoid),
-              }),
-            ),
-          ),
-        ),
-      );
-      const result = yield* Deferred.await(stopped);
-      assert.strictEqual(result.unit, "t3code-claude-sigkill.scope");
-      assert.strictEqual(result.sigkill, true);
-      assert.isDefined(result.pid);
-    }),
-  );
-
-  it.effect("does not forward synthetic SIGKILL when launcher loses exit status", () =>
-    Effect.gen(function* () {
-      const sigkills: Array<boolean | undefined> = [];
-      const exited = yield* Deferred.make<void>();
-      const realKill = process.kill.bind(process);
-      const killCalls: Array<readonly [number, string | number | undefined]> = [];
-      const killSpy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
-        if (Math.abs(pid) === 424242) {
-          killCalls.push([pid, signal]);
-          return true;
-        }
-        return realKill(pid, signal);
-      });
-      yield* Effect.gen(function* () {
-        const fakeEvent = {
-          exitCode: Effect.yieldNow.pipe(
-            Effect.andThen(
-              Effect.fail({
-                _tag: "PlatformError",
-                cause: new Error("lost exit status from launcher"),
-              }),
-            ),
-          ),
-          pid: 424242,
-          stdin: Sink.drain,
-          stdout: Stream.empty,
-          stderr: Stream.empty,
-          getInputFd: () => Sink.drain,
-        };
-        const fakeLaunch = LaunchedChild.makeLaunch({
-          spawn: () => Effect.succeed(fakeEvent as never),
-        } as never);
-        spawnClaudeProcessGroup(
-          {
-            command: "/bin/true",
-            args: [],
-            cwd: process.cwd(),
-            env: process.env,
-            // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- This fixture simulates a lost exit status directly.
-            signal: new AbortController().signal,
-          },
-          (sigkill) => {
-            sigkills.push(sigkill);
-            Deferred.doneUnsafe(exited, Effect.void);
-          },
-          undefined,
-          undefined,
-          undefined,
-          fakeLaunch,
+      const open = Effect.fnUntraced(function* (script: string) {
+        const cli = fakeClaudeCli(script);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
         );
-        yield* Deferred.await(exited);
-      }).pipe(Effect.ensuring(Effect.sync(() => killSpy.mockRestore())));
-      assert.deepStrictEqual(killCalls, [[-424242, "SIGKILL"]]);
-      assert.deepStrictEqual(sigkills, [false]);
+        const stopped = yield* Deferred.make<boolean | undefined>();
+        const session = yield* openFakeCli(cli).pipe(
+          Effect.provide(
+            realQueryRunner.pipe(
+              Layer.provide(
+                Layer.succeed(AgentScope, {
+                  ...AgentScope.defaultValue(),
+                  wrap: ({ command, args }) =>
+                    Effect.succeed({ command, args, unit: "t3code-claude.scope" }),
+                  stop: (_unit, options) =>
+                    Deferred.succeed(stopped, options?.sigkill).pipe(Effect.asVoid),
+                }),
+              ),
+            ),
+          ),
+        );
+        return { session, stopped: Deferred.await(stopped) };
+      });
+
+      const killed = yield* open("kill -KILL $$");
+      assert.strictEqual(yield* killed.stopped, true);
+
+      const closed = yield* open("trap 'kill -KILL $$' TERM\ncat > /dev/null");
+      yield* closed.session.close;
+      assert.strictEqual(yield* closed.stopped, false);
     }),
   );
 

@@ -34,7 +34,6 @@ class LaunchedChild extends NodeEvents.EventEmitter {
   pid: number | undefined;
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
-  exitStatusLost = false;
   killed = false;
   readonly stdio: ReadonlyArray<NodeStream.PassThrough | null>;
   pendingSignal: NodeJS.Signals | undefined;
@@ -140,21 +139,18 @@ export const makeLaunch =
       child.pid = handle.pid;
       child.emit("spawn");
       if (child.pendingSignal !== undefined) child.kill(child.pendingSignal);
-      const [code, exitSignal, exitStatusLost] = yield* handle.exitCode.pipe(
-        Effect.map((code): [number | null, NodeJS.Signals | null, boolean] => [code, null, false]),
-        Effect.catch((error) => {
-          const matched = exitSignalFromCause(error);
-          return Effect.succeed<[number | null, NodeJS.Signals | null, boolean]>([
+      const [code, exitSignal] = yield* handle.exitCode.pipe(
+        Effect.map((code): [number | null, NodeJS.Signals | null] => [code, null]),
+        Effect.catch((error) =>
+          Effect.succeed<[number | null, NodeJS.Signals | null]>([
             null,
-            matched ?? "SIGKILL",
-            matched === undefined,
-          ]);
-        }),
+            exitSignalFromCause(error) ?? "SIGKILL",
+          ]),
+        ),
       );
       signal?.removeEventListener("abort", abort);
       child.exitCode = code;
       child.signalCode = exitSignal;
-      child.exitStatusLost = exitStatusLost;
       // Node destroys a child's stdin on exit; ending each input closes its pipe.
       for (const [, stream] of inputs) stream.end();
       child.emit("exit", code, exitSignal);

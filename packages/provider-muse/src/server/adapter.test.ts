@@ -42,7 +42,7 @@ import {
   type FakeMuse,
 } from "./fakeMuseHost.ts";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
-import { createMuseSdkHost, museWorkspaceRoot } from "./sdk.ts";
+import { museWorkspaceRoot } from "./sdk.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("muse_work");
 const THREAD_ID = ThreadId.make("thread-muse-test");
@@ -571,102 +571,6 @@ describe("MuseAdapter", () => {
         );
         assert.deepStrictEqual(units, ["t3code-muse-exit.scope"]);
       }).pipe(Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("suppresses sigkill attribution when startup failure closes the Muse host", () =>
-    Effect.gen(function* () {
-      const stopCalls: Array<{ unit: string; sigkill: boolean | undefined }> = [];
-      let beforeCloseCalled = false;
-      yield* Effect.gen(function* () {
-        yield* assertFails(
-          openMuse(yield* makeMuse(), {
-            adapterOverrides: {
-              createHost: async (options) => {
-                options.onBeforeClose?.();
-                beforeCloseCalled = true;
-                options.onProcessExit?.({ code: null, signal: "SIGKILL" });
-                throw new Error("initialize failed");
-              },
-            },
-          }),
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(AgentScope, {
-          ...AgentScope.defaultValue(),
-          wrap: ({ command, args }) =>
-            Effect.succeed({ command, args, unit: "t3code-muse-startup.scope" }),
-          stop: (unit, options) =>
-            Effect.sync(() => {
-              stopCalls.push({ unit, sigkill: options?.sigkill });
-            }),
-        }),
-      );
-      assert.isTrue(beforeCloseCalled);
-      assert.deepStrictEqual(stopCalls, [{ unit: "t3code-muse-startup.scope", sigkill: false }]);
-    }).pipe(Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("keeps sigkill attribution when pipe closes before exit on an already-dead child", () =>
-    Effect.gen(function* () {
-      const stopCalls: Array<{ unit: string; sigkill: boolean | undefined }> = [];
-      const stopped = yield* Deferred.make<void>();
-      let onBeforeCloseCalls = 0;
-      yield* Effect.gen(function* () {
-        yield* assertFails(
-          openMuse(yield* makeMuse(), {
-            adapterOverrides: {
-              createHost: async (options) => {
-                // Simulate a real dead PID (PID lookup fails with ESRCH) whose pipe closed before exit.
-                return createMuseSdkHost(
-                  {
-                    ...options,
-                    onBeforeClose: () => {
-                      onBeforeCloseCalls += 1;
-                      options.onBeforeClose?.();
-                    },
-                  },
-                  (spawnOptions) => {
-                    spawnOptions.onProcessSpawn?.(2_000_000_000);
-                    return {
-                      child: { stderrTail: [] },
-                      exited: new Promise(() => {}),
-                      onServerRequest: () => {},
-                      onNotification: () => {},
-                      onProtocolError: () => {},
-                      close: async () => {
-                        spawnOptions.onProcessExit?.({ code: null, signal: "SIGKILL" });
-                        return { code: null, signal: "SIGKILL" };
-                      },
-                      initialize: async () => {
-                        throw new Error("transport EOF");
-                      },
-                      [Symbol("initialized")]: () => false,
-                    } as never;
-                  },
-                );
-              },
-            },
-          }),
-        );
-        yield* Deferred.await(stopped);
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(AgentScope, {
-          ...AgentScope.defaultValue(),
-          wrap: ({ command, args }) =>
-            Effect.succeed({ command, args, unit: "t3code-muse-dead-sigkill.scope" }),
-          stop: (unit, options) =>
-            Effect.sync(() => {
-              stopCalls.push({ unit, sigkill: options?.sigkill });
-            }).pipe(Effect.andThen(Deferred.succeed(stopped, undefined))),
-        }),
-      );
-      assert.strictEqual(onBeforeCloseCalls, 0);
-      assert.deepStrictEqual(stopCalls, [
-        { unit: "t3code-muse-dead-sigkill.scope", sigkill: true },
-      ]);
-    }).pipe(Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect("settles an active turn once when both the connection and host exit unexpectedly", () =>

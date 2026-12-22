@@ -530,7 +530,7 @@ const CLAUDE_GROUP_WATCH_SCRIPT = [
  */
 export function spawnClaudeProcessGroup(
   options: ClaudeSpawnOptions,
-  onExit?: (sigkill?: boolean) => void,
+  onExit?: (sigkill: boolean) => void,
   onStderr: (text: string) => void = () => {},
   onStderrClose: () => void = () => {},
   register?: (pid: number) => () => void,
@@ -565,8 +565,7 @@ export function spawnClaudeProcessGroup(
     try {
       forget?.();
     } catch {}
-    const lostExit = "exitStatusLost" in child && child.exitStatusLost === true;
-    onExit?.(!lostExit && signal === "SIGKILL");
+    onExit?.(signal === "SIGKILL");
   });
   const gate = child.stdio[4];
   const release = (pid: number) => {
@@ -1892,13 +1891,12 @@ export const makeClaudeQueryRunner = (
       const unit = launch?.unit;
       let startedStdio = false;
       const stopper = createScopeStopper(agentScope, unit);
-      let spawnedPid: number | undefined;
       const stopScope =
         unit === undefined
           ? undefined
-          : (sigkill?: boolean) => {
-              // Let MCP children handle EOF and SIGINT before stopping; OOM diagnosis runs at once.
-              runFork(stopper.stop(sigkill, spawnedPid, startedStdio ? "2 seconds" : undefined));
+          : (sigkill: boolean) => {
+              // Let MCP children handle EOF and SIGINT before stopping the whole scope.
+              runFork(stopper.stop(sigkill, startedStdio ? "2 seconds" : undefined));
             };
       // Only a CLI that fails before its first message explains itself on
       // stderr. The known root refusal becomes a curated failure; any other
@@ -1934,10 +1932,7 @@ export const makeClaudeQueryRunner = (
               launchChild,
             );
             if (unit !== undefined) {
-              const hold = (pid: number) => {
-                spawnedPid = pid;
-                runFork(agentScope.hold(unit, pid));
-              };
+              const hold = (pid: number) => runFork(agentScope.hold(unit, pid));
               if (child.pid !== undefined) hold(child.pid);
               else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
             } else {
@@ -2170,7 +2165,7 @@ export const makeClaudeQueryRunner = (
               }),
             ).pipe(
               Effect.onError(() =>
-                stopper.beginTeardown.pipe(
+                Effect.sync(stopper.beginTeardown).pipe(
                   Effect.andThen(Queue.shutdown(promptQueue)),
                   // SDK disposal can return before process exit; await the owned child's exit before retrying.
                   Effect.andThen(
@@ -2524,17 +2519,14 @@ export const makeClaudeQueryRunner = (
           ),
         ),
         // A job started since the last poll is recorded before the CLI is told to exit.
-        close: stopper.beginTeardown.pipe(
-          Effect.andThen(
-            Effect.suspend(() => {
-              // A Stop waits for its own CLI, and a forced Stop gives it up. The first close decides,
-              // because the SDK then rejects every interrupt.
-              if (processExit && sessionId && !stopped && !closed)
-                noteClosing(sessionId, processExit);
-              closed = true;
-              return processExited || descendants === undefined ? Effect.void : descendants.refresh;
-            }),
-          ),
+        close: Effect.suspend(() => {
+          stopper.beginTeardown();
+          // A Stop waits for its own CLI, and a forced Stop gives it up. The first close decides,
+          // because the SDK then rejects every interrupt.
+          if (processExit && sessionId && !stopped && !closed) noteClosing(sessionId, processExit);
+          closed = true;
+          return processExited || descendants === undefined ? Effect.void : descendants.refresh;
+        }).pipe(
           Effect.andThen(Queue.shutdown(promptQueue)),
           Effect.andThen(closeStdio),
           Effect.andThen(closeClaudeQuery(queryRuntime)),

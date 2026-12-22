@@ -56,89 +56,36 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
 });
 
 describe("createScopeStopper", () => {
-  it.effect("completes stop uninterruptibly once and suppresses sigkill during teardown", () =>
+  it.effect("finishes one stop despite interruption and keeps T3's own SIGKILL out of it", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
-      const calls: Array<{ unit: string; sigkill: boolean | undefined }> = [];
-      let completed = false;
+      const calls: Array<boolean | undefined> = [];
       const scope = {
         ...AgentScope.defaultValue(),
-        stop: (unit: string, options?: { readonly sigkill?: boolean | undefined }) =>
+        stop: (_unit: string, options?: { readonly sigkill?: boolean | undefined }) =>
           Effect.gen(function* () {
-            calls.push({ unit, sigkill: options?.sigkill });
             yield* Deferred.succeed(entered, undefined);
             yield* Deferred.await(release);
-            completed = true;
+            calls.push(options?.sigkill);
           }),
       };
 
-      const stopper = createScopeStopper(scope, "t3code-a.scope");
-      const first = yield* Effect.forkChild(stopper.stop(true));
+      const exited = createScopeStopper(scope, "t3code-a.scope");
+      const onExit = exited.stop(true);
+      exited.beginTeardown();
+      const observer = yield* Effect.forkChild(onExit);
       yield* Deferred.await(entered);
-      const interruptFiber = yield* Effect.forkChild(Fiber.interrupt(first));
-      expect(completed).toBe(false);
+      const closing = yield* Effect.forkChild(Fiber.interrupt(observer));
       yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(interruptFiber);
-      expect(completed).toBe(true);
-      yield* stopper.stop(false);
-      expect(calls).toEqual([{ unit: "t3code-a.scope", sigkill: true }]);
+      yield* exited.stop();
+      yield* Fiber.join(closing);
+      expect(calls).toEqual([true]);
 
-      const teardownCalls: Array<boolean | undefined> = [];
-      const teardownStopper = createScopeStopper(
-        {
-          ...AgentScope.defaultValue(),
-          stop: (_unit, options) =>
-            Effect.sync(() => {
-              teardownCalls.push(options?.sigkill);
-            }),
-        },
-        "t3code-b.scope",
-      );
-      yield* teardownStopper.beginTeardown;
-      yield* teardownStopper.stop(true);
-      expect(teardownCalls).toEqual([false]);
-    }),
-  );
-
-  it.effect("retries after a failed stop call instead of caching the failure", () =>
-    Effect.gen(function* () {
-      let calls = 0;
-      const scope = {
-        ...AgentScope.defaultValue(),
-        stop: () =>
-          Effect.suspend(() => {
-            calls += 1;
-            return calls === 1 ? Effect.die(new Error("transient stop failure")) : Effect.void;
-          }),
-      };
-      const stopper = createScopeStopper(scope, "t3code-retry.scope");
-      const firstExit = yield* Effect.exit(stopper.stop(true));
-      expect(firstExit._tag).toBe("Failure");
-      yield* stopper.stop(true);
-      expect(calls).toBe(2);
-      yield* stopper.stop(true);
-      expect(calls).toBe(2);
-    }),
-  );
-
-  it.effect("preserves unexpected sigkill intent captured before beginTeardown runs", () =>
-    Effect.gen(function* () {
-      const calls: Array<{ sigkill: boolean | undefined; pid: number | undefined }> = [];
-      const stopper = createScopeStopper(
-        {
-          ...AgentScope.defaultValue(),
-          stop: (_unit, options) =>
-            Effect.sync(() => {
-              calls.push({ sigkill: options?.sigkill, pid: options?.pid });
-            }),
-        },
-        "t3code-capture.scope",
-      );
-      const pending = stopper.stop(true, 123);
-      yield* stopper.beginTeardown;
-      yield* pending;
-      expect(calls).toEqual([{ sigkill: true, pid: 123 }]);
+      const closed = createScopeStopper(scope, "t3code-b.scope");
+      closed.beginTeardown();
+      yield* closed.stop(true);
+      expect(calls).toEqual([true, false]);
     }),
   );
 });

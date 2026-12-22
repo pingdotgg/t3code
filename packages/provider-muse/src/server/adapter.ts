@@ -1744,12 +1744,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         yield* Scope.addFinalizer(scope, stopper.stop());
         const runSync = Effect.runSyncWith(yield* Effect.context<never>());
         const processExited = yield* Deferred.make<ProcessExit>();
-        let exitTeardown: boolean | undefined;
+        let stopAfterExit = stopper.stop();
         // Observe raw exit before acquisition: inherited stdout can also block startup cleanup.
         yield* Deferred.await(processExited).pipe(
-          Effect.andThen((exit) =>
-            stopper.stop(exit.signal === "SIGKILL" && exitTeardown !== true),
-          ),
+          Effect.andThen(Effect.suspend(() => stopAfterExit)),
           Effect.forkIn(scope),
         );
         const created = yield* Effect.acquireRelease(
@@ -1761,11 +1759,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               environment,
               runtimeMode: input.runtimePolicy.runtimeMode,
               onProcessExit: (exit) => {
-                exitTeardown ??= stopper.isTearingDown();
+                stopAfterExit = stopper.stop(exit.signal === "SIGKILL");
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
-              },
-              onBeforeClose: () => {
-                runSync(stopper.beginTeardown);
               },
               onProcessSpawn: (pid) =>
                 runSync(
@@ -1791,6 +1786,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 closed = true;
                 hostEpoch++;
               }
+              stopper.beginTeardown();
               const close = Effect.tryPromise({
                 try: () => created.close(),
                 catch: (cause) => new MuseSdkError({ operation: "close", cause }),

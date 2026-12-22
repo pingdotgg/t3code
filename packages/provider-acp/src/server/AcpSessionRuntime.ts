@@ -34,7 +34,7 @@ import {
   AgentScope,
   AgentScopeThreadId,
   createScopeStopper,
-  isSigkillExitCause,
+  exitSignalFromCause,
   RAISE_OOM_SCORE_LINE,
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1525,15 +1525,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
-  // Reverse finalizer order: mark teardown before the spawner finalizer sends SIGKILL.
-  yield* Scope.addFinalizer(runtimeScope, stopper.beginTeardown);
   yield* trackAgentProcess(agentScope, runtimeScope, child.pid, "acp", yield* AgentScopeThreadId);
   // Detached children can keep stdout open, delaying protocol termination.
   if (scopeUnit !== undefined) {
     yield* agentScope.hold(scopeUnit, child.pid);
     yield* child.exitCode.pipe(
       Effect.matchEffect({
-        onFailure: (cause) => stopper.stop(isSigkillExitCause(cause)),
+        onFailure: (cause) => stopper.stop(exitSignalFromCause(cause) === "SIGKILL"),
         onSuccess: () => stopper.stop(false),
       }),
       Effect.forkIn(runtimeScope),
@@ -1641,7 +1639,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     },
   );
   const terminateOwnedProcessGroupImpl = Effect.gen(function* () {
-    yield* stopper.beginTeardown;
+    stopper.beginTeardown();
     if (options.ownDetachedProcessGroup !== true) return;
     if (options.processGroupPlatform === undefined) {
       return yield* new AcpProcessGroupTerminationError({
@@ -1692,12 +1690,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             : signalOwnedProcessGroup("SIGKILL").pipe(Effect.asVoid);
     yield* Scope.addFinalizer(
       runtimeScope,
-      stopper.beginTeardown.pipe(
-        Effect.andThen(Effect.uninterruptible(forceTerminateOwnedProcessGroup)),
+      Effect.uninterruptible(forceTerminateOwnedProcessGroup).pipe(
         Effect.ignoreCause({ log: true }),
       ),
     );
   }
+  // Registered last of the finalizers that kill the agent, so it runs before them.
+  yield* Scope.addFinalizer(runtimeScope, Effect.sync(stopper.beginTeardown));
   yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
@@ -1707,7 +1706,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ),
         Effect.catch((error) =>
           Effect.gen(function* () {
-            yield* stopper.beginTeardown;
+            stopper.beginTeardown();
             yield* recordTermination(error);
             yield* Deferred.fail(stderrFailure, error);
             yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
@@ -2600,7 +2599,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const retireRuntime = Effect.fn("AcpSessionRuntime.retireRuntime")(function* (
     error: EffectAcpErrors.AcpError,
   ) {
-    yield* stopper.beginTeardown;
+    stopper.beginTeardown();
     yield* recordTermination(error);
     yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
   });

@@ -5,7 +5,7 @@ import {
   trackAgentProcess,
   AgentScope,
   createScopeStopper,
-  isSigkillExitCause,
+  exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { commandDescription } from "@t3tools/shared/toolActivity";
@@ -549,8 +549,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 ? trackAgentProcess(agentScope, connectionScope, pid, "pi", input.threadId)
                 : agentScope.hold(scopeUnit, pid),
           });
-          // Reverse finalizer order: mark teardown before connection cleanup sends SIGKILL.
-          yield* Effect.addFinalizer(() => stopper.beginTeardown);
+          // Finalizers run in reverse order: this precedes the connection's own kill.
+          yield* Effect.addFinalizer(() => Effect.sync(stopper.beginTeardown));
           // Its tools carry T3CODE_THREAD_ID, so port discovery must scan while Pi runs.
           const trackAgent = host.trackAgent;
           if (trackAgent !== undefined) {
@@ -562,20 +562,21 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           if (scopeUnit !== undefined) {
             yield* connection.exited.pipe(
               Effect.matchEffect({
-                onFailure: (error) => stopper.stop(isSigkillExitCause(error.cause)),
+                onFailure: (error) => stopper.stop(exitSignalFromCause(error.cause) === "SIGKILL"),
                 onSuccess: () => stopper.stop(false),
               }),
               Effect.forkIn(connectionScope),
             );
           }
-          const wrappedConnection =
-            scopeUnit === undefined
-              ? connection
-              : {
-                  ...connection,
-                  terminate: stopper.beginTeardown.pipe(Effect.andThen(connection.terminate)),
-                };
-          return { connection: wrappedConnection, scope: connectionScope };
+          return {
+            connection: {
+              ...connection,
+              terminate: Effect.sync(stopper.beginTeardown).pipe(
+                Effect.andThen(connection.terminate),
+              ),
+            },
+            scope: connectionScope,
+          };
         }).pipe(
           Effect.provideService(Scope.Scope, connectionScope),
           Effect.onError((cause) => Scope.close(connectionScope, Exit.failCause(cause))),
