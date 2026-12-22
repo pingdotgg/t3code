@@ -1760,6 +1760,8 @@ function splitMarkdownBlocks(
             if (lineIndex === flowStart || htmlStarts?.has(lineIndex)) closes = closesAtBlankLine;
             else if (lineIndex >= parsedThrough) ambiguousHtml = true;
           }
+          // An HTML block in a list item also ends where the item does.
+          if (closes === closesAtBlankLine) blockIndent = contentColumn;
           if (knownLines && !ambiguousHtml && openWrappers === 0 && dedented && closes === null) {
             // An ordered list can interrupt a paragraph only when it starts at 1.
             if (afterPlainProse && item && !opensItem) {
