@@ -413,6 +413,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </Label>
               <Input
                 id={`${id}-path`}
+                dir="ltr"
                 value={destinationPath}
                 onChange={(event) => {
                   setPathOverride(resolvePastedPath(destinationPath, event.target.value));
