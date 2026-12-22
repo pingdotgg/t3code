@@ -6841,6 +6841,8 @@
   "4f68d674d19acce9": [["count", "plural", { "one": ["No se pudo importar ", ["count"], " hilo."], "other": ["No se pudieron importar ", ["count"], " hilos."] }]],
   "3dee4a71a8960eab": [["count", "plural", { "one": ["Se importó ", ["count"], " hilo. Parte del historial de hilos no se pudo importar."], "other": ["Se importaron ", ["count"], " hilos. Parte del historial de hilos no se pudo importar."] }]],
   "8931b7c24573e388": "No se pudo importar el historial de hilos.",
+  "22444489de8d96f8": [["count"], " por encima del límite de tamaño de ", ["limit"], " (el mayor: ", ["size"], ")."],
+  "a3e7935813967fe2": [["count"], " por encima del límite de tamaño de ", ["limit"], "."],
   "9d83a31eea8780ee": [["count", "plural", { "one": [["count"], " carpeta"], "other": [["count"], " carpetas"] }]],
   "e91952ce5869d80c": "ahora",
   "216ab7514aea1d61": "Empezar sin agente",

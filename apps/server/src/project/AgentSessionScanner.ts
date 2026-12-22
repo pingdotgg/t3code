@@ -262,7 +262,11 @@ export type AgentSessionRecentThread =
     }
   | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
-  | { readonly _tag: "Skipped" };
+  | {
+      readonly _tag: "Skipped";
+      /** Set when the session is over the size limit; a compressed one's full size is unknown. */
+      readonly tooLarge?: { readonly sizeBytes: number | null; readonly limitBytes: number };
+    };
 
 export class AgentSessionScanner extends Context.Service<
   AgentSessionScanner,
@@ -2564,6 +2568,22 @@ export const make = Effect.gen(function* () {
       }
       return prefixes.flat();
     });
+    const skipTooLarge = Effect.fnUntraced(function* (filePath: string, sizeBytes: number | null) {
+      const tooLarge = { sizeBytes, limitBytes: MAX_IMPORTED_TRANSCRIPT_BYTES };
+      yield* Effect.logWarning("Skipped a transcript over the import size limit", {
+        filePath,
+        ...tooLarge,
+      });
+      return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", tooLarge });
+    });
+    const skipOverBudget = Effect.fnUntraced(function* (filePath: string, sizeBytes: number) {
+      yield* Effect.logWarning("Skipped a transcript because the import's byte budget is used up", {
+        filePath,
+        sizeBytes,
+        budgetBytes: MAX_IMPORT_BYTES,
+      });
+      return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+    });
     return Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
       Stream.mapEffect(({ candidate, transcript }) =>
         Effect.gen(function* () {
@@ -2599,16 +2619,21 @@ export const make = Effect.gen(function* () {
               source: completedSource,
             });
           }
-          if (
-            transcriptsRemaining === 0 ||
-            identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES ||
-            identity.size > bytesRemaining ||
-            (isCompressedTranscript(transcript.filePath) &&
-              decompressionBudget.bytesRemaining === 0)
-          ) {
+          const compressed = isCompressedTranscript(transcript.filePath);
+          if (identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES) {
+            return yield* skipTooLarge(transcript.filePath, compressed ? null : identity.size);
+          }
+          if (transcriptsRemaining === 0) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
+          if (
+            identity.size > bytesRemaining ||
+            (compressed && decompressionBudget.bytesRemaining === 0)
+          ) {
+            return yield* skipOverBudget(transcript.filePath, identity.size);
+          }
           bytesRemaining -= identity.size;
+          const decompressionLimit = decompressionBudget.bytesRemaining;
           const snapshot = yield* readTranscript(
             transcript.filePath,
             identity,
@@ -2616,6 +2641,11 @@ export const make = Effect.gen(function* () {
             decompressionBudget,
           );
           if (snapshot === null) {
+            if (compressed && decompressionBudget.bytesRemaining === 0) {
+              return yield* decompressionLimit >= MAX_IMPORTED_TRANSCRIPT_BYTES
+                ? skipTooLarge(transcript.filePath, null)
+                : skipOverBudget(transcript.filePath, identity.size);
+            }
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
 

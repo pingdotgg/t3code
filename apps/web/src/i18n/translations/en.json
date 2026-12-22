@@ -6333,6 +6333,8 @@
   "4f68d674d19acce9": [["count", "plural", { "one": [["count"], " thread could not be imported."], "other": [["count"], " threads could not be imported."] }]],
   "3dee4a71a8960eab": [["count", "plural", { "one": ["Imported ", ["count"], " thread. Some thread history could not be imported."], "other": ["Imported ", ["count"], " threads. Some thread history could not be imported."] }]],
   "8931b7c24573e388": "Could not import thread history.",
+  "22444489de8d96f8": [["count"], " over the ", ["limit"], " size limit (largest: ", ["size"], ")."],
+  "a3e7935813967fe2": [["count"], " over the ", ["limit"], " size limit."],
   "9d83a31eea8780ee": [["count", "plural", { "one": [["count"], " folder"], "other": [["count"], " folders"] }]],
   "e91952ce5869d80c": "now",
   "216ab7514aea1d61": "Start without an agent",

@@ -7397,6 +7397,8 @@
     ]
   ],
   "8931b7c24573e388": "Nie udało się zaimportować historii wątków.",
+  "22444489de8d96f8": [["count"], " powyżej limitu rozmiaru ", ["limit"], " (największy: ", ["size"], ")."],
+  "a3e7935813967fe2": [["count"], " powyżej limitu rozmiaru ", ["limit"], "."],
   "9d83a31eea8780ee": [["count", "plural", { "few": [["count"], " foldery"], "many": [["count"], " folderów"], "one": [["count"], " folder"], "other": [["count"], " folderów"] }]],
   "e91952ce5869d80c": "teraz",
   "216ab7514aea1d61": "Rozpocznij bez agenta",

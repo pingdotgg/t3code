@@ -6882,6 +6882,8 @@
   "4f68d674d19acce9": [["count", "plural", { "one": [["count"], " fil n’a pas pu être importé."], "other": [["count"], " fils n’ont pas pu être importés."] }]],
   "3dee4a71a8960eab": [["count", "plural", { "one": [["count"], " fil importé. Une partie de l’historique n’a pas pu être importée."], "other": [["count"], " fils importés. Une partie de l’historique n’a pas pu être importée."] }]],
   "8931b7c24573e388": "Impossible d’importer l’historique des fils.",
+  "22444489de8d96f8": [["count"], " au-dessus de la limite de taille de ", ["limit"], " (le plus grand : ", ["size"], ")."],
+  "a3e7935813967fe2": [["count"], " au-dessus de la limite de taille de ", ["limit"], "."],
   "9d83a31eea8780ee": [["count", "plural", { "one": [["count"], " dossier"], "other": [["count"], " dossiers"] }]],
   "e91952ce5869d80c": "maintenant",
   "216ab7514aea1d61": "Commencer sans agent",

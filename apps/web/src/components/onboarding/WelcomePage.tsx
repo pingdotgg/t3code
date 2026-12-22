@@ -53,6 +53,7 @@ import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSe
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
+import { formatBytes } from "../../lib/formatBytes";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
@@ -1790,6 +1791,9 @@ function useProjectImport({
         ? selection.filter((candidate) => importedProjects.has(candidate.key)).length
         : 0;
     let skippedThreadCount = 0;
+    let tooLargeCount = 0;
+    let tooLargeLimitBytes = 0;
+    let largestBytes = 0;
     const refreshEnvironments = new Set<EnvironmentId>();
     // Resolves false when the run stopped early: a newer run, an unmount, or lost access.
     const importEach = async () => {
@@ -1849,6 +1853,12 @@ function useProjectImport({
             (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
           );
           skippedThreadCount += threadImportResult.value.skippedCount;
+          const { tooLarge } = threadImportResult.value;
+          if (tooLarge !== undefined) {
+            tooLargeCount += tooLarge.count;
+            tooLargeLimitBytes = tooLarge.limitBytes;
+            largestBytes = Math.max(largestBytes, tooLarge.largestBytes ?? 0);
+          }
           if (threadImportResult.value.importedCount > 0) {
             projectsWithImportedHistoryRef.current.set(
               candidate.key,
@@ -1909,6 +1919,15 @@ function useProjectImport({
         )}`;
       } else {
         importWarningRef.current = gt`Could not import thread history.`;
+      }
+      if (tooLargeCount > 0) {
+        const limit = formatBytes(tooLargeLimitBytes);
+        const size = formatBytes(largestBytes);
+        const reason =
+          largestBytes > 0
+            ? gt`${{ count: tooLargeCount }} over the ${{ limit }} size limit (largest: ${{ size }}).`
+            : gt`${{ count: tooLargeCount }} over the ${{ limit }} size limit.`;
+        importWarningRef.current = `${importWarningRef.current} ${reason}`;
       }
     }
     finishAfterImport();

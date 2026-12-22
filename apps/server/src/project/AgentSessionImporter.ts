@@ -224,11 +224,21 @@ const make = Effect.gen(function* () {
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
+    let tooLarge: AgentSessionImportResult["tooLarge"];
 
     yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
         if (outcome._tag === "Skipped") {
           skippedCount += 1;
+          if (outcome.tooLarge !== undefined) {
+            const { sizeBytes, limitBytes } = outcome.tooLarge;
+            const largestBytes = Math.max(tooLarge?.largestBytes ?? 0, sizeBytes ?? 0);
+            tooLarge = {
+              count: (tooLarge?.count ?? 0) + 1,
+              limitBytes,
+              largestBytes: largestBytes === 0 ? null : largestBytes,
+            };
+          }
           return;
         }
         const source = outcome.source;
@@ -512,7 +522,11 @@ const make = Effect.gen(function* () {
       }),
     );
 
-    return { importedCount, skippedCount } satisfies AgentSessionImportResult;
+    return {
+      importedCount,
+      skippedCount,
+      ...(tooLarge === undefined ? {} : { tooLarge }),
+    } satisfies AgentSessionImportResult;
   });
 
   /**

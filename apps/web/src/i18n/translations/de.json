@@ -7028,6 +7028,8 @@
   "4f68d674d19acce9": [["count", "plural", { "one": [["count"], " Thread konnte nicht importiert werden."], "other": [["count"], " Threads konnten nicht importiert werden."] }]],
   "3dee4a71a8960eab": [["count", "plural", { "one": [["count"], " Thread importiert. Ein Teil des Thread-Verlaufs konnte nicht importiert werden."], "other": [["count"], " Threads importiert. Ein Teil des Thread-Verlaufs konnte nicht importiert werden."] }]],
   "8931b7c24573e388": "Thread-Verlauf konnte nicht importiert werden.",
+  "22444489de8d96f8": [["count"], " über dem Größenlimit von ", ["limit"], " (größter: ", ["size"], ")."],
+  "a3e7935813967fe2": [["count"], " über dem Größenlimit von ", ["limit"], "."],
   "9d83a31eea8780ee": [["count", "plural", { "one": [["count"], " Ordner"], "other": [["count"], " Ordner"] }]],
   "e91952ce5869d80c": "jetzt",
   "216ab7514aea1d61": "Ohne Agenten starten",

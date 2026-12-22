@@ -581,9 +581,15 @@ it.effect("counts only new threads when re-importing cached and recovered transc
       { _tag: "Duplicate", source: duplicate },
       fresh,
       { _tag: "Skipped" },
+      { _tag: "Skipped", tooLarge: { sizeBytes: 500, limitBytes: 400 } },
+      { _tag: "Skipped", tooLarge: { sizeBytes: null, limitBytes: 400 } },
     ]);
 
-    expect(yield* repeated.run).toEqual({ importedCount: 1, skippedCount: 1 });
+    expect(yield* repeated.run).toEqual({
+      importedCount: 1,
+      skippedCount: 3,
+      tooLarge: { count: 2, limitBytes: 400, largestBytes: 500 },
+    });
     expect(yield* events.read({ threadId: importId(recovered) }).pipe(Stream.runCollect)).toEqual(
       before,
     );

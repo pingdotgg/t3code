@@ -6596,6 +6596,8 @@
   "4f68d674d19acce9": [["count", "plural", { "one": [["count"], " tråd kunde inte importeras."], "other": [["count"], " trådar kunde inte importeras."] }]],
   "3dee4a71a8960eab": [["count", "plural", { "one": ["Importerade ", ["count"], " tråd. En del trådhistorik kunde inte importeras."], "other": ["Importerade ", ["count"], " trådar. En del trådhistorik kunde inte importeras."] }]],
   "8931b7c24573e388": "Kunde inte importera trådhistorik.",
+  "22444489de8d96f8": [["count"], " över storleksgränsen på ", ["limit"], " (störst: ", ["size"], ")."],
+  "a3e7935813967fe2": [["count"], " över storleksgränsen på ", ["limit"], "."],
   "9d83a31eea8780ee": [["count", "plural", { "one": [["count"], " mapp"], "other": [["count"], " mappar"] }]],
   "e91952ce5869d80c": "nu",
   "216ab7514aea1d61": "Starta utan agent",

@@ -75,6 +75,15 @@ export class AgentSessionImportProjectChangedError extends Schema.TaggedError<Ag
 export const AgentSessionImportResult = Schema.Struct({
   importedCount: NonNegativeInt,
   skippedCount: NonNegativeInt,
+  /** The skipped sessions that are over the per-session size limit. */
+  tooLarge: Schema.optionalKey(
+    Schema.Struct({
+      count: NonNegativeInt,
+      limitBytes: NonNegativeInt,
+      /** Null when only compressed sessions are too large: their full size is never read. */
+      largestBytes: Schema.NullOr(NonNegativeInt),
+    }),
+  ),
 });
 export type AgentSessionImportResult = typeof AgentSessionImportResult.Type;
 
