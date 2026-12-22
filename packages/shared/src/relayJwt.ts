@@ -1,3 +1,4 @@
+import * as CryptoError from "effect/crypto/CryptoError";
 import type * as Digest from "effect/crypto/Digest";
 import type * as Signature from "effect/crypto/Signature";
 import type * as Duration from "effect/Duration";
@@ -75,9 +76,9 @@ export const importRelayPrivateKey = (pem: string) =>
 /** Parses an SPKI PEM relay verification key once, for callers that verify repeatedly. */
 export const importRelayPublicKey = (pem: string) => Jwk.importSpki(normalizePem(pem), "EdDSA");
 
-// A parsed key carries its own algorithm; relay JWTs are EdDSA only.
-const requireEdDsa = <K extends Jwk.PrivateKey | Jwk.PublicKey>(key: K) =>
-  key.algorithm === "EdDSA"
+// A parsed key carries its own algorithm, and a token must name that same one. PEM keys are EdDSA.
+const requireRelayAlgorithm = <K extends Jwk.PrivateKey | Jwk.PublicKey>(key: K) =>
+  key.algorithm === "EdDSA" || key.algorithm === "ML-DSA-65"
     ? Effect.succeed(key)
     : Effect.fail(new JoseError.JoseError({ reason: new JoseError.AlgorithmNotAllowed() }));
 
@@ -116,7 +117,9 @@ export const signRelayJwt = Effect.fn("relayJwt.sign")(function* (input: {
 }): Effect.fn.Return<string, RelayJwtError, Signature.Signature> {
   const privateKey = input.privateKey;
   const token = yield* (
-    typeof privateKey === "string" ? importRelayPrivateKey(privateKey) : requireEdDsa(privateKey)
+    typeof privateKey === "string"
+      ? importRelayPrivateKey(privateKey)
+      : requireRelayAlgorithm(privateKey)
   ).pipe(
     Effect.flatMap((key) =>
       Jws.sign(new TextEncoder().encode(JSON.stringify(input.payload)), key, {
@@ -129,7 +132,7 @@ export const signRelayJwt = Effect.fn("relayJwt.sign")(function* (input: {
   return Redacted.value(token);
 });
 
-/** Verifies an EdDSA relay JWT against the ambient `Clock` and decodes its claims. */
+/** Verifies a relay JWT against the ambient `Clock` and decodes its claims. */
 export const verifyRelayJwt = Effect.fn("relayJwt.verify")(function* <A>(
   schema: Schema.ConstraintDecoder<A>,
   input: {
@@ -143,7 +146,9 @@ export const verifyRelayJwt = Effect.fn("relayJwt.verify")(function* <A>(
 ): Effect.fn.Return<A, RelayJwtError, Signature.Signature> {
   const publicKey = input.publicKey;
   const verified = yield* (
-    typeof publicKey === "string" ? importRelayPublicKey(publicKey) : requireEdDsa(publicKey)
+    typeof publicKey === "string"
+      ? importRelayPublicKey(publicKey)
+      : requireRelayAlgorithm(publicKey)
   ).pipe(
     Effect.flatMap((key) =>
       Jwt.verify(schema, input.token, key, {
@@ -203,14 +208,22 @@ export const relayMintKeyFromPem = Effect.fn("relayJwt.mintKeyFromPem")(function
 });
 
 /**
- * Ed25519 keys may be listed under the polymorphic `EdDSA` or the fully specified `Ed25519`
- * algorithm name; tokens are always signed with the `EdDSA` header `alg`.
+ * The token algorithm of each listed key algorithm. Ed25519 keys may be listed under the
+ * polymorphic `EdDSA` or the fully specified `Ed25519` name; their tokens always use `EdDSA`.
  */
-const ED25519_KEY_ALGORITHMS: ReadonlySet<string> = new Set(["EdDSA", "Ed25519"]);
+const MINT_KEY_ALGORITHMS: ReadonlyMap<string, Jwk.AsymmetricAlgorithm> = new Map([
+  ["EdDSA", "EdDSA"],
+  ["Ed25519", "EdDSA"],
+  ["ML-DSA-65", "ML-DSA-65"],
+]);
+
+// Key imports report every failure as an invalid key; only the cause says the runtime lacks it.
+const isUnsupportedByRuntime = (error: JoseError.JoseError) =>
+  CryptoError.isCryptoError(error.cause) && error.cause.reason._tag === "Unsupported";
 
 /**
- * Imports a listed key for verification. `None` means this verifier does not implement its
- * algorithm; a supported key whose `kid` is not its thumbprint fails.
+ * Imports a listed key for verification. `None` means this build or its runtime does not implement
+ * the key's algorithm; a supported key whose `kid` is not its thumbprint fails.
  */
 export const importRelayMintKey = Effect.fn("relayJwt.importMintKey")(function* (
   key: RelayMintKey,
@@ -221,10 +234,17 @@ export const importRelayMintKey = Effect.fn("relayJwt.importMintKey")(function* 
   const { kid: jwkKid, alg: jwkAlg, ...material } = key.jwk;
   if (jwkKid !== undefined && jwkKid !== key.kid) return yield* fail("jwk kid disagrees");
   if (jwkAlg !== undefined && jwkAlg !== key.alg) return yield* fail("jwk alg disagrees");
-  if (!ED25519_KEY_ALGORITHMS.has(key.alg)) return Option.none();
-  // The JWK's own `alg` is dropped: Ed25519 listings may name `Ed25519`, but tokens use `EdDSA`.
-  const jwk = yield* decodePublicJwk(material).pipe(Effect.mapError(fail));
-  const imported = yield* Jwk.importPublic(jwk, "EdDSA").pipe(Effect.mapError(fail));
+  const algorithm = MINT_KEY_ALGORITHMS.get(key.alg);
+  if (algorithm === undefined) return Option.none();
+  // The token algorithm replaces the listed one: ML-DSA keys need it, and Ed25519 may be aliased.
+  const jwk = yield* decodePublicJwk({ ...material, alg: algorithm }).pipe(Effect.mapError(fail));
+  const parsed = yield* Jwk.importPublic(jwk, algorithm).pipe(
+    Effect.asSome,
+    Effect.catchIf(isUnsupportedByRuntime, () => Effect.succeedNone),
+    Effect.mapError(fail),
+  );
+  if (Option.isNone(parsed)) return Option.none();
+  const imported = parsed.value;
   const kid = yield* Jwk.thumbprint(imported).pipe(Effect.mapError(fail));
   if (kid !== key.kid) return yield* fail("kid is not the key's thumbprint");
   return Option.some(imported);
