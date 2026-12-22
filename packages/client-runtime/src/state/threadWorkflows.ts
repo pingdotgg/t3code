@@ -65,7 +65,7 @@ export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Ru
  * checkpoint is captured. Keep that newest turn available for merge-back
  * instead of falling through to an older fully checkpointed run.
  */
-export function resolveLatestMergeBackRun(projection: Projection): Run | null {
+export function resolveLatestMergeBackRun(projection: Pick<Projection, "runs">): Run | null {
   const latestProviderFinishedRun = projection.runs.reduce<Run | null>(
     (latest, run) =>
       MERGE_BACK_RUN_STATUSES.has(run.status) && (latest === null || run.ordinal > latest.ordinal)

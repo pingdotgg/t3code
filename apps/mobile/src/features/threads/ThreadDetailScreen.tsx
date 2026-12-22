@@ -212,7 +212,8 @@ import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-
 import { pendingThreadCreationMessage } from "../../state/pending-thread-creation";
 import {
   useQuietThreadStructure,
-  useQuietVisibleTurnItems,
+  useHasCompactableUserMessage,
+  useThreadMessageLoaded,
   useTimelineVisibleTurnItems,
 } from "../../state/use-thread-detail";
 import {
@@ -1094,25 +1095,19 @@ function ThreadDetailBody(
     devicePreviewCount > 0 ||
     browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
-  const quietVisibleTurnItems = useQuietVisibleTurnItems(
-    selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null,
-  );
+  const loadedThreadRef = selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
+  const hasCompactableUserMessage = useHasCompactableUserMessage(loadedThreadRef);
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
   const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
+  const jumpMessageInThread = useThreadMessageLoaded(loadedThreadRef, jumpMessageId);
   const jumpMessageLoaded =
     jumpMessageId !== null &&
     (selectedThreadFeed !== undefined
       ? selectedThreadFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpMessageId))
-      : props.pendingCreationMessage?.messageId === jumpMessageId ||
-        quietVisibleTurnItems.some(({ item }) => {
-          if (item.type === "user_message" || item.type === "assistant_message") {
-            return item.messageId === jumpMessageId;
-          }
-          return item.type === "proposed_plan" && String(item.id) === String(jumpMessageId);
-        }));
+      : props.pendingCreationMessage?.messageId === jumpMessageId || jumpMessageInThread);
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
@@ -1187,11 +1182,7 @@ function ThreadDetailBody(
             ((entry.message.attachments?.length ?? 0) > 0 ||
               entry.message.text.trim().toLowerCase() !== "/compact"),
         )
-      : quietVisibleTurnItems.some(
-          ({ item }) =>
-            item.type === "user_message" &&
-            ((item.attachments?.length ?? 0) > 0 || item.text.trim().toLowerCase() !== "/compact"),
-        )) ||
+      : hasCompactableUserMessage) ||
     (props.historyControls?.hasMoreHistory === true &&
       props.selectedThread.latestUserMessageAt !== null);
   const composerOverlapHeight =

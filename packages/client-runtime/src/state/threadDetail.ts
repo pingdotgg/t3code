@@ -9,6 +9,7 @@ import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 
+import { resolveHandoffSource } from "../handoff.ts";
 import {
   canForkFromRun,
   canForkProjectedAssistantItem,
@@ -16,10 +17,20 @@ import {
   getUserQueuedThreadRuns,
   resolveActiveThreadRun,
   runStopRequested,
+  threadSteersDuringCompaction,
+  threadSupportsProviderHandoff,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
 import {
+  deriveLatestThreadRun,
+  deriveProviderExtensionStatuses,
+  deriveProviderSubagentStatus,
+  deriveResumableRunId,
+  deriveRunCompaction,
+  deriveRunlessWorkStartedAt,
+  deriveThreadActivity,
+  deriveThreadStructureRuntime,
   deriveUsageLimitNoticeRows,
   presentRunStop,
   withoutUsageLimitNoticeRows,
@@ -30,14 +41,16 @@ import {
   deriveThreadCheckpointSummaries,
   type ThreadCheckpointSummary,
 } from "./threadCheckpoints.ts";
-import type {
-  EnvironmentThread,
-  EnvironmentThreadStructure,
-  ThreadStructure,
-  ThreadStructureThread,
-  ThreadStructureTurnItem,
-  ThreadStructureVisibleTurnItem,
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThread,
+  type EnvironmentThreadStructure,
+  type ThreadStructure,
+  type ThreadStructureThread,
+  type ThreadStructureTurnItem,
+  type ThreadStructureVisibleTurnItem,
 } from "./models.ts";
+import { workspacePreparationRetryRunIds } from "./turnItemPresentation.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
 import {
   createQuestionHistoryProjector,
@@ -570,6 +583,74 @@ export function makeQueueWorkflowSelector() {
   };
 }
 
+function deriveThreadControls(projection: ThreadStructure) {
+  const { thread, runs, messages, runtimeRequests, turnItems, visibleTurnItems } = projection;
+  const runtime = deriveThreadStructureRuntime(projection);
+  const activeRunId = threadRuntimeIsActive(runtime) ? (runtime?.activeRunId ?? null) : null;
+  return {
+    thread,
+    runs,
+    messages,
+    runtimeRequests,
+    runtime,
+    activeRunId,
+    latestRun: deriveLatestThreadRun(projection),
+    /** Resolve with `presentThreadActivityRun`, which names a starting provider. */
+    activity: deriveThreadActivity(projection),
+    resumableRunId: deriveResumableRunId(projection, runtime),
+    providerSubagentStatus: deriveProviderSubagentStatus(projection),
+    runlessWorkStartedAt: deriveRunlessWorkStartedAt(projection),
+    extensionStatuses: deriveProviderExtensionStatuses(projection),
+    supportsProviderHandoff: threadSupportsProviderHandoff(projection),
+    /** Resolve against the composer's model with `resolveHandoffFrom`. */
+    handoffSource: resolveHandoffSource(projection),
+    compaction: deriveRunCompaction(visibleTurnItems, activeRunId),
+    steersDuringCompaction: threadSteersDuringCompaction(projection),
+    stopRequested: runStopRequested(projection, activeRunId),
+    canRetryWorkspacePreparation: workspacePreparationRetryRunIds(runs, turnItems).size > 0,
+    hasDeferredTurnWork: visibleTurnItems.some(
+      ({ item }) => item.deferredWork?.deferredTurn === true,
+    ),
+  };
+}
+
+/**
+ * What a thread's header and composer read. It holds through a running turn's tool calls, so it
+ * leaves out the rows. As in the quiet thread, a streaming reply's message can hold older text.
+ */
+export type ThreadControls = ReturnType<typeof deriveThreadControls>;
+
+/** @public */
+export function makeThreadControlsSelector() {
+  let previousProjection: ThreadStructure | null = null;
+  let previous: ThreadControls | null = null;
+  return (projection: ThreadStructure | null): ThreadControls | null => {
+    if (projection === previousProjection) return previous;
+    previousProjection = projection;
+    if (projection === null) {
+      previous = null;
+      return previous;
+    }
+    const next = deriveThreadControls(projection);
+    if (previous === null) {
+      previous = next;
+      return previous;
+    }
+    const held = {
+      ...next,
+      thread: sameData(previous.thread, next.thread) ? previous.thread : next.thread,
+      messages: sameProjectionArray(previous.messages, next.messages, sameMessageStructure)
+        ? previous.messages
+        : next.messages,
+      runtime: sameData(previous.runtime, next.runtime) ? previous.runtime : next.runtime,
+      latestRun: sameData(previous.latestRun, next.latestRun) ? previous.latestRun : next.latestRun,
+      activity: sameData(previous.activity, next.activity) ? previous.activity : next.activity,
+    };
+    if (!sameData(previous, held)) previous = held;
+    return previous;
+  };
+}
+
 /** @public */
 export function makeRunStopSelector() {
   let previous: Pick<ThreadStructure, "runs" | "turnItems"> | null = null;
@@ -933,6 +1014,31 @@ export function createEnvironmentThreadDetailAtoms<E>(
         Atom.withLabel(`${label}:${key}`),
       );
     });
+  const controlsAtomFamily = structureFamily(
+    "environment-thread-controls",
+    makeThreadControlsSelector,
+  );
+  // Whether the conversation holds anything for `/compact` to summarize besides `/compact` itself.
+  const hasCompactableUserMessageAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) =>
+      get(quietVisibleTurnItemsAtomFamily(key)).some(
+        ({ item }) =>
+          item.type === "user_message" &&
+          ((item.attachments?.length ?? 0) > 0 || item.text.trim().toLowerCase() !== "/compact"),
+      ),
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-compactable:${key}`)),
+  );
+  const messageLoadedAtomFamily = Atom.family((key: string) => {
+    const separator = key.lastIndexOf("\u0000");
+    const messageId = key.slice(separator + 1);
+    return Atom.make((get) =>
+      get(quietVisibleTurnItemsAtomFamily(key.slice(0, separator))).some(({ item }) =>
+        item.type === "user_message" || item.type === "assistant_message"
+          ? item.messageId === messageId
+          : item.type === "proposed_plan" && item.id === messageId,
+      ),
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-message-loaded:${key}`));
+  });
   const runStopAtomFamily = structureFamily("environment-thread-run-stop", makeRunStopSelector);
   const queuedCountAtomFamily = stateFamily(
     "environment-thread-queue-count",
@@ -1026,6 +1132,12 @@ export function createEnvironmentThreadDetailAtoms<E>(
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
+    controlsAtom: (ref: ScopedThreadRef) => controlsAtomFamily(threadKey(ref)),
+    hasCompactableUserMessageAtom: (ref: ScopedThreadRef) =>
+      hasCompactableUserMessageAtomFamily(threadKey(ref)),
+    /** Whether the timeline holds the message, or the proposed plan, with this id. */
+    messageLoadedAtom: (ref: ScopedThreadRef, messageId: string) =>
+      messageLoadedAtomFamily(`${threadKey(ref)}\u0000${messageId}`),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
     subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
     turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),

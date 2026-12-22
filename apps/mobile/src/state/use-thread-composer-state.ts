@@ -7,11 +7,7 @@ import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import {
-  runStopRequested,
-  threadSteersDuringCompaction,
-} from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import { resolveHandoffFrom } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
@@ -21,13 +17,8 @@ import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
 import {
   canResumeThread,
-  deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
-  deriveResumableRunId,
-  deriveLatestThreadRun,
-  deriveRunlessWorkStartedAt,
-  deriveThreadActivityRun,
-  deriveThreadStructureRuntime,
+  presentThreadActivityRun,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useEffect, useRef, useState } from "react";
@@ -134,8 +125,9 @@ import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-na
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import {
-  useSelectedQuietThreadStructure,
-  useSelectedQuietVisibleTurnItems,
+  useQuietThreadStructure,
+  useQuietVisibleTurnItems,
+  useSelectedThreadControls,
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
@@ -246,8 +238,7 @@ export function useThreadComposerState(input: {
     selectedEnvironmentRuntime,
   } = useThreadSelection();
   const resolve = useMessages();
-  const selectedThreadProjection = useSelectedQuietThreadStructure();
-  const selectedThreadVisibleTurnItems = useSelectedQuietVisibleTurnItems();
+  const controls = useSelectedThreadControls();
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageIds = useAtomValue(dispatchingQueuedMessageIdsAtom);
@@ -287,7 +278,7 @@ export function useThreadComposerState(input: {
       [selectedThreadKey]: (current[selectedThreadKey] ?? []).filter((entry) => entry.id !== id),
     }));
   };
-  const selectedThreadMessages = selectedThreadProjection?.projection.messages;
+  const selectedThreadMessages = controls?.messages;
   const hasAcknowledgedForThread =
     selectedThreadKey !== null &&
     acknowledgedMessages.some(
@@ -341,98 +332,61 @@ export function useThreadComposerState(input: {
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
   const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
-  const pendingHandoff = resolvePendingHandoff(
-    selectedThreadProjection?.projection,
+  const pendingHandoff =
+    selectedDraft.freshContext === true ||
     isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
       ? null
-      : modelSelection,
-    serverConfig?.providers ?? [],
-    selectedDraft.freshContext === true,
-  );
+      : resolveHandoffFrom(
+          controls?.handoffSource ?? null,
+          modelSelection,
+          serverConfig?.providers ?? [],
+        );
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
-  const canSwitchThreadProvider = threadAllowsProviderSwitch({
-    thread: selectedThreadShell,
-    projection: selectedThreadProjection?.projection,
-  });
-  const selectedThreadRuntime = selectedThreadProjection
-    ? deriveThreadStructureRuntime(selectedThreadProjection.projection)
+  const canSwitchThreadProvider = controls
+    ? controls.supportsProviderHandoff
+    : threadAllowsProviderSwitch({ thread: selectedThreadShell, projection: null });
+  const selectedThreadRuntime = controls
+    ? controls.runtime
     : (selectedThreadShell?.runtime ?? null);
-  const selectedThreadActivityRun = selectedThreadProjection
-    ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
+  const selectedThreadActivityRun = controls
+    ? presentThreadActivityRun(controls.activity, serverConfig?.providers)
     : (selectedThreadShell?.latestRun ?? null);
-  const selectedThreadAnnouncedRun = announcedRun(
-    selectedThreadActivityRun,
-    selectedThreadProjection?.projection.runs ?? [],
-  );
+  const selectedThreadAnnouncedRun = announcedRun(selectedThreadActivityRun, controls?.runs ?? []);
   const selectedThreadDetailBehindShell = isDetailBehindShell(
-    selectedThreadProjection ? deriveLatestThreadRun(selectedThreadProjection.projection) : null,
+    controls?.latestRun ?? null,
     selectedThreadShell?.latestRun ?? null,
   );
 
-  const activeRunId =
-    selectedThreadRuntime?.activeRunId && threadRuntimeIsActive(selectedThreadRuntime)
-      ? selectedThreadRuntime.activeRunId
-      : null;
-  const compactCommandIsActive = (() => {
-    const queuedCompact = selectedThreadQueuedMessages.some(
+  const compactCommandIsActive =
+    controls?.compaction.commandActive === true ||
+    selectedThreadQueuedMessages.some(
       (message) =>
         message.messageId === dispatchingQueuedMessageId &&
         message.text.trim().toLowerCase() === "/compact" &&
         message.attachments.length === 0,
     );
-    if (queuedCompact) return true;
-    if (!activeRunId) return false;
-    const compactMessage = selectedThreadVisibleTurnItems.findLast(
-      ({ item }) =>
-        item.runId === activeRunId &&
-        item.type === "user_message" &&
-        item.text.trim().toLowerCase() === "/compact" &&
-        item.attachments.length === 0,
-    );
-    if (!compactMessage) return false;
-    return !selectedThreadVisibleTurnItems.some(
-      ({ item }) =>
-        item.runId === activeRunId &&
-        item.type === "compaction" &&
-        (item.status === "completed" ||
-          item.status === "failed" ||
-          item.status === "interrupted" ||
-          item.status === "cancelled"),
-    );
-  })();
-  const compactionRunning =
-    activeRunId !== null &&
-    selectedThreadVisibleTurnItems.some(
-      ({ item }) =>
-        item.runId === activeRunId && item.type === "compaction" && item.status === "running",
-    );
+  const compactionRunning = controls?.compaction.running === true;
   const isCompacting = compactCommandIsActive || compactionRunning;
   const compactionBlocksSteer = compactionBlocksSteering({
     compactCommandIsActive,
     compactionRunning,
-    steersDuringCompaction: threadSteersDuringCompaction(selectedThreadProjection?.projection),
-    run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
+    steersDuringCompaction: controls?.steersDuringCompaction === true,
+    run: controls?.runs.find((run) => run.id === controls.activeRunId),
     messages: selectedThreadMessages,
   });
   const canSteerActiveTurn =
     queueWorkflow?.canPromoteToSteer === true &&
     !compactionBlocksSteer &&
-    !runStopRequested(selectedThreadProjection?.projection, activeRunId);
+    controls?.stopRequested !== true;
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;
-  const resumableRunId = selectedThreadProjection
-    ? deriveResumableRunId(selectedThreadProjection.projection, selectedThreadRuntime)
-    : null;
-  const canResume = selectedThreadProjection
-    ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
-    : queueHeld;
+  const resumableRunId = controls?.resumableRunId ?? null;
+  const canResume = controls ? canResumeThread(controls, resumableRunId, queueHeld) : queueHeld;
 
-  const runlessWorkStartedAt = selectedThreadProjection
-    ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
-    : null;
+  const runlessWorkStartedAt = controls?.runlessWorkStartedAt ?? null;
   const activeWorkStartedAt = (() => {
     if (!selectedThreadShell) {
       return null;
@@ -446,28 +400,29 @@ export function useThreadComposerState(input: {
   })();
   const runlessWorkActive = runlessWorkStartedAt !== null;
 
-  const providerSubagentStatus = selectedThreadProjection
-    ? deriveProviderSubagentStatus(selectedThreadProjection.projection)
-    : null;
-
   const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  const threadIdle =
+    !activeThreadBusy &&
+    !runlessWorkActive &&
+    !isCompacting &&
+    selectedThreadQueuedMessages.length === 0;
+  // Only a send into an idle thread can compact first, so a running turn's rows are not read here.
+  const idleThreadRef = threadIdle ? selectedThreadDetailRef : null;
+  const idleThread = useQuietThreadStructure(idleThreadRef);
+  const idleVisibleTurnItems = useQuietVisibleTurnItems(idleThreadRef);
   const resumeCompactionTokens = (selection: ModelSelection | null, text: string, now: string) =>
     selectedEnvironmentRuntime?.connectionState === "connected" &&
-    selectedThreadProjection !== null &&
+    idleThread !== null &&
     serverConfig != null &&
     selection !== null
       ? compactBeforeSendTokens({
-          projection: selectedThreadProjection.projection,
-          visibleTurnItems: selectedThreadVisibleTurnItems,
+          projection: idleThread.projection,
+          visibleTurnItems: idleVisibleTurnItems,
           selection,
           providers: serverConfig.providers,
           settings: serverConfig.settings,
           text,
-          threadIdle:
-            !activeThreadBusy &&
-            !runlessWorkActive &&
-            !isCompacting &&
-            selectedThreadQueuedMessages.length === 0,
+          threadIdle,
           now,
         })
       : null;
@@ -491,11 +446,8 @@ export function useThreadComposerState(input: {
     queuedRunEdit !== null ||
     selectedDraft.freshContext === true
       ? null
-      : (offeredPromptSuggestion(
-          promptSuggestionQuery.data,
-          latestRun,
-          selectedThreadProjection?.projection.runs ?? [],
-        )?.text ?? null);
+      : (offeredPromptSuggestion(promptSuggestionQuery.data, latestRun, controls?.runs ?? [])
+          ?.text ?? null);
   const nowMinuteMs = useNowMinuteMs();
   const compactTokens =
     selectedDraft.freshContext === true
@@ -996,10 +948,7 @@ export function useThreadComposerState(input: {
       return resolve(msg("Side chats start after the first message."));
     }
     if (
-      orchestrationV2WorktreePending(
-        selectedThreadShell.worktreePath ?? null,
-        selectedThreadProjection?.projection.runs ?? [],
-      )
+      orchestrationV2WorktreePending(selectedThreadShell.worktreePath ?? null, controls?.runs ?? [])
     ) {
       return resolve(msg("Available once the thread's worktree is set up."));
     }
@@ -1095,10 +1044,8 @@ export function useThreadComposerState(input: {
     dispatchingQueuedMessageId,
     activeWorkStartedAt,
     runlessWorkActive,
-    extensionStatuses: deriveProviderExtensionStatuses(
-      selectedThreadProjection?.projection ?? null,
-    ),
-    providerSubagentStatus,
+    extensionStatuses: controls?.extensionStatuses ?? deriveProviderExtensionStatuses(null),
+    providerSubagentStatus: controls?.providerSubagentStatus ?? null,
     isCompacting,
     compactBeforeSend:
       compactTokens === null || selectedThreadKey === null

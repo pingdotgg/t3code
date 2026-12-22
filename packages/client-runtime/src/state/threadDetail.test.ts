@@ -20,7 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
-import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { v2MessageRow, v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
@@ -1079,5 +1079,129 @@ it("matches fresh structure readers and notifies like them across active-turn up
   }
   expect(quietChanges).toBe(7);
   expect(rowNotifications).toBe(quietChanges);
+  registry.dispose();
+});
+
+it("holds thread controls through tool calls and matches fresh ones at every transition", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const runId = RunId.make("run-1");
+  const state = (projection: OrchestrationV2ThreadProjection | null) =>
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.fromNullishOr(projection),
+    });
+  const read = (
+    details: ReturnType<typeof createEnvironmentThreadDetailAtoms>,
+    r: AtomRegistry.AtomRegistry,
+  ) => ({
+    controls: r.get(details.controlsAtom(ref)),
+    compactable: r.get(details.hasCompactableUserMessageAtom(ref)),
+    loaded: r.get(details.messageLoadedAtom(ref, "Fix it")),
+  });
+  const item = (id: string, fields: object) =>
+    ({ ...assistant, id: TurnItemId.make(id), runId, ...fields }) as OrchestrationV2TurnItem;
+  const compact = v2MessageRow("/compact", 0);
+  const command = { ...compact, item: { ...compact.item, runId } };
+  const session = {
+    id: "session",
+    providerInstanceId: v2Projection.thread.providerInstanceId,
+    driver: "codex",
+    status: "running",
+    startupPhase: "mcp",
+    capabilities: { turns: {}, sessions: {} },
+  };
+  const run = {
+    id: runId,
+    ordinal: 1,
+    status: "running",
+    providerInstanceId: v2Projection.thread.providerInstanceId,
+    modelSelection: v2Projection.thread.modelSelection,
+    activeAttemptId: "attempt",
+    requestedAt: v2Now,
+    startedAt: v2Now,
+    completedAt: null,
+  };
+  const initial = {
+    ...v2Projection,
+    runs: [run],
+    providerSessions: [session],
+    providerTurns: [{ id: "turn", runAttemptId: "attempt", status: "running", ordinal: 1 }],
+    messages: [assistantMessage],
+    turnItems: [command.item],
+    visibleTurnItems: [command],
+  } as unknown as OrchestrationV2ThreadProjection;
+
+  const stateAtom = Atom.make(state(initial));
+  const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+  const registry = AtomRegistry.make();
+  registry.mount(details.controlsAtom(ref));
+  registry.mount(details.hasCompactableUserMessageAtom(ref));
+  registry.mount(details.messageLoadedAtom(ref, "Fix it"));
+  let projection = initial;
+  const show = (next: OrchestrationV2ThreadProjection | null) => {
+    registry.set(stateAtom, state(next));
+    const shown = read(details, registry);
+    const fresh = AtomRegistry.make();
+    const freshDetails = createEnvironmentThreadDetailAtoms(() => Atom.make(state(next)));
+    expect(shown).toEqual(read(freshDetails, fresh));
+    fresh.dispose();
+    return shown.controls;
+  };
+  const update = (next: OrchestrationV2TurnItem) =>
+    show((projection = replaceItem(projection, next)));
+  const tool = (id: string, status: string) =>
+    item(id, {
+      type: "command_execution",
+      input: "ls",
+      status,
+      ordinal: 2,
+      providerTurnId: "turn",
+    });
+
+  expect(show(initial)).toMatchObject({
+    activity: { starting: { phase: "mcp" } },
+    compaction: { commandActive: true, running: false },
+  });
+  const working = update(tool("a", "running"));
+  expect(working?.activity?.starting).toBeNull();
+  expect(update(tool("a", "completed"))).toBe(working);
+  expect(update(tool("b", "running"))).toBe(working);
+  expect(update(tool("b", "completed"))).toBe(working);
+
+  expect(
+    update(item("compaction", { type: "compaction", status: "running", ordinal: 3 }))?.compaction,
+  ).toEqual({ commandActive: true, running: true });
+  expect(
+    update(item("compaction", { type: "compaction", status: "completed", ordinal: 3 }))?.compaction,
+  ).toEqual({ commandActive: false, running: false });
+  expect(
+    update(item("stop", { type: "run_interrupt_request", status: "running", ordinal: 4 }))
+      ?.stopRequested,
+  ).toBe(true);
+  update({ ...v2MessageRow("Fix it", 5).item, runId });
+  expect(read(details, registry)).toMatchObject({ compactable: true, loaded: true });
+
+  // A setup command is a tool row too, and its interruption offers a retry.
+  const setup = item("setup", {
+    type: "command_execution",
+    input: "Preparing workspace",
+    status: "interrupted",
+    ordinal: 6,
+  });
+  const interrupted = {
+    ...projection,
+    runs: [
+      {
+        ...run,
+        status: "interrupted",
+        startedAt: null,
+        workspacePreparation: { type: "worktree" },
+      },
+    ],
+  } as unknown as OrchestrationV2ThreadProjection;
+  expect(show(interrupted)?.canRetryWorkspacePreparation).toBe(false);
+  expect(show(replaceItem(interrupted, setup))?.canRetryWorkspacePreparation).toBe(true);
+  expect(show(null)).toBeNull();
+  expect(show(initial)?.runtime?.status).toBe("running");
   registry.dispose();
 });
