@@ -116,6 +116,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Every protocol-2 server sends this; older mobile builds still read it. */
   inlineMessageContext: Schema.optionalKey(Schema.Boolean),
   requiredWorktreeBootstrap: Schema.optionalKey(Schema.Boolean),
+  worktreeLaunchWithoutBaseRef: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),
@@ -186,6 +187,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   ignoredFileListing: Schema.optionalKey(Schema.Boolean),
   /** projects.listIgnoredFiles honors `query`. Older servers ignore it. */
   ignoredFileSearch: Schema.optionalKey(Schema.Boolean),
+  /** Opens Windows drive paths (`C:/x`): on Windows, and on Linux under WSL. Older servers omit it. */
+  windowsDrivePaths: Schema.optionalKey(Schema.Boolean),
   environmentIcon: Schema.optionalKey(Schema.Boolean),
   /** Settings accept `environmentName`, and the descriptor's label follows it live. */
   environmentName: Schema.optionalKey(Schema.Boolean),
@@ -200,6 +203,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       in them. Absent on servers from before linking, which clients must not
       offer linking for. */
   peerLinks: Schema.optionalKey(Schema.Boolean),
+  /** Thread shells carry `handoffBlocked`. Older servers hide held runs from the shell and never
+      send it, so its absence there does not mean a move would be accepted. */
+  threadHandoffBlocked: Schema.optionalKey(Schema.Boolean),
   /** Server has the Thread groups beta and its `threadGroupsEnabled` setting. */
   threadGroups: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so
@@ -236,6 +242,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   freshContext: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
+  /** Server stores a scheduled task's `sendMode`; older servers drop it and always queue. */
+  scheduledTaskSendMode: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `gateScript`; older servers ignore it. */
   scheduledTaskGateScripts: Schema.optionalKey(Schema.Boolean),
   /** Server can transcribe 16 kHz mono PCM audio on the environment machine. */
@@ -243,6 +251,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   cloudVoiceTranscription: Schema.optionalKey(Schema.Boolean),
   /** Server reads 16-bit PCM voice uploads; older servers read only Float32 and reject them. */
   voicePcm16: Schema.optionalKey(Schema.Boolean),
+  /** Both modes forward AAC to compatible providers. Decode also supports local STT and WAV-only providers. */
+  voiceM4a: Schema.optionalKey(Schema.Literals(["passthrough", "decode"])),
   /**
    * The server config's flags of the same names. A server that names them here lets a client
    * load the shell snapshot before the socket opens, and answers its `resumeFrom`.
@@ -256,6 +266,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   agentFeedback: Schema.optionalKey(Schema.Boolean),
   /** Answers `issues.linkedThreads`, the threads an issue is linked to. */
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
+  /** `review.getDiffPreview` answers a group of `files`; older servers ignore the list. */
+  reviewFileGroups: Schema.optionalKey(Schema.Boolean),
   /** Reads linked GitLab issues through `issues.summaries`. */
   gitLabIssueSummaries: Schema.optionalKey(Schema.Boolean),
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */

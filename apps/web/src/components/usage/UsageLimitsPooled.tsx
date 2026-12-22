@@ -31,6 +31,11 @@ import {
 import { ensureLocalApi } from "../../localApi";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import {
+  deriveProviderInstanceEntries,
+  resolveProviderInstanceInitials,
+  sortProviderInstanceEntries,
+} from "../../providerInstances";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -49,7 +54,7 @@ import {
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
 
-function accountInitials(email: string): string {
+export function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase() || "?";
 }
@@ -62,7 +67,7 @@ function accountHue(email: string): number {
   return Math.abs(hash) % 360;
 }
 
-function AccountChip({ email }: { readonly email: string }) {
+export function AccountChip({ email }: { readonly email: string }) {
   const hue = accountHue(email);
   const gt = useGT();
   return (
@@ -77,11 +82,26 @@ function AccountChip({ email }: { readonly email: string }) {
   );
 }
 
+type LimitPresentations = Parameters<typeof collectLimitAccounts>[0];
+
+/** The model picker's initials for the instance that names this account. */
+function pickerInitials(account: LimitAccount, presentations: LimitPresentations) {
+  if (!account.namedBy) return undefined;
+  const { environmentId, instanceId } = account.namedBy;
+  const entries = sortProviderInstanceEntries(
+    deriveProviderInstanceEntries(presentations.get(environmentId)?.serverConfig?.providers ?? []),
+  );
+  const entry = entries.find((candidate) => candidate.instanceId === instanceId);
+  return entry && resolveProviderInstanceInitials(entry, entries);
+}
+
 function AccountAvatar({
   account,
+  badgeText,
   className,
 }: {
   readonly account: LimitAccount;
+  readonly badgeText: string | undefined;
   readonly className?: string;
 }) {
   if (account.redeem) {
@@ -95,6 +115,7 @@ function AccountAvatar({
         }
         accentColor={account.accentColor}
         showBadge={Boolean(account.displayName)}
+        badgeText={badgeText}
         indicatorBackground="var(--popover)"
         className={cn("size-5", className)}
         iconClassName="size-4 text-foreground/80"
@@ -129,14 +150,15 @@ function AccountName({
 function Row({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
     <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="min-w-0 text-foreground tabular-nums">{children}</span>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-foreground tabular-nums">{children}</dd>
     </div>
   );
 }
 
 function SegmentPopover({
   account,
+  badgeText,
   window,
   reset,
   now,
@@ -144,6 +166,7 @@ function SegmentPopover({
   onRedeem,
 }: {
   readonly account: LimitAccount;
+  readonly badgeText: string | undefined;
   readonly window: LimitPoolMember["window"];
   readonly reset: LimitPoolWindow["resets"][number] | undefined;
   readonly now: number;
@@ -170,7 +193,7 @@ function SegmentPopover({
     <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <AccountAvatar account={account} />
+          <AccountAvatar account={account} badgeText={badgeText} />
           <span className="truncate">
             {account.displayName ?? providerClients.get(account.driver)?.label ?? account.driver}
           </span>
@@ -185,7 +208,7 @@ function SegmentPopover({
           />
         ) : null}
       </div>
-      <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
+      <dl className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         {account.plan ? (
           <Row label={gt({ context: "subscription plan" })`Plan`}>{account.plan}</Row>
         ) : null}
@@ -200,8 +223,8 @@ function SegmentPopover({
             {where}
           </Row>
         ) : null}
-      </div>
-      <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
+      </dl>
+      <dl className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         <Row
           label={
             showUsed
@@ -229,7 +252,7 @@ function SegmentPopover({
             {gt`+${{ percent: reset.restoresPercent }}% of pool`}
           </Row>
         ) : null}
-      </div>
+      </dl>
       {choices.length > 0 && redeem ? (
         <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5 text-muted-foreground">
           {choices.map((choice) => (
@@ -259,7 +282,7 @@ function SegmentPopover({
  * segment moves it instead of opening a second one. The payload is the segment
  * it currently describes.
  */
-type SegmentPayload = Omit<Parameters<typeof SegmentPopover>[0], "now" | "onRedeem">;
+type SegmentPayload = Omit<Parameters<typeof SegmentPopover>[0], "now" | "onRedeem" | "badgeText">;
 const SegmentPopoverContext = createContext<ReturnType<
   typeof PopoverCreateHandle<SegmentPayload>
 > | null>(null);
@@ -269,12 +292,14 @@ function ActiveSegmentPopover({
   actions,
   payload,
   pools,
+  presentations,
   now,
 }: {
   readonly handle: ReturnType<typeof PopoverCreateHandle<SegmentPayload>>;
   readonly actions: RefObject<PopoverPrimitive.Root.Actions | null>;
   readonly payload: SegmentPayload;
   readonly pools: readonly LimitPool[];
+  readonly presentations: LimitPresentations;
   readonly now: number;
 }) {
   const available = pools.some((pool) =>
@@ -301,6 +326,7 @@ function ActiveSegmentPopover({
     <PopoverPopup side="top" sideOffset={6}>
       <SegmentPopover
         {...payload}
+        badgeText={pickerInitials(payload.account, presentations)}
         now={now}
         onRedeem={(choice) => {
           handle.close();
@@ -804,7 +830,7 @@ export function UsageLimitsPooled({
   presentations,
   now,
 }: {
-  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly presentations: LimitPresentations;
   readonly now: number;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -848,6 +874,7 @@ export function UsageLimitsPooled({
               actions={segmentPopoverActions}
               payload={payload}
               pools={pools}
+              presentations={presentations}
               now={now}
             />
           ) : null

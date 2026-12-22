@@ -322,13 +322,19 @@ function workingTreeFilesDigest(
     .slice(0, 32);
 }
 
+// Local snapshots are immutable and shared by every subscriber, so the compact form is
+// built once per snapshot. Weak keys keep this cache from retaining old snapshots.
+const compactLocalStatuses = new WeakMap<VcsStatusLocalResult, VcsStatusLocalResult>();
+
 function projectLocalStatusForSubscriber(
   local: VcsStatusLocalResult,
   omitWorkingTreeFiles: boolean,
 ): VcsStatusLocalResult {
   if (!omitWorkingTreeFiles) return local;
+  const cached = compactLocalStatuses.get(local);
+  if (cached) return cached;
   const { files } = local.workingTree;
-  return {
+  const projected: VcsStatusLocalResult = {
     ...local,
     workingTree: {
       ...local.workingTree,
@@ -338,6 +344,8 @@ function projectLocalStatusForSubscriber(
       ...(files.length === 0 ? {} : { filesDigest: workingTreeFilesDigest(files) }),
     },
   };
+  compactLocalStatuses.set(local, projected);
+  return projected;
 }
 
 function projectStatusEventForSubscriber(
@@ -1459,7 +1467,14 @@ export const make = Effect.gen(function* () {
           }),
         ),
         // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
-        Stream.buffer({ capacity: 1, strategy: "sliding" }),
+        // The watch runs in its own fiber so it closes when its directory goes, not after a refresh.
+        (arrivals) =>
+          Stream.unwrap(
+            Effect.map(
+              Stream.toQueue(arrivals, { capacity: 1, strategy: "sliding" }),
+              Stream.fromQueue,
+            ),
+          ),
         Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
         // Detailed status waits behind its own reads; the branch keeps up on the stage above.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),

@@ -75,6 +75,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func setComposeFabShown(shown: Bool) throws {}
+
   // The navigation chrome is Android's. iOS takes only the text input colors from the config:
   // Nitro UI's TextInput has no color props, and a search field's caret is the system tint.
   // The RN app tints search with its navigation tint, so that caret has its own color.
@@ -302,15 +304,17 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func prompt(title: String, initialValue: String, confirmTitle: String) throws
-    -> any Promise<String?>
-  {
+  func prompt(
+    title: String, message: String, placeholder: String, initialValue: String, confirmTitle: String
+  ) throws -> any Promise<String?> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return nil }
       return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(
+          title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
         alert.addTextField { field in
           field.text = initialValue
+          field.placeholder = placeholder.isEmpty ? nil : placeholder
           field.clearButtonMode = .whileEditing
         }
         alert.addAction(UIAlertAction(title: Self.cancelTitle, style: .cancel) { _ in
@@ -481,6 +485,13 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func bottomBarLine() throws -> Double? {
+    MainActor.assumeIsolated {
+      guard let root = ComposeTab.rootView() else { return nil }
+      return BottomChrome.railLine(in: root).map(Double.init)
+    }
+  }
+
   func isListScrolling() throws -> Bool {
     MainActor.assumeIsolated { ListScrollActivity.phase != nil }
   }
@@ -647,9 +658,9 @@ private final class DatePickerController: UIViewController,
   @objc private func confirm() { finish(picker.date) }
 
   private func finish(_ date: Date?) {
-    onFinish?(date)
-    onFinish = nil
-    dismiss(animated: true)
+    guard let onFinish else { return }
+    self.onFinish = nil
+    dismiss(animated: true) { onFinish(date) }
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -682,9 +693,7 @@ private final class SheetNavigationController: UINavigationController {
   #endif
 }
 
-/// A page sheet around a Nitro view controller: system close button and search field in the
-/// navigation bar (iOS 26 moves them into its toolbars), medium and large detents. A sheet without
-/// a title has no bar: its content starts under the grabber.
+/// A page sheet around a Nitro view controller with an optional title bar and search field.
 @MainActor
 private final class SheetController: NSObject, UISearchResultsUpdating,
   UIAdaptivePresentationControllerDelegate
@@ -717,11 +726,13 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     super.init()
     root.title = title
     navigation.setNavigationBarHidden(title.isEmpty, animated: false)
-    // A sheet that applies its changes on confirm cancels them on close, as in apps/mobile. On
-    // iOS 26 the system draws Done as a prominent checkmark and Cancel as an X.
-    root.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      systemItem: onConfirm == nil ? .close : .cancel,
-      primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    if title.isEmpty {
+      root.navigationItem.leftBarButtonItem = nil
+    } else {
+      root.navigationItem.leftBarButtonItem = UIBarButtonItem(
+        systemItem: onConfirm == nil ? .close : .cancel,
+        primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    }
     root.navigationItem.rightBarButtonItem = onConfirm.map { onConfirm in
       let done = UIBarButtonItem(
         systemItem: .done,
@@ -737,19 +748,31 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     if searchPlaceholder.isEmpty {
       root.navigationItem.searchController = nil
     } else {
-      let foldedDuo = ComposeTab.currentPosture() == "duo-folded"
+      let posture = ComposeTab.currentPosture()
       search.searchResultsUpdater = self
       search.obscuresBackgroundDuringPresentation = false
       search.searchBar.placeholder = searchPlaceholder
       SearchFieldTint.track(search.searchBar)
       root.navigationItem.searchController = search
       root.navigationItem.hidesSearchBarWhenScrolling = false
-      // The folded iPhone Duo's sheet is as wide as a phone's but shorter, so the field goes
-      // under the title instead of into a bottom toolbar over the options. It stays there while
-      // searching: in the title's row its cancel button would reach the corner the rail's clock
-      // floats over.
-      root.navigationItem.preferredSearchBarPlacement = foldedDuo ? .stacked : .automatic
-      search.hidesNavigationBarDuringPresentation = !foldedDuo
+      if #available(iOS 26.0, *), posture != "pad", posture != "duo-folded" {
+        root.navigationItem.preferredSearchBarPlacement = .integrated
+        root.navigationItem.searchBarPlacementAllowsToolbarIntegration = true
+        root.toolbarItems = [root.navigationItem.searchBarPlacementBarButtonItem]
+        navigation.setToolbarHidden(false, animated: false)
+        root.additionalSafeAreaInsets.top = title.isEmpty ? 12 : 0 // Clear the grabber.
+      } else {
+        root.toolbarItems = nil
+        root.additionalSafeAreaInsets.top = 0
+        navigation.setNavigationBarHidden(false, animated: false)
+        if #available(iOS 26.0, *) {
+          root.navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+          root.navigationItem.preferredSearchBarPlacement = .integrated
+        } else {
+          root.navigationItem.preferredSearchBarPlacement = .inline
+        }
+        search.hidesNavigationBarDuringPresentation = false
+      }
     }
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
@@ -909,6 +932,13 @@ final class ComposeTab: UIView, UITabBarDelegate {
 
   static var isDuoDevice: Bool {
     UIDevice.current.userInterfaceIdiom != .pad && hasHinge
+  }
+
+  static func rootView() -> UIView? {
+    current?.controller?.view
+      ?? UIApplication.shared.connectedScenes
+        .compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.view }
+        .first
   }
 
   static func rootTraitCollection() -> UITraitCollection? {
@@ -1094,6 +1124,17 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let changed = pushed != next
     pushed = next
     current?.applyPlacement(animated: changed)
+  }
+
+  /// The top of the visible floating tab bar's glass (8 pt above its tab row, as in
+  /// `extraTabRootBottomInset`) in `view`'s coordinates; nil on the rail, while the bar is hidden
+  /// (a pushed screen, a hidden sidebar) or outside `view`.
+  static func floatingBarTop(in view: UIView) -> CGFloat? {
+    guard let bar = current, bar.window != nil, bar.alpha > 0.01, !bar.usesRail,
+      !bar.lastTabRowFrameInBar.isNull
+    else { return nil }
+    let row = bar.tabBar.convert(bar.lastTabRowFrameInBar, to: view)
+    return row.intersects(view.bounds) ? row.minY - 8 : nil
   }
 
   /// Called when a screen attaches to a window so lazily-mounted tab roots receive their inset.

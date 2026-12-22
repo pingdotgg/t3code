@@ -2,12 +2,12 @@
 
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
+import { compareEntryNames, resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
-import { parse as parseYamlDocument } from "yaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   SKILL_MENTION_PATTERN,
@@ -98,13 +98,15 @@ function parseFrontmatterBoolean(value: unknown): boolean | undefined {
   }
 }
 
-function parseSkillFrontmatter(contents: string): CursorSkillFrontmatter | undefined {
-  const match = FRONTMATTER_PATTERN.exec(contents);
-  if (!match) return { cliVisible: true };
+type ParseYamlDocument = typeof import("yaml").parse;
 
+function parseSkillFrontmatter(
+  frontmatter: string,
+  parseYamlDocument: ParseYamlDocument,
+): CursorSkillFrontmatter | undefined {
   let parsed: unknown;
   try {
-    parsed = parseYamlDocument(match[1] ?? "");
+    parsed = parseYamlDocument(frontmatter);
   } catch {
     return undefined;
   }
@@ -157,13 +159,12 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
   const visit = Effect.fn("visitCursorSkillDirectory", { attributes: routineSpan })(function* (
     directory: string,
     depth: number,
+    knownRealPath?: string,
   ): Effect.fn.Return<void, never> {
     if (input.budget.exhausted) return;
-    const resolvedDirectory = yield* orUndefined(fileSystem.realPath(directory), input.budget);
-    if (!resolvedDirectory) {
-      return;
-    }
-    if (visitedDirectories.has(resolvedDirectory)) {
+    const resolvedDirectory =
+      knownRealPath ?? (yield* orUndefined(fileSystem.realPath(directory), input.budget));
+    if (!resolvedDirectory || visitedDirectories.has(resolvedDirectory)) {
       return;
     }
     visitedDirectories.add(resolvedDirectory);
@@ -185,7 +186,13 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         const contents = yield* orUndefined(fileSystem.readFileString(skillPath));
         if (contents !== undefined) {
           input.budget.remainingBytes -= skillInfo.size;
-          frontmatter = parseSkillFrontmatter(contents);
+          const match = FRONTMATTER_PATTERN.exec(contents);
+          frontmatter = match
+            ? parseSkillFrontmatter(
+                match[1] ?? "",
+                (yield* Effect.promise(() => import("yaml"))).parse,
+              )
+            : { cliVisible: true };
         }
       }
       const name = path.basename(directory).trim();
@@ -208,11 +215,11 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
     if (!insideRoot) {
       return;
     }
-    const entries = yield* orUndefined(fileSystem.readDirectory(directory), input.budget);
+    const entries = yield* orUndefined(fileSystem.readDirectoryEntries(directory), input.budget);
     if (!entries) {
       return;
     }
-    for (const entry of [...entries].sort()) {
+    for (const { name: entry, type } of entries.toSorted(compareEntryNames)) {
       // Installed dependencies can exhaust the shared budget and hide unrelated skills.
       if (entry === "node_modules") continue;
       // Files spend no directory budget, so a separate cap keeps a huge file tree bounded.
@@ -221,22 +228,25 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         return;
       }
       input.budget.remainingStats -= 1;
+      if (type === "File") continue;
       const child = path.join(directory, entry);
-      const info = yield* orUndefined(fileSystem.stat(child), input.budget);
+      const childType = yield* orUndefined(resolveEntryType(fileSystem, child, type), input.budget);
       // Only directories can hold skills, so only they spend the budget: a skill
       // shipping many ordinary files must not hide its siblings.
-      if (info?.type !== "Directory") continue;
+      if (childType !== "Directory") continue;
       if (depth >= MAX_SKILL_DEPTH) continue;
       if (input.budget.remainingEntries === 0) {
         input.budget.exhausted = true;
         return;
       }
       input.budget.remainingEntries -= 1;
-      yield* visit(child, depth + 1);
+      // Keep the alias for skill paths, but track ordinary children by their resolved parent.
+      const knownChildPath = type === "Directory" ? path.join(resolvedDirectory, entry) : undefined;
+      yield* visit(child, depth + 1, knownChildPath);
     }
   });
 
-  yield* visit(rootDirectory, 0);
+  yield* visit(rootDirectory, 0, rootDirectory);
   return skills;
 });
 

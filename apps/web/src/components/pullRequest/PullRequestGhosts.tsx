@@ -1,4 +1,5 @@
 import type { PullRequestListEntry, PullRequestSummary, ScopedThreadRef } from "@t3tools/contracts";
+import { textDirection } from "~/textDirection";
 import {
   ArrowLeftIcon,
   ChevronRightIcon,
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { RelativeTime } from "~/components/RelativeTime";
 
@@ -52,10 +54,22 @@ const DEFAULT_DETAIL_TABS = [
   { value: "code", label: msg({ context: "pull request tab" })`Code` },
 ] as const;
 
-export function PullRequestListGhost({ rows = 7, caption }: { rows?: number; caption?: string }) {
+export function PullRequestListGhost({
+  rows = 7,
+  caption,
+  ariaLabel,
+}: {
+  rows?: number;
+  caption?: string;
+  ariaLabel?: string;
+}) {
   const gt = useGT();
   return (
-    <div role="status" aria-label={caption ?? gt`Loading pull requests`} className="space-y-0.5">
+    <div
+      role="status"
+      aria-label={ariaLabel ?? caption ?? gt`Loading pull requests`}
+      className="space-y-0.5"
+    >
       {/* Outside the pulse so the explanation stays readable. */}
       {caption ? (
         <p className="px-3 pb-1 text-xs font-medium text-muted-foreground">{caption}</p>
@@ -108,6 +122,7 @@ export function PullRequestDetailGhost({
   threadRef?: ScopedThreadRef | null | undefined;
 }) {
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const resolve = useMessages();
   const openLink = useOpenLink(threadRef);
   const tabs = requestedTabs ?? resolveFilterOptions(DEFAULT_DETAIL_TABS, resolve);
@@ -239,7 +254,12 @@ export function PullRequestDetailGhost({
               title={
                 <PullRequestDetailTitleRow>
                   {seed ? (
-                    <h1 className="truncate text-base font-semibold leading-snug">{seed.title}</h1>
+                    <h1
+                      className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-base font-semibold leading-snug"
+                      dir={textDirection(seed.title)}
+                    >
+                      {seed.title}
+                    </h1>
                   ) : (
                     <GhostBar className="h-5 w-4/5 max-w-md" />
                   )}
@@ -346,8 +366,8 @@ export function PullRequestDetailGhost({
                   gt`${plural(
                     { count: changedFiles },
                     {
-                      one: part`${{ formatted: changedFiles.toLocaleString() }} file`,
-                      other: part`${{ formatted: changedFiles.toLocaleString() }} files`,
+                      one: part`${{ formatted: formatCount(changedFiles) }} file`,
+                      other: part`${{ formatted: formatCount(changedFiles) }} files`,
                     },
                   )}`
                 )
@@ -355,6 +375,7 @@ export function PullRequestDetailGhost({
               diffStat={
                 seed ? (
                   <PullRequestDiffStat
+                    formatCount={formatCount}
                     additions={seed.additions ?? 0}
                     deletions={seed.deletions ?? 0}
                     className="shrink-0 font-mono text-xs"

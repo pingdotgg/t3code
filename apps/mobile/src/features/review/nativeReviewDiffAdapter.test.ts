@@ -8,6 +8,7 @@ import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPag
 import { createPullRequestDiffHighlightFiles } from "../pull-requests/pullRequestDiffHighlightFiles";
 import {
   buildNativeReviewDiffData,
+  buildReviewCommentPatch,
   getCachedNativeReviewDiffData,
 } from "./nativeReviewDiffAdapter";
 import {
@@ -52,6 +53,22 @@ function filesPatch(paths: ReadonlyArray<string>) {
 }
 
 describe("getCachedNativeReviewDiffData", () => {
+  it("refreshes cached notices when the language changes without a new diff", () => {
+    const parsedDiff = buildReviewParsedDiff(filesPatch(["file.ts"]), "locale");
+    if (parsedDiff.kind !== "files") throw new Error("Expected a file");
+    const file = { ...parsedDiff.files[0]!, rows: [], changeType: "rename-pure" as const };
+    const input = { parsedDiff: { ...parsedDiff, files: [file] } };
+    const before = getCachedNativeReviewDiffData(input);
+    expect(before.rows.find((row) => row.kind === "notice")?.text).toBe(
+      "This file was renamed without modifications.",
+    );
+    const after = getCachedNativeReviewDiffData({
+      ...input,
+      locale: "de",
+      resolve: () => "Umbenannt",
+    });
+    expect(after.rows.find((row) => row.kind === "notice")?.text).toBe("Umbenannt");
+  });
   it("keeps compact identities aligned through page append, filtering, comments, and source lookup", async () => {
     const scope = JSON.stringify({ remote: 'long-target\\"'.repeat(100) });
     const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
@@ -239,6 +256,26 @@ describe("getCachedNativeReviewDiffData", () => {
   });
 });
 
+describe("buildReviewCommentPatch", () => {
+  it("keeps a decoded tab in the filename of a chat diff excerpt", () => {
+    const filePath = "review\tnotes.ts";
+    const patch = buildReviewCommentPatch({
+      id: "comment-tab",
+      sectionId: "turn:1",
+      sectionTitle: "Turn 1",
+      filePath,
+      startIndex: 0,
+      endIndex: 1,
+      rangeLabel: "L1",
+      text: "Review this change",
+      diff: "@@ -1 +1 @@\n-before\n+after",
+    });
+
+    const parsed = buildReviewParsedDiff(patch, "comment-tab");
+    expect(parsed.kind === "files" ? parsed.files[0]?.path : null).toBe(filePath);
+  });
+});
+
 describe("buildNativeReviewDiffData word comparison bound", () => {
   function modifiedFilePatch(pairCount: number, contextCount = 0) {
     const lineCount = pairCount + contextCount;
@@ -280,5 +317,66 @@ describe("buildNativeReviewDiffData word comparison bound", () => {
     });
     expect(data.commentTargetsByRowId.size).toBe(40_000);
     expect(data.commentTargetsByRowId.get(lines.at(-1)!.id)?.lineIndex).toBe(39_999);
+  });
+});
+
+describe("buildNativeReviewDiffData rewritten line pairs", () => {
+  function pairsPatch(pairs: ReadonlyArray<readonly [string, string]>) {
+    return [
+      "diff --git a/pairs.ts b/pairs.ts",
+      "--- a/pairs.ts",
+      "+++ b/pairs.ts",
+      `@@ -1,${pairs.length} +1,${pairs.length} @@`,
+      ...pairs.map(([deletion]) => `-${deletion}`),
+      ...pairs.map(([, addition]) => `+${addition}`),
+    ].join("\n");
+  }
+
+  function highlights(pairs: ReadonlyArray<readonly [string, string]>) {
+    const data = buildNativeReviewDiffData(buildReviewParsedDiff(pairsPatch(pairs), "pairs"));
+    return data.rows
+      .filter((row) => row.kind === "line")
+      .map((row) => row.wordDiffRanges?.map((range) => row.content!.slice(range.start, range.end)));
+  }
+
+  it("skips word matching for pairs no highlight can fit, still charging the pair budget", () => {
+    const rewritten = Array.from(
+      { length: 1_000 },
+      (_, index) =>
+        [`return legacyValue${index} ?? fallback;`, `throw new Error("x${index}");`] as const,
+    );
+    const similar = ['const label = "before";', 'const label = "after";'] as const;
+    const comparisons = vi.mocked(diffWordsWithSpace).mockClear();
+    const lines = highlights([...rewritten, similar]);
+
+    expect(comparisons.mock.calls.length, "rewritten pairs reached jsdiff").toBe(0);
+    expect(lines.every((ranges) => ranges === undefined)).toBe(true);
+  });
+
+  it("keeps highlights at the coverage and range limits and on one side of an uneven edit", () => {
+    const pairs = [
+      // 9 of 20 non-space characters change on each side: exactly 45%, then 50%.
+      ["bbbbbbbbb aaaaaaaaaaa", "aaaaaaaaaaa ccccccccc"],
+      ["aaaaaaaaaa bbbbbbbbbb", "aaaaaaaaaa cccccccccc"],
+      ["aa, bb, cc, dd, ee", "aa; bb; cc; dd; ee"],
+      ["aa, bb, cc, dd, ee, ff", "aa; bb; cc; dd; ee; ff"],
+      ["value = old;", "value = completelyDifferentName();"],
+    ] as const;
+    const lines = highlights(pairs);
+
+    expect(lines.slice(0, pairs.length), "deletion highlights").toEqual([
+      ["bbbbbbbbb"],
+      undefined,
+      [",", ",", ",", ","],
+      undefined,
+      ["old"],
+    ]);
+    expect(lines.slice(pairs.length), "addition highlights").toEqual([
+      ["ccccccccc"],
+      undefined,
+      [";", ";", ";", ";"],
+      undefined,
+      undefined,
+    ]);
   });
 });

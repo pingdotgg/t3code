@@ -19,6 +19,11 @@ const ELLIPSIS = "…";
 /** Stands in for "no clip" on the axis an `overflow-x`/`overflow-y` box leaves visible. */
 const UNBOUNDED = 1e6;
 const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
+const SVG_PAINT_PROPS =
+  "color color-scheme fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin".split(
+    " ",
+  );
+const SVG_CUSTOM_PROP_REF = /var\(\s*(--[\w-]+)/g;
 
 interface Box {
   readonly x: number;
@@ -97,6 +102,26 @@ function transformText(text: string, transform: string): string {
 function cornerRadius(value: string, box: Box): number {
   const radius = Number.parseFloat(value) || 0;
   return value.endsWith("%") ? (Math.min(box.width, box.height) * radius) / 100 : radius;
+}
+
+function inlineSvgPaint(
+  source: SVGElement,
+  target: SVGElement,
+  style: CSSStyleDeclaration,
+  parent?: CSSStyleDeclaration,
+): void {
+  for (const prop of SVG_PAINT_PROPS) {
+    const value = style.getPropertyValue(prop);
+    if (!value || ((prop === "fill" || prop === "stroke") && /^url\(/i.test(value))) continue;
+    if (!parent || value !== parent.getPropertyValue(prop) || source.hasAttribute(prop))
+      target.style.setProperty(prop, value);
+  }
+  for (let i = 0; i < source.children.length; i++) {
+    const child = source.children[i];
+    const copy = target.children[i];
+    if (child instanceof SVGElement && copy instanceof SVGElement)
+      inlineSvgPaint(child, copy, getComputedStyle(child), style);
+  }
 }
 
 /** A cross-origin image would taint the canvas and fail the whole encode, so test it alone. */
@@ -484,10 +509,12 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const clone = svg.cloneNode(true) as SVGSVGElement;
+    inlineSvgPaint(svg, clone, style);
     // Sprite icons point at a shared <symbol> elsewhere in the document; carry it along.
     const defs = document.createElementNS(svg.namespaceURI, "defs");
     const copied = new Set<string>();
-    const pending = [...clone.querySelectorAll("use")];
+    const clonedUses = [...clone.querySelectorAll("use")];
+    const pending = [...clonedUses];
     for (let use = pending.pop(); use; use = pending.pop()) {
       const href = use.getAttribute("href") ?? use.getAttributeNS(XLINK_NAMESPACE, "href");
       const id = href?.startsWith("#") ? href.slice(1) : null;
@@ -499,14 +526,31 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       defs.append(copy);
       pending.push(...copy.querySelectorAll("use"));
     }
-    if (copied.size) clone.prepend(defs);
+    if (copied.size) {
+      // The copied symbols lose the page's cascade, so give each <use> the custom properties they read.
+      const customProps = new Set(
+        [...new XMLSerializer().serializeToString(defs).matchAll(SVG_CUSTOM_PROP_REF)].flatMap(
+          (match) => match[1] ?? [],
+        ),
+      );
+      const sourceUses = svg.querySelectorAll("use");
+      clonedUses.forEach((clonedUse, i) => {
+        const sourceUse = sourceUses[i];
+        if (!sourceUse || !customProps.size) return;
+        const computed = getComputedStyle(sourceUse);
+        for (const prop of customProps) {
+          const value = computed.getPropertyValue(prop).trim();
+          if (value) clonedUse.style.setProperty(prop, value);
+        }
+      });
+      clone.prepend(defs);
+    }
     if (!clone.hasAttribute("viewBox")) {
       clone.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
     }
     // Rasterize at the output scale so icons stay sharp.
     clone.setAttribute("width", String(rect.width * scale));
     clone.setAttribute("height", String(rect.height * scale));
-    clone.style.color = style.color;
     const url = URL.createObjectURL(
       new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }),
     );
