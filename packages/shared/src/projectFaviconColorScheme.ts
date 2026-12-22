@@ -2,16 +2,17 @@ import * as Base64 from "effect/encoding/Base64";
 import * as Result from "effect/Result";
 
 const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
-const STYLE_ELEMENT_RE = /<!--[\s\S]*?-->|(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi;
-const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
+// SVGs come from any repository or website, so every scan here is linear: an unclosed construct
+// runs to the end of the text instead of being retried from each later position.
+const STYLE_ELEMENT_RE = /<!--[\s\S]*?(?:-->|$)|(<style\b[^<>]*>)([\s\S]*?)(<\/style\s*>|$)/gi;
+const CSS_COMMENT_RE = /\/\*[\s\S]*?(?:\*\/|$)/g;
 const COLOR_SCHEME_MEDIA_RE = /@media\s*\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)\s*\{/gi;
-const AT_RULE_BLOCK_RE = /@[^{};]*\{/g;
-const RULE_RE = /([^{}]*)\{([^{}]*)\}/g;
+const AT_RULE_BLOCK_RE = /@[^@{};]*\{/g;
 const IMPORTANT_RE = /!\s*important$/i;
 const PLAIN_COLOR_RE = /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/]+\))$/i;
-const COMMENT_OR_SVG_TAG_RE = /<!--[\s\S]*?-->|<svg\b[^>]*>/gi;
-const COLOR_ATTRIBUTE_RE = /\s+color\s*=\s*(?:"[^"]*"|'[^']*')/i;
-const MEDIA_ATTRIBUTE_RE = /\s+media\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+const COMMENT_OR_SVG_TAG_RE = /<!--[\s\S]*?(?:-->|$)|<svg\b[^<>]*>/gi;
+const COLOR_ATTRIBUTE_RE = /(?<!\s)\s+color\s*=\s*(?:"[^"]*"|'[^']*')/i;
+const MEDIA_ATTRIBUTE_RE = /(?<!\s)\s+media\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
 const COLOR_SCHEME_CONDITION_RE = /^\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)$/i;
 
 export type FaviconColorScheme = "light" | "dark";
@@ -32,7 +33,7 @@ export function resolveSvgColorScheme(svg: string, scheme: FaviconColorScheme) {
   const styled = svg.replace(
     STYLE_ELEMENT_RE,
     (match, open: string, css: string | undefined, close: string) => {
-      if (css === undefined) return match;
+      if (css === undefined || close === "") return match;
       const mediaAttribute = open.match(MEDIA_ATTRIBUTE_RE);
       const media = (mediaAttribute?.[1] ?? mediaAttribute?.[2])?.trim();
       if (media) {
@@ -95,7 +96,9 @@ function lastRootColor(css: string) {
   let color: string | undefined;
   let priority = -1;
   const topLevel = replaceBlocks(css, AT_RULE_BLOCK_RE, () => "");
-  for (const [, selectors = "", declarations = ""] of topLevel.matchAll(RULE_RE)) {
+  for (const rule of topLevel.split("}").slice(0, -1)) {
+    const [declarations = "", selectors] = rule.split("{").reverse();
+    if (selectors === undefined) continue;
     const rootSelectors = selectors
       .replace(/<!\[CDATA\[|\]\]>/g, "")
       .split(",")
