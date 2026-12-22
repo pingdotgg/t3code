@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { base64UrlEncode } from "../auth/utils.ts";
@@ -95,15 +96,11 @@ describe("AttachmentUpload", () => {
                 : fileSystem,
             ),
           );
-        const bytes = new TextEncoder().encode(
-          JSON.stringify({
-            cells: [{ cell_type: "markdown", source: ["# Cargo\n", "Violet crates: 19"] }],
-          }),
-        );
+        const bytes = docxFixture(docxParagraph("Violet crates: 19"));
         const issued = yield* issueAttachmentUploadUrl({
           type: "file",
-          name: "cargo.ipynb",
-          mimeType: "application/x-ipynb+json",
+          name: "cargo.docx",
+          mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
           sizeBytes: bytes.length,
         });
         const claims = yield* validateAttachmentUploadToken(
@@ -112,12 +109,10 @@ describe("AttachmentUpload", () => {
         if (!claims) throw new Error("Expected upload claims");
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
-        const path = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.ipynb`);
+        const path = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.docx`);
         const sidecar = extractedTextPath(path);
         expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Violet crates: 19");
-        const replacement = new TextEncoder().encode(
-          new TextDecoder().decode(bytes).replace("Violet crates: 19", "Violet crates: 28"),
-        );
+        const replacement = docxFixture(docxParagraph("Violet crates: 28"));
         expect(yield* store(claims, replacement)).toMatchObject({
           ok: false,
           status: 409,

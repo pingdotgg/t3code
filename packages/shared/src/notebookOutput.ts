@@ -10,12 +10,9 @@ export const notebookPlainText = (text: string) => terminalOutputPlainText(strip
 const LINE_EDIT =
   /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78]|\u0008/u;
 
-export function notebookStreamText(
-  text: string,
-  stripControls: (text: string) => string = terminalOutputPlainText,
-): string {
+export function notebookStreamText(text: string): string {
   text = stripSavedOsc(text);
-  if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
+  if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(terminalOutputPlainText(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line
   // independent so a saved stream cannot overwrite previous rows.
@@ -23,8 +20,8 @@ export function notebookStreamText(
   for (let index = 0; index < lines.length; index += 2) {
     const line = lines[index]!;
     lines[index] = LINE_EDIT.test(line)
-      ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
-      : stripControls(line);
+      ? (terminalOutputReplayLineEdits(line) ?? terminalOutputPlainText(line))
+      : terminalOutputPlainText(line);
   }
   return terminalOutputCollapseRedraws(lines.join(""));
 }
