@@ -1006,11 +1006,12 @@ export const make = Effect.gen(function* () {
   const readThreadContext = Effect.fnUntraced(
     function* (threadId: ThreadId | undefined) {
       if (threadId === undefined) return NO_THREAD_CONTEXT;
-      const { thread, runs, visibleItems, history } =
+      const { thread, runs, visibleItems, history, unreadItems } =
         yield* threads.getPullRequestThreadContext(threadId);
       const selected = selectHistory({
         messages: history.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []),
         coverage: "Digest of the thread that made this change, oldest first.",
+        omittedItems: unreadItems,
         budget: PR_THREAD_CONTEXT_BYTES,
       });
       // A thread can switch models mid-way, and a fork inherits its ancestors' history; credit

@@ -13177,6 +13177,8 @@
   "5661986afecc9e5e": "Steer · waiting to be read",
   "270bc6ec122a3a2f": "Steer waiting for the agent to read it after the running command finishes",
   "f79d0bbc0cdc88f6": "Steer",
+  "70e007bc58648755": "Cancelled",
+  "c200964be0b383bb": "Stopped before the agent confirmed reading this. It may not have been delivered.",
   "ad7ed8b0d622f0f2": "Steered the active turn",
   "1628bd36235631f4": "worked autonomously.",
   "36c88d50c4241915": "LONGEST SOLO",

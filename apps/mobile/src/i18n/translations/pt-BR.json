@@ -13392,6 +13392,8 @@
   "5661986afecc9e5e": "Direcionamento · aguardando leitura",
   "270bc6ec122a3a2f": "Direcionamento aguardando o agente lê-lo depois que o comando em execução terminar",
   "f79d0bbc0cdc88f6": "Direcionada",
+  "70e007bc58648755": "Cancelado",
+  "c200964be0b383bb": "Interrompido antes de o agente confirmar a leitura. A mensagem pode não ter sido entregue.",
   "ad7ed8b0d622f0f2": "Direcionou o turno ativo",
   "1628bd36235631f4": "de trabalho autônomo.",
   "36c88d50c4241915": "SOLO MAIS LONGO",

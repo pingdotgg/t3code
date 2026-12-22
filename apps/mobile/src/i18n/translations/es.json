@@ -13399,6 +13399,8 @@
   "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "270bc6ec122a3a2f": "Redirección esperando a que el agente la lea cuando termine el comando en ejecución",
   "f79d0bbc0cdc88f6": "Redirigido",
+  "70e007bc58648755": "Cancelado",
+  "c200964be0b383bb": "Se detuvo antes de que el agente confirmara la lectura. Es posible que el mensaje no se haya entregado.",
   "ad7ed8b0d622f0f2": "Redirigió el turno activo",
   "1628bd36235631f4": "de trabajo autónomo.",
   "36c88d50c4241915": "MÁS LARGA EN SOLITARIO",
