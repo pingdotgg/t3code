@@ -205,7 +205,7 @@ export function resolveAddressBarInput(
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     // Bare "10:30" or "16:9" is a time or ratio, not a numeric host with a port.
     const hasPort =
-      (protocolRelative || !/^\d+$/.test(host)) &&
+      (protocolRelative || !/^\d+:\d+$/.test(address)) &&
       host.length < authority.replace(/^[^@]*@/, "").length;
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
       try {
