@@ -27,7 +27,7 @@ import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -185,10 +185,11 @@ function PoolWindowRow(props: {
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const refill = nextRefill
-    ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)
+    ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m, locale)
     : null;
   const openAccount = (account: LimitAccount) =>
     navigation.push("UsageAccount", {
@@ -199,7 +200,7 @@ function PoolWindowRow(props: {
     });
 
   const single = pool.columns.length === 1 ? pool.members[0] : undefined;
-  const resetDetail = refill ?? (single && resetLabels(single.window, now, m)?.full);
+  const resetDetail = refill ?? (single && resetLabels(single.window, now, m, locale)?.full);
   const summary = (
     <View layout={{ gap: 6 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -338,7 +339,7 @@ function PoolWindowRow(props: {
         {pool.columns.map(({ account, window }, index) => {
           if (!window) return null;
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
-          const reset = resetLabels(window, now, m);
+          const reset = resetLabels(window, now, m, locale);
           return (
             <Pressable
               key={account.key}
@@ -461,6 +462,7 @@ const QuotaSourceCard = memo(function QuotaSourceCard(props: {
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   return (
     <View layout={CARD_SLOT_LAYOUT}>
       <View
@@ -477,7 +479,7 @@ const QuotaSourceCard = memo(function QuotaSourceCard(props: {
             </Text>
             {account.windows.map((window) => {
               const remaining = remainingPercent(window);
-              const reset = resetLabels(window, now, m);
+              const reset = resetLabels(window, now, m, locale);
               return (
                 <View
                   key={window.id}

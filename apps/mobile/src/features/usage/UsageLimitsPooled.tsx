@@ -32,6 +32,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
@@ -207,6 +208,7 @@ function PoolWindowRow({
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [barWidth, setBarWidth] = useState(0);
   // Each segment needs room for its account, percent and reset to label itself.
   const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
@@ -223,9 +225,9 @@ function PoolWindowRow({
     });
   const single = pool.columns.length === 1 ? pool.members[0] : undefined;
   const refill = nextRefill
-    ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)
+    ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m, locale)
     : null;
-  const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
+  const reset = refill ?? (single && resetLabels(single.window, now, m, locale)?.full);
   const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
   const quotaLabel = showUsed
     ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
@@ -318,7 +320,7 @@ function PoolWindowRow({
         const used = usageLimitDisplayPercent(remaining, true);
         const timeLeft = paceRemainingPercent(window, now);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
-        const resetsIn = resetLabels(window, now, m)?.compact;
+        const resetsIn = resetLabels(window, now, m, locale)?.compact;
         return (
           <Pressable
             key={account.key}
@@ -418,7 +420,7 @@ function PoolWindowRow({
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
-        const reset = resetLabels(window, now, m);
+        const reset = resetLabels(window, now, m, locale);
         const resetsIn = reset?.full;
         return (
           <Pressable
@@ -559,6 +561,7 @@ export function UsageLimitsSection({
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
+  const locale = useFormattingLocale();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
@@ -584,7 +587,7 @@ export function UsageLimitsSection({
               <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
               {account.windows.map((window) => {
                 const remaining = remainingPercent(window);
-                const reset = resetLabels(window, now, m);
+                const reset = resetLabels(window, now, m, locale);
                 return (
                   <View key={window.id} className="flex-row justify-between gap-3">
                     <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
