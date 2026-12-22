@@ -176,6 +176,7 @@ function ProviderDetail(props: {
   const project = projectGroups.find((group) => group.key === selectedProjectKey);
   const projectIds = selectedProjectIds(projectGroups, selectedProjectKey, environmentId);
   const [attempted, setAttempted] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [scrollTo, setScrollTo] = useState<{ readonly key: ProviderTextId } | null>(null);
   const {
     row,
@@ -203,14 +204,20 @@ function ProviderDetail(props: {
   // Everything but the switch belongs to the environment, so a selected project locks it.
   const locked = readOnly || projectScoped;
   const disabled = locked || pending;
+  const textLocked = locked || saving;
   const problems = attempted
     ? providerDraftProblems(draft, description)
     : new Set<ProviderTextId>();
   const changeText = (id: ProviderTextId, text: string) =>
     setDraft((current) => withProviderDraftText(current, instance, id, text));
-  const pickColor = (color: string) => {
-    setDraft((current) => withoutProviderDraftText(current, "accentColor"));
-    void saveNow(withProviderAccentColor(instance, color));
+  const pickColor = async (color: string) => {
+    const typed = draft.texts.accentColor;
+    if (!(await saveNow(withProviderAccentColor(instance, color)))) return;
+    setDraft((current) =>
+      typed !== undefined && current.texts.accentColor === typed
+        ? withoutProviderDraftText(current, "accentColor")
+        : current,
+    );
   };
   const saveDraft = async () => {
     dismissKeyboard();
@@ -221,10 +228,10 @@ function ProviderDetail(props: {
       setScrollTo({ key: first });
       return;
     }
-    if (await saveNow(applyProviderDraft(draft, description))) {
-      // Whatever was typed while it saved is still unsaved.
-      setDraft((current) => (current === draft ? clearedProviderDraft(current) : current));
-    }
+    setSaving(true);
+    const saved = await saveNow(applyProviderDraft(draft, description));
+    setSaving(false);
+    if (saved) setDraft(clearedProviderDraft);
   };
   const openSecret = ({ id }: ProviderSecretSetting) =>
     navigation.push("ProviderSecret", { environmentId, instanceId, settingId: id });
@@ -331,17 +338,22 @@ function ProviderDetail(props: {
         placeholder={description.definition?.label ?? m(msg("Instance label"))}
         defaultValue={draft.texts.displayName ?? savedName}
         verbatim
-        disabled={locked}
+        disabled={textLocked}
         onChange={(text) => changeText("displayName", text)}
       />
-      <AccentSwatches key="swatches" value={color} disabled={disabled} onPick={pickColor} />
+      <AccentSwatches
+        key="swatches"
+        value={color}
+        disabled={disabled}
+        onPick={(picked) => void pickColor(picked)}
+      />
       <FieldRow
         key={`color:${draft.revision}:${color ?? ""}`}
         label={m(msg("Hex color"))}
         placeholder="#2563eb"
         defaultValue={draft.texts.accentColor ?? color ?? ""}
         verbatim
-        disabled={locked}
+        disabled={textLocked}
         onChange={(text) => changeText("accentColor", text)}
       />
       {color === undefined ? null : (
@@ -350,7 +362,7 @@ function ProviderDetail(props: {
           icon="xmark"
           title={m(msg("Clear color"))}
           disabled={disabled}
-          onPress={() => pickColor("")}
+          onPress={() => void pickColor("")}
         />
       )}
     </GroupedSection>,
@@ -399,7 +411,7 @@ function ProviderDetail(props: {
           ]
         : providerConfigSections(m, {
             description,
-            locked,
+            locked: textLocked,
             disabled,
             draft,
             problems,

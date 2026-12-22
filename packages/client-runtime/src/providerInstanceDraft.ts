@@ -102,15 +102,16 @@ export function withProviderDraftArguments(
   return { ...draft, args: unchanged ? null : rows };
 }
 
-/** The texts that cannot be saved. An empty one clears its setting. */
+/** The texts that cannot be saved. An empty one clears its setting, and a locked one is left out. */
 export function providerDraftProblems(
   draft: ProviderInstanceDraft,
-  { configFields }: Pick<ProviderInstanceDescription, "configFields">,
+  { configFields, locks }: Pick<ProviderInstanceDescription, "configFields" | "locks">,
 ): ReadonlySet<ProviderTextId> {
   const problems = new Set<ProviderTextId>();
   const color = draft.texts.accentColor?.trim();
   if (color && !HEX_COLOR.test(color)) problems.add("accentColor");
   for (const field of configFields) {
+    if (locks?.configKeys.has(field.key)) continue;
     const text = draft.texts[`config.${field.key}`];
     if (text !== undefined && text.trim() !== "" && field.accepts?.(text) === false) {
       problems.add(`config.${field.key}`);
