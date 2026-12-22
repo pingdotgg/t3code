@@ -1,4 +1,5 @@
 import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
+import { DELEGATED_BRANCH_PREFIX } from "../peer/handoff/HandoffGit.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -1542,11 +1543,19 @@ const make = Effect.gen(function* () {
     });
 
   const schedulePreparation = Effect.fn("ThreadLaunchService.schedulePreparation")(function* (
-    input: PreparationInput,
+    requested: PreparationInput,
     threadId: ThreadId,
     runId: RunId | null,
-    reservation: CommandId = input.commandId,
+    reservation: CommandId = requested.commandId,
   ) {
+    const { workspaceStrategy } = requested;
+    // A checkout prepared for a linked environment's subagent is new, so its agent waits for
+    // the setup script as in a worktree made here.
+    const input: PreparationInput =
+      workspaceStrategy.type === "existing_worktree" &&
+      workspaceStrategy.branch?.startsWith(DELEGATED_BRANCH_PREFIX) === true
+        ? { ...requested, reusedWorktree: { baseRef: workspaceStrategy.branch } }
+        : requested;
     // Hold before forking, so a message sent once the launch returns sees the pending worktree.
     const holdsWorkspace =
       input.workspaceStrategy.type === "worktree" || input.reusedWorktree !== undefined;

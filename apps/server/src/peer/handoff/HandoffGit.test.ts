@@ -1543,8 +1543,12 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* fileSystem.writeFileString(path.join(child, "fix.ts"), "export const fix = 1;\n");
         yield* sh(child, ["add", "."]);
         yield* sh(child, ["commit", "--quiet", "-m", "fix"]);
-        yield* fileSystem.writeFileString(path.join(child, "left.ts"), "export const left = 1;\n");
-        const packed = yield* handoff.pack({ cwd: child, handoffId: "back", outDir });
+        // What is staged and what is on disk differ, and neither is committed.
+        yield* fileSystem.writeFileString(path.join(child, "left.ts"), "staged\n");
+        yield* sh(child, ["add", "."]);
+        yield* fileSystem.writeFileString(path.join(child, "left.ts"), "on disk\n");
+        const repack = handoff.pack({ cwd: child, handoffId: "back", outDir, asCommits: true });
+        const packed = yield* repack;
         const nothing = { ...sent, repoRoot: laptop, handoffId: "out", branch: "t3code/none" };
         assert.isNull((yield* handoff.importBranch(nothing)).branch);
         const back = {
@@ -1560,9 +1564,11 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           uncommitted: true,
         });
         assert.strictEqual(
-          yield* sh(laptop, ["log", "--format=%s", `${parentTip}..${back.branch}^`]),
+          yield* sh(laptop, ["log", "--format=%s", `${parentTip}..${back.branch}^^`]),
           "fix",
         );
+        assert.strictEqual(yield* sh(laptop, ["show", `${back.branch}^:left.ts`]), "staged");
+        assert.strictEqual(yield* sh(laptop, ["show", `${back.branch}:left.ts`]), "on disk");
         assert.strictEqual(
           yield* sh(laptop, ["diff", "--name-only", parentTip, back.branch]),
           "fix.ts\nleft.ts",
@@ -1570,7 +1576,12 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         // The parent's own checkout is as it was, and a repeat changes nothing.
         assert.deepStrictEqual(yield* status(laptop), before);
         assert.strictEqual(yield* sh(laptop, ["rev-parse", "HEAD"]), parentTip);
-        assert.deepStrictEqual(yield* handoff.importBranch(back), imported);
+        assert.deepStrictEqual(
+          yield* handoff.importBranch({ ...back, snapshot: (yield* repack).snapshot }),
+          {
+            ...imported,
+          },
+        );
       }),
     ),
   );

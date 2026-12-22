@@ -3,15 +3,20 @@ import {
   GitRefName,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadHandoffBundle,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as AssetAccess from "../../assets/AssetAccess.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -20,18 +25,18 @@ import { attachmentRelativePath, createPendingAttachmentId } from "../../attachm
 import * as ServerConfig from "../../config.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
-
-/** Branches of subagents that work in a linked environment, the same name on both sides. */
-const DELEGATED_BRANCH_PREFIX = "t3code/delegated/";
+import * as HandoffImport from "./HandoffImport.ts";
 
 export const delegatedBranch = (workId: string) =>
-  GitRefName.make(`${DELEGATED_BRANCH_PREFIX}${workId}`);
+  GitRefName.make(`${HandoffGit.DELEGATED_BRANCH_PREFIX}${workId}`);
 
-export const workIdOf = (branch: string) => branch.slice(DELEGATED_BRANCH_PREFIX.length);
+export const workIdOf = (branch: string) => branch.slice(HandoffGit.DELEGATED_BRANCH_PREFIX.length);
 
 /** A finished subagent's work as the environment it ran in offers it. */
 export interface OfferedWork {
@@ -75,19 +80,33 @@ export class DelegatedWork extends Context.Service<
       { readonly branch: string | null; readonly uncommitted: boolean },
       OrchestratorMcpFailure
     >;
-    /** Packs the work of a thread here for the linked environment that delegated it. */
+    /**
+     * Checks out here the commit a linked environment sent for its subagent, or returns the
+     * checkout an earlier request for the same work made.
+     */
+    readonly prepare: (input: {
+      readonly projectId: ProjectId;
+      readonly workId: string;
+      readonly bundle: typeof OrchestrationV2ThreadHandoffBundle.Type;
+      readonly uploadOwner: string;
+      readonly fenced: boolean;
+    }) => Effect.Effect<{ readonly worktreePath: string }, OrchestratorMcpFailure>;
+    /** Removes the checkout prepared for work that no thread took, and its branch. */
+    readonly discard: (input: {
+      readonly projectId: ProjectId;
+      readonly workId: string;
+    }) => Effect.Effect<void, OrchestratorMcpFailure>;
+    /**
+     * Packs what a thread here did up to the end of `runId` for the linked environment that
+     * delegated it. Refused once a later run changes the same checkout.
+     */
     readonly offer: (input: {
-      readonly cwd: string;
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
       readonly workId: string;
       /** Who may discard the bundle once it is downloaded. */
       readonly uploadOwner: string;
     }) => Effect.Effect<OfferedWork, OrchestratorMcpFailure>;
-    /** Removes a checkout prepared here that no thread took, and its branch. */
-    readonly discard: (input: {
-      readonly repoRoot: string;
-      readonly worktreePath: string;
-      readonly workId: string;
-    }) => Effect.Effect<void, OrchestratorMcpFailure>;
   }
 >()("t3/peer/handoff/DelegatedWork") {}
 
@@ -102,6 +121,11 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const signer = yield* AssetSigner.AssetSigner;
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
+  const handoffs = yield* HandoffImport.HandoffImport;
+  const projects = yield* ProjectService.ProjectService;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  // A sender that gave up on a slow preparation discards it, which has to wait for its end.
+  const checkouts = yield* KeyedLock.make<string>();
 
   const tempDirectory = fileSystem
     .makeTempDirectoryScoped({ prefix: "t3-delegated-work-" })
@@ -192,13 +216,36 @@ const make = Effect.gen(function* () {
   );
 
   const offer: DelegatedWork["Service"]["offer"] = Effect.fn("DelegatedWork.offer")(function* ({
-    cwd,
+    threadId,
+    runId,
     workId,
     uploadOwner,
   }) {
+    const thread = yield* threads
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(() => failed("The thread could not be read.")));
+    if (thread === null || thread.deletedAt !== null || thread.worktreePath === null)
+      return yield* refused("Its thread has no checkout of its own there.");
+    const refuseLaterWork = threads.getThreadRecords(threadId, ["runs"]).pipe(
+      Effect.mapError(() => failed("The thread's runs could not be read.")),
+      Effect.flatMap(({ runs }) => {
+        const run = runs.find((candidate) => candidate.id === runId);
+        return run !== undefined &&
+          !runs.some((later) => later.ordinal > run.ordinal && later.startedAt !== null)
+          ? Effect.void
+          : refused("The thread went on with a later message, which changes the same checkout.");
+      }),
+    );
+    yield* refuseLaterWork;
     const packed = yield* git
-      .pack({ cwd, handoffId: `${workId}-back`, outDir: yield* tempDirectory })
+      .pack({
+        cwd: thread.worktreePath,
+        handoffId: `${workId}-back`,
+        outDir: yield* tempDirectory,
+        asCommits: true,
+      })
       .pipe(Effect.mapError((error) => refused(error.message)));
+    yield* refuseLaterWork;
     // A pending upload: the caller discards it, and the sweep of stale ones is the backstop.
     const attachmentId = createPendingAttachmentId(".bundle");
     yield* uploadOwners.record(attachmentId, uploadOwner);
@@ -230,8 +277,61 @@ const make = Effect.gen(function* () {
     return { attachmentId, relativeUrl, tip: packed.tip, snapshot: packed.snapshot };
   }, Effect.scoped);
 
+  const projectRoot = (projectId: ProjectId) =>
+    projects.getById(projectId).pipe(
+      Effect.mapError(() => failed("The project could not be read.")),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => refused("The project was not found."),
+          onSome: (project) => Effect.succeed(project.workspaceRoot),
+        }),
+      ),
+    );
+
+  /** The checkout on the work's own branch, wherever its folder was put. */
+  const checkoutOf = Effect.fn("DelegatedWork.checkoutOf")(
+    function* (repoRoot: string, workId: string) {
+      const candidates = yield* driver.listWorktreePaths(repoRoot, (worktree) =>
+        path.basename(worktree).includes(workId),
+      );
+      for (const worktreePath of candidates) {
+        if ((yield* driver.readCurrentBranch(worktreePath)) === delegatedBranch(workId))
+          return worktreePath;
+      }
+      return undefined;
+    },
+    Effect.mapError((error) => failed(error.message)),
+  );
+
+  const prepare: DelegatedWork["Service"]["prepare"] = Effect.fn("DelegatedWork.prepare")(
+    function* ({ projectId, workId, bundle, uploadOwner, fenced }) {
+      const repoRoot = yield* projectRoot(projectId);
+      const existing = yield* checkoutOf(repoRoot, workId);
+      if (existing !== undefined) return { worktreePath: existing };
+      const prepared = yield* handoffs.applyBundle({
+        projectId,
+        repoRoot,
+        handoffId: workId,
+        fenced,
+        uploadOwner,
+        bundle: { ...bundle, branch: delegatedBranch(workId) },
+      });
+      yield* prepared.commit ?? Effect.void;
+      return { worktreePath: prepared.worktreePath };
+    },
+    (effect, { workId }) => checkouts.withLock(workId, effect),
+  );
+
   const discard: DelegatedWork["Service"]["discard"] = Effect.fn("DelegatedWork.discard")(
-    function* ({ repoRoot, worktreePath, workId }) {
+    function* ({ projectId, workId }) {
+      const repoRoot = yield* projectRoot(projectId);
+      const worktreePath = yield* checkoutOf(repoRoot, workId);
+      if (worktreePath === undefined) return;
+      const { threads: active, archivedThreads } = yield* threads
+        .getShellSnapshot({ worktreePath })
+        .pipe(Effect.mapError(() => failed("The checkout's threads could not be read.")));
+      if (active.length + archivedThreads.length > 0)
+        return yield* refused("A thread works in that checkout.");
       yield* driver
         .removeWorktree({ cwd: repoRoot, path: worktreePath, force: true })
         .pipe(Effect.mapError((error) => failed(error.message)));
@@ -239,9 +339,10 @@ const make = Effect.gen(function* () {
         .deleteLocalBranch({ cwd: repoRoot, refName: delegatedBranch(workId), force: true })
         .pipe(Effect.ignore);
     },
+    (effect, { workId }) => checkouts.withLock(workId, effect),
   );
 
-  return DelegatedWork.of({ send, receive, offer, discard });
+  return DelegatedWork.of({ send, receive, prepare, discard, offer });
 });
 
 export const layer = Layer.effect(DelegatedWork, make).pipe(
