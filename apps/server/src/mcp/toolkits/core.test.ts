@@ -22,6 +22,7 @@ import {
   type ScheduledTask,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -43,6 +44,7 @@ import {
   OrchestratorDispatchError,
   OrchestratorProjectionError,
   OrchestratorProviderSelectionBusyError,
+  OrchestratorThreadMovedError,
 } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -266,6 +268,18 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
     threadId,
   });
   expect(dispatchFailure(busy)).toMatchObject({ code: "invalid_request", message: busy.message });
+  for (const state of ["departed", "departing"] as const) {
+    const moved = new OrchestratorThreadMovedError({
+      commandId: command.commandId,
+      threadId,
+      label: "MacBook Pro",
+      state,
+    });
+    expect(dispatchFailure(moved)).toMatchObject({
+      code: "thread_not_sendable",
+      message: moved.message,
+    });
+  }
   for (const cause of [
     undefined,
     "",
@@ -1226,6 +1240,35 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     expect((yield* send(fresh)).isError).toBe(false);
     const after = yield* threads.getThreadRecords(threadId, ["messages"]);
     expect(after.messages.filter((message) => message.createdBy === "agent")).toHaveLength(5);
+
+    // A send dispatch rejected replays that rejection on a retry with the same key.
+    const quote = `[Assistant quote](${formatAssistantCitationHref({
+      version: 1,
+      environmentId,
+      threadId,
+      messageId: MessageId.make("mcp-core-quoted"),
+      text: "quoted",
+      start: 0,
+      end: 6,
+      prefix: "",
+      suffix: "",
+    })})`;
+    const tooLongPrepared = yield* call("t3_attachment_prepare_upload", { upload });
+    const tooLongId = (tooLongPrepared.structuredContent as { readonly attachmentId: string })
+      .attachmentId;
+    yield* fs.writeFile(path.join(config.attachmentsDir, `${tooLongId}.png`), new Uint8Array(4));
+    const tooLong = {
+      threadId,
+      clientRequestId: "too-long",
+      message: quote + "x".repeat(120_000 - quote.length),
+      attachments: [{ ...upload, id: tooLongId }],
+    };
+    const rejected = declaredFailure(yield* send(tooLong));
+    expect(rejected).toMatchObject({
+      code: "orchestration_error",
+      message: expect.stringContaining("after expanding quotes"),
+    });
+    expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(

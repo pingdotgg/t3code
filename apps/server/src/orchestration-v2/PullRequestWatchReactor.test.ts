@@ -27,6 +27,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -490,6 +491,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         watching: true,
         link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
       });
+      const observedLanes: Array<readonly [boolean, boolean]> = [];
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -497,16 +499,22 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeCrypto.layer,
             layerWatchSource({
               detail: () =>
-                Effect.succeed({
-                  ...watchedPullRequestDetail({
-                    projectId,
-                    number: 15,
-                    at: "2026-10-02T12:00:00.000Z",
-                  }),
-                  state: "merged" as const,
-                  mergedAt: "2026-10-02T12:00:00.000Z",
-                  mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
-                  mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
+                Effect.gen(function* () {
+                  observedLanes.push([
+                    yield* VcsProcess.Background,
+                    yield* VcsProcess.BackgroundGitWork,
+                  ]);
+                  return {
+                    ...watchedPullRequestDetail({
+                      projectId,
+                      number: 15,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                    state: "merged" as const,
+                    mergedAt: "2026-10-02T12:00:00.000Z",
+                    mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
+                    mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
+                  };
                 }),
               activity: () =>
                 Effect.succeed({
@@ -524,6 +532,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
 
+      assert.isAtLeast(observedLanes.length, 1);
+      assert.isTrue(observedLanes.every(([bg, bgGit]) => bg && bgGit));
       assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
       const wakes = (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.filter(
         (message) => message.notification != null,
@@ -974,6 +984,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         const detailReads = yield* Queue.unbounded<void>();
         let sharingReads = false;
         let feedSharedReads = false;
+        let feedLanes: readonly [boolean, boolean] = [false, false];
+        let feedStreamLanes: readonly [boolean, boolean] = [false, false];
         const host = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
@@ -1003,11 +1015,18 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
               Effect.sync(() => ({ status: String(++fingerprints), remarks: "" })),
             invalidate: () => Effect.void,
             changes: () =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 feedSharedReads = sharingReads;
-                return Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
-                  Stream.concat(Stream.fromQueue(events)),
-                );
+                feedLanes = [yield* VcsProcess.Background, yield* VcsProcess.BackgroundGitWork];
+                return Stream.fromEffectDrain(
+                  Effect.gen(function* () {
+                    feedStreamLanes = [
+                      yield* VcsProcess.Background,
+                      yield* VcsProcess.BackgroundGitWork,
+                    ];
+                    yield* Deferred.succeed(following, undefined);
+                  }),
+                ).pipe(Stream.concat(Stream.fromQueue(events)));
               }),
             withSharedProjectReads: (effect) =>
               Effect.acquireUseRelease(
@@ -1036,6 +1055,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* Deferred.await(following);
         // Its project resolves with the sweep's shared reads, not once per pull request.
         assert.isTrue(feedSharedReads);
+        assert.deepEqual(feedLanes, [true, true]);
+        assert.deepEqual(feedStreamLanes, [true, true]);
         yield* Queue.take(detailReads);
 
         checks = [

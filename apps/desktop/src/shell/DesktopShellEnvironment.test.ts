@@ -516,7 +516,10 @@ describe("DesktopShellEnvironment", () => {
         env,
         platform: "linux",
         userShell: "/usr/local/bin/fish",
-        use: (service) => discovery(service).pipe(Effect.map(([, fromUserShell]) => fromUserShell)),
+        use: (service) =>
+          Effect.all([discovery(service), service.discoveryFinished]).pipe(
+            Effect.map(([[, fromUserShell], profileKnown]) => fromUserShell && !profileKnown),
+          ),
         handler: (command) => {
           if (command._tag !== "StandardCommand") return "";
           commands.push(command.command);
@@ -528,7 +531,8 @@ describe("DesktopShellEnvironment", () => {
 
       assert.deepEqual(commands, ["/bin/failing", "/usr/local/bin/fish"]);
       assert.equal(env.PATH, "/home/test/.local/bin:/usr/bin");
-      // The account's own login shell answered.
+      // The account's own login shell answered, which is enough for PATH. SHELL is where the user
+      // can have set a telemetry opt-out, and it failed, so telemetry stays paused.
       assert.isTrue(answered);
 
       // Only the platform fallback answered: its PATH can miss folders the user's shell adds.
@@ -647,6 +651,7 @@ describe("DesktopShellEnvironment", () => {
             assert.equal(env.PATH, "/usr/bin");
             // The user's shell may still opt out of telemetry, so discovery has not settled.
             assert.isFalse(yield* service.discoveryFinished);
+            assert.isFalse(Option.getOrThrow(yield* Stream.runHead(service.updates)).discovered);
             // The Linux probe checks the D-Bus socket on the real filesystem, which the clock does not await.
             const published = yield* service.updates.pipe(
               Stream.filter((snapshot) => snapshot.environment.PATH === "/fish/bin:/usr/bin"),
@@ -656,7 +661,7 @@ describe("DesktopShellEnvironment", () => {
 
             fishReady = true;
             yield* TestClock.adjust("30 seconds");
-            assert.isTrue(Option.isSome(yield* Fiber.join(published)));
+            assert.isTrue(Option.getOrThrow(yield* Fiber.join(published)).discovered);
             assert.equal(env.PATH, "/fish/bin:/usr/bin");
             return true;
           }),
@@ -675,6 +680,7 @@ describe("DesktopShellEnvironment", () => {
         use: (service) =>
           Effect.gen(function* () {
             assert.isTrue(yield* service.awaitDiscovery);
+            assert.isTrue(Option.getOrThrow(yield* Stream.runHead(service.updates)).discovered);
             yield* TestClock.adjust("5 minutes");
             return true;
           }),

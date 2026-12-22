@@ -207,7 +207,9 @@ export function SidebarUpdateCapsule({
           {machines.map(({ machine, status }) => (
             <div key={machine.environmentId} className="flex min-w-0 flex-col">
               <div className="flex items-center justify-between gap-3">
-                <span className="truncate">{machine.label}</span>
+                <span dir="auto" className="truncate">
+                  {machine.label}
+                </span>
                 <span
                   className={cn(
                     "shrink-0 tabular-nums",

@@ -1390,6 +1390,66 @@ describe("incremental v2 timeline entries", () => {
     expect(restoredMessage.message.attachments?.[0]).not.toHaveProperty("previewUrl");
   });
 
+  it("reuses exact unchanged work entries when a turn end rebuilds every entry", () => {
+    const fixture = makeStreamingTimelineFixture("Partial");
+    const notification: OrchestrationV2ProjectedTurnItem = {
+      position: 2,
+      visibility: "local",
+      sourceThreadId: fixture.threadId,
+      sourceItemId: TurnItemId.make("history-notification"),
+      item: {
+        ...fixture.base("history-notification", fixture.historyRunId, 2),
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("task-1")] },
+        outcome: "unknown",
+        summary: "Delegated task finished",
+      },
+    };
+    const visibleTurnItems = fixture.visibleTurnItems.toSpliced(2, 0, notification);
+    const input = {
+      visibleTurnItems,
+      optimisticMessages: [],
+      locale: "en-US",
+    };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+    const settled = visibleTurnItems.map((row) => {
+      if (row.item.type === "assistant_message" && row.item.streaming) {
+        return { ...row, item: { ...row.item, streaming: false, status: "completed" as const } };
+      }
+      return row.item.id === "live-work" ? { ...row, item: { ...row.item } } : row;
+    });
+    const workEntry = (entries: ReadonlyArray<TimelineEntry>, id: string) => {
+      const entry = entries.find((candidate) => candidate.id === id);
+      if (entry?.kind !== "work") throw new Error(`Expected work entry ${id}`);
+      return entry.entry;
+    };
+
+    const nextInput = { ...input, visibleTurnItems: settled };
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
+    expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
+    expect(workEntry(next.entries, "history-work")).toBe(
+      workEntry(previous.entries, "history-work"),
+    );
+    expect(workEntry(next.entries, "history-notification")).toBe(
+      workEntry(previous.entries, "history-notification"),
+    );
+    // A same-ID item with a new row is projected again, never matched by ID.
+    expect(workEntry(next.entries, "live-work")).not.toBe(workEntry(previous.entries, "live-work"));
+
+    const relocalizedInput = {
+      ...nextInput,
+      locale: "fr",
+      visibleTurnItems: fixture.visibleTurnItems,
+    };
+    const relocalized = deriveTimelineEntriesFromVisibleTurnItemsWithState(relocalizedInput, next);
+    expect(relocalized.entries).toEqual(
+      deriveTimelineEntriesFromVisibleTurnItems(relocalizedInput),
+    );
+    expect(workEntry(relocalized.entries, "history-work")).not.toBe(
+      workEntry(next.entries, "history-work"),
+    );
+  });
+
   it("appends committed items in canonical order even when their timestamps go backwards", () => {
     const fixture = makeStreamingTimelineFixture("Partial");
     const input = { visibleTurnItems: fixture.visibleTurnItems, optimisticMessages: [] };

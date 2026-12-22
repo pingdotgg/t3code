@@ -126,7 +126,7 @@ const RepositorySection = memo(function RepositorySection(props: {
           <span dir={textDirection(props.name)} className="min-w-0 max-w-2/3 truncate">
             {props.name}
           </span>
-          <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground">
+          <span dir="ltr" className="min-w-0 flex-1 truncate font-normal text-muted-foreground">
             {summary === null
               ? (status.error ?? "")
               : !summary.isRepository

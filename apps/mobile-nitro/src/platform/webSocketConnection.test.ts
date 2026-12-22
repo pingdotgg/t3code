@@ -116,6 +116,19 @@ it.effect("keeps Effect's synchronous writes in order across async native sends"
   }).pipe(Effect.scoped),
 );
 
+it("keeps order when a long outbox is compacted mid-drain", async () => {
+  const native = new FakeNativeSocket();
+  const socket = makeConstructor(() => native)("ws://host.test/ws");
+  native.emitOpen();
+  const expected = Array.from({ length: 3010 }, (_, index) => `frame-${index}`);
+  for (const frame of expected.slice(0, 3000)) socket.send(frame);
+  await native.sentCount(1600);
+  for (const frame of expected.slice(3000)) socket.send(frame);
+  await native.sentCount(expected.length);
+  assert.strictEqual(native.maxInFlight, 1);
+  assert.deepStrictEqual(native.sent, expected);
+});
+
 it.effect("fails the reader when the native socket errors", () =>
   Effect.gen(function* () {
     const native = new FakeNativeSocket();

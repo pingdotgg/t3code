@@ -342,3 +342,29 @@ it("marks untouched automated threads and settled/pinned flags in subjects", () 
     ).untouchedAutomated,
   ).toBeUndefined();
 });
+
+it("rebuilds only the opened thread's subject after a local open", () => {
+  const ledger = makeThreadOpenLedger();
+  const shell = (id: string) => ({
+    environmentId: envA,
+    id: ThreadId.make(id),
+    title: id,
+    branch: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    opens: null,
+    projectId: ProjectId.make("proj-active"),
+  });
+  const a = shell("thread-a");
+  const b = shell("thread-b");
+  const subjectA = ledger.subject(a, "App");
+  const subjectB = ledger.subject(b, "App");
+
+  ledger.claim(envA, b.id, 1_000);
+
+  expect(ledger.subject(a, "App")).toBe(subjectA);
+  expect(ledger.subject(b, "App")).not.toBe(subjectB);
+  expect(ledger.recency(b)).not.toEqual(ledger.recency(a));
+});

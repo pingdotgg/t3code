@@ -542,12 +542,17 @@ describe("readAntigravityUsage", () => {
         assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
 
-        // A database removed between the provisional and exact reads forces a fresh resolution.
+        // A database removed past retention between the provisional and exact reads forces a fresh resolution.
         const removedCache = reloadCache(reloadedCache);
         yield* readAntigravityUsageFromCache([dir, emptyRoot], 0, removedCache);
         yield* fs.remove(path.join(nestedDir, "nested.db"));
         const afterRemoval = yield* countResolutions(
-          readAntigravityUsage([dir, emptyRoot], 1780400000000, removedCache),
+          readAntigravityUsage(
+            [dir, emptyRoot],
+            1780400000000,
+            removedCache,
+            Number.MAX_SAFE_INTEGER,
+          ),
         );
         assert.strictEqual(afterRemoval.resolutions, 1);
         assert.deepStrictEqual(
@@ -664,6 +669,47 @@ describe("readAntigravityUsage", () => {
       cache.dirty = false;
       yield* readAntigravityUsage(dir, 0, cache);
       assert.isFalse(cache.dirty);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a deleted database's cached usage in later reads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const file = path.join(dir, "deleted-session.db");
+      const stamp = protoNumber(1, 1780000000);
+      const usage = [...protoNumber(2, 100), ...protoNumber(3, 40), ...protoText(11, "response-1")];
+      const generation = protoBytes(1, [
+        ...protoBytes(4, usage),
+        ...protoText(19, "Gemini 3 Pro"),
+        ...protoBytes(9, protoBytes(4, stamp)),
+      ]);
+      yield* seedDatabase(file, (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, new Uint8Array(generation)]);
+        }),
+      );
+
+      const cache = makeAntigravityUsageCache();
+      const before = records(yield* readAntigravityUsage(dir, 0, cache));
+      assert.strictEqual(before.length, 1);
+
+      yield* fs.remove(file);
+      const after = yield* readAntigravityUsage(dir, 0, cache);
+      assert.deepStrictEqual(after.errors, []);
+      assert.deepStrictEqual(records(after), before);
+      const reloaded = makeAntigravityUsageCache();
+      for (const [canonical, entry] of decodeAntigravityUsageCache(
+        JSON.parse(encodeAntigravityUsageCache(cache)),
+      )) {
+        reloaded.databases.set(canonical, entry);
+      }
+      assert.deepStrictEqual(
+        records(yield* readAntigravityUsageFromCache([dir], 0, reloaded)),
+        before,
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

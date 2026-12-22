@@ -183,6 +183,7 @@ const makeService = (input: {
   readonly upperSha: string;
   readonly generate: TextGeneration.TextGeneration["Service"]["generateReviewGuide"];
   readonly stored: Deferred.Deferred<void>;
+  readonly activity?: PullRequestActivity;
   readonly identity?: RepositoryIdentity;
   readonly locator?: RepositoryIdentity["locator"];
   readonly worktreesDirectory?: string;
@@ -208,7 +209,7 @@ const makeService = (input: {
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getChangeRequest: () => Effect.succeed(changeRequestDetail(input.headSha)),
-          getChangeRequestActivity: () => Effect.succeed(activity),
+          getChangeRequestActivity: () => Effect.succeed(input.activity ?? activity),
           getChangeRequestStack: () => Effect.succeed(stack(input)),
         }),
       ],
@@ -499,6 +500,80 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       const result = yield* runs.settled(service, reference);
       assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
       assert.strictEqual(result.guide?.headSha, repositories.headSha);
+    }),
+  );
+
+  it.effect("includes settled overview threads after inline threads in settled review", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const settledReview = yield* Deferred.make<string>();
+      const stored = yield* Deferred.make<void>();
+      const makeComment = (id: string, login: string | null, body: string) => ({
+        id,
+        author: login === null ? null : { login, name: null, avatarUrl: null },
+        body,
+        createdAt: "2026-07-01T00:00:00Z",
+        url: null,
+      });
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        activity: {
+          ...activity,
+          reviewThreads: [
+            {
+              id: "inline-resolved",
+              path: "src/a.ts",
+              line: 3,
+              side: "right",
+              isResolved: true,
+              isOutdated: false,
+              comments: [makeComment("c1", "alice", "Keep inline check.")],
+            },
+          ],
+          overviewThreads: [
+            {
+              id: "overview-resolved",
+              path: null,
+              line: null,
+              side: "right",
+              isResolved: true,
+              isOutdated: false,
+              comments: [makeComment("c2", "bob", "Drop the legacy fallback.")],
+            },
+            {
+              id: "overview-unresolved",
+              path: null,
+              line: null,
+              side: "right",
+              isResolved: false,
+              isOutdated: false,
+              comments: [makeComment("c3", "carol", "Still open.")],
+            },
+            {
+              id: "overview-outdated",
+              path: null,
+              line: null,
+              side: "right",
+              isResolved: false,
+              isOutdated: true,
+              comments: [makeComment("c4", "dave", "Old approach replaced.")],
+            },
+          ],
+        },
+        generate: (input) =>
+          Deferred.succeed(settledReview, input.settledReview).pipe(Effect.as({ stops: [] })),
+      });
+      yield* service.generate(reference);
+      assert.strictEqual(
+        yield* Deferred.await(settledReview),
+        [
+          "- src/a.ts (resolved, alice): Keep inline check.",
+          "- overview (resolved, bob): Drop the legacy fallback.",
+          "- overview (outdated, dave): Old approach replaced.",
+        ].join("\n"),
+      );
+      yield* Deferred.await(stored);
     }),
   );
 });

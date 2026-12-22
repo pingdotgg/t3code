@@ -1,6 +1,11 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
+import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
+import {
+  sameProjectGroupOrder,
+  sortProjectsByGroupOrder,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -51,7 +56,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
   canToggleActiveInspector,
@@ -62,6 +67,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -69,11 +75,14 @@ import { useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadShells,
+  steadyNavigationThreadShellsAtom,
   threadEnvironment,
 } from "../../state/threads.ts";
+import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
@@ -289,7 +298,9 @@ function CommandPaletteContent() {
 function OpenCommandPaletteContent() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const projectOrder = useAtomValue(paletteProjectOrderFamily(m));
+  const insets = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const query = useAtomValue(queryAtom);
   const now = useAtomValue(openedAtAtom);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
@@ -449,6 +460,13 @@ function OpenCommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "ScheduledTasks" } }),
       },
       {
+        key: "tools",
+        kind: "action",
+        title: m(msg("MCP servers")),
+        searchTerms: ["tools", "mcp", "sign in", "oauth"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Tools" } }),
+      },
+      {
         key: "homeWidgets",
         kind: "action",
         title: m(msg("Home Screen widgets")),
@@ -533,8 +551,9 @@ function OpenCommandPaletteContent() {
         title: m(msg`New thread in ${{ project: activeProject.title }}`),
         searchTerms: ["new task", "chat", "create"],
         run: () => {
+          const project = readNewThreadProject(activeProject);
           beginNewChat();
-          selectNewChatProject(activeProject.environmentId, activeProject.id);
+          selectNewChatProject(project.environmentId, project.id);
           openNewChatWithDraft();
         },
       });
@@ -583,7 +602,7 @@ function OpenCommandPaletteContent() {
       }
     }
 
-    const projectItems: CommandPaletteItem[] = projects
+    const projectItems: CommandPaletteItem[] = sortProjectsByGroupOrder(projects, projectOrder)
       .filter((project) => project.archivedAt == null)
       .map((project) => {
         const pathTerm = projectSearchPathTerm(project.workspaceRoot);
@@ -651,6 +670,7 @@ function OpenCommandPaletteContent() {
     labelByEnvironmentId,
     m,
     presentations.length,
+    projectOrder,
     projects,
     threads,
     triageEnvironmentId,
@@ -861,7 +881,7 @@ function OpenCommandPaletteContent() {
           flex: 1,
           paddingLeft: insets.left,
           paddingRight: insets.right,
-          paddingBottom: insets.bottom,
+          paddingBottom: bottomInset,
         }}
         style={{ background: theme.variables["--color-sheet-solid"] }}
       >
@@ -905,6 +925,24 @@ function OpenCommandPaletteContent() {
 const NO_THREAD_SHELL = Atom.make(null);
 // Read only while the palette is open, so it reseeds from live rows on each open. The palette
 // ranks Recent Threads by recorded opens, so it follows them.
+// Home's project order, from the rows Home lists. Shells change on every agent tick but the order
+// rarely does; the equality check keeps the open palette from rebuilding its items on each tick.
+const paletteProjectOrderFamily = Atom.family((m: MessageResolver) =>
+  Atom.make((get) =>
+    homeProjectGroupOrder(
+      {
+        projects: get(environmentProjects.projectsAtom),
+        threads: withLaunchingThreads(
+          get(steadyNavigationThreadShellsAtom),
+          get(launchingChatsAtom),
+        ),
+        projectGroupingMode: get(preferencesAtom).projectGroupingMode,
+      },
+      m,
+    ),
+  ).pipe(Atom.withEquality(sameProjectGroupOrder)),
+);
+
 const paletteThreadShellsAtom = quietThreadShellList(
   environmentThreadShells.visibleThreadShellsAtom,
   { followOpens: true },

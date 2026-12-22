@@ -13,6 +13,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   executeAtomQuery,
   isAtomCommandInterrupted,
@@ -120,6 +121,7 @@ import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
@@ -434,7 +436,7 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const contentSides = useThreadContentInsets();
   const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -500,16 +502,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const m = useMessages();
   // A stable selector runs once per change to the project list, not once per render.
   const selectProjectTitle = useCallback(
     (projects: ReadonlyArray<EnvironmentProject>) =>
       project === null
         ? null
-        : resolveProjectDisplayTitle(project, projects, {
+        : (scratchProjectDefaultLabel(project, m) ??
+          resolveProjectDisplayTitle(project, projects, {
             sidebarProjectGroupingMode: projectGroupingMode,
             sidebarProjectGroupingOverrides: {},
-          }),
-    [project, projectGroupingMode],
+          })),
+    [m, project, projectGroupingMode],
   );
   // The route's subtitle stands in until the project reaches this client.
   const projectTitle =
@@ -657,7 +661,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);
   }, [canUseInspectorColumn, navigation, threadRef, toggleInspectorMode]);
-  const m = useMessages();
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.availableEditors.includes("devin") === true,
@@ -1399,7 +1402,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               position: "absolute",
               left: contentSides.left + 12,
               right: contentSides.right + 12,
-              bottom: insets.bottom + 8,
+              bottom: bottomInset + 8,
               gap: 6,
             }}
           >
@@ -1444,7 +1447,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               position: "absolute",
               left: contentSides.left + 12,
               right: contentSides.right + 12,
-              bottom: insets.bottom + 8,
+              bottom: bottomInset + 8,
               gap: 6,
             }}
           >
@@ -1453,7 +1456,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : (
           <Composer
             threadRef={threadRef}
-            bottomInset={insets.bottom}
+            bottomInset={bottomInset}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}
@@ -2054,7 +2057,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
   const theme = useTheme();
   const m = useMessages();
-  const vertical = useSafeArea("top", "bottom");
+  const vertical = useSafeArea("top");
+  const bottomInset = useBottomInset();
   return (
     <View
       layout={{
@@ -2062,7 +2066,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         top: vertical.top,
         left: props.left + 24,
         right: props.right + 24,
-        bottom: vertical.bottom + 84,
+        bottom: bottomInset + 84,
         justifyContent: "center",
         alignItems: "center",
         gap: 6,

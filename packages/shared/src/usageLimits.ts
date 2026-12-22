@@ -90,6 +90,12 @@ export function modelUsageWindows(
       case "claudeAgent":
         return windowLimitsModel(window, model);
       case "cursor":
+        // The total only stands in for a pool the account does not report.
+        if (window.id === "totalPercentUsed")
+          return (
+            !windows.some(({ id }) => id === "apiPercentUsed") ||
+            !windows.some(({ id }) => id === "autoPercentUsed")
+          );
         return (
           window.id === "apiPercentUsed" ||
           (/^(auto|default|grok|composer)/.test(model) && window.id === "autoPercentUsed")
@@ -142,12 +148,17 @@ export function exhaustedUsageWindow(
           return limits.find(({ id }) => id === "totalPercentUsed");
         return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
       case "antigravity": {
+        const requiredPools =
+          windows.some(({ id }) => id.startsWith("gemini-")) &&
+          windows.some(({ id }) => id.startsWith("3p-"))
+            ? 2
+            : 1;
         const pools = new Set<string>();
         return limits.find(({ id }) => {
           const pool = /^(gemini|3p)-/.exec(id)?.[1];
           if (!pool) return true;
           pools.add(pool);
-          return pools.size === 2;
+          return pools.size === requiredPools;
         });
       }
       default:
@@ -156,8 +167,9 @@ export function exhaustedUsageWindow(
   }
   if (provider?.driver === "cursor" && /^(auto|default|grok|composer)/.test(model)) {
     return (
-      exhausted.find((window) => window.id === "autoPercentUsed") &&
-      exhausted.find((window) => window.id === "apiPercentUsed")
+      exhausted.find((window) => window.id === "totalPercentUsed") ??
+      (exhausted.find((window) => window.id === "autoPercentUsed") &&
+        exhausted.find((window) => window.id === "apiPercentUsed"))
     );
   }
   return exhausted[0];
@@ -407,6 +419,10 @@ export interface LimitAccount {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
   readonly displayName: string | null;
+  /** The instance `displayName` came from; merged reports can span several. Absent for hub names. */
+  readonly namedBy?:
+    | { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId }
+    | undefined;
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
@@ -505,14 +521,16 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const hubEmail = [previous, next].some(
       (account) => account.environments.length === 0 && account.email,
     );
-    const displayName = previous.displayName ?? next.displayName;
+    const isDriverName = (name: string | null) =>
+      name?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase();
+    const { displayName, namedBy } =
+      [previous, next].find(
+        (account) => account.displayName && !isDriverName(account.displayName),
+      ) ?? (previous.displayName === null ? next : previous);
     accounts.set(key, {
       ...previous,
-      displayName:
-        hubEmail &&
-        displayName?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase()
-          ? null
-          : displayName,
+      displayName: hubEmail && isDriverName(displayName) ? null : displayName,
+      namedBy,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
@@ -537,6 +555,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
+        namedBy: { environmentId, instanceId: provider.instanceId },
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,

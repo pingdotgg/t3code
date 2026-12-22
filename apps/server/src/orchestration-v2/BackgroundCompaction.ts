@@ -103,11 +103,11 @@ export function invalidatesBackgroundCompaction(
         (starting || event.payload.id === source.providerSessionId) &&
         (event.payload.status === "stopped" || event.payload.status === "error")
       );
-    // Stop and Force stop interrupt the run; Force stop can keep the session for a queued run.
+    // Stop/Force stop interrupt a run (may keep the session); rollback discards runs.
     case "run.updated":
       return (
         event.payload.providerThreadId === source.providerThreadId &&
-        event.payload.status === "interrupted"
+        (event.payload.status === "interrupted" || event.payload.status === "rolled_back")
       );
     case "thread.archived":
     case "thread.deleted":

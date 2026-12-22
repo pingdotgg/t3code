@@ -1,18 +1,23 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
   contextBoundaryOrdinal,
+  providerThreadsRetiredByCompaction,
   scheduledRunTaskId,
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
@@ -104,5 +109,88 @@ describe("scheduledRunTaskId", () => {
       scheduledRunTaskId(run(2, "running"), [prompt(1, null, "message-2", "task-by-message")]),
       "task-by-message",
     );
+  });
+});
+
+const threadId = ThreadId.make("thread-1");
+const driver = ProviderDriverKind.make("claudeAgent");
+
+function providerThread(
+  id: string,
+  lastRunOrdinal: number | null,
+  nativeId: string | null,
+): OrchestrationV2ProviderThread {
+  return {
+    id: ProviderThreadId.make(id),
+    driver,
+    providerInstanceId: instanceId,
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: nativeId === null ? null : { driver, nativeId, strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: lastRunOrdinal,
+    lastRunOrdinal,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function compaction(ordinal: number, providerThreadId: string): OrchestrationV2TurnItem {
+  return {
+    id: TurnItemId.make(`compaction-${ordinal}`),
+    threadId,
+    runId: RunId.make(`run-${ordinal}`),
+    nodeId: null,
+    providerThreadId: ProviderThreadId.make(providerThreadId),
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    type: "compaction",
+    driver,
+  };
+}
+
+describe("providerThreadsRetiredByCompaction", () => {
+  it("retires imported, forked, or turn-0-rewound roots while leaving pending reservations", () => {
+    const imported = providerThread("imported", null, "native-imported");
+    const pending = providerThread("pending", null, null);
+    const active = providerThread("active", 1, "native-active");
+    const retired = providerThreadsRetiredByCompaction(
+      {
+        thread: { id: threadId } as OrchestrationV2ThreadProjection["thread"],
+        providerThreads: [imported, pending, active],
+        runs: [run(1, "completed")],
+        turnItems: [],
+      },
+      [compaction(1, "active")],
+    );
+
+    assert.deepStrictEqual([...retired], [imported.id]);
+  });
+
+  it("keeps imported or forked roots when the compaction was rolled back or in a scheduled fresh run", () => {
+    const imported = providerThread("imported", null, "native-imported");
+    const active = providerThread("active", 2, "native-active");
+    const retired = providerThreadsRetiredByCompaction(
+      {
+        thread: { id: threadId } as OrchestrationV2ThreadProjection["thread"],
+        providerThreads: [imported, active],
+        runs: [run(1, "rolled_back"), run(2, "completed", true)],
+        turnItems: [prompt(2, "run-2", "message-2", "task-build")],
+      },
+      [compaction(1, "active"), compaction(2, "active")],
+    );
+
+    assert.strictEqual(retired.size, 0);
   });
 });

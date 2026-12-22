@@ -141,6 +141,15 @@ private constructor(
     onLinkMenuActionListener = listener
   }
 
+  override fun citationText(): String = container.citationText()
+
+  override fun setOnCite(label: String, listener: Callback<(text: String, start: Double, end: Double) -> Unit>?) {
+    container.callbacks.citeLabel = label
+    container.callbacks.onCite = listener?.let { callback ->
+      { text, start, end -> callback.callAndForget(text, start.toDouble(), end.toDouble()) }
+    }
+  }
+
   override fun setOnImagePress(listener: Callback<(url: String) -> Unit>?) {
     onImagePressListener = listener
   }
@@ -1251,6 +1260,7 @@ private constructor(
             itemMargin = itemIndent + context.dp(if (task != null) TASK_MARKER_DP else 16f)
             val body = task?.groupValues?.get(2) ?: bodyRaw
             sb.append(marker)
+            sb.setSpan(ListMarkerSpan(), itemStart, sb.length, EXCLUSIVE)
             sb.setSpan(
               if (task != null) {
                 TaskCheckboxSpan(

@@ -1395,6 +1395,110 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
     }),
   );
 
+  it.effect("streams reactors every event they read in commit order across replay and live", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:reactor-stream"), now);
+      const run = makeRun(thread.id, RunId.make("run:reactor-stream"), now);
+      const message = (id: string) =>
+        messageUpdatedEvent(
+          `event:reactor-stream:${id}`,
+          makeMessage(thread.id, MessageId.make("reactor-stream-message"), now, {
+            text: id,
+            streaming: true,
+          }),
+          now,
+        );
+      const node = (id: string) =>
+        nodeUpdatedEvent(
+          `event:reactor-stream:${id}`,
+          makeNode(thread.id, NodeId.make("node:reactor-stream"), now),
+          now,
+        );
+      const tool = (id: string) =>
+        turnItemUpdatedEvent(
+          `event:reactor-stream:${id}`,
+          makeDynamicToolItem(thread.id, TurnItemId.make("tool:reactor-stream"), now, {
+            title: id,
+          }),
+        );
+      const [created] = yield* sink.write({
+        events: [threadCreatedEvent("event:reactor-stream:created", thread)],
+      });
+      const afterSequence = created!.sequence;
+      // A replay page holding only streaming progress must not end the catch-up.
+      const history = [
+        ...(yield* sink.write({
+          events: Array.from({ length: 300 }, (_, index) =>
+            index % 2 === 0 ? message(`history:${index}`) : node(`history:${index}`),
+          ),
+        })),
+        ...(yield* sink.write({
+          events: [
+            tool("history:tool"),
+            runEvent("event:reactor-stream:history-run", "run.updated", run),
+          ],
+        })),
+      ];
+      // The trailing singletons check a skipped one-event batch is not delivered.
+      const liveBatches = [
+        [
+          message("live:message"),
+          tool("live:tool"),
+          node("live:node"),
+          runEvent("event:reactor-stream:live-run", "run.updated", { ...run, status: "completed" }),
+        ],
+        [message("live:singleton")],
+        [
+          {
+            id: EventId.make("event:reactor-stream:renamed"),
+            type: "thread.metadata-updated" as const,
+            threadId: thread.id,
+            occurredAt: now,
+            payload: { ...thread, title: "Renamed" },
+          },
+        ],
+      ];
+      const readTypes = {
+        withTurnItems: new Set(["run.updated", "turn-item.updated", "thread.metadata-updated"]),
+        lifecycle: new Set(["run.updated", "thread.metadata-updated"]),
+      };
+      const reads = (reactor: EventSink.ReactorEventStream, events: typeof history) =>
+        events
+          .filter((stored) => readTypes[reactor].has(stored.event.type))
+          .map((stored) => stored.sequence);
+      // Drain each replay before writing so every live event arrives through the subscription.
+      const readers = {
+        withTurnItems: yield* Stream.toPull(
+          sink.stream({ afterSequence, reactor: "withTurnItems" }),
+        ),
+        lifecycle: yield* Stream.toPull(sink.stream({ afterSequence, reactor: "lifecycle" })),
+      };
+      const take = Effect.fnUntraced(function* (
+        reactor: EventSink.ReactorEventStream,
+        count: number,
+      ) {
+        const sequences: Array<number> = [];
+        while (sequences.length < count) {
+          sequences.push(...(yield* readers[reactor]).map((stored) => stored.sequence));
+        }
+        return sequences;
+      });
+      for (const reactor of ["withTurnItems", "lifecycle"] as const) {
+        const expected = reads(reactor, history);
+        assert.deepEqual(yield* take(reactor, expected.length), expected);
+      }
+      const live = [];
+      for (const events of liveBatches) live.push(...(yield* sink.write({ events })));
+      // Live events skip the stream's own filter, so full fan-out would deliver streaming progress here.
+      for (const reactor of ["withTurnItems", "lifecycle"] as const) {
+        const expected = reads(reactor, live);
+        assert.deepEqual(yield* take(reactor, expected.length), expected);
+      }
+    }),
+  );
+
   it.effect(
     "paginates catch-up beyond the event-store read limit and hands off cleanly to live",
     () =>

@@ -430,7 +430,9 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
                       className="size-3.5 shrink-0"
                       aria-hidden
                     />
-                    <span className="max-w-40 truncate">{environment.label}</span>
+                    <span dir="auto" className="max-w-40 truncate">
+                      {environment.label}
+                    </span>
                     {environment.connection.phase !== "connected" ? (
                       <ConnectionStatusDot
                         dotClassName={connectionPhaseDotClassName(environment.connection.phase)}

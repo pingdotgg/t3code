@@ -56,6 +56,19 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
   );
 });
 
+// A closed terminal or dropped SSH session sends SIGHUP, which kills the process without finalizers.
+// Interrupt as SIGTERM does instead, so the stopped service starts again.
+const interruptOnHangup = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const onSighup = () => void process.emit("SIGTERM");
+      process.on("SIGHUP", onSighup);
+      return onSighup;
+    }),
+    () => effect,
+    (onSighup) => Effect.sync(() => process.removeListener("SIGHUP", onSighup)),
+  );
+
 // The server only logs this and runs on defaults, which hides every custom provider.
 const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
   const failure = yield* readServerSettingsFileFailure;
@@ -178,21 +191,23 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
         ),
       );
     // Report the repair before restarting, which can fail independently.
-    yield* service.withStopped(
-      lockServerHome(paths).pipe(
-        Effect.andThen(maintenance.compact(databasePath, status, reportStep)),
-        Effect.tap((result) =>
-          Clock.monotonicTimeNanos.pipe(
-            Effect.flatMap((now) =>
-              Console.log(
-                `Done in ${formatElapsed(now - startedAt)}: ${formatBytes(result.beforeBytes)} -> ${formatBytes(result.afterBytes)}, ${result.deletedEventCount} superseded ${result.deletedEventCount === 1 ? "event" : "events"} removed.`,
+    yield* service
+      .withStopped(
+        lockServerHome(paths).pipe(
+          Effect.andThen(maintenance.compact(databasePath, status, reportStep)),
+          Effect.tap((result) =>
+            Clock.monotonicTimeNanos.pipe(
+              Effect.flatMap((now) =>
+                Console.log(
+                  `Done in ${formatElapsed(now - startedAt)}: ${formatBytes(result.beforeBytes)} -> ${formatBytes(result.afterBytes)}, ${result.deletedEventCount} superseded ${result.deletedEventCount === 1 ? "event" : "events"} removed.`,
+                ),
               ),
             ),
           ),
+          Effect.scoped,
         ),
-        Effect.scoped,
-      ),
-    );
+      )
+      .pipe(interruptOnHangup);
   }
   if (selected.includes("legacy")) {
     // Only pre-0.1.0 servers use this file; removal refuses while they hold it open.

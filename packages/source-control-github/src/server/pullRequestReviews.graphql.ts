@@ -3,6 +3,36 @@ import { GraphQL, GraphQLGroup } from "effect/graphql"
 import * as Schema from "effect/Schema"
 import * as Shared from "../../schema/github.graphql.ts"
 
+/** The connection type for Reactor. */
+export const ReactorsReactorConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int
+})
+export interface ReactorsReactorConnection extends Schema.Struct.Type<typeof ReactorsReactorConnection.fields> {}
+
+/** A group of emoji reactions to a particular piece of content. */
+export const ReactionsReactionGroupsReactionGroup = Schema.Struct({
+  /** Identifies the emoji reaction. */
+  content: GraphQL.enumLiterals(Shared.ReactionContent.literals),
+  /** Whether or not the authenticated user has left a reaction on the subject. */
+  viewerHasReacted: Schema.Boolean,
+  /** Reactors to the reaction subject with the emotion represented by this reaction group. */
+  reactors: ReactorsReactorConnection
+})
+export interface ReactionsReactionGroupsReactionGroup extends Schema.Struct.Type<typeof ReactionsReactionGroupsReactionGroup.fields> {}
+
+/**
+ * `fragment Reactions on Reactable`
+ *
+ * Represents a subject that can be reacted on.
+ */
+export const Reactions = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Reactable>()([]),
+  /** A list of reactions grouped by content left on the subject. */
+  reactionGroups: Schema.NullOr(Schema.Array(ReactionsReactionGroupsReactionGroup))
+})
+export type Reactions = typeof Reactions.Type
+
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
 export const NodesUser = Schema.Struct({
   __typename: Schema.Literal("User"),
@@ -42,9 +72,7 @@ export const ReactorOther = Schema.Struct({
 export interface ReactorOther extends Schema.Struct.Type<typeof ReactorOther.fields> {}
 
 /** The connection type for Reactor. */
-export const ReactorConnection = Schema.Struct({
-  /** Identifies the total count of items in the connection. */
-  totalCount: Shared.Int,
+export const NamedReactorConnection = Schema.Struct({
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
     NodesUser,
@@ -54,30 +82,26 @@ export const ReactorConnection = Schema.Struct({
     ReactorOther
   ]))))
 })
-export interface ReactorConnection extends Schema.Struct.Type<typeof ReactorConnection.fields> {}
+export interface NamedReactorConnection extends Schema.Struct.Type<typeof NamedReactorConnection.fields> {}
 
 /** A group of emoji reactions to a particular piece of content. */
-export const ReactionGroup = Schema.Struct({
-  /** Identifies the emoji reaction. */
-  content: GraphQL.enumLiterals(Shared.ReactionContent.literals),
-  /** Whether or not the authenticated user has left a reaction on the subject. */
-  viewerHasReacted: Schema.Boolean,
+export const ReactorsReactionGroupsReactionGroup = Schema.Struct({
   /** Reactors to the reaction subject with the emotion represented by this reaction group. */
-  reactors: ReactorConnection
+  named: NamedReactorConnection
 })
-export interface ReactionGroup extends Schema.Struct.Type<typeof ReactionGroup.fields> {}
+export interface ReactorsReactionGroupsReactionGroup extends Schema.Struct.Type<typeof ReactorsReactionGroupsReactionGroup.fields> {}
 
 /**
- * `fragment Reactions on Reactable`
+ * `fragment Reactors on Reactable`
  *
  * Represents a subject that can be reacted on.
  */
-export const Reactions = Schema.Struct({
+export const Reactors = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.Reactable>()([]),
   /** A list of reactions grouped by content left on the subject. */
-  reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
+  reactionGroups: Schema.NullOr(Schema.Array(ReactorsReactionGroupsReactionGroup))
 })
-export type Reactions = typeof Reactions.Type
+export type Reactors = typeof Reactors.Type
 
 /** Represents an object which can take actions on GitHub. Typically a User or Bot. */
 export const ThreadCommentAuthorActor = Schema.Struct({
@@ -119,7 +143,7 @@ export const ThreadComment = Schema.Struct({
   /** The pull request review associated with this review comment. */
   pullRequestReview: Schema.NullOr(PullRequestReviewPullRequestReview),
   /** A list of reactions grouped by content left on the subject. */
-  reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
+  reactionGroups: Schema.NullOr(Schema.Array(ReactionsReactionGroupsReactionGroup))
 })
 export interface ThreadComment extends Schema.Struct.Type<typeof ThreadComment.fields> {}
 
@@ -258,6 +282,90 @@ export const ViewerUser = Schema.Struct({
 })
 export interface ViewerUser extends Schema.Struct.Type<typeof ViewerUser.fields> {}
 
+/** A group of emoji reactions to a particular piece of content. */
+export const NodesReactionGroupsReactionGroup = Schema.Struct({
+  /** Identifies the emoji reaction. */
+  content: GraphQL.enumLiterals(Shared.ReactionContent.literals),
+  /** Whether or not the authenticated user has left a reaction on the subject. */
+  viewerHasReacted: Schema.Boolean,
+  /** Reactors to the reaction subject with the emotion represented by this reaction group. */
+  reactors: ReactorsReactorConnection,
+  /** Reactors to the reaction subject with the emotion represented by this reaction group. */
+  named: NamedReactorConnection
+})
+export interface NodesReactionGroupsReactionGroup extends Schema.Struct.Type<typeof NodesReactionGroupsReactionGroup.fields> {}
+
+/** Represents a comment on an Issue. */
+export const ReactorNamesNodesIssueComment = Schema.Struct({
+  __typename: Schema.Literal("IssueComment"),
+  /** The Node ID of the IssueComment object */
+  id: Shared.ID,
+  /** A list of reactions grouped by content left on the subject. */
+  reactionGroups: Schema.NullOr(Schema.Array(NodesReactionGroupsReactionGroup))
+})
+export interface ReactorNamesNodesIssueComment extends Schema.Struct.Type<typeof ReactorNamesNodesIssueComment.fields> {}
+
+/** A review object for a given pull request. */
+export const ReactorNamesNodesPullRequestReview = Schema.Struct({
+  __typename: Schema.Literal("PullRequestReview"),
+  /** The Node ID of the PullRequestReview object */
+  id: Shared.ID,
+  /** A list of reactions grouped by content left on the subject. */
+  reactionGroups: Schema.NullOr(Schema.Array(NodesReactionGroupsReactionGroup))
+})
+export interface ReactorNamesNodesPullRequestReview extends Schema.Struct.Type<typeof ReactorNamesNodesPullRequestReview.fields> {}
+
+/** A review comment associated with a given repository pull request. */
+export const ReactorNamesNodesPullRequestReviewComment = Schema.Struct({
+  __typename: Schema.Literal("PullRequestReviewComment"),
+  /** The Node ID of the PullRequestReviewComment object */
+  id: Shared.ID,
+  /** A list of reactions grouped by content left on the subject. */
+  reactionGroups: Schema.NullOr(Schema.Array(NodesReactionGroupsReactionGroup))
+})
+export interface ReactorNamesNodesPullRequestReviewComment extends Schema.Struct.Type<typeof ReactorNamesNodesPullRequestReviewComment.fields> {}
+
+/** An object with an ID. */
+export const NodesNodeOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["IssueComment", "PullRequestReview", "PullRequestReviewComment"])
+})
+export interface NodesNodeOther extends Schema.Struct.Type<typeof NodesNodeOther.fields> {}
+
+/** `query ReactorNames` */
+export const ReactorNames = GraphQL.query("ReactorNames", {
+  document: {
+    variables: [
+      { name: "ids", body: "[ID!]!" }
+    ],
+    selections: [
+      { name: "viewer", body: ["{login}"] },
+      { name: "nodes", body: ["(ids:$", "ids", "){__typename...on IssueComment{id...Reactions...Reactors}...on PullRequestReview{id...Reactions...Reactors}...on PullRequestReviewComment{id...Reactions...Reactors}}"] }
+    ],
+    fragments: [
+      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] },
+      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] }
+    ]
+  },
+  variables: {
+    ids: Schema.Array(Shared.ID)
+  },
+  result: Schema.Struct({
+    /** The currently authenticated user. */
+    viewer: ViewerUser,
+    /** Lookup nodes by a list of IDs. */
+    nodes: Schema.Array(Schema.NullOr(Schema.Union([
+      ReactorNamesNodesIssueComment,
+      ReactorNamesNodesPullRequestReview,
+      ReactorNamesNodesPullRequestReviewComment,
+      NodesNodeOther
+    ])))
+  })
+})
+export declare namespace ReactorNames {
+  export type Variables = typeof ReactorNames.variables.Type
+  export type Result = typeof ReactorNames.result.Type
+}
+
 /** Represents a comment on an Issue. */
 export const ReviewThreadsRepositoryPullRequestCommentsNodesIssueComment = Schema.Struct({
   /** The Node ID of the IssueComment object */
@@ -267,7 +375,7 @@ export const ReviewThreadsRepositoryPullRequestCommentsNodesIssueComment = Schem
   /** The actor who authored the comment. */
   author: Schema.NullOr(ThreadCommentAuthorActor),
   /** A list of reactions grouped by content left on the subject. */
-  reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
+  reactionGroups: Schema.NullOr(Schema.Array(ReactionsReactionGroupsReactionGroup))
 })
 export interface ReviewThreadsRepositoryPullRequestCommentsNodesIssueComment extends Schema.Struct.Type<typeof ReviewThreadsRepositoryPullRequestCommentsNodesIssueComment.fields> {}
 
@@ -287,7 +395,7 @@ export const ReviewThreadsRepositoryPullRequestReviewsNodesPullRequestReview = S
   /** The actor who authored the comment. */
   author: Schema.NullOr(ThreadCommentAuthorActor),
   /** A list of reactions grouped by content left on the subject. */
-  reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
+  reactionGroups: Schema.NullOr(Schema.Array(ReactionsReactionGroupsReactionGroup))
 })
 export interface ReviewThreadsRepositoryPullRequestReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof ReviewThreadsRepositoryPullRequestReviewsNodesPullRequestReview.fields> {}
 
@@ -410,54 +518,6 @@ export const PullRequestTimelineItemsConnection = Schema.Struct({
 })
 export interface PullRequestTimelineItemsConnection extends Schema.Struct.Type<typeof PullRequestTimelineItemsConnection.fields> {}
 
-/** Represents an actor in a Git commit (ie. an author or committer). */
-export const GitActor = Schema.Struct({
-  /** The name in the Git commit. */
-  name: Schema.NullOr(Schema.String),
-  /** A URL pointing to the author's public avatar. */
-  avatarUrl: Shared.URI,
-  /** The GitHub user corresponding to the email field. Null if no such user exists. */
-  user: Schema.NullOr(ViewerUser)
-})
-export interface GitActor extends Schema.Struct.Type<typeof GitActor.fields> {}
-
-/** The connection type for GitActor. */
-export const GitActorConnection = Schema.Struct({
-  /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(GitActor)))
-})
-export interface GitActorConnection extends Schema.Struct.Type<typeof GitActorConnection.fields> {}
-
-/** Represents a Git commit. */
-export const Commit = Schema.Struct({
-  /** The Git object ID */
-  oid: Shared.GitObjectID,
-  /** The Git commit message headline */
-  messageHeadline: Schema.String,
-  /** The datetime when this commit was committed. */
-  committedDate: Shared.DateTime,
-  /**
-   * The list of authors for this commit based on the git author and the Co-authored-by
-   * message trailer. The git author will always be first.
-   */
-  authors: GitActorConnection
-})
-export interface Commit extends Schema.Struct.Type<typeof Commit.fields> {}
-
-/** Represents a Git commit part of a pull request. */
-export const PullRequestCommit = Schema.Struct({
-  /** The Git commit object */
-  commit: Commit
-})
-export interface PullRequestCommit extends Schema.Struct.Type<typeof PullRequestCommit.fields> {}
-
-/** The connection type for PullRequestCommit. */
-export const PullRequestCommitConnection = Schema.Struct({
-  /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestCommit)))
-})
-export interface PullRequestCommitConnection extends Schema.Struct.Type<typeof PullRequestCommitConnection.fields> {}
-
 /** A repository pull request. */
 export const ReviewThreadsRepositoryPullRequestPullRequest = Schema.Struct({
   /** The list of all review threads for this pull request. */
@@ -466,10 +526,10 @@ export const ReviewThreadsRepositoryPullRequestPullRequest = Schema.Struct({
   viewerCanUpdate: Schema.Boolean,
   /** Did the viewer author this comment. */
   viewerDidAuthor: Schema.Boolean,
+  /** A list of reactions grouped by content left on the subject. */
+  reactionGroups: Schema.NullOr(Schema.Array(NodesReactionGroupsReactionGroup)),
   /** The actor who authored the comment. */
   author: Schema.NullOr(ThreadCommentAuthorActor),
-  /** A list of reactions grouped by content left on the subject. */
-  reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup)),
   /** A list of comments associated with the pull request. */
   comments: ReviewThreadsRepositoryPullRequestCommentsIssueCommentConnection,
   /** A list of reviews associated with the pull request. */
@@ -479,9 +539,7 @@ export const ReviewThreadsRepositoryPullRequestPullRequest = Schema.Struct({
   /** A list of latest reviews per user associated with the pull request that are not also pending review. */
   latestReviews: Schema.NullOr(LatestReviewsPullRequestReviewConnection),
   /** A list of events, comments, commits, etc. associated with the pull request. */
-  reviewDismissals: PullRequestTimelineItemsConnection,
-  /** A list of commits present in this pull request's head branch not present in the base branch. */
-  commits: PullRequestCommitConnection
+  reviewDismissals: PullRequestTimelineItemsConnection
 })
 export interface ReviewThreadsRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof ReviewThreadsRepositoryPullRequestPullRequest.fields> {}
 
@@ -503,11 +561,12 @@ export const ReviewThreads = GraphQL.query("ReviewThreads", {
     ],
     selections: [
       { name: "viewer", body: ["{login}"] },
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){reviewThreads(first:100){...ReviewThreadPage}viewerCanUpdate viewerDidAuthor author{__typename login avatarUrl}...Reactions comments(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviews(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Bot{login avatarUrl}...on Team{combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}latestReviews(first:50){nodes{state isMinimized author{__typename login avatarUrl}}}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}commits(last:100){nodes{commit{oid messageHeadline committedDate authors(first:3){nodes{name avatarUrl user{login}}}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){reviewThreads(first:100){...ReviewThreadPage}viewerCanUpdate viewerDidAuthor...Reactors author{__typename login avatarUrl}...Reactions comments(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviews(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Bot{login avatarUrl}...on Team{combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}latestReviews(first:50){nodes{state isMinimized author{__typename login avatarUrl}}}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}}}"] }
     ],
     fragments: [
       { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
-      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] },
+      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] },
+      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] },
       { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] }
     ]
   },
@@ -559,7 +618,7 @@ export const ReviewThreadPages = GraphQL.query("ReviewThreadPages", {
     fragments: [
       { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
       { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] },
-      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] }
+      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] }
     ]
   },
   variables: {
@@ -594,12 +653,35 @@ export const ReviewThreadCommentsRepositoryRepository = Schema.Struct({
 })
 export interface ReviewThreadCommentsRepositoryRepository extends Schema.Struct.Type<typeof ReviewThreadCommentsRepositoryRepository.fields> {}
 
+/** A review comment associated with a given repository pull request. */
+export const CommentsNodesPullRequestReviewComment = Schema.Struct({
+  /** The Node ID of the PullRequestReviewComment object */
+  id: Shared.ID,
+  /** The actor who authored the comment. */
+  author: Schema.NullOr(ThreadCommentAuthorActor),
+  /** The comment body of this review comment. */
+  body: Schema.String,
+  /** Identifies when the comment was created. */
+  createdAt: Shared.DateTime,
+  /** The moment the editor made the last edit */
+  lastEditedAt: Schema.NullOr(Shared.DateTime),
+  /** The HTTP URL permalink for this review comment. */
+  url: Shared.URI,
+  /** Returns whether or not a comment has been minimized. */
+  isMinimized: Schema.Boolean,
+  /** The pull request review associated with this review comment. */
+  pullRequestReview: Schema.NullOr(PullRequestReviewPullRequestReview),
+  /** A list of reactions grouped by content left on the subject. */
+  reactionGroups: Schema.NullOr(Schema.Array(NodesReactionGroupsReactionGroup))
+})
+export interface CommentsNodesPullRequestReviewComment extends Schema.Struct.Type<typeof CommentsNodesPullRequestReviewComment.fields> {}
+
 /** The connection type for PullRequestReviewComment. */
 export const ReviewThreadCommentsNodeCommentsPullRequestReviewCommentConnection = Schema.Struct({
   /** Information to aid in pagination. */
   pageInfo: PageInfo,
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(ThreadComment)))
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(CommentsNodesPullRequestReviewComment)))
 })
 export interface ReviewThreadCommentsNodeCommentsPullRequestReviewCommentConnection extends Schema.Struct.Type<typeof ReviewThreadCommentsNodeCommentsPullRequestReviewCommentConnection.fields> {}
 
@@ -614,10 +696,10 @@ export const ReviewThreadCommentsNodePullRequestReviewThread = Schema.Struct({
 export interface ReviewThreadCommentsNodePullRequestReviewThread extends Schema.Struct.Type<typeof ReviewThreadCommentsNodePullRequestReviewThread.fields> {}
 
 /** An object with an ID. */
-export const NodeOther = Schema.Struct({
+export const NodeNodeOther = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["PullRequestReviewThread"])
 })
-export interface NodeOther extends Schema.Struct.Type<typeof NodeOther.fields> {}
+export interface NodeNodeOther extends Schema.Struct.Type<typeof NodeNodeOther.fields> {}
 
 /** `query ReviewThreadComments` */
 export const ReviewThreadComments = GraphQL.query("ReviewThreadComments", {
@@ -632,11 +714,12 @@ export const ReviewThreadComments = GraphQL.query("ReviewThreadComments", {
     selections: [
       { name: "viewer", body: ["{login}"] },
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){id}}"] },
-      { name: "node", body: ["(id:$", "threadId", "){__typename...on PullRequestReviewThread{pullRequest{id}comments(first:100 after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] }
+      { name: "node", body: ["(id:$", "threadId", "){__typename...on PullRequestReviewThread{pullRequest{id}comments(first:100 after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{...ThreadComment...Reactors}}}}"] }
     ],
     fragments: [
       { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] },
-      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] }
+      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] },
+      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] }
     ]
   },
   variables: {
@@ -654,7 +737,7 @@ export const ReviewThreadComments = GraphQL.query("ReviewThreadComments", {
     /** Fetches an object given its ID. */
     node: Schema.NullOr(Schema.Union([
       ReviewThreadCommentsNodePullRequestReviewThread,
-      NodeOther
+      NodeNodeOther
     ]))
   })
 })
@@ -882,7 +965,7 @@ export const ConversationThreadComments = GraphQL.query("ConversationThreadComme
     /** Fetches an object given its ID. */
     node: Schema.NullOr(Schema.Union([
       ConversationThreadCommentsNodePullRequestReviewThread,
-      NodeOther
+      NodeNodeOther
     ]))
   })
 })
@@ -892,4 +975,4 @@ export declare namespace ConversationThreadComments {
 }
 
 /** Every operation in pullRequestReviews.graphql. */
-export const PullRequestReviewsGraphQLGroup = GraphQLGroup.make(ReviewThreads, ReviewThreadPages, ReviewThreadComments, ReviewDismissals, PullRequestConversation, ConversationThreadComments)
+export const PullRequestReviewsGraphQLGroup = GraphQLGroup.make(ReactorNames, ReviewThreads, ReviewThreadPages, ReviewThreadComments, ReviewDismissals, PullRequestConversation, ConversationThreadComments)

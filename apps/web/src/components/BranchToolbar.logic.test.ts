@@ -52,7 +52,6 @@ describe("resolveEnvironmentSelectionAfterBranchChange", () => {
 describe("resolveBranchToolbarValue", () => {
   it.each([
     ["the checkout's branch", "local", null, "feature", "feature"],
-    ["the thread's branch until status loads", "local", null, undefined, "main"],
     ["the new worktree's base, not the checkout's", "worktree", null, null, "main"],
   ] as const)("shows %s", (_label, envMode, activeWorktreePath, currentGitBranch, expected) => {
     expect(

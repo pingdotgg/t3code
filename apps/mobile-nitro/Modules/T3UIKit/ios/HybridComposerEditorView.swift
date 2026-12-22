@@ -101,6 +101,11 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
   func setOnContentSizeChange(listener: (any Callback<(Double, Double, Double), Void>)?) throws {
     view.onContentSizeChange = listener
   }
+
+  func measurePlaceholder(placeholder: String, hint: String, width: Double) throws -> ComposerContentSize {
+    let size = view.measurePlaceholder(placeholder, hint: hint, width: CGFloat(width))
+    return ComposerContentSize(width: Double(size.width), height: Double(size.height))
+  }
 }
 
 /// A chip as the editor holds it: the JS payload with integer source offsets.
@@ -588,21 +593,38 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       placeholderLabel.textColor = placeholderColor
       textView.accessibilityLabel = placeholder
     } else {
-      var attributes = baseAttributes()
-      attributes[.foregroundColor] = placeholderColor
-      let text = NSMutableAttributedString(string: placeholder, attributes: attributes)
-      text.append(NSAttributedString(string: "\u{2002}", attributes: attributes))
-      let pill = NSMutableAttributedString(
-        attributedString: composerHintPill(
-          placeholderHint, font: placeholderLabel.font, color: placeholderColor))
-      pill.addAttributes(attributes, range: NSRange(location: 0, length: pill.length))
-      text.append(pill)
       placeholderLabel.numberOfLines = 4
       placeholderLabel.lineBreakMode = .byTruncatingTail
-      placeholderLabel.attributedText = text
+      placeholderLabel.attributedText = hintedPlaceholder(placeholder, hint: placeholderHint)
       textView.accessibilityLabel = placeholder + ", " + placeholderHint
     }
     setNeedsLayout()
+  }
+
+  private func hintedPlaceholder(_ placeholder: String, hint: String) -> NSAttributedString {
+    var attributes = baseAttributes()
+    attributes[.foregroundColor] = placeholderColor
+    let text = NSMutableAttributedString(string: placeholder, attributes: attributes)
+    text.append(NSAttributedString(string: "\u{2002}", attributes: attributes))
+    let pill = NSMutableAttributedString(
+      attributedString: composerHintPill(hint, font: placeholderLabel.font, color: placeholderColor))
+    pill.addAttributes(attributes, range: NSRange(location: 0, length: pill.length))
+    text.append(pill)
+    return text
+  }
+
+  /// The size `emitContentSizeIfNeeded` reports for an empty draft showing this hinted placeholder at `width`.
+  func measurePlaceholder(_ placeholder: String, hint: String, width: CGFloat) -> CGSize {
+    let inset = textView.textContainerInset
+    let label = UILabel()
+    label.font = placeholderLabel.font
+    label.numberOfLines = 4
+    label.lineBreakMode = .byTruncatingTail
+    label.attributedText = hintedPlaceholder(placeholder, hint: hint)
+    let fitted = label.sizeThatFits(
+      CGSize(width: max(0, width - inset.left - inset.right), height: .greatestFiniteMagnitude))
+    let height = max(lineHeight, ceil(fitted.height))
+    return CGSize(width: height <= lineHeight + 0.5 ? ceil(fitted.width) : 0, height: height)
   }
 
   private func fittedPlaceholderSize() -> CGSize {

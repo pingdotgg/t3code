@@ -246,6 +246,7 @@ export const signHostCreateProof = (input: {
   readonly host: TestHostIdentity;
   readonly nowSeconds: number;
   readonly address: string;
+  readonly hostName?: string;
   readonly managedTunnelsEnabled?: boolean;
 }) =>
   input.host.signJwt(
@@ -261,7 +262,12 @@ export const signHostCreateProof = (input: {
       action: "create",
       address: input.address,
       managedTunnelsEnabled: input.managedTunnelsEnabled ?? true,
-      reported: { hostName: "build-box", platform: "linux", arch: "x64", version: "1.0.0" },
+      reported: {
+        hostName: input.hostName ?? "build-box",
+        platform: "linux",
+        arch: "x64",
+        version: "1.0.0",
+      },
     },
     { typ: RELAY_HOST_REQUEST_TYP },
   );
@@ -334,7 +340,7 @@ export const makeActivityState = (
 export const signActivityPublishProof = (input: {
   readonly host: TestHostIdentity;
   readonly threadId: string;
-  readonly state: RelayAgentActivityState;
+  readonly state: RelayAgentActivityState | null;
   readonly nowSeconds: number;
   readonly jti?: string;
 }) =>

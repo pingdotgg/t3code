@@ -654,7 +654,7 @@ export const Commands = {
         overlay,
         options.saved
           ? { data, saved: true, confirmingQuery: readFileAtom(ctx, hostRef, file) }
-          : { data, saved: false },
+          : { data, saved: false, replaces: [], changedOnDisk: false },
       );
     }),
 

@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
+import {
+  resolveViewedImageAsset,
+  type ViewedImage as ViewedImageEntry,
+} from "@t3tools/client-runtime/work-log/presentation";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
@@ -12,7 +15,8 @@ import { useAssetUrlState } from "../../state/assets.ts";
 import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { useAssetImageLoader } from "../../ui/assetImages.ts";
+import { svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { TIMELINE_GUTTER, useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -74,10 +78,13 @@ export function ViewedImage(props: {
   readonly environmentId: EnvironmentId;
   readonly asset: NonNullable<ReturnType<typeof resolveViewedImageAsset>>;
   readonly width: number;
+  readonly storedSize?: ImageDimensions | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.asset.resource);
+  const svg = /\.svg$/i.test(props.asset.resource.path);
+  const bitmap = useAssetImageLoader(props.environmentId, props.asset.resource, svg ? null : state);
   const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
@@ -85,7 +92,8 @@ export function ViewedImage(props: {
   const size = displaySize(
     props.width,
     (state._tag === "Success" ? state.imageDimensions : undefined) ??
-      cachedImageDimensions(cacheKey),
+      cachedImageDimensions(cacheKey) ??
+      props.storedSize,
   );
   const frame = { layout: size, style: { background: theme.codeBackground, cornerRadius: 10 } };
   if (state._tag !== "Success") {
@@ -101,13 +109,10 @@ export function ViewedImage(props: {
       </View>
     );
   }
-  const url = state.url + props.asset.srcFragment;
   return (
     <Image
       image={
-        /\.svg$/i.test(props.asset.resource.path)
-          ? svgImageLoaderFor(url, SVG_THUMBNAIL_PIXEL_SIZE)
-          : imageLoaderFor(url)
+        bitmap ?? svgImageLoaderFor(state.url + props.asset.srcFragment, SVG_THUMBNAIL_PIXEL_SIZE)
       }
       resizeMode="contain"
       layout={size}
@@ -119,7 +124,7 @@ export function ViewedImage(props: {
 /** apps/mobile's viewed-images row: images a tool read, two to a row. */
 export function ViewedImages(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly images: ReadonlyArray<{ readonly path: string; readonly pending: boolean }>;
+  readonly images: ReadonlyArray<ViewedImageEntry>;
 }) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -151,7 +156,7 @@ export function ViewedImages(props: {
         paddingBottom: 8,
       }}
     >
-      {resolved.map(({ path, pending, asset }) => {
+      {resolved.map(({ path, pending, asset, dimensions }) => {
         const galleryIndex =
           asset === null
             ? -1
@@ -185,7 +190,12 @@ export function ViewedImages(props: {
                   }
                 }}
               >
-                <ViewedImage environmentId={environmentId} asset={asset} width={width} />
+                <ViewedImage
+                  environmentId={environmentId}
+                  asset={asset}
+                  width={width}
+                  storedSize={dimensions}
+                />
               </Pressable>
             ) : pending ? (
               <View

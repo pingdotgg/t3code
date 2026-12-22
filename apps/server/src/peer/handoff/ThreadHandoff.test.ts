@@ -364,6 +364,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // Completed once a mid-turn move watches the turn's tool calls.
+  watching?: Deferred.Deferred<void>,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -435,7 +437,7 @@ const makeLaptop = (
             }),
           ).pipe(Layer.provide(HandoffGit.layer));
     const threadsHere =
-      afterSettleReadsTurns === undefined
+      afterSettleReadsTurns === undefined && watching === undefined
         ? Layer.empty
         : Layer.effect(
             ThreadManagement.ThreadManagementService,
@@ -450,8 +452,10 @@ const makeLaptop = (
                     .pipe(
                       Effect.tap(() =>
                         read.includes("runs") && read.includes("messages")
-                          ? afterSettleReadsTurns
-                          : Effect.void,
+                          ? (afterSettleReadsTurns ?? Effect.void)
+                          : watching !== undefined && read.includes("providerThreads")
+                            ? Deferred.succeed(watching, undefined)
+                            : Effect.void,
                       ),
                     );
                 },
@@ -832,7 +836,8 @@ it.live.each([
 
 it.live.each([
   { name: "Auto moves a thread mid-turn, and its agent goes on there", ending: "tool" },
-  { name: "a turn the user stops before Auto does moves idle", ending: "user-stop" },
+  { name: "a turn the user stops before Auto does keeps its thread here", ending: "user-stop" },
+  { name: "Auto leaves a thread with a command in the background alone", ending: "background" },
   { name: "an agent Auto stopped goes on here when the move fails", ending: "refused" },
 ] as const)("$name", ({ ending }) =>
   Effect.scoped(
@@ -842,7 +847,14 @@ it.live.each([
       const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
-      const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never);
+      const watching = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        laptopTurns,
+        Effect.never,
+        ...([undefined, undefined, undefined, undefined, undefined] as const),
+        watching,
+      );
       if (ending === "refused") {
         // The box has commits on the branch that the laptop lacks.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -913,13 +925,41 @@ it.live.each([
         runId: queued.id,
       });
 
-      const asked = yield* a.handoff.start({
+      const start = a.handoff.start({
         threadId,
         environmentId: box.environmentId,
         autoPlaced: true,
         midTurn: true,
       });
-      expect(asked).toMatchObject({ state: "pending", idle: true });
+      const staysHere = Effect.gen(function* () {
+        const here = yield* a.orchestrator.getThreadProjection(threadId);
+        expect(here.thread.handoff).toBeUndefined();
+        expect(yield* Ref.get(boxTurns)).toHaveLength(0);
+      });
+      if (ending === "background") {
+        const now = yield* DateTime.now;
+        const owner = running.providerThreads[0]!;
+        yield* a.sink.write({
+          events: [
+            {
+              type: "provider-thread.updated",
+              id: EventId.make("event:laptop-login:background"),
+              threadId,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...owner,
+                pendingBackgroundTasks: [{ taskId: "bg-1", kind: "command" }],
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        expect(yield* Effect.flip(start)).toMatchObject({ refusal: "busy" });
+        return yield* staysHere;
+      }
+      const asking = yield* start.pipe(Effect.result, Effect.forkScoped);
+      yield* Deferred.await(watching);
       // Not a tool call: ending it is no reason to stop the turn.
       const noticed = yield* DateTime.now;
       yield* a.sink.write({
@@ -960,15 +1000,18 @@ it.live.each([
           commandId: CommandId.make("command:laptop-login:too-early"),
           threadId,
           runId: run.id,
-          ...(asked.state === "pending" ? { forMove: asked.handoffId } : {}),
+          forMove: {
+            state: "pending",
+            handoffId: "too-early",
+            environmentId: box.environmentId,
+            label: "Box",
+            autoPlaced: true,
+            idle: true,
+          },
         }),
       );
       expect(cutShort._tag).toBe("Failure");
-      const settled = yield* until(a.orchestrator, threadId, (projection) =>
-        ending === "refused"
-          ? projection.runs.length > 2
-          : projection.thread.handoff?.state === "departed",
-      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* staysHere;
       if (ending === "user-stop") {
         yield* a.threads.interruptThread({
           projectId: ProjectId.make("project:laptop"),
@@ -976,19 +1019,24 @@ it.live.each([
           threadId,
           runId: run.id,
         });
-      } else {
-        yield* command("build", "completed");
+        expect(yield* Fiber.join(asking)).toMatchObject({ failure: { refusal: "busy" } });
+        return yield* staysHere;
       }
+      const settled = yield* until(a.orchestrator, threadId, (projection) =>
+        ending === "refused"
+          ? projection.runs.length > 2
+          : projection.thread.handoff?.state === "departed",
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* command("build", "completed");
+      expect(yield* Fiber.join(asking)).toMatchObject({ success: { state: "pending" } });
       const here = yield* Fiber.join(settled);
       expect(here.runs[0]?.status).toBe("interrupted");
-      if (ending !== "user-stop") {
-        const built = here.turnItems.find((item) => item.id.endsWith(":build"))!;
-        const stop = here.turnItems.find((item) => item.type === "run_interrupt_request")!;
-        expect(built.status).toBe("completed");
-        expect(DateTime.toEpochMillis(stop.startedAt!)).toBeGreaterThanOrEqual(
-          DateTime.toEpochMillis(built.completedAt!),
-        );
-      }
+      const built = here.turnItems.find((item) => item.id.endsWith(":build"))!;
+      const stop = here.turnItems.find((item) => item.type === "run_interrupt_request")!;
+      expect(built.status).toBe("completed");
+      expect(DateTime.toEpochMillis(stop.startedAt!)).toBeGreaterThanOrEqual(
+        DateTime.toEpochMillis(built.completedAt!),
+      );
       if (ending === "refused") {
         expect(here.thread.handoff?.state).toBe("failed");
         expect(yield* Ref.get(boxTurns)).toHaveLength(0);
@@ -998,7 +1046,7 @@ it.live.each([
       if (moved?.state !== "departed") return yield* Effect.die("The thread did not move.");
       const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
       expect(there.thread.autoPlaced).toBe(true);
-      expect(there.runs).toHaveLength(ending === "tool" ? 1 : 0);
+      expect(there.runs).toHaveLength(1);
       expect(yield* Ref.get(laptopTurns)).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layerTestHost)),
@@ -1011,25 +1059,62 @@ it.live("a Stop or a pin beats a move Auto has waiting", () =>
       const { root, laptopRepo, boxRepo } = yield* makeRepos;
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      const a = yield* makeLaptop(laptopRepo, turns, Effect.never);
+      const watching = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Effect.never,
+        ...([undefined, undefined, undefined, undefined, undefined] as const),
+        watching,
+      );
       yield* linkTo(a.links, b, "full-access");
       // Nothing settles moves here, so the test acts between the turn's end and the departure.
       yield* seedThread(a, laptopRepo, { autoPlaced: true }).pipe(Effect.forkScoped);
       const run = (yield* until(a.orchestrator, threadId, (projection) =>
         projection.providerTurns.some((turn) => turn.status === "running"),
       )).runs[0]!;
-      const pending = yield* a.handoff.start({
-        threadId,
-        environmentId: box.environmentId,
-        autoPlaced: true,
-        midTurn: true,
-      });
-      if (pending.state !== "pending") return yield* Effect.die("The move did not wait.");
+      const asking = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId, autoPlaced: true, midTurn: true })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(watching);
       const ended = yield* until(
         a.orchestrator,
         threadId,
         (projection) => projection.runs[0]?.status === "interrupted",
       ).pipe(Effect.forkScoped({ startImmediately: true }));
+      const now = yield* DateTime.now;
+      yield* a.sink.write({
+        events: [
+          {
+            type: "turn-item.updated",
+            id: EventId.make("event:laptop-login:built"),
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("turn-item:laptop-login:built"),
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 150,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "command_execution",
+              input: "build",
+            },
+          },
+        ],
+      });
+      const pending = yield* Fiber.join(asking);
+      if (pending.state !== "pending") return yield* Effect.die("The move did not wait.");
+      // Auto's stop is in; the user's own comes right after it.
       yield* a.threads.interruptThread({
         projectId: ProjectId.make("project:laptop"),
         commandId: CommandId.make("command:laptop-login:user-stop"),

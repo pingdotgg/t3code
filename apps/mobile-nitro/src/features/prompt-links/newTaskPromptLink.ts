@@ -36,6 +36,7 @@ import {
   selectNewChatProject,
   updateNewChat,
 } from "../../state/newChat.ts";
+import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -370,7 +371,7 @@ function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
     ),
     repository,
   );
-  const project = projects[0];
+  const project = projects[0] && readNewThreadProject(projects[0]);
   if (project) {
     const { pullRequest } = request;
     void (async () => {

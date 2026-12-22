@@ -16,7 +16,10 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    setupFiles: ["../../packages/shared/src/testing/i18n.ts"],
+    setupFiles: [
+      "../../packages/shared/src/testing/i18n.ts",
+      "../../packages/shared/src/testing/gitEnv.ts",
+    ],
     include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
   },
 });

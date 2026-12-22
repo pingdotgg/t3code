@@ -136,6 +136,15 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
         reason: "unreadable-key",
       });
       expect(upstream).toHaveBeenCalledTimes(3);
+      yield* service.setKey(provider, Redacted.make("chosen"));
+      const original = new TextEncoder().encode("....ftypM4A ...");
+      yield* service
+        .transcribe(provider, original, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, undefined, "m4a")
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+      const file = (upstream.mock.calls.at(-1)![1]!.body as FormData).get("file") as File;
+      expect(file.name).toBe("dictation.m4a");
+      expect(file.type).toBe("audio/mp4");
+      expect(new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()))).toEqual(original);
     }),
 );
 

@@ -67,8 +67,9 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       type Identity = { readonly pid: number; readonly startTime: string };
       const record = (owner: Identity, processes: ReadonlyArray<Identity>) => {
         const instanceId = NodeCrypto.randomUUID();
+        const recordPath = NodePath.join(directory, `${instanceId}.json`);
         NodeFS.writeFileSync(
-          NodePath.join(directory, `${instanceId}.json`),
+          recordPath,
           JSON.stringify({
             version: 1,
             instanceId,
@@ -78,7 +79,28 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
             processes: processes.map(({ pid, startTime }) => ({ pid, startTime, pgid: 0 })),
           }),
         );
+        return recordPath;
       };
+      const pid1 = AcpSessionRuntime.makePosixProcessTreeController("linux").identity(1);
+      assert(pid1 !== undefined);
+      const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+      const deadPid1 = { pid: 1, startTime: `${boot}:never` };
+      const livePid1Path = record({ pid: 1, startTime: `${boot}:${pid1.startTime}` }, []);
+      const deadPid1Path = record(deadPid1, []);
+      const rejectedPid1Path = record(deadPid1, [deadPid1]);
+      const pid1Only = yield* Effect.scoped(Layer.build(ProviderProcesses.layer));
+      expect({
+        hasOtherLiveOwner: Context.get(pid1Only, ProviderProcesses.ProviderProcesses)
+          .hasOtherLiveOwner,
+        livePid1Exists: NodeFS.existsSync(livePid1Path),
+        deadPid1Exists: NodeFS.existsSync(deadPid1Path),
+        rejectedPid1Exists: NodeFS.existsSync(rejectedPid1Path),
+      }).toEqual({
+        hasOtherLiveOwner: true,
+        livePid1Exists: true,
+        deadPid1Exists: false,
+        rejectedPid1Exists: true,
+      });
       const reused = (identity: Identity) => ({
         ...identity,
         startTime: identity.startTime.replace(/:\d+$/, ":1"),

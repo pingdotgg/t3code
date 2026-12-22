@@ -134,6 +134,7 @@ function makeTestGitManager(
     status: () => unimplemented("status"),
     localStatus: () => unimplemented("localStatus"),
     remoteStatus: () => unimplemented("remoteStatus"),
+    readNonDefaultBranch: () => unimplemented("readNonDefaultBranch"),
     branchPullRequest: () => unimplemented("branchPullRequest"),
     commitPullRequest: () => unimplemented("commitPullRequest"),
     checkedOutPullRequest: () => unimplemented("checkedOutPullRequest"),

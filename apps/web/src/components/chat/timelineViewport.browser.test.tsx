@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { attachTimelineViewport } from "./timelineViewport";
+import { attachTimelineViewport, navigationReleasesFollow } from "./timelineViewport";
 
 describe("attachTimelineViewport", () => {
   it("hears upward wheel and keyboard navigation in the thread pop-out's DOM", () => {
@@ -56,6 +56,44 @@ describe("attachTimelineViewport", () => {
       { source: "pointer", onScrollbar: true },
     ]);
     viewport.dispose();
+  });
+
+  it("keeps following until middle-button autoscroll moves the timeline up", async () => {
+    await using screen = await render(
+      <div data-testid="timeline" style={{ height: 300, width: 400, overflowY: "auto" }}>
+        <div style={{ height: 1200 }} />
+      </div>,
+      { router: false },
+    );
+    const target = screen.getByTestId("timeline");
+    const timeline = target.element() as HTMLElement;
+    timeline.scrollTop = timeline.scrollHeight;
+    const viewport = attachTimelineViewport(timeline);
+    using _viewport = { [Symbol.dispose]: viewport.dispose };
+    const releases: boolean[] = [];
+    viewport.subscribe((navigation) =>
+      releases.push(
+        navigationReleasesFollow(navigation, {
+          contentScrollsUp: () => timeline.scrollTop > 0,
+          awayFromEnd: () => false,
+        }),
+      ),
+    );
+    // Native middle-button autoscroll is platform-dependent. Replay its input
+    // sequence, including the release before scrolling in click-to-scroll mode.
+    timeline.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 1 }),
+    );
+    timeline.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, pointerType: "mouse", button: 1 }),
+    );
+    expect(releases).toEqual([false]);
+    const scrolled = new Promise((resolve) =>
+      timeline.addEventListener("scroll", resolve, { once: true }),
+    );
+    timeline.scrollTop -= timeline.clientHeight;
+    await scrolled;
+    expect(releases).toEqual([false, true]);
   });
 
   it("reports Shift+Space as upward key navigation without firing on space-activated controls", async () => {

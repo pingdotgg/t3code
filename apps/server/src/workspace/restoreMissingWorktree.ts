@@ -96,18 +96,24 @@ const isLeftoverWorktreeFolder = (
     Effect.orElseSucceed(() => false),
   );
 
+const isRemovedWorktree = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  worktreePath: string,
+) =>
+  fileSystem.exists(worktreePath).pipe(
+    Effect.orElseSucceed(() => true),
+    Effect.flatMap((exists) =>
+      exists ? isLeftoverWorktreeFolder(fileSystem, path, worktreePath) : Effect.succeed(true),
+    ),
+  );
+
 // A checkout that is gone or holds only leftovers, which restoring would check out again.
 export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
-  const isRemoved = (worktreePath: string) =>
-    fileSystem.exists(worktreePath).pipe(
-      Effect.orElseSucceed(() => true),
-      Effect.flatMap((exists) =>
-        exists ? isLeftoverWorktreeFolder(fileSystem, path, worktreePath) : Effect.succeed(true),
-      ),
-    );
+  const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
     thread: Pick<WorktreeThread, "worktreePath" | "branch">,
   ) {
@@ -181,6 +187,13 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
           ),
         ),
       );
+  // A failed hook can leave a usable checkout. Record its pending setup even if the turn stops.
+  const markRetainedCheckout = (worktreePath: string) =>
+    fileSystem.exists(path.join(worktreePath, ".git")).pipe(
+      Effect.orElseSucceed(() => false),
+      Effect.flatMap((checkedOut) => (checkedOut ? markSetupPending(worktreePath) : Effect.void)),
+      Effect.uninterruptible,
+    );
   const taskFolders = yield* TaskFolders.TaskFolders;
   const pendingSubmodulesMark = Effect.fn("restoreMissingWorktree.pendingSubmodulesMark")(
     function* (worktreePath: string) {
@@ -226,7 +239,9 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     const { refName: currentBranch } = yield* gitWorkflow.localStatus({ cwd });
     if (currentBranch !== null) {
       const refName = `refs/heads/${currentBranch}`;
-      return { refName, baseRefName: refName };
+      if (yield* gitWorkflow.hasCommit({ cwd, refName })) {
+        return { refName, baseRefName: refName };
+      }
     }
     const remoteHead = `refs/remotes/${remoteName}/HEAD`;
     if (remoteName !== null && (yield* gitWorkflow.hasCommit({ cwd, refName: remoteHead }))) {
@@ -317,7 +332,16 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {
-      return yield* taskFolders
+      // An empty plain project folder lost only its repositories, so it counts only when gone.
+      const folderRemoved = taskFolder.projectIsWorktree
+        ? isRemovedWorktree(fileSystem, path, worktreePath)
+        : fileSystem.exists(worktreePath).pipe(
+            Effect.map((exists) => !exists),
+            Effect.orElseSucceed(() => true),
+          );
+      // Setup ran in the thread's own folder, so only that folder coming back needs it again.
+      const removed = yield* folderRemoved;
+      yield* taskFolders
         .restore({
           taskFolder,
           branch,
@@ -366,6 +390,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
               { discard: true },
             ),
           ),
+          Effect.tapError(() => (removed ? markRetainedCheckout(worktreePath) : Effect.void)),
           Effect.mapError((cause) =>
             cause._tag === "WorktreeRecreateError" ||
             cause._tag === "WorktreeRecreateNoBaseError" ||
@@ -374,6 +399,12 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
               : new WorktreeRecreateError({ worktreePath, branch, cause }),
           ),
         );
+      if (!removed || (yield* folderRemoved)) return;
+      const project = yield* projects.getById(thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      return project === undefined ? undefined : { project, worktreePath };
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
@@ -398,16 +429,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         Effect.andThen(
           recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch }),
         ),
-        // A failed hook can leave a usable checkout. Record its pending setup even if the turn stops.
-        Effect.tapError(() =>
-          fileSystem.exists(path.join(worktreePath, ".git")).pipe(
-            Effect.orElseSucceed(() => false),
-            Effect.flatMap((checkedOut) =>
-              checkedOut ? markSetupPending(worktreePath) : Effect.void,
-            ),
-            Effect.uninterruptible,
-          ),
-        ),
+        Effect.tapError(() => markRetainedCheckout(worktreePath)),
         Effect.mapError((cause) =>
           cause._tag === "WorktreeRecreateNoBaseError"
             ? cause
