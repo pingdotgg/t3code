@@ -344,6 +344,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         Effect.flatMap(run.store.mark(run.runId, `${at}/lost`), (arrivals) =>
           arrivals > 1 ? Effect.void : Effect.fail(end.lost),
         ),
+        "keepStepOpen",
       );
     }
   });
@@ -479,7 +480,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         arrivals > 1 ? Effect.void : Effect.fail(problem),
       ),
       // Resuming starts the agent's job again from the top, which is a person's call.
-      true,
+      "hold",
     );
   }
 });

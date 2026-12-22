@@ -2386,6 +2386,24 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
           (yield* workflows.get(runId)).steps.find((step) => step.name === "write")?.status,
           "failed",
         );
+
+        // The link can fail long enough for the result read to pause the run before cancellation.
+        agents.unreadableResult("write/0");
+        const lost = yield* workflows.start(
+          "fix",
+          { project: "p1", environment: "env-b" },
+          { idempotencyKey: "lost-cancel" },
+        );
+        const paused = yield* workflows.waitFor(lost.runId, status("paused"));
+        assert.include(paused.detail ?? "", "the result could not be read");
+        online = false;
+        yield* workflows.cancel(lost.runId);
+        assert.equal((yield* workflows.get(lost.runId)).run.status, "cancelled");
+        online = true;
+        yield* workflows.sweep;
+        assert.equal(workerStatus, "stopped");
+        yield* workflows.sweep;
+        assert.equal(deliveredStops, 2);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
