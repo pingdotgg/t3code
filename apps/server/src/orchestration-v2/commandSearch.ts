@@ -55,6 +55,8 @@ export interface CommandHit {
   readonly quality: number;
   readonly offset: number;
   readonly hits: number;
+  /** Only a message match can be in a link that shows other words. */
+  readonly findQuery?: undefined;
 }
 
 /**

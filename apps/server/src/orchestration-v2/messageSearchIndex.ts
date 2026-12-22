@@ -153,15 +153,33 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
   return runs;
 };
 
-const decodeSearchText = (text: string) => {
+const HTTP_URL_PREFIX_PATTERN = /^https?:\/\//i;
+
+export interface PlainSearchTextHttpLink {
+  readonly start: number;
+  readonly end: number;
+  readonly label: string;
+}
+
+export interface PlainSearchTextWithHttpLinks {
+  readonly text: string;
+  readonly httpLinks: ReadonlyArray<PlainSearchTextHttpLink>;
+}
+
+const decodeSearchText = (text: string, includeHttpLinks = false) => {
   const base = assistantCitationsToPlainText(text);
-  if (!base.includes("[") || !base.includes("]("))
-    return { plain: base, stored: base !== text ? base : null };
+  if (!base.includes("[") || !base.includes("](")) {
+    return {
+      plain: base,
+      stored: base !== text ? base : null,
+      httpLinks: [] as ReadonlyArray<PlainSearchTextHttpLink>,
+    };
+  }
 
   // Resolve inline links and images on raw Markdown with a delimiter stack before decoding
   // escapes, treating matched inline code spans as opaque so nested syntax strips cleanly and
   // decoded labels are never reparsed.
-  const tokens: Array<{ text: string; isRaw: boolean }> = [];
+  const tokens: Array<{ text: string; isRaw: boolean; httpLinkLabel?: string }> = [];
   const stack: Array<{ open: "[" | "!["; tokenIndex: number; active: boolean }> = [];
   const activeLinks: Array<{ active: boolean }> = [];
   const backtickCursors = new Map<number, number>();
@@ -272,6 +290,20 @@ const decodeSearchText = (text: string) => {
         }
         tokens.length = frame.tokenIndex;
         tokens.push({ text: resolved, isRaw: false });
+        if (includeHttpLinks && frame.open === "[") {
+          const href = base.slice(destination.hrefStart, destination.hrefEnd);
+          if (HTTP_URL_PREFIX_PATTERN.test(href)) {
+            const bareHref = href.replace(HTTP_URL_PREFIX_PATTERN, "").replace(/\/+$/, "");
+            if (bareHref.length > 0 && !resolved.toLowerCase().includes(bareHref.toLowerCase())) {
+              if (resolved.trim().length > 0) {
+                tokens.push({ text: " ", isRaw: false });
+                tokens.push({ text: `(${href})`, isRaw: false, httpLinkLabel: resolved });
+              } else {
+                tokens.push({ text: href, isRaw: false, httpLinkLabel: resolved });
+              }
+            }
+          }
+        }
         if (frame.open === "[") {
           for (const ancestor of activeLinks) ancestor.active = false;
           activeLinks.length = 0;
@@ -289,8 +321,27 @@ const decodeSearchText = (text: string) => {
   }
 
   flushRaw(base.length);
-  const plain = tokens.map((token) => token.text).join("");
-  return { plain, stored: base !== text || decodedLink ? plain : null };
+  if (!includeHttpLinks) {
+    const plain = tokens.map((token) => token.text).join("");
+    return {
+      plain,
+      stored: base !== text || decodedLink ? plain : null,
+      httpLinks: [] as ReadonlyArray<PlainSearchTextHttpLink>,
+    };
+  }
+  let plain = "";
+  const httpLinks: PlainSearchTextHttpLink[] = [];
+  for (const token of tokens) {
+    if (token.httpLinkLabel !== undefined) {
+      httpLinks.push({
+        start: plain.length,
+        end: plain.length + token.text.length,
+        label: token.httpLinkLabel,
+      });
+    }
+    plain += token.text;
+  }
+  return { plain, stored: base !== text || decodedLink ? plain : null, httpLinks };
 };
 
 /**
@@ -303,16 +354,15 @@ export const readableSearchText = (text: string) => decodeSearchText(text).store
 /** A message's text as it reads, for thread search. */
 export const plainSearchText = (text: string) => decodeSearchText(text).plain;
 
-/** What the index stores for a message, so a scan matches the folded query as the index does. */
-const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
-  sql.literal(foldApostrophes(readableText(row)));
+/** Readable text with HTTP(S) Markdown link destinations appended for URL queries. */
+export const plainSearchTextWithHttpLinks = (text: string): PlainSearchTextWithHttpLinks => {
+  const decoded = decodeSearchText(text, true);
+  return { text: decoded.plain, httpLinks: decoded.httpLinks };
+};
 
-/**
- * The folded text without the separate accents the index drops, so a scan's substring
- * filters read "resume" in "re\u0301sume\u0301" as the index does.
- */
-export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
-  const text = foldApostrophes(readableText("messages"));
+/** Folded `expr` without the separate accents the index drops. */
+export const unaccentedSearchTextSql = (sql: SqlClient.SqlClient, expr: string) => {
+  const text = foldApostrophes(expr);
   const stripped = Array.from(INDEX_DROPPED_ACCENTS).reduce(
     (inner, accent) => `replace(${inner}, '${accent}', '')`,
     text,
@@ -323,6 +373,17 @@ export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
     `CASE WHEN instr(CAST(${text} AS BLOB), x'cc') > 0 AND ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
   );
 };
+
+/** What the index stores for a message, so a scan matches the folded query as the index does. */
+const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
+  sql.literal(foldApostrophes(readableText(row)));
+
+/**
+ * The folded text without the separate accents the index drops, so a scan's substring
+ * filters read "resume" in "re\u0301sume\u0301" as the index does.
+ */
+export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) =>
+  unaccentedSearchTextSql(sql, readableText("messages"));
 
 /**
  * A message's stored text with apostrophes folded, what the index held before

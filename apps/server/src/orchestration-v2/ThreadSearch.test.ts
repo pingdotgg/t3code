@@ -2102,3 +2102,147 @@ it("keeps bracketed source text intact and still resolves a trailing inline link
   assert.isNull(readableSearchText(code));
   assert.equal(plainSearchText(code + " [docs](./guide.md)"), code + " docs");
 });
+
+it.layer(layerTest)("ThreadSearch web URL and Markdown link destinations", (it) => {
+  it.effect(
+    "finds bare and Markdown HTTP(S) link URLs across archived, search_text, subagent, and words-apart searches",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project:urls");
+        const bareArchived = ThreadId.make("thread:url-bare-archived");
+        const mdArchived = ThreadId.make("thread:url-md-archived");
+        const searchTextThread = ThreadId.make("thread:url-search-text");
+        const subagentParent = ThreadId.make("thread:url-subagent-parent");
+        const subagentChild = ThreadId.make("thread:url-subagent-child");
+        const wordsApartThread = ThreadId.make("thread:url-words-apart");
+        const webhookThread = ThreadId.make("thread:url-webhook");
+        const targetUrl = "https://somemcena.mvneves.dev/agacezao";
+        const secretUrl =
+          "https://relay.test/v1/hooks/0123456789abcdef/scheduled-task:7f3a9c1e/whk_secretvalue";
+
+        yield* createProject(project);
+        yield* Effect.forEach(
+          [
+            thread(bareArchived, project, { title: "Clipe de Agácezão", archivedAt: at(10) }),
+            message(
+              bareArchived,
+              "url-bare-1",
+              "assistant",
+              "Disponibilizar `somemcena.mvneves.dev/agacezao` hoje.",
+            ),
+            thread(mdArchived, project, { title: "Eletric Tangerine", archivedAt: at(11) }),
+            message(
+              mdArchived,
+              "url-md-1",
+              "assistant",
+              `Os endereços [Agácezão](${targetUrl}) foram verificados.`,
+            ),
+            thread(searchTextThread, project, { title: "Escaped link and URL" }),
+            message(
+              searchTextThread,
+              "url-st-1",
+              "assistant",
+              String.raw`Deploy atualizou [\_\_init\_\_.py](pkg/__init__.py) e [Agácezão](${targetUrl}).`,
+            ),
+            thread(subagentParent, project, { title: "Parent thread" }),
+            thread(subagentChild, project, { subagentOf: subagentParent }),
+            message(
+              subagentChild,
+              "url-sub-1",
+              "assistant",
+              `Subagente conferiu [Agácezão](${targetUrl}).`,
+            ),
+            thread(wordsApartThread, project, { title: "Words apart URL" }),
+            message(wordsApartThread, "url-wa-1", "assistant", "deploy concluído"),
+            message(
+              wordsApartThread,
+              "url-wa-2",
+              "assistant",
+              "Confira em [Site](https://site.mvneves.dev/launch)",
+            ),
+            thread(webhookThread, project, { title: "Webhook link" }),
+            message(webhookThread, "url-wh-1", "assistant", `Use [Hook](${secretUrl}) agora.`),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        // Confirm search_text IS NOT NULL on the escaped-link message so the partial index path runs.
+        const [stRow] = yield* sql<{ readonly search_text: string | null }>`
+          SELECT search_text FROM orchestration_v2_projection_messages WHERE message_id = 'url-st-1'
+        `;
+        assert.isNotNull(stRow?.search_text);
+
+        const plan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN ${ThreadSearch.searchTextHttpLinkRowsQuery(sql, {
+            substrings: JSON.stringify([
+              {
+                token: "somemcena.mvneves.dev/agacezao",
+                accentInsensitive: "*somemcena.mvneves.dev/agacezao*",
+                needsGlob: false,
+              },
+            ]),
+            shortSpellings: "[]",
+            hitLimit: 2000,
+            projectIds: null,
+            excludedThreadIds: "[]",
+          })}
+        `;
+        assert.isTrue(
+          plan.some((row) => row.detail.includes("mncode_projection_messages_search_text_idx")),
+          plan.map((row) => row.detail).join("\n"),
+        );
+
+        for (const query of [
+          targetUrl,
+          `"${targetUrl}"`,
+          `${targetUrl}/`,
+          "somemcena.mvneves.dev/agacezao",
+        ]) {
+          const archivedHits = yield* search.search({ query, archived: true });
+          const byId = new Map(archivedHits.matches.map((match) => [match.threadId, match]));
+          assert.deepEqual([...byId.keys()].sort(), [bareArchived, mdArchived].sort(), query);
+          assert.isUndefined(byId.get(bareArchived)?.findQuery, query);
+          assert.include(byId.get(mdArchived)?.snippet ?? "", `Agácezão (${targetUrl})`, query);
+          assert.equal(byId.get(mdArchived)?.findQuery, "Agácezão", query);
+        }
+
+        const activeHits = yield* search.search({ query: targetUrl, includeSubagents: true });
+        const activeById = new Map(activeHits.matches.map((match) => [match.threadId, match]));
+        assert.equal(activeById.get(searchTextThread)?.findQuery, "Agácezão");
+        assert.equal(activeById.get(subagentParent)?.subagentThreadId, subagentChild);
+        assert.equal(activeById.get(subagentParent)?.findQuery, "Agácezão");
+
+        const apart = yield* search.search({ query: "deploy https://site.mvneves.dev/launch" });
+        const apartHit = apart.matches.find((match) => match.threadId === wordsApartThread);
+        assert.isDefined(apartHit);
+        assert.equal(apartHit?.findQuery, "Site");
+
+        // Webhook secrets inside Markdown link destinations never match or leak.
+        assert.deepEqual((yield* search.search({ query: secretUrl })).matches, []);
+        const hookPrefixHits = yield* search.search({
+          query: "https://relay.test/v1/hooks/0123456789abcdef/scheduled-task:7f3a9c1e",
+        });
+        assert.lengthOf(hookPrefixHits.matches, 1);
+        assert.notInclude(hookPrefixHits.matches[0]?.snippet ?? "", "whk_secretvalue");
+        assert.include(hookPrefixHits.matches[0]?.snippet ?? "", "[withheld]");
+
+        // searchThreads (MCP path) finds both archived threads and omits findQuery.
+        const mcpHits = yield* search.searchThreads({
+          query: targetUrl,
+          allProjects: true,
+          includeArchived: true,
+        });
+        const archivedMcpIds = mcpHits.matches
+          .filter((match) => match.archived === true)
+          .map((match) => match.threadId);
+        assert.deepEqual(archivedMcpIds.sort(), [bareArchived, mdArchived].sort());
+        for (const match of mcpHits.matches) {
+          assert.notProperty(match, "findQuery");
+        }
+      }),
+  );
+});

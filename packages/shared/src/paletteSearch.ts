@@ -1294,6 +1294,59 @@ function matchSearchFields(
 
 // A two-letter Latin substring of a message is noise rather than a match.
 const MESSAGE_TOKEN_MIN_LENGTH = 3;
+const HTTP_URL_PREFIX = /^https?:\/\//i;
+const DOMAIN_PATH_TOKEN =
+  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?:\.[a-z]{2,})(?::\d+)?\/\S+$/;
+
+/** Strips `http(s)://` and trailing slashes when the remaining host/path is long enough to search. */
+function stripHttpUrlScheme(token: string): string | null {
+  if (!HTTP_URL_PREFIX.test(token)) return null;
+  const bare = token.replace(HTTP_URL_PREFIX, "").replace(/\/+$/, "");
+  return bare.length >= MESSAGE_TOKEN_MIN_LENGTH && (/[.:/]/.test(bare) || bare === "localhost")
+    ? bare
+    : null;
+}
+
+/** Whether a lowercased search token looks like a web URL (`http(s)://...` or `domain.tld/path`). */
+function isWebUrlQueryToken(token: string): boolean {
+  return stripHttpUrlScheme(token) !== null || DOMAIN_PATH_TOKEN.test(token);
+}
+
+function rawMessageQueryTokens(query: string): ReadonlyArray<string> {
+  return (
+    unwrapQuery(query)
+      // The index stores apostrophes straight, as `indexedMessageText` writes them.
+      .replace(CURLY_APOSTROPHES, "'")
+      .normalize("NFC")
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((token) => token.length > 0)
+  );
+}
+
+function normalizeMessageQueryToken(token: string): string {
+  const stripped = stripHttpUrlScheme(token);
+  if (stripped !== null) return stripped;
+  return DOMAIN_PATH_TOKEN.test(token) ? token.replace(/\/+$/, "") : token;
+}
+
+/** Whether any token in `query` is a web URL eligible to match Markdown link destinations. */
+export function hasWebUrlQueryToken(query: string): boolean {
+  const rawTokens = rawMessageQueryTokens(query);
+  if (isExactQuery(query) && rawTokens.length > 1) return false;
+  return rawTokens.some(isWebUrlQueryToken);
+}
+
+/** Normalized tokens in `query` that originated from a web URL token. */
+export function queryWebUrlTokens(query: string): ReadonlySet<string> {
+  const rawTokens = rawMessageQueryTokens(query);
+  const webTokens = new Set<string>();
+  if (isExactQuery(query) && rawTokens.length > 1) return webTokens;
+  for (const token of rawTokens) {
+    if (isWebUrlQueryToken(token)) webTokens.add(normalizeMessageQueryToken(token));
+  }
+  return webTokens;
+}
 
 /**
  * Keep accents: the server index folds Latin accents, and stripping marks breaks Korean/Japanese.
@@ -1308,13 +1361,10 @@ export function messageSearchTokens(query: string): {
   /** The query is in double quotes: only its words together, as typed, match. */
   readonly exact: boolean;
 } {
-  const tokens = unwrapQuery(query)
-    // The index stores apostrophes straight, as `indexedMessageText` writes them.
-    .replace(CURLY_APOSTROPHES, "'")
-    .normalize("NFC")
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((token) => token.length > 0);
+  const rawTokens = rawMessageQueryTokens(query);
+  const exact = isExactQuery(query);
+  const keepLiteral = exact && rawTokens.length > 1;
+  const tokens = keepLiteral ? rawTokens : rawTokens.map(normalizeMessageQueryToken);
   const searchable = (token: string) => {
     const length = Array.from(token).length;
     return length >= MESSAGE_TOKEN_MIN_LENGTH || (length === 2 && hasCjkWord(token));
@@ -1323,7 +1373,7 @@ export function messageSearchTokens(query: string): {
     long: tokens.filter(searchable),
     short: tokens.filter((token) => !searchable(token)),
     words: tokens,
-    exact: isExactQuery(query),
+    exact,
   };
 }
 
@@ -2436,15 +2486,18 @@ interface PreparedThreadQuery {
 
 let lastThreadQuery: PreparedThreadQuery | undefined;
 
-// Strip pull request prefixes and the worktree prefix so queries match the stored fields.
+// Strip pull request prefixes, the worktree prefix, and URL schemes so queries match stored fields.
 function prepareThreadQuery(normalizedQuery: string): PreparedThreadQuery {
   if (lastThreadQuery?.query === normalizedQuery) return lastThreadQuery;
   const phrase = exactPhrase(normalizedQuery);
-  const stripped = (phrase ?? normalizedQuery)
+  const rawStripped = (phrase ?? normalizedQuery)
     .replace(/^(?:pr|pull request|pull)\s*(?=#?\d)/, "")
     .replace(/^#\s*/, "")
     .replace(WORKTREE_BRANCH_PREFIX_PATTERN, "")
     .replace(FLAT_BRANCH_QUERY_PREFIX_PATTERN, "$1");
+  const stripped = rawStripped.includes(" ")
+    ? rawStripped
+    : (stripHttpUrlScheme(rawStripped) ?? rawStripped);
   const fieldQuery = phrase === null || stripped.length === 0 ? stripped : `"${stripped}"`;
   const referenceQuery = phrase ?? normalizedQuery;
   const canMatchReference = referenceQuery.length >= REFERENCE_PREFIX_MIN;
