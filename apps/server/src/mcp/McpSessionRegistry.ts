@@ -1,4 +1,5 @@
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as NodeOS from "node:os";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -46,6 +47,8 @@ export class McpSessionRegistry extends Context.Service<
 interface AliveMark {
   readonly wallMs: number;
   readonly monotonicMs: number;
+  /** System uptime: advances during host sleep and ignores wall clock steps. */
+  readonly awakeMs: number;
 }
 
 interface CredentialRecord {
@@ -64,6 +67,8 @@ export interface McpSessionRegistryOptions {
   readonly livenessWindowMs?: number;
   /** Drives both the wall and monotonic readings. */
   readonly now?: () => number;
+  /** Drives the suspend-inclusive uptime reading. */
+  readonly uptime?: () => number;
 }
 
 /**
@@ -79,13 +84,15 @@ const bytesToHex = (bytes: Uint8Array): string =>
 const tokenFromBytes = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64url");
 
 // The larger elapsed reading wins: stepping the wall clock back cannot extend a token,
-// and wall time that passes while the host sleeps still counts.
+// and uptime keeps counting while the host sleeps. Wall time is left out because a
+// correction that undoes an earlier backward step looks exactly like sleep.
 const idleMs = (since: AliveMark, now: AliveMark): number =>
-  Math.max(now.wallMs - since.wallMs, now.monotonicMs - since.monotonicMs);
+  Math.max(now.awakeMs - since.awakeMs, now.monotonicMs - since.monotonicMs);
 
 const latestAliveMark = (previous: AliveMark, next: AliveMark): AliveMark => ({
   wallMs: next.wallMs,
   monotonicMs: Math.max(previous.monotonicMs, next.monotonicMs),
+  awakeMs: next.awakeMs,
 });
 
 const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
@@ -103,7 +110,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const httpServer = yield* HttpServer.HttpServer;
   const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
   const { now } = options;
-  const currentAliveMark: Effect.Effect<AliveMark> = now
+  const currentAliveMark: Effect.Effect<Omit<AliveMark, "awakeMs">> = now
     ? Effect.sync(() => {
         const timestamp = now();
         return { wallMs: timestamp, monotonicMs: timestamp };
@@ -114,6 +121,10 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           Effect.map((nanos) => Number(nanos / 1_000_000n)),
         ),
       });
+  const readUptimeMs = options.uptime ?? now ?? (() => NodeOS.uptime() * 1_000);
+  const readAliveMark: Effect.Effect<AliveMark> = currentAliveMark.pipe(
+    Effect.map((mark) => ({ ...mark, awakeMs: readUptimeMs() })),
+  );
   const livenessWindowMs = options.livenessWindowMs ?? DEFAULT_LIVENESS_WINDOW_MS;
   const endpoint = NetAddress.isInetAddress(httpServer.address)
     ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}/mcp`
@@ -126,7 +137,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
 
   const issue: McpSessionRegistryShape["issue"] = Effect.fn("McpSessionRegistry.issue")(
     function* (request) {
-      const issuedAlive = yield* currentAliveMark;
+      const issuedAlive = yield* readAliveMark;
       const providerSessionId = yield* random.uuidV4();
       const rawToken = yield* random.randomBytes(32).pipe(Effect.map(tokenFromBytes), Effect.orDie);
       const tokenHash = yield* hashToken(rawToken);
@@ -179,7 +190,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       Effect.gen(function* () {
         const record = records.get(tokenHash);
         if (!record || record.expired) return [undefined, { records }] as const;
-        const alive = yield* currentAliveMark;
+        const alive = yield* readAliveMark;
         if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
           const next = new Map(records);
           next.set(tokenHash, { ...record, expired: true });
@@ -196,7 +207,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     function* (threadId) {
       yield* SynchronizedRef.updateEffect(state, ({ records }) =>
         Effect.gen(function* () {
-          const alive = yield* currentAliveMark;
+          const alive = yield* readAliveMark;
           const next = new Map(records);
           for (const [tokenHash, record] of records) {
             if (record.scope.thread.threadId === threadId) {

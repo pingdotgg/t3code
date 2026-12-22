@@ -4,6 +4,19 @@ import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
+
+// Wall and monotonic readings that move separately.
+const splitClock = (base: Clock.Clock, read: () => { wallMs: number; monotonicMs: number }) => ({
+  ...base,
+  currentTimeMillisUnsafe: () => read().wallMs,
+  currentTimeMillis: Effect.sync(() => read().wallMs),
+  currentTimeNanosUnsafe: () => BigInt(read().wallMs) * 1_000_000n,
+  currentTimeNanos: Effect.sync(() => BigInt(read().wallMs) * 1_000_000n),
+  monotonicTimeNanosUnsafe: () => BigInt(read().monotonicMs) * 1_000_000n,
+  monotonicTimeNanos: Effect.sync(() => BigInt(read().monotonicMs) * 1_000_000n),
+});
+
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as TestClock from "effect/testing/TestClock";
@@ -24,10 +37,15 @@ const fakeEnvironment = ServerEnvironment.ServerEnvironment.of({
 });
 
 // Without `now`, the registry reads the Effect Clock (TestClock in these tests).
-const makeRegistry = (now: (() => number) | undefined, httpServer = fakeHttpServer) =>
+const makeRegistry = (
+  now: (() => number) | undefined,
+  httpServer = fakeHttpServer,
+  uptime?: () => number,
+) =>
   McpSessionRegistry.__testing
     .make({
       ...(now ? { now } : {}),
+      ...(uptime ? { uptime } : {}),
       livenessWindowMs: 100,
     })
     .pipe(
@@ -260,4 +278,148 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       yield* registry.touch(threadId);
       expect(yield* registry.resolve(token)).toBeUndefined();
     }),
+);
+
+it.effect("a token refreshed while the wall clock is behind survives the clock catching up", () =>
+  Effect.gen(function* () {
+    let wallMs = 10_000;
+    let monotonicMs = 500;
+    const baseClock = yield* Clock.Clock;
+    const clock = splitClock(baseClock, () => ({ wallMs, monotonicMs }));
+    return yield* Effect.gen(function* () {
+      const registry = yield* makeRegistry(undefined);
+      const threadId = ThreadId.make("thread-clock");
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview"]),
+      });
+      const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      wallMs = 1_010;
+      monotonicMs = 510;
+      yield* registry.touch(threadId);
+      wallMs = 10_020;
+      monotonicMs = 520;
+      expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+    }).pipe(Effect.provideService(Clock.Clock, clock));
+  }),
+);
+
+// Linux suspend: wall time and uptime advance, the monotonic clock pauses, and no call reads the clocks meanwhile.
+it.effect("sleep still expires a token refreshed while the wall clock was behind", () =>
+  Effect.gen(function* () {
+    let wallMs = 1_000;
+    let monotonicMs = 0;
+    let uptimeMs = 0;
+    const baseClock = yield* Clock.Clock;
+    const clock = splitClock(baseClock, () => ({ wallMs, monotonicMs }));
+    return yield* Effect.gen(function* () {
+      const registry = yield* makeRegistry(undefined, fakeHttpServer, () => uptimeMs);
+      const threadId = ThreadId.make("thread-suspend");
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview"]),
+      });
+      const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      wallMs = 0;
+      monotonicMs = 1;
+      uptimeMs = 1;
+      yield* registry.touch(threadId);
+      // Suspended 101 ms while the wall clock was behind; monotonic advances only 1 ms.
+      wallMs = 101;
+      monotonicMs = 2;
+      uptimeMs = 102;
+      expect(yield* registry.resolve(token)).toBeUndefined();
+    }).pipe(Effect.provideService(Clock.Clock, clock));
+  }),
+);
+
+it.effect(
+  "sleep still expires a token refreshed while the wall clock was behind, even after correction",
+  () =>
+    Effect.gen(function* () {
+      let wallMs = 10_000;
+      let monotonicMs = 500;
+      let uptimeMs = 500;
+      const baseClock = yield* Clock.Clock;
+      const clock = splitClock(baseClock, () => ({ wallMs, monotonicMs }));
+      return yield* Effect.gen(function* () {
+        const registry = yield* makeRegistry(undefined, fakeHttpServer, () => uptimeMs);
+        const threadId = ThreadId.make("thread-suspend-corrected");
+        const issued = yield* registry.issue({
+          threadId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["preview"]),
+        });
+        const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+        wallMs = 1_010;
+        monotonicMs = 510;
+        uptimeMs = 510;
+        yield* registry.touch(threadId);
+        // Sleep 150 ms while behind, then the clock is corrected by the 9_000 ms rollback.
+        wallMs = 1_160 + 9_000;
+        monotonicMs = 512;
+        uptimeMs = 662;
+        expect(yield* registry.resolve(token)).toBeUndefined();
+      }).pipe(Effect.provideService(Clock.Clock, clock));
+    }),
+);
+
+it.effect(
+  "an MCP request that refreshes a token while the wall clock is behind survives the correction",
+  () =>
+    Effect.gen(function* () {
+      let wallMs = 10_000;
+      let monotonicMs = 500;
+      let uptimeMs = 500;
+      const baseClock = yield* Clock.Clock;
+      const clock = splitClock(baseClock, () => ({ wallMs, monotonicMs }));
+      return yield* Effect.gen(function* () {
+        const registry = yield* makeRegistry(undefined, fakeHttpServer, () => uptimeMs);
+        const threadId = ThreadId.make("thread-resolve-refresh");
+        const issued = yield* registry.issue({
+          threadId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["preview"]),
+        });
+        const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+        wallMs = 1_010;
+        monotonicMs = 510;
+        uptimeMs = 510;
+        expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+        wallMs = 10_020;
+        monotonicMs = 520;
+        uptimeMs = 520;
+        expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+        // Real idle time past the window still expires it.
+        monotonicMs = 621;
+        uptimeMs = 621;
+        wallMs = 10_121;
+        expect(yield* registry.resolve(token)).toBeUndefined();
+      }).pipe(Effect.provideService(Clock.Clock, clock));
+    }),
+);
+
+it.effect("a backward wall clock step does not extend a token when uptime keeps counting", () =>
+  Effect.gen(function* () {
+    let wallMs = 10_000;
+    let monotonicMs = 0;
+    let uptimeMs = 0;
+    const baseClock = yield* Clock.Clock;
+    const clock = splitClock(baseClock, () => ({ wallMs, monotonicMs }));
+    return yield* Effect.gen(function* () {
+      const registry = yield* makeRegistry(undefined, fakeHttpServer, () => uptimeMs);
+      const issued = yield* registry.issue({
+        threadId: ThreadId.make("thread-backward-uptime"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview"]),
+      });
+      const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      wallMs = 1_000;
+      monotonicMs = 101;
+      uptimeMs = 101;
+      expect(yield* registry.resolve(token)).toBeUndefined();
+    }).pipe(Effect.provideService(Clock.Clock, clock));
+  }),
 );
