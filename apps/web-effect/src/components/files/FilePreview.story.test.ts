@@ -13,8 +13,10 @@ import {
   FilePreviewMessage,
   FilePreviewNoDeps,
   RecordFileEdit,
+  DropFileEdits,
   RereadFile,
   ResumeFileSave,
+  SaveOverFileChange,
 } from "./FilePreview.ts";
 
 const contents = "# Plan\n\n- [ ] ship\n- [x] test\n";
@@ -156,7 +158,12 @@ it.effect(
         .keepPending("file")
         .send(
           FilePreviewMessage.ChangedSaveStatus({
-            status: { pending: true, error: "Disconnected" },
+            status: {
+              pending: true,
+              error: "Disconnected",
+              changedOnDisk: false,
+              overwriting: false,
+            },
           }),
         )
         .emitted(FilePreviewEvents.ChangedPendingSave({ pending: true }))
@@ -166,5 +173,51 @@ it.effect(
         )
         .expectHas(ResumeFileSave)
         .resolve(ResumeFileSave, Component.noop);
+    }),
+);
+
+it.effect(
+  "an agent's change on disk waits for Save or Load the file and drop my changes, as apps/web (#62524)",
+  () =>
+    Effect.gen(function* () {
+      const props = {
+        environmentId: memoryEnvironmentId,
+        cwd: "/repo",
+        projectName: "repo",
+        relativePath: "notes.txt",
+        theme: "dark",
+        editor: "cursor",
+        revealLine: 0,
+        explorerOpen: false,
+        commentable: false,
+      } as const;
+      const s = yield* Story.make(FilePreviewNoDeps, props);
+      const target = {
+        environmentId: memoryEnvironmentId,
+        cwd: "/repo",
+        relativePath: "notes.txt",
+      };
+      s.loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+        .loaded("remoteEditors", [])
+        .loaded("writeAccess", true)
+        .keepPending("file")
+        .send(
+          FilePreviewMessage.ChangedSaveStatus({
+            status: { pending: true, error: null, changedOnDisk: true, overwriting: false },
+          }),
+        )
+        .emitted(FilePreviewEvents.ChangedPendingSave({ pending: true }))
+        // The change on disk is read, while the edits stay in the editor.
+        .expectExact(RereadFile.make(target))
+        .resolve(RereadFile, Component.noop)
+        .send(FilePreviewMessage.PressedSaveOverChange())
+        .expectExact(SaveOverFileChange.make(target))
+        .resolve(SaveOverFileChange, Component.noop)
+        .send(FilePreviewMessage.PressedDropEdits())
+        .emitted(FilePreviewEvents.ChangedPendingSave({ pending: false }))
+        .expectExact(DropFileEdits.make(target))
+        .resolve(DropFileEdits, Component.noop);
+      assert.isFalse(s.model.save.pending);
     }),
 );

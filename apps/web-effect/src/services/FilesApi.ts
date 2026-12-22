@@ -263,6 +263,8 @@ export class FilesApi extends Context.Service<
       readonly cwd: string;
       readonly relativePath: string;
       readonly contents: string;
+      /** Texts the write may replace; any other text on disk fails it with `changed_on_disk`. */
+      readonly ifRevisions?: ReadonlyArray<string>;
     }) => Effect.Effect<void, FilesRequestError>;
     /** The environment's signed URL for a workspace file, for image, media and PDF previews. */
     readonly createFileUrl: (input: {

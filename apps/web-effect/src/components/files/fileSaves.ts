@@ -1,4 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectWriteFileError } from "@t3tools/contracts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -9,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { isElectron } from "../../lib/desktop.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
 
 export const FileSaveTarget = Schema.Struct({
@@ -22,10 +24,19 @@ export type FileSaveTarget = typeof FileSaveTarget.Type;
 export const FileSaveStatus = Schema.Struct({
   pending: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
+  /** A write was refused because the file has another text on disk; the edits wait for a choice. */
+  changedOnDisk: Schema.Boolean,
+  /** The person chose to save over that text, and the write has no answer yet. */
+  overwriting: Schema.Boolean,
 });
 export type FileSaveStatus = typeof FileSaveStatus.Type;
 
-const IDLE: FileSaveStatus = { pending: false, error: null };
+const IDLE: FileSaveStatus = {
+  pending: false,
+  error: null,
+  changedOnDisk: false,
+  overwriting: false,
+};
 
 /** apps/web's autosave delay after the last keystroke. */
 export const FILE_SAVE_DEBOUNCE_MS = 500;
@@ -42,7 +53,17 @@ interface Session {
   /** Set when a flush lands during a write, so a failed write of the newest draft is retried once. */
   retryFailedWrite: boolean;
   error: string | null;
+  /**
+   * `fileContentRevision` of each text on disk the next write may replace: the text the edits were
+   * made in, and any write whose answer was lost. Null once the person chose to save over a change.
+   */
+  replaces: Array<string> | null;
+  changedOnDisk: boolean;
 }
+
+const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
+const isChangedOnDisk = (error: FilesApi.FilesRequestError) =>
+  isProjectWriteFileError(error.cause) && error.cause.failure === "changed_on_disk";
 
 const keyOf = ({ environmentId, cwd, relativePath }: FileSaveTarget) =>
   `${environmentId}\u0000${cwd}\u0000${relativePath}`;
@@ -55,7 +76,16 @@ const keyOf = ({ environmentId, cwd, relativePath }: FileSaveTarget) =>
 export class FileSaves extends Context.Service<
   FileSaves,
   {
-    readonly change: (target: FileSaveTarget, contents: string) => Effect.Effect<void>;
+    /** `shown` is the text the edit was made in, which is what its write may replace on disk. */
+    readonly change: (
+      target: FileSaveTarget,
+      contents: string,
+      shown: string,
+    ) => Effect.Effect<void>;
+    /** The person's text wins over the change on disk: writes it now, for this one write. */
+    readonly saveOver: (target: FileSaveTarget) => Effect.Effect<void>;
+    /** The person takes the text on disk: forgets the unsaved edits. */
+    readonly discard: (target: FileSaveTarget) => Effect.Effect<void>;
     /** Writes the newest edit now, as apps/web does when the editor closes. */
     readonly flush: (target: FileSaveTarget) => Effect.Effect<void>;
     /** Schedules unsaved edits again, as apps/web does when write access returns. */
@@ -79,7 +109,12 @@ export class FileSaves extends Context.Service<
           const status =
             session === undefined
               ? IDLE
-              : { pending: session.revision !== session.confirmed, error: session.error };
+              : {
+                  pending: session.revision !== session.confirmed,
+                  error: session.error,
+                  changedOnDisk: session.changedOnDisk,
+                  overwriting: session.replaces === null,
+                };
           if (status.pending || status.error !== null) next.set(key, status);
           else next.delete(key);
           return next;
@@ -108,40 +143,71 @@ export class FileSaves extends Context.Service<
           const session = sessions.get(key);
           if (session === undefined || session.saving) return Effect.void;
           if (session.revision === session.confirmed) return settle(key, session);
+          // Edits that met a change on disk wait for the person to choose which text to keep.
+          if (session.changedOnDisk && session.replaces !== null) {
+            session.flushing = false;
+            return publish(key);
+          }
           session.saving = true;
           const contents = session.latest;
           const revision = session.revision;
+          const replaces = session.replaces;
           const { cwd, relativePath } = session.target;
-          return files.writeFile({ cwd, relativePath, contents }).pipe(
-            Effect.match({
-              onSuccess: () => {
-                session.confirmed = revision;
-                session.error = null;
-                return true;
-              },
-              onFailure: (error) => {
-                session.error = FilesApi.filesErrorText(error);
-                return false;
-              },
-            }),
-            Effect.flatMap((succeeded) =>
-              Effect.gen(function* () {
-                session.saving = false;
-                const wroteLatest = revision === session.revision;
-                const retry = session.retryFailedWrite && !succeeded && wroteLatest;
-                // Keep the retry for the newest draft when an older write finished first.
-                if (wroteLatest) session.retryFailedWrite = false;
-                if (wroteLatest && !retry) return yield* settle(key, session);
-                yield* publish(key);
-                if (session.flushing) return yield* persistLatest(key);
-                const now = yield* Clock.currentTimeMillis;
-                return yield* schedule(
-                  key,
-                  Math.max(0, FILE_SAVE_DEBOUNCE_MS - (now - session.lastChangeAt)),
-                );
+          return files
+            .writeFile({
+              cwd,
+              relativePath,
+              contents,
+              ...(replaces === null ? {} : { ifRevisions: replaces }),
+            })
+            .pipe(
+              Effect.match({
+                onSuccess: () => {
+                  // An undo back to the text that was just written leaves nothing to send.
+                  session.confirmed = session.latest === contents ? session.revision : revision;
+                  session.error = null;
+                  // A newer draft now replaces what this write left on disk.
+                  session.replaces = [fileContentRevision(contents)];
+                  session.changedOnDisk = false;
+                  return true;
+                },
+                onFailure: (error) => {
+                  if (replaces === null) {
+                    // The person's choice covers one write, so the question is open again.
+                    session.replaces = [];
+                    session.error = FilesApi.filesErrorText(error);
+                  } else if (isChangedOnDisk(error)) {
+                    session.changedOnDisk = true;
+                    session.error = null;
+                  } else {
+                    session.error = FilesApi.filesErrorText(error);
+                    // A write without a server answer may have arrived, and must not look like
+                    // somebody else's change.
+                    if (!isProjectWriteFileError(error.cause)) {
+                      session.replaces = [...replaces, fileContentRevision(contents)];
+                    }
+                  }
+                  return false;
+                },
               }),
-            ),
-          );
+              Effect.flatMap((succeeded) =>
+                Effect.gen(function* () {
+                  session.saving = false;
+                  const wroteLatest = revision === session.revision;
+                  const retry = session.retryFailedWrite && !succeeded && wroteLatest;
+                  // Keep the retry for the newest draft when an older write finished first.
+                  if (wroteLatest) session.retryFailedWrite = false;
+                  if (wroteLatest && !retry) return yield* settle(key, session);
+                  yield* publish(key);
+                  if (session.flushing) return yield* persistLatest(key);
+                  const now = yield* Clock.currentTimeMillis;
+                  return yield* schedule(
+                    key,
+                    Math.max(0, FILE_SAVE_DEBOUNCE_MS - (now - session.lastChangeAt)),
+                  );
+                }),
+              ),
+            );
         });
 
       const flushKey = Effect.fn("FileSaves.flushKey")(function* (key: string) {
@@ -160,8 +226,25 @@ export class FileSaves extends Context.Service<
         ),
       );
 
+      // A reload drops edits that wait for the person's choice. Not on desktop, where a prevented
+      // unload keeps the window open without a word.
+      if (!isElectron) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const ask = (event: BeforeUnloadEvent) => {
+              if ([...sessions.values()].some((session) => session.changedOnDisk)) {
+                event.preventDefault();
+              }
+            };
+            globalThis.addEventListener?.("beforeunload", ask);
+            return ask;
+          }),
+          (ask) => Effect.sync(() => globalThis.removeEventListener?.("beforeunload", ask)),
+        );
+      }
+
       return FileSaves.of({
-        change: Effect.fn("FileSaves.change")(function* (target, contents) {
+        change: Effect.fn("FileSaves.change")(function* (target, contents, shown) {
           const key = keyOf(target);
           const now = yield* Clock.currentTimeMillis;
           const session = sessions.get(key) ?? {
@@ -174,6 +257,8 @@ export class FileSaves extends Context.Service<
             flushing: false,
             retryFailedWrite: false,
             error: null,
+            replaces: [fileContentRevision(shown)],
+            changedOnDisk: false,
           };
           sessions.set(key, session);
           session.flushing = false;
@@ -187,6 +272,20 @@ export class FileSaves extends Context.Service<
         flush: Effect.fn("FileSaves.flush")(function* (target) {
           yield* flushKey(keyOf(target));
         }),
+        saveOver: Effect.fn("FileSaves.saveOver")(function* (target) {
+          const key = keyOf(target);
+          const session = sessions.get(key);
+          if (session === undefined) return;
+          session.replaces = null;
+          yield* publish(key);
+          yield* flushKey(key);
+        }),
+        discard: Effect.fn("FileSaves.discard")(function* (target) {
+          const key = keyOf(target);
+          yield* FiberMap.remove(timers, key);
+          sessions.delete(key);
+          yield* publish(key);
+        }),
         resume: Effect.fn("FileSaves.resume")(function* (target) {
           const key = keyOf(target);
           const session = sessions.get(key);
@@ -197,7 +296,13 @@ export class FileSaves extends Context.Service<
           const key = keyOf(target);
           return SubscriptionRef.changes(statuses).pipe(
             Stream.map((all) => all.get(key) ?? IDLE),
-            Stream.changesWith((a, b) => a.pending === b.pending && a.error === b.error),
+            Stream.changesWith(
+              (a, b) =>
+                a.pending === b.pending &&
+                a.error === b.error &&
+                a.changedOnDisk === b.changedOnDisk &&
+                a.overwriting === b.overwriting,
+            ),
           );
         },
       });

@@ -260,6 +260,8 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   },
   ToggledMarkdownTask: { markerOffset: Schema.Number, checked: Schema.Boolean },
   ChangedSaveStatus: { status: FileSaveStatus },
+  PressedSaveOverChange: {},
+  PressedDropEdits: {},
   ChangedWriteAccess: { writable: Schema.Boolean },
   PressedFindShortcut: {},
 });
@@ -436,8 +438,34 @@ export class RecordFileEdit extends Command.Service<RecordFileEdit>()("t3/files/
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const saves = yield* FileSaves;
-      return ({ environmentId, cwd, relativePath, contents }) =>
-        saves.change({ environmentId, cwd, relativePath }, contents);
+      return ({ environmentId, cwd, relativePath, previous, contents }) =>
+        saves.change({ environmentId, cwd, relativePath }, contents, previous.contents);
+    }),
+  );
+}
+
+/** The person's edits win over the file's change on disk, for one write. */
+export class SaveOverFileChange extends Command.Service<SaveOverFileChange>()(
+  "t3/files/SaveOverFileChange",
+  { args: ReadFile.args },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const saves = yield* FileSaves;
+      return (target) => saves.saveOver(target);
+    }),
+  );
+}
+
+/** The person takes the file's text on disk: the edits are dropped and the file read again. */
+export class DropFileEdits extends Command.Service<DropFileEdits>()("t3/files/DropFileEdits", {
+  args: ReadFile.args,
+  invalidates: (args) => [ReadFile.entry(args)],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const saves = yield* FileSaves;
+      return (target) => saves.discard(target);
     }),
   );
 }
@@ -944,7 +972,7 @@ export const FilePreviewNoDeps = Html.component({
       commentDraft: null,
       base: null,
       edited: null,
-      save: { pending: false, error: null },
+      save: { pending: false, error: null, changedOnDisk: false, overwriting: false },
       revealHandled: 0,
       announcement: "",
       editor: storedEditor.readOr($.props.editor),
@@ -1222,10 +1250,22 @@ export const FilePreviewNoDeps = Html.component({
         : recorded.emit(FilePreviewEvents.ChangedPendingSave({ pending: true }));
     },
     // Sent on every change of the session, so a reopened tab clears a dot its last tab left.
-    ChangedSaveStatus: ($, { status }) =>
-      $.evolve({ save: status }).emit(
+    ChangedSaveStatus: ($, { status }) => {
+      const step = $.evolve({ save: status }).emit(
         FilePreviewEvents.ChangedPendingSave({ pending: status.pending }),
-      ),
+      );
+      // Reads the change on disk, which the edits keep covering until the person chooses.
+      return status.changedOnDisk && !$.model.save.changedOnDisk
+        ? step.run(RereadFile.make(fileArgs($.props)))
+        : step;
+    },
+    PressedSaveOverChange: ($) => $.run(SaveOverFileChange.make(fileArgs($.props))),
+    PressedDropEdits: ($) =>
+      $.evolve({
+        save: { pending: false, error: null, changedOnDisk: false, overwriting: false },
+      })
+        .run(DropFileEdits.make(fileArgs($.props)))
+        .emit(FilePreviewEvents.ChangedPendingSave({ pending: false })),
     ChangedWriteAccess: ($, { writable }) =>
       writable && $.model.save.pending ? $.run(ResumeFileSave.make(fileArgs($.props))) : $,
     PressedFindShortcut: ($) => $.evolve({ findRequest: (request) => request + 1 }),
@@ -1999,6 +2039,34 @@ export const FilePreviewNoDeps = Html.component({
                 m(msg("Read-only connection. Unsaved edits are kept until write access returns.")),
               )
           : null,
+        model.save.changedOnDisk && kind === "text"
+          ? h.div
+              .attr("role", "status")
+              .class("flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-xs")
+              .children(
+                h.span
+                  .class("min-w-48 flex-1 text-muted-foreground")
+                  .children(
+                    m(
+                      msg(
+                        "The file changed on disk while you were editing. Saving replaces that change.",
+                      ),
+                    ),
+                  ),
+                Button(h, {
+                  size: "xs",
+                  variant: "outline",
+                  onPress: FilePreviewMessage.PressedSaveOverChange(),
+                  disabled: !writable || model.save.overwriting,
+                }).children(m(msg("Save"))),
+                Button(h, {
+                  size: "xs",
+                  variant: "outline",
+                  onPress: FilePreviewMessage.PressedDropEdits(),
+                  disabled: model.save.overwriting,
+                }).children(m(msg("Load the file and drop my changes"))),
+              )
+          : null,
         model.save.error !== null && model.save.pending
           ? Alert(h, { variant: "error" })
               .class("m-2")
@@ -2118,9 +2186,12 @@ export const FilePreview = FilePreviewNoDeps.pipe(
   ),
   Component.provide(Layer.mergeAll(CreateFileUrl.layer, CreateImageUrl.layer)),
   Component.provide(
-    Layer.mergeAll(RecordFileEdit.layer, ResumeFileSave.layer).pipe(
-      Layer.provideMerge(FileSaves.layer),
-    ),
+    Layer.mergeAll(
+      RecordFileEdit.layer,
+      ResumeFileSave.layer,
+      SaveOverFileChange.layer,
+      DropFileEdits.layer,
+    ).pipe(Layer.provideMerge(FileSaves.layer)),
   ),
   Component.provide(Layer.mergeAll(OpenFileInEditor.layer, OpenRemoteEditorUrl.layer)),
 );
