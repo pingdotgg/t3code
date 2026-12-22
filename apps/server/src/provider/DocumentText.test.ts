@@ -404,20 +404,29 @@ describe("DocumentText", () => {
           bullets("WWNum1002", "☒", "☒") +
           bullets("WWNum1003", "•", "☒") +
           bullets("WWNum1004", "☐", "☒") +
-          "</office:styles></office:document-styles>",
+          bullets("L1", "☐", "☒") +
+          "</office:styles><office:automatic-styles>" +
+          bullets("L2", "☒") +
+          bullets("WWNum1001", "☒") +
+          "</office:automatic-styles></office:document-styles>",
         "content.xml":
-          `<office:document-content ${ns}><office:body><office:text>` +
+          `<office:document-content ${ns}><office:automatic-styles>` +
+          bullets("L1", "•") +
+          "</office:automatic-styles><office:body><office:text>" +
           '<text:list text:style-name="WWNum1001"><text:list-item><text:p>todo item</text:p><text:p>more detail</text:p></text:list-item></text:list>' +
           '<text:list text:style-name="WWNum1002"><text:list-item><text:p>done item</text:p></text:list-item></text:list>' +
           '<text:list text:style-name="WWNum1003"><text:list-item><text:p>plain bullet</text:p><text:list><text:list-item><text:p>nested done</text:p></text:list-item></text:list></text:list-item></text:list>' +
           '<text:list text:style-name="WWNum1001"><text:list-item text:style-override="WWNum1002"><text:p>overridden done</text:p></text:list-item></text:list>' +
           // List levels restart inside a text box.
           '<text:list text:style-name="WWNum1003"><text:list-item><text:p>box: <draw:frame><draw:text-box><text:list text:style-name="WWNum1004"><text:list-item><text:p>boxed todo</text:p></text:list-item></text:list></draw:text-box></draw:frame></text:p></text:list-item></text:list>' +
+          // The body's own L1 replaces every level of the L1 in styles.xml, whose automatic L2 never reaches the body.
+          '<text:list text:style-name="L1"><text:list-item><text:p>parent</text:p><text:list><text:list-item><text:p>child</text:p></text:list-item></text:list></text:list-item></text:list>' +
+          '<text:list text:style-name="L2"><text:list-item><text:p>unstyled</text:p></text:list-item></text:list>' +
           "</office:text></office:body></office:document-content>",
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const expected =
-        "☐ todo item\nmore detail\n☒ done item\nplain bullet\n☒ nested done\n☒ overridden done\nbox: ☐ boxed todo";
+        "☐ todo item\nmore detail\n☒ done item\nplain bullet\n☒ nested done\n☒ overridden done\nbox: ☐ boxed todo\nparent\nchild\nunstyled";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
       expect(sidecar).toBe(path + "-v24.txt");

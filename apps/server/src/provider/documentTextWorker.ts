@@ -1162,9 +1162,11 @@ interface OdfStyleFamily {
   automatic: Map<string, OdfTextStyle>;
 }
 // fonts maps a style:font-face name such as "Symbol1" to its svg:font-family.
-// taskBullets maps a list style and level, such as "WWNum1\n1", to its ☐, ☑ or ☒ bullet.
-type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> &
-  Record<"fonts" | "taskBullets", Map<string, string>>;
+// taskBullets maps a list style's name to its ☐, ☑ and ☒ bullets by level.
+type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & {
+  fonts: Map<string, string>;
+  taskBullets: Map<string, Map<string, string>>;
+};
 
 function odfTextProperty<K extends "hidden" | "script" | "symbol">(
   styles: OdfStyleFamily,
@@ -1514,14 +1516,6 @@ function xml(
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
-      if (extension === ".odt" && node.name.startsWith("list-level-style-")) {
-        // Writer keeps a Word task list's ☐ or ☒ in the list style's bullet, outside the item text.
-        const key = `${parent.attrs.name}\n${node.attrs.level}`;
-        const bullet = node.attrs["bullet-char"];
-        if (bullet && /^[☐☑☒]$/u.test(bullet)) odfTextStyles.taskBullets.set(key, bullet);
-        // An automatic style in content.xml replaces one of the same name in styles.xml.
-        else odfTextStyles.taskBullets.delete(key);
-      }
       if (node.name === "list-item" && odfTextStyles.taskBullets.size > 0) {
         // List levels restart in text boxes, table cells and notes.
         const start = stack.findLastIndex(({ name }) => !/^list(?:-item|-header)?$/.test(name)) + 1;
@@ -1529,7 +1523,7 @@ function xml(
         const style =
           node.attrs["style-override"] ??
           lists.findLast((list) => list.attrs["style-name"])?.attrs["style-name"];
-        const bullet = odfTextStyles.taskBullets.get(`${style}\n${lists.length}`);
+        const bullet = odfTextStyles.taskBullets.get(style ?? "")?.get(String(lists.length));
         if (bullet) node.odfTaskBullet = bullet;
       }
     }
@@ -1690,6 +1684,22 @@ function xml(
           });
         }
       }
+    }
+    // Automatic styles in styles.xml serve only headers and footers, never the body.
+    if (
+      odfTextStyles &&
+      extension === ".odt" &&
+      node.name === "list-style" &&
+      node.attrs.name &&
+      (parent.name === "styles" || !rootTagName?.endsWith("document-styles"))
+    ) {
+      // Writer keeps a Word task list's ☐ or ☒ in the list style's bullet, outside the item text.
+      const bullets = new Map<string, string>();
+      for (const { attrs } of children(node)) {
+        const bullet = attrs["bullet-char"];
+        if (attrs.level && bullet && /^[☐☑☒]$/u.test(bullet)) bullets.set(attrs.level, bullet);
+      }
+      odfTextStyles.taskBullets.set(node.attrs.name, bullets);
     }
     const isOdfHiddenText =
       extension === ".odt" &&
