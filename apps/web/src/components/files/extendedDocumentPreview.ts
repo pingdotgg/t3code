@@ -836,6 +836,17 @@ function svgFits(svg: string) {
     return false;
   }
 }
+// Oversized text, or JSON nested too deeply to write out, is left out instead of failing the preview.
+function optionalNotebookText(data: Record<string, unknown>, mime: string) {
+  try {
+    const value = data[mime];
+    return notebookPlainText(
+      notebookText(mime === "application/json" ? JSON.stringify(value, null, 2) : value),
+    );
+  } catch {
+    return "";
+  }
+}
 function notebookOutputText(output: Record<string, unknown>, data: Record<string, unknown>) {
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
   const plain = notebookPlainText(notebookText(data["text/plain"]));
@@ -843,26 +854,18 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
     const mime = NOTEBOOK_OBJECT_LABELS.get(trimmedPlain);
-    if (mime && data[mime] !== undefined) {
-      // This text is optional; when oversized, keep the label instead of failing the preview.
-      const raw =
-        mime === "application/json"
-          ? JSON.stringify(data[mime], null, 2)
-          : notebookText(data[mime], Infinity);
-      const saved = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
-      if (saved.trim()) return saved;
-    }
-    return plain;
+    const saved = mime ? optionalNotebookText(data, mime) : "";
+    return saved.trim() ? saved : plain;
   }
   const raw = notebookText(
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
       data["text/markdown"] ??
-      data["text/latex"] ??
       tracebackLines(output.traceback),
   );
   const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
-  if (text.trim() || output.output_type !== "error") return text;
+  if (text.trim()) return text;
+  if (output.output_type !== "error") return optionalNotebookText(data, "text/latex");
   const summary = [output.ename, output.evalue]
     .filter((part) => typeof part === "string")
     .map((part) => notebookPlainText(notebookText(part)))
