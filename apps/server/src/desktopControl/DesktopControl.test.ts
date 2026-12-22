@@ -66,6 +66,7 @@ const setup = (options: {
   const launched: Array<{ text: string; like: string | undefined }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
   const replies: Array<string> = [];
+  const callouts: Array<{ name: string; text: string }> = [];
   const helper = DesktopControl.MacHelper.of({
     info: Effect.succeed(info),
     capture: (_display, _size, captureOptions) =>
@@ -80,6 +81,11 @@ const setup = (options: {
     openLauncher: Effect.void,
     status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
     reply: (text) => Effect.sync(() => void replies.push(text)),
+    calloutText: (name, text) =>
+      Effect.sync(() => {
+        callouts.push({ name, text });
+        return true;
+      }),
     voice: (careful) => Effect.sync(() => void voices.push(careful)),
     act: (steps) =>
       Effect.sync(() => {
@@ -130,6 +136,7 @@ const setup = (options: {
     launched,
     statuses,
     replies,
+    callouts,
     voices,
     nudged,
     layer,
@@ -167,7 +174,7 @@ describe("DesktopControl", () => {
         yield* Effect.yieldNow;
         yield* Queue.offer(runs, { threadId: session, status: "completed" });
         yield* TestClock.adjust("200 millis");
-        expect(replies).toEqual([]);
+        expect(replies.filter((text) => text !== "")).toEqual([]);
         expect(statuses.at(-1)).toEqual({ working: false, text: "" });
 
         // The rest arrives; a real answer ends with the usual word.
@@ -384,6 +391,75 @@ describe("DesktopControl", () => {
   );
 
   it.effect(
+    "new speech clears the last answer and retitles the pill; an answer card grows in place",
+    () =>
+      Effect.gen(function* () {
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+        const runs = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly status: OrchestrationV2RunStatus;
+        }>();
+        const answers = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly text: string;
+        }>();
+        const { sent, statuses, replies, callouts, layer } = setup({ prompts, runs, answers });
+        const session = ThreadId.make("thread-new");
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          yield* Queue.offer(prompts, { kind: "prompt", text: "um so what's the Muse" });
+          yield* Effect.yieldNow;
+          expect(statuses.at(-1)).toEqual({ working: true, text: "What's the Muse" });
+
+          // The agent opens its answer card; its reply streams into it, not under the pill.
+          yield* desktop.act(
+            { commands: 'callout 300 120 80 20 "…" id answer' },
+            { threadId: session },
+          );
+          yield* Queue.offer(answers, { threadId: session, text: "Muse Glimmer is" });
+          yield* TestClock.adjust("200 millis");
+          yield* Queue.offer(answers, {
+            threadId: session,
+            text: "Muse Glimmer is waiting on **review**.",
+          });
+          yield* TestClock.adjust("200 millis");
+          expect(callouts).toEqual([
+            { name: "answer", text: "Muse Glimmer is" },
+            { name: "answer", text: "Muse Glimmer is waiting on review." },
+          ]);
+          expect(replies.filter((text) => text !== "")).toEqual([]);
+
+          // The rest of the question arrives: the old card goes and the pill shows the revision.
+          sent.length = 0;
+          yield* Queue.offer(prompts, {
+            kind: "prompt",
+            text: "what's the Muse Glimmer thread doing?",
+            revises: true,
+          });
+          yield* Effect.yieldNow;
+          expect(sent).toEqual([[{ kind: "clear", id: undefined, name: "answer" }]]);
+          expect(replies.at(-1)).toEqual("");
+          expect(statuses.at(-1)).toEqual({
+            working: true,
+            text: "What's the Muse Glimmer thread doing",
+          });
+
+          // With no card open, a reply goes under the pill as before.
+          yield* Queue.offer(answers, {
+            threadId: session,
+            text: "It is waiting on review of #118.",
+          });
+          yield* TestClock.adjust("200 millis");
+          expect(replies.at(-1)).toEqual("It is waiting on review of #118.");
+          expect(callouts).toHaveLength(2);
+          yield* Queue.offer(runs, { threadId: session, status: "running" });
+          yield* Effect.yieldNow;
+          expect(statuses.at(-1)?.text).toEqual("What's the Muse Glimmer thread doing");
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
     "while the pill is open its requests go to one thread: steering it, then continuing it",
     () =>
       Effect.gen(function* () {
@@ -440,18 +516,22 @@ describe("DesktopControl", () => {
             Queue.offer(answers, { threadId: ThreadId.make(threadId), text });
           yield* answer("thread-new", "Done.");
           yield* TestClock.adjust("200 millis");
-          expect(replies).toEqual([]);
+          expect(replies.filter((text) => text !== "")).toEqual([]);
           yield* answer("thread-a", "Not the pill's thread.");
           yield* answer("thread-new", "Lunch is");
           yield* answer("thread-new", "Lunch is on **Friday** at `12:00`.");
           yield* TestClock.adjust("200 millis");
-          expect(replies).toEqual(["Lunch is on Friday at 12:00."]);
+          expect(replies.filter((text) => text !== "")).toEqual(["Lunch is on Friday at 12:00."]);
 
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-a"), status: "completed" });
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });
           yield* Effect.yieldNow;
+          // The pill names each request it works on, then the outcome.
           expect(statuses).toEqual([
-            { working: true, text: "Thinking" },
+            { working: true, text: "Use the blue one" },
+            { working: true, text: "Now email it to Bryant" },
+            { working: true, text: "Open my calendar" },
+            { working: true, text: "And add lunch on Friday" },
             { working: false, text: "Done" },
           ]);
         }).pipe(Effect.provide(layer));

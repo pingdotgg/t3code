@@ -39,6 +39,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
+import { ANSWER_CALLOUT, answerCalloutChange, pillTitle } from "./PillAnswer.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -247,6 +248,11 @@ export class MacHelper extends Context.Service<
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** The agent's answer so far, shown on screen under the pill; empty clears it. */
     readonly reply: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** New words for a callout already on screen, grown in place; false when none has that name. */
+    readonly calloutText: (
+      name: string,
+      text: string,
+    ) => Effect.Effect<boolean, DesktopControlUnavailableError>;
     /** Whether the pill waits for finished sentences before it sends speech. */
     readonly voice: (careful: boolean) => Effect.Effect<void, DesktopControlUnavailableError>;
   }
@@ -293,14 +299,13 @@ const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
 
 // The agent sees only the text, so it says where the request came from and what to reach for.
 // Readability comes first: a glass card beside the thing asked about, never over it.
-const ON_SCREEN =
-  ' When I ask about something specific on screen, show the answer on screen beside it instead of only under the pill: `callout X Y W H "answer" id answer`, where X Y W H is the box around the thing it is about, in screenshot pixels. Tandem puts the words on a readable glass card next to that box without covering it, and a new `id answer` callout replaces the last one. Keep it to a sentence or two. Then reply under the pill with only a short title of a few words, not the answer again. A short reply to a general question stays under the pill only.';
+const ON_SCREEN = ` When I ask about something specific on screen, answer on screen beside it: first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\`, where X Y W H is the box around the thing it is about in screenshot pixels, then write the answer as your reply. Tandem streams your reply into that glass card next to the box as you write it, so it never covers the thing, and the pill only shows what I asked. Keep it to a sentence or two. A reply to a general question stays under the pill.`;
 
 // Speech can arrive in pieces; with careful voice on, an unfinished piece gets no answer at all.
 const fromPill = (text: string, patient: boolean, answerOnScreen = false) =>
   `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act.${
     patient
-      ? ` When I speak, this is live speech-to-text from my microphone: words can be misheard (names especially), so read for what I most likely meant; fillers like "um" are left in; and one request can reach you as several messages while I'm still talking, each continuing the ones before. Start on your best guess at what I mean right away and keep going; when more arrives, adjust or drop what you started. Don't ask me to go on. If you can't make a reasonable guess yet, don't act: reply with only "${WAITING_REPLY}" and wait for the rest.`
+      ? ` When I speak, this is live speech-to-text from my microphone: words can be misheard (names especially), so read for what I most likely meant; fillers like "um" are left in; and one request can reach you as several messages while I'm still talking, each continuing the ones before. Act or answer only once what I said reads as a complete request. If it may still be unfinished, don't act and don't answer: reply with only "${WAITING_REPLY}", and the rest will come as my next message. Don't ask me to go on.`
       : ""
   } Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.${answerOnScreen ? ON_SCREEN : ""}]\n\n${text}`;
 
@@ -664,6 +669,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
   // While the pill is open, its requests go to one thread (see onPrompt); closing it ends that.
   const session = yield* Ref.make<ThreadId | undefined>(undefined);
+  // What the pill says it is working on: the latest request, so a revision visibly replaces it.
+  const title = yield* Ref.make("");
+  // The thread whose answer callout is on screen; its reply streams into the card, not the pill.
+  const calloutOf = yield* Ref.make<ThreadId | undefined>(undefined);
   // A turn that only waited for the rest of the request ends with nothing on the pill, not "Done".
   // If the rest doesn't come and the user has stopped talking, the agent is asked to clarify.
   const waiting = yield* Ref.make(new Set<ThreadId>());
@@ -684,7 +693,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       Effect.gen(function* () {
         if (threadId !== (yield* Ref.get(owner))) return;
         const word = FINISHED[status];
-        if (word === undefined) return yield* show(true, "Thinking");
+        if (word === undefined) return yield* show(true, (yield* Ref.get(title)) || "Thinking");
         const quiet = word === "Done" && (yield* Ref.get(waiting)).has(threadId);
         yield* show(false, quiet ? "" : word);
         if (quiet) yield* askLater(threadId);
@@ -714,17 +723,36 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Stream.groupedWithin(256, ANSWER_BATCH),
     Stream.runForEach((batch) =>
       Effect.gen(function* () {
-        const text = plainAnswer(batch.at(-1)?.text ?? "");
+        const last = batch.at(-1);
+        const text = plainAnswer(last?.text ?? "");
+        if (last !== undefined && (yield* Ref.get(calloutOf)) === last.threadId) {
+          if (text === "" || isWaiting(text)) return;
+          if ((yield* Ref.getAndSet(answered, text)) === text) return;
+          const grown = yield* helper
+            .calloutText(ANSWER_CALLOUT, text)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (grown) return;
+          // The card was dismissed by hand; the answer still shows under the pill.
+          yield* Ref.set(calloutOf, undefined);
+        }
         // "Done." and the like say nothing the pill's status doesn't; only words worth reading show.
         if (wordCount(text) <= QUIET_REPLY_WORDS) return;
-        if ((yield* Ref.getAndSet(answered, text)) === text) return;
+        yield* Ref.set(answered, text);
         yield* helper.reply(text).pipe(Effect.ignore);
       }),
     ),
     Effect.forkScoped,
   );
   const onPrompt = Effect.fn("DesktopControl.onPrompt")(function* (text: string, revises: boolean) {
+    // New words make the last answer stale: it goes before the new request is worked on.
     yield* Ref.set(answered, "");
+    yield* Ref.set(title, pillTitle(text));
+    yield* helper.reply("").pipe(Effect.ignore);
+    if ((yield* Ref.getAndSet(calloutOf, undefined)) !== undefined) {
+      yield* helper
+        .act([{ kind: "clear", id: undefined, name: ANSWER_CALLOUT }])
+        .pipe(Effect.ignore);
+    }
     const using = yield* Ref.get(owner);
     const running = using !== undefined && (yield* turns.current(using))?.running === true;
     const current = yield* Ref.get(session);
@@ -740,7 +768,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const threadId = sent && target !== undefined ? target : yield* turns.launch(text, using);
     yield* Ref.set(session, threadId);
     yield* Ref.set(owner, threadId);
-    yield* show(true, "Thinking");
+    yield* show(true, (yield* Ref.get(title)) || "Thinking");
   });
 
   const admit = Effect.fn("DesktopControl.admit")(function* (caller: Caller) {
@@ -1026,6 +1054,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (!parsed.ok) {
       return yield* new DesktopCommandError({ line: parsed.line, reason: parsed.reason });
     }
+    const calloutChange = answerCalloutChange(parsed.lines.map(({ command }) => command));
+    if (calloutChange !== undefined) {
+      yield* Ref.set(calloutOf, calloutChange === "opened" ? caller.threadId : undefined);
+    }
     if (!info.accessibility && parsed.lines.some(({ command }) => usesInput(command))) {
       return yield* unavailable(
         `macOS has not given ${permissionHolder} Accessibility access, so it cannot click or type. Ask the user to allow it in System Settings > Privacy & Security > Accessibility, then restart it.`,
@@ -1244,6 +1276,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 const decodeInfo = Schema.decodeUnknownEffect(HelperInfo);
 const decodeAct = Schema.decodeUnknownEffect(HelperActOutput);
 const decodeCapture = Schema.decodeUnknownEffect(Schema.Struct({ data: Schema.String }));
+const decodeFound = Schema.decodeUnknownEffect(Schema.Struct({ found: Schema.Boolean }));
 const Reply = Schema.Struct({
   id: Schema.Number,
   ok: Schema.Boolean,
@@ -1449,6 +1482,11 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "status", working, text }, undefined).pipe(Effect.flatMap(done));
   const reply = (text: string) =>
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
+  const calloutText = (name: string, text: string) =>
+    request({ op: "callout-text", name, text }, undefined).pipe(
+      Effect.flatMap((value) => decodeFound(value).pipe(Effect.mapError(unreadable))),
+      Effect.map((reply) => reply.found),
+    );
   const voice = (careful: boolean) =>
     request({ op: "voice", careful }, Duration.seconds(10)).pipe(Effect.flatMap(done));
 
@@ -1463,6 +1501,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     openLauncher,
     status,
     reply,
+    calloutText,
     voice,
   });
 });
