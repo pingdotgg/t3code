@@ -7,6 +7,7 @@ import { buttonVariants } from "./button";
 import { renderClosingPositioner } from "./closing-positioner";
 import { Input, type InputProps } from "./input";
 import { Spinner } from "./spinner";
+import { pickerMotionClassName } from "./pickerMotion";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
@@ -74,7 +75,7 @@ function MenuPopup({
             "[-webkit-app-region:no-drag]",
             "max-w-[calc(100vw-2rem)]",
             width === "content" ? "w-max min-w-0" : "min-w-[min(10rem,calc(100vw-2rem))]",
-            pickerMotion && "picker-popup-motion",
+            pickerMotion && pickerMotionClassName,
             className,
           )}
           data-slot="menu-popup"

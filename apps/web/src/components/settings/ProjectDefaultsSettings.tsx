@@ -414,7 +414,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                       : m(runtimeModeConfig[settings.defaultRuntimeMode].label)}
                   </SelectValue>
                 </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectPopup pickerMotion align="end" alignItemWithTrigger={false}>
                   {runtimeModeOptions.map((mode) => {
                     const option = runtimeModeConfig[mode];
                     const Icon = option.icon;

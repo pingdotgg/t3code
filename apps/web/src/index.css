@@ -598,31 +598,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-@utility picker-popup-motion {
-  transition-property: opacity, scale, translate;
-  transition-duration: 150ms;
-  transition-timing-function: ease-out;
-
-  &[data-starting-style],
-  &[data-ending-style] {
-    opacity: 0;
-    scale: 0.98;
-    translate: 0 4px;
-  }
-
-  &[data-side="bottom"]:is([data-starting-style], [data-ending-style]) {
-    translate: 0 -4px;
-  }
-
-  &[data-ending-style] {
-    transition-duration: 100ms;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
-}
-
 @utility dropdown-glass {
   --dropdown-glass-surface: var(--popover);
   @supports (color: oklch(from white l c h / 1)) {
