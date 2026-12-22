@@ -10,6 +10,7 @@ import {
   speechModelDownloadErrorDetail,
   VoiceTranscriptionError,
   voiceInputBlocksSubmission,
+  type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type {
   EnvironmentPresentation as BaseEnvironmentPresentation,
@@ -92,6 +93,8 @@ function probeSpeechStatus(prepared: PreparedConnection, refresh = false) {
   });
   return probe;
 }
+
+const PREPARING_VOICE_STATE: VoiceInputState = { ...IDLE_VOICE_STATE, phase: "preparing" };
 
 // A mic press that granted the local destination is dropped if recording cannot start this soon.
 const GRANT_RESUME_WINDOW_MS = 5_000;
@@ -279,12 +282,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.ownerKey,
     selectLevel,
   );
-  const state = owns ? snapshot.state : IDLE_VOICE_STATE;
+  const sessionState = owns ? snapshot.state : IDLE_VOICE_STATE;
   const retryingDictation =
-    state.phase === "error" &&
-    state.errorCode === "transcription-failed" &&
+    sessionState.phase === "error" &&
+    sessionState.errorCode === "transcription-failed" &&
     !snapshot.target?.attachRecording;
-  const rawAudio = voiceInputBlocksSubmission(state)
+  const rawAudio = voiceInputBlocksSubmission(sessionState)
     ? Boolean(snapshot.target?.attachRecording)
     : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
@@ -294,11 +297,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const grantedPressRef = useRef<{ readonly owner: string; readonly settle: () => void } | null>(
     null,
   );
+  const [grantedPressOwner, setGrantedPressOwner] = useState<string | null>(null);
+  // A granted press shows as preparing until its session can start. `rawAudio` stays derived from
+  // the session, so switching to raw audio during the wait still drops the press.
+  const awaitsGrant = grantedPressOwner === input.ownerKey;
+  const state = awaitsGrant ? PREPARING_VOICE_STATE : sessionState;
   // Ends a granted press that will not start, so whoever awaits `start()` stops waiting.
   const dropGrantedPress = (owner?: string) => {
     const press = grantedPressRef.current;
     if (!press || (owner !== undefined && press.owner !== owner)) return;
     grantedPressRef.current = null;
+    setGrantedPressOwner(null);
     press.settle();
   };
   const latestSetupRef = useRef(setup);
@@ -621,6 +630,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         await new Promise<void>((settle) => {
           const press = { owner: latestRef.current.input.ownerKey, settle };
           grantedPressRef.current = press;
+          setGrantedPressOwner(press.owner);
           window.setTimeout(() => {
             if (grantedPressRef.current === press) dropGrantedPress();
           }, GRANT_RESUME_WINDOW_MS);
@@ -713,6 +723,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     )
       return;
     grantedPressRef.current = null;
+    setGrantedPressOwner(null);
     if (canResume) void start().finally(press.settle);
     else press.settle();
   }, [
@@ -737,7 +748,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available:
-      (rawAudio || destinationReady) &&
+      (rawAudio || awaitsGrant || destinationReady) &&
       !busyElsewhere &&
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
