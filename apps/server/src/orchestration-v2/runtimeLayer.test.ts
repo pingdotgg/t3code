@@ -540,7 +540,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   // Exposed so tests can reach the attachments directory that resource cleanup removes from.
   Layer.provideMerge(layerServerConfig),
@@ -5338,6 +5338,60 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
       assert.match(error.message, /Finish or stop/);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["promote", "move", "repair"] as const)(
+    "%s does not read a thread's finished runs or answered requests",
+    (kind) =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const sql = yield* SqlClient.SqlClient;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const prefix = `move-reads-${kind}`;
+        const { folder, createThread } = yield* setup(prefix);
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-move-reads-" });
+        const projectId = ProjectId.make(prefix);
+        yield* projects.create({
+          commandId: CommandId.make(`${prefix}-create`),
+          projectId,
+          title: "Target",
+          workspaceRoot: root,
+        });
+        const threadId = yield* createThread("main", folder);
+        const move = (id: ThreadId) =>
+          workspace.moveWorkspace({ threadId: id, target: { type: "project", projectId } });
+        const siblingId = yield* createThread("sibling", `${folder}-sibling`);
+        if (kind === "repair") {
+          yield* move(threadId);
+          yield* move(siblingId);
+          yield* fileSystem.remove(root, { recursive: true });
+        }
+        // Reading either row fails.
+        for (const id of [threadId, siblingId]) {
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+            (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+            VALUES (${`obsolete-run:${id}`}, ${id}, 0, 'codex', 'completed',
+              '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+          yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+            (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+            VALUES (${`obsolete-request:${id}`}, ${id}, 'old-node', 'command', 'resolved',
+              '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+        }
+        if (kind === "promote") {
+          const promoted = yield* workspace.promote({ threadId });
+          assert.equal((yield* shellOf(threadId))?.projectId, promoted.projectId);
+        } else if (kind === "move") {
+          assert.deepEqual(yield* move(threadId), { projectId, cwd: root });
+        } else {
+          const path = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-move-reads-" });
+          const target = { type: "project-directory", path } as const;
+          assert.deepEqual(yield* workspace.moveWorkspace({ threadId, target }), {
+            projectId,
+            cwd: path,
+          });
+        }
+      }).pipe(Effect.scoped),
   );
 
   it.effect.each(["completed", "interrupted"] as const)("repairs after %s capture", (status) =>

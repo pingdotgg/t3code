@@ -765,6 +765,12 @@ function wakeWorkStartedAt(
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
 
+/** Loads only the records `threadHasUnfinishedWork` can match. */
+export const UNFINISHED_WORK_FILTER = {
+  runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
+  runtimeRequestStatuses: ["pending"],
+} as const satisfies ProjectionRecordFilter;
+
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
   readonly runs: ReadonlyArray<{ readonly status: string }>;
@@ -5797,9 +5803,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.handoff?.state === "pending") {
         return yield* reject("Cancel the current machine move before changing workspace.");
       }
-      const records = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
-        turnItemTypes: [],
-      });
+      const records = yield* loadProjectionForCommand(
+        command,
+        ["runs", "runtimeRequests"],
+        UNFINISHED_WORK_FILTER,
+      );
       const blocker = yield* getWorkspaceMoveBlocker(records);
       if (blocker !== null) {
         return yield* reject(
@@ -5964,9 +5972,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     if (toolOverridesChanged) {
-      const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
-        turnItemTypes: [],
-      });
+      const projection = yield* loadProjectionForCommand(
+        command,
+        ["runs", "runtimeRequests"],
+        UNFINISHED_WORK_FILTER,
+      );
       // A session's tools are fixed when it opens, and replacing it would end the run.
       if (threadHasUnfinishedWork(projection)) {
         return yield* new OrchestratorDispatchError({
@@ -7201,7 +7211,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} ${cause}`,
       });
     const projection = yield* projectionStore
-      .getThreadRecords(command.threadId, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+      .getThreadRecords(command.threadId, ["runs", "runtimeRequests"], UNFINISHED_WORK_FILTER)
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),

@@ -459,6 +459,7 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
     const threadId = ThreadId.make("thread:tool-overrides");
     const sessionId = ProviderSessionId.make("session:tool-overrides");
     const now = yield* DateTime.now;
@@ -530,8 +531,14 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     assert.deepEqual(yield* outbox.listByCommandId(busy), []);
 
     yield* request("resolved");
+    // A finished run does not hold the switch, so it is not read; reading this row fails.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '2026-01-01T00:00:00.000Z',
+        '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
     const changed = CommandId.make("tool-overrides:changed");
     yield* setOverrides(changed);
+    yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'obsolete-run'`;
     assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.toolOverrides, {
       mcpServers: { github: true },
     });
