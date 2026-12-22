@@ -1,6 +1,7 @@
 import {
   isOrchestrationV2WorkActive,
   isToolLifecycleItemType,
+  type AssetImageDimensions,
   type AssetResource,
   type RuntimeItemStatus,
   type ToolActivitySource,
@@ -657,21 +658,32 @@ export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
+  /** The size its tool call recorded, used until the asset URL brings the file's own. */
+  readonly dimensions?: AssetImageDimensions;
 }
 
 /** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
-  const pendingByPath = new Map<string, boolean>();
+  const imagesByPath = new Map<string, ViewedImage>();
   for (const entry of entries) {
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";
-    pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
+    const earlier = imagesByPath.get(path);
+    const item = entry.structuredPayload;
+    const dimensions =
+      (item?.type === "dynamic_tool" ? item.viewedImageDimensions : undefined) ??
+      earlier?.dimensions;
+    imagesByPath.set(path, {
+      path,
+      pending: (earlier?.pending ?? true) && pending,
+      ...(dimensions ? { dimensions } : {}),
+    });
   }
-  return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
+  return [...imagesByPath.values()];
 }
 
 export interface ViewedImageAsset {
