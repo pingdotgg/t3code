@@ -6,6 +6,7 @@ import {
   formatCpuTime,
   formatDurationMicros,
   formatDurationSeconds,
+  formatHistoryWindowLabel,
   formatSamplingStatus,
 } from "./ResourceTelemetryDiagnostics.logic";
 
@@ -67,5 +68,13 @@ describe("formatSamplingStatus", () => {
   it("writes the interval in the app language", () => {
     runtime.formattingLocale = "de";
     expect(formatSamplingStatus(1_500, mSource)).toBe("Sampling every 1,5 seconds");
+  });
+});
+
+describe("formatHistoryWindowLabel", () => {
+  it("writes window durations in the locale's digits", () => {
+    runtime.formattingLocale = "ar-EG";
+    expect(formatHistoryWindowLabel(15 * 60_000, mSource)).toBe("١٥m");
+    expect(formatHistoryWindowLabel(60 * 60_000, mSource)).toBe("١h");
   });
 });
