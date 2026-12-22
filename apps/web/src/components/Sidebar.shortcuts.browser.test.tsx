@@ -1,19 +1,15 @@
-import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getClientSettings } from "~/hooks/useSettings";
 import { ensureLocalApi } from "~/localApi";
-import { getRouter } from "~/router";
 import { useThreadSelectionStore } from "~/threadSelectionStore";
 import {
   answerRpc,
@@ -23,7 +19,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { openApp } from "../../test/openApp";
 
 // The socket is the only fake layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -55,28 +51,19 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using app = await openApp(path(first.id));
   const composer = page.getByTestId("composer-editor");
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}q{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
 
   const input = document.createElement("input");
   document.body.append(input);
@@ -85,7 +72,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
     input.focus();
     await userEvent.keyboard("{Control>}e{/Control}");
-    expect(router.history.location.pathname).toBe(path(second.id));
+    expect(app.router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
 
@@ -93,7 +80,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.addEventListener("keydown", (event) => event.stopPropagation());
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
-  expect(router.history.location.pathname).toBe(path(second.id));
+  expect(app.router.history.location.pathname).toBe(path(second.id));
 });
 
 it("requires Shift on the delete button and deletes only that thread in a selection", async () => {
@@ -104,19 +91,10 @@ it("requires Shift on the delete button and deletes only that thread in a select
     Effect.succeed({ providerSessions: [] }),
   );
   using confirm = vi.spyOn(ensureLocalApi().dialogs, "confirm").mockResolvedValue(false);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    confirmThreadDelete: true,
-  });
   await page.viewport(1280, 800);
   const path = `/${ENVIRONMENT_ID}/${first.id}`;
-  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
-  await router.load();
-  await using app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using app = await openApp(path);
+  expect(getClientSettings().confirmThreadDelete).toBe(true);
   const row = app.getByText(second.title, { exact: true });
   const button = app.getByRole("button", { name: `Delete ${second.title}`, includeHidden: true });
   const deletes = () => dispatchedCommands().filter((command) => command.type === "thread.delete");
@@ -136,7 +114,7 @@ it("requires Shift on the delete button and deletes only that thread in a select
     await commands.pointerUp();
   }
   await expect.element(button).not.toBeInTheDocument();
-  expect(router.history.location.pathname).toBe(path);
+  expect(app.router.history.location.pathname).toBe(path);
   expect(deletes()).toEqual([]);
 
   await userEvent.click(row, { modifiers: ["Shift"] });
@@ -152,5 +130,5 @@ it("requires Shift on the delete button and deletes only that thread in a select
   await vi.waitFor(() => expect(selection()).toEqual(new Set([firstKey])));
   expect(deletes()).toMatchObject([{ threadId: second.id }]);
   expect(confirm).not.toHaveBeenCalled();
-  expect(router.history.location.pathname).toBe(path);
+  expect(app.router.history.location.pathname).toBe(path);
 });
