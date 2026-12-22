@@ -132,7 +132,10 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async {
       let url = try Self.cacheURL(path)
       guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-      return try String(contentsOf: url, encoding: .utf8)
+      // LZFSE data starts with "bvx", which no JSON does.
+      let data = try Data(contentsOf: url)
+      guard data.starts(with: "bvx".utf8) else { return try String(contentsOf: url, encoding: .utf8) }
+      return String(decoding: try (data as NSData).decompressed(using: .lzfse) as Data, as: UTF8.self)
     }
   }
 

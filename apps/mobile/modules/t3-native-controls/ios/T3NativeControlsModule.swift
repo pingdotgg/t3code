@@ -69,6 +69,10 @@ public final class T3NativeControlsModule: Module {
       try T3DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
     }
 
+    AsyncFunction("decompressText") { (data: Data) in
+      String(decoding: try (data as NSData).decompressed(using: .lzfse) as Data, as: UTF8.self)
+    }
+
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
       try self.presentVideo(
         url: url,

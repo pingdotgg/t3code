@@ -65,6 +65,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPInputStream
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -164,7 +165,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun readCacheFile(path: String): Promise<String?> =
     Promise.async {
       val file = cacheFile(path)
-      if (!file.isFile) null else file.readText(Charsets.UTF_8)
+      if (!file.isFile) null else readText(file)
     }
 
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
@@ -691,6 +692,14 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       }
       val base = File(AndroidHost.context.cacheDir, "t3code")
       return parts.fold(base) { acc, segment -> File(acc, segment) }
+    }
+
+    private fun readText(file: File): String {
+      val bytes = file.readBytes()
+      // Gzip data starts with 1f 8b, which is not valid UTF-8.
+      val packed = bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()
+      val text = if (packed) GZIPInputStream(bytes.inputStream()).use { it.readBytes() } else bytes
+      return text.toString(Charsets.UTF_8)
     }
 
     private fun totalSize(file: File): Long {
