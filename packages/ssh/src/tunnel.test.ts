@@ -389,15 +389,24 @@ describe("ssh tunnel scripts", () => {
         Clock.currentTimeMillis.pipe(
           Effect.map((now) => port === LOCAL_PORT && now >= forwardListensAt),
         );
-      const spawner = ChildProcessSpawner.make((command) =>
-        commandArgs(command).includes("-N")
-          ? Effect.gen(function* () {
-              forwardListensAt = (yield* Clock.currentTimeMillis) + SSH_CONNECT_MS;
-              yield* Deferred.succeed(tunnelSpawned, undefined);
-              return makeRunningProcess(() => undefined);
-            })
-          : Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n')),
-      );
+      // A tunnel through the live ControlMaster would end with the user's terminal.
+      const tunnels: Array<string> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = commandArgs(command);
+        if (args.includes("-G")) {
+          return Effect.succeed(makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t3-cm\n"));
+        }
+        if (!args.includes("-L") || args.includes("-O")) {
+          return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+        }
+        const tunnel = args.includes("ControlPath=none") ? "direct" : "mux";
+        tunnels.push(tunnel);
+        return Effect.gen(function* () {
+          forwardListensAt = (yield* Clock.currentTimeMillis) + SSH_CONNECT_MS;
+          yield* Deferred.succeed(tunnelSpawned, undefined);
+          return makeRunningProcess(() => tunnels.push(`${tunnel} killed`));
+        });
+      });
       const httpClient = HttpClient.make((request) =>
         forwardListening(LOCAL_PORT).pipe(
           Effect.flatMap((listening) =>
@@ -448,6 +457,7 @@ describe("ssh tunnel scripts", () => {
         yield* TestClock.adjust(Duration.seconds(60));
         const environment = yield* Fiber.join(ensure);
         assert.equal(environment.httpBaseUrl, `http://127.0.0.1:${LOCAL_PORT}/`);
+        assert.deepEqual(tunnels, ["direct"]);
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
@@ -969,10 +979,10 @@ describe("ssh tunnel scripts", () => {
   it.effect.each([
     { direct: "connects", master: "works", attempts: ["direct"] },
     { direct: "is denied", master: "works", attempts: ["direct", "mux"] },
-    { direct: "stalls", master: "works", attempts: ["direct", "mux"] },
+    { direct: "waits for a hardware key", master: "works", attempts: ["direct", "mux"] },
     // The master keeps a forward after its client exits, so the cancel frees the local port.
     {
-      direct: "stalls",
+      direct: "waits for a hardware key",
       master: "carries no traffic",
       attempts: ["direct", "mux", "cancel", "direct"],
     },
@@ -980,13 +990,13 @@ describe("ssh tunnel scripts", () => {
     "with a live ControlMaster that $master when the direct tunnel $direct",
     ({ direct, master, attempts }) =>
       Effect.gen(function* () {
-        const directSpawned = yield* Deferred.make<void>();
+        const hardwareKeyAsked = yield* Deferred.make<void>();
         const muxProbed = yield* Deferred.make<void>();
         const events: Array<string> = [];
         const latestWorks = () =>
           events.at(-1) === "mux" ? master === "works" : direct === "connects" || events.length > 1;
         const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
+          Effect.sync(() => {
             const args = commandArgs(command);
             if (args.includes("-G")) {
               return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t3-cm\n");
@@ -1003,7 +1013,6 @@ describe("ssh tunnel scripts", () => {
               return makeRunningProcess(() => undefined);
             }
             events.push("direct");
-            yield* Deferred.succeed(directSpawned, undefined);
             return direct === "is denied"
               ? {
                   ...makeSuccessfulProcess(""),
@@ -1012,7 +1021,26 @@ describe("ssh tunnel scripts", () => {
                     new TextEncoder().encode("julius@devbox: Permission denied (publickey).\n"),
                   ),
                 }
-              : makeRunningProcess(() => undefined);
+              : {
+                  ...makeRunningProcess(() => undefined),
+                  stderr:
+                    direct === "waits for a hardware key"
+                      ? Stream.make(
+                          new TextEncoder().encode(
+                            "debug1: Server accepts key: id ED25519-SK SHA256:x authenticator agent\r\n",
+                          ),
+                        ).pipe(
+                          // ssh logs nothing more until the key signs.
+                          Stream.concat(
+                            Stream.fromEffect(
+                              Deferred.succeed(hardwareKeyAsked, undefined).pipe(
+                                Effect.andThen(Effect.never),
+                              ),
+                            ),
+                          ),
+                        )
+                      : Stream.empty,
+                };
           }),
         );
         const httpClient = HttpClient.make((request) =>
@@ -1039,8 +1067,8 @@ describe("ssh tunnel scripts", () => {
         yield* Effect.gen(function* () {
           const manager = yield* SshTunnel.SshEnvironmentManager;
           const ensure = yield* Effect.forkChild(manager.ensureEnvironment(target));
-          if (direct === "stalls") {
-            yield* Deferred.await(directSpawned);
+          if (direct === "waits for a hardware key") {
+            yield* Deferred.await(hardwareKeyAsked);
             yield* TestClock.adjust(Duration.seconds(5));
           }
           if (master === "carries no traffic") {

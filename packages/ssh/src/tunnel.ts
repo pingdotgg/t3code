@@ -29,6 +29,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -75,8 +76,8 @@ const REMOTE_MIGRATION_GRACE_MS = 120_000;
 const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
-// How long a direct login may take to bind its forward before a live ControlMaster replaces it.
-const SSH_TUNNEL_DIRECT_STALL_MS = 5_000;
+// How long a direct login may wait on a hardware key before a live ControlMaster replaces it.
+const SSH_TUNNEL_HARDWARE_KEY_WAIT_MS = 5_000;
 const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
 // Cold archive launches download and extract ~70 MB and may wait on an install lock.
 // Lock waits must outlast both downloads and extraction; SSH must outlast install or wait plus readiness.
@@ -1788,6 +1789,13 @@ const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(functi
   );
 });
 
+// `ssh -v` logs this once the host accepts a key, then nothing until the key has signed.
+const HARDWARE_KEY_ACCEPTED = /^debug1: Server accepts key: .* (?:ED25519|ECDSA)-SK/u;
+const SSH_AUTH_PROGRESS =
+  /^(?:debug1: (?:Server accepts key|Offering public key|Authentications that can continue)|Authenticated to )/u;
+const SSH_VERBOSE_LINE =
+  /^(?:debug1: |OpenSSH_|Authenticated to |Transferred: |Bytes per second: )/u;
+
 const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: {
   readonly key: string;
   readonly resolvedTarget: DesktopSshEnvironmentTarget;
@@ -1799,6 +1807,8 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   readonly authOptions: SshAuth.SshAuthOptions;
   /** Forward through this live ControlMaster instead of signing in again. */
   readonly controlPath: string | null;
+  /** Receives whether a direct login is waiting for a hardware key to sign, as that changes. */
+  readonly hardwareKeyWaits?: Queue.Enqueue<boolean>;
   readonly remoteServerKind: "external" | "managed" | null;
   readonly scope: Scope.Closeable;
 }): Effect.fn.Return<
@@ -1833,6 +1843,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   );
   const remoteForwardTarget = `${input.remoteHost === "::1" ? "[::1]" : input.remoteHost}:${input.remotePort}`;
   const directArgs = [
+    "-v",
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
     }),
@@ -1960,11 +1971,15 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   let stderrTail = "";
   const stderrDrain = yield* child.stderr.pipe(
     Stream.decodeText(),
-    Stream.runForEach((chunk) =>
-      Effect.sync(() => {
-        stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
-      }),
-    ),
+    Stream.splitLines,
+    Stream.runForEach((line) => {
+      if (!SSH_VERBOSE_LINE.test(line)) {
+        stderrTail = `${stderrTail}${line}\n`.slice(-TUNNEL_STDERR_TAIL_CHARS);
+      }
+      return input.hardwareKeyWaits !== undefined && SSH_AUTH_PROGRESS.test(line)
+        ? Queue.offer(input.hardwareKeyWaits, HARDWARE_KEY_ACCEPTED.test(line))
+        : Effect.void;
+    }),
     // Diagnostics are best-effort: a failed read must not hide the real exit.
     Effect.ignore,
     Effect.forkIn(scope),
@@ -2316,6 +2331,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const startTunnelAttempt = Effect.fn("ssh/tunnel.ensureTunnelEntry.create.attempt")(function* (
       controlPath: string | null,
       authOptions: SshAuth.SshAuthOptions,
+      hardwareKeyWaits?: Queue.Enqueue<boolean>,
     ) {
       const attemptScope = yield* Scope.make("sequential");
       return yield* startSshTunnel({
@@ -2328,14 +2344,21 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         wsBaseUrl,
         authOptions,
         controlPath,
+        ...(hardwareKeyWaits === undefined ? {} : { hardwareKeyWaits }),
         remoteServerKind: remoteLaunch.remoteServerKind,
         scope: attemptScope,
       }).pipe(Effect.onError(() => Scope.close(attemptScope, Exit.void).pipe(Effect.ignore)));
     });
     const net = yield* NetService.NetService;
-    // Completes only when the direct login has stalled and a live master can replace it.
-    const liveMasterAfterStall = Effect.gen(function* () {
-      yield* Effect.sleep(Duration.millis(SSH_TUNNEL_DIRECT_STALL_MS));
+    // Completes only when a hardware key holds up the direct login and a live master can replace it.
+    const liveMasterAfterStall = Effect.fnUntraced(function* (
+      hardwareKeyWaits: Queue.Dequeue<boolean>,
+    ) {
+      yield* Stream.fromQueue(hardwareKeyWaits).pipe(
+        Stream.debounce(Duration.millis(SSH_TUNNEL_HARDWARE_KEY_WAIT_MS)),
+        Stream.filter((waiting) => waiting),
+        Stream.runHead,
+      );
       const controlPath = yield* findLiveControlPath(input.resolvedTarget);
       if (controlPath === null || (yield* net.hasListenerOnHost(localPort, "127.0.0.1"))) {
         return yield* Effect.never;
@@ -2346,10 +2369,16 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key: input.key,
       target: input.resolvedTarget,
       // Direct goes first: a tunnel through the user's ControlMaster keeps their terminal's ssh from
-      // exiting and dies with it. But a fresh login can fail or stall on a second factor or hardware
-      // key that the signed-in master has already answered.
+      // exiting and dies with it. But a fresh login can fail on a second factor or stall on a
+      // hardware key that the signed-in master has already answered. A slow connection is no stall.
       operation: (authOptions) =>
-        Effect.raceFirst(startTunnelAttempt(null, authOptions), liveMasterAfterStall).pipe(
+        Queue.unbounded<boolean>().pipe(
+          Effect.flatMap((hardwareKeyWaits) =>
+            Effect.raceFirst(
+              startTunnelAttempt(null, authOptions, hardwareKeyWaits),
+              liveMasterAfterStall(hardwareKeyWaits),
+            ),
+          ),
           Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
             findLiveControlPath(input.resolvedTarget).pipe(
               Effect.flatMap((controlPath) =>
@@ -2361,7 +2390,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ),
           Effect.flatMap((started) => {
             if (!("controlPath" in started)) return Effect.succeed(started);
-            // A stalled login may only be slow, so it gets its full time if the master fails.
+            // The key may still be answered, so the login gets its full time if the master fails.
             const retryDirect = (cause: SshCommandError | SshReadinessError) =>
               Effect.logWarning("ssh.tunnel.controlMaster.fallback", {
                 ...sshTargetLogFields(input.resolvedTarget),
