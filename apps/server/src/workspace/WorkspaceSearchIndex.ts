@@ -1712,6 +1712,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   // The content index reads every file, which takes minutes where antivirus scans each open,
   // so content searches do not wait for it; git grep answers until it is ready.
   let contentIndexPending = variant === "content";
+  // Git finishes these: fff rejects some patterns git accepts, such as lookaheads.
+  let regexSearchesDuringWarmup = 0;
   const vcsProcess = yield* VcsProcess.VcsProcess;
 
   /** The nearest `.ignore` with a pattern matching `relativePath` itself decides. */
@@ -1888,7 +1890,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       if (performance.now() > sliceEnd) {
         yield* probeContentIndexReady();
         yield* Effect.yieldNow;
-        if (!contentIndexPending) return Option.none<ReadonlyArray<string>>();
+        if (!contentIndexPending && regexSearchesDuringWarmup === 0) {
+          return Option.none<ReadonlyArray<string>>();
+        }
         sliceEnd = performance.now() + GIT_GREP_STAT_SLICE_MS;
       }
       if (!isOversizedForGitGrep(path.join(cwd, relativePath))) continue;
@@ -2021,7 +2025,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
   // fff's grep before its content index is ready opens every file itself, as slowly as the build.
   // None when git cannot search this folder (not a repository, git missing, no PCRE for a regex)
-  // or the index became ready before the grep started.
+  // or the index became ready before a literal search's grep started.
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
     prefilterWholeWord: boolean,
@@ -2032,7 +2036,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     if (words.length > 1 && words.some(isGrepFilterWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
     const passes = yield* sharedGitGrepPasses;
-    if (Option.isNone(passes) || !contentIndexPending) return Option.none();
+    if (Option.isNone(passes) || (!contentIndexPending && !input.useRegex)) return Option.none();
     // Git's -i follows the host locale. Use the ready index's explicit folds for accented literals.
     const foldedLiteral =
       !input.useRegex && !input.caseSensitive && foldsCase(input.query)
@@ -2756,12 +2760,26 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     // Path reads subscribe through the symlink scan; content reads never reach it.
     yield* ensureWatching();
     yield* reloadIgnoredPaths(true);
-    let indexReady = yield* isContentIndexReady();
-    if (!indexReady) {
-      const gitResult = yield* searchContentsWithGit(searchInput, prefilterWholeWord);
+    if (contentIndexPending) {
+      // Counted before the readiness check, so a size scan cannot stop between the two.
+      const regexSearches = input.useRegex ? 1 : 0;
+      const gitResult = yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          regexSearchesDuringWarmup += regexSearches;
+        }),
+        () =>
+          Effect.gen(function* () {
+            if (yield* isContentIndexReady()) return Option.none<ProjectSearchContentsResult>();
+            return yield* searchContentsWithGit(searchInput, prefilterWholeWord);
+          }),
+        () =>
+          Effect.sync(() => {
+            regexSearchesDuringWarmup -= regexSearches;
+          }),
+      );
       if (Option.isSome(gitResult)) return gitResult.value;
-      indexReady = !contentIndexPending;
     }
+    const indexReady = !contentIndexPending;
     if (!indexReady) {
       yield* waitForIndexReady(
         cwd,

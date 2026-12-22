@@ -542,14 +542,14 @@ const makeSlowlySizedIndex = Effect.fn(function* (
       }),
     ),
   );
-  const search = (wholeWord: boolean) =>
+  const search = (wholeWord: boolean, regex?: string) =>
     index
       .searchContents({
-        query: "needle",
+        query: regex ?? "needle",
         limit: 10,
         caseSensitive: false,
         wholeWord,
-        useRegex: false,
+        useRegex: regex !== undefined,
       })
       .pipe(
         Effect.map((result) => ({
@@ -599,33 +599,35 @@ it.live("content searches match whether or not the index becomes ready while fil
       },
       () => (sizing ? whileSizing() : Promise.resolve(scanProgress(false))),
     );
-    const searchBoth = Effect.gen(function* () {
+    // fff rejects lookaheads, so git finishes this one even when the index becomes ready.
+    const searches = [search(false), search(true), search(false, "needle(?!s)")];
+    const searchEach = Effect.gen(function* () {
       const results = [];
-      for (const wholeWord of [false, true]) {
+      for (const run of searches) {
         sizing = false;
-        results.push(yield* search(wholeWord));
+        results.push(yield* run);
       }
       return results;
     });
 
     // A progress read that hangs or fails leaves git to answer.
-    const blocked = yield* searchBoth;
+    const blocked = yield* searchEach;
     expect(
       blocked.map((result) => result.matches.map((match) => match.matchRanges.length)),
     ).toEqual([
       [2, 1, 2, 1, 2, 1, 2, 1],
       [1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1],
     ]);
     whileSizing = () => Promise.reject(new Error("progress failed"));
-    expect(yield* searchBoth).toEqual(blocked);
-    expect(gitGreps()).toBe(4);
+    expect(yield* searchEach).toEqual(blocked);
+    const regexGreps = 2;
+    expect(gitGreps()).toBe(2 * (2 + regexGreps));
 
     whileSizing = () => Promise.resolve(scanProgress(true));
     sizing = false;
-    expect(yield* Effect.all([search(false), search(true)], { concurrency: "unbounded" })).toEqual(
-      blocked,
-    );
-    expect(gitGreps()).toBe(4);
+    expect(yield* Effect.all(searches, { concurrency: "unbounded" })).toEqual(blocked);
+    expect(gitGreps()).toBe(2 * (2 + regexGreps) + regexGreps);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
