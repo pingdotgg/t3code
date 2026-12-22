@@ -1286,4 +1286,49 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         yield* outbox.succeed({ effectId: reclaimed.id, workerId: "recovery-worker" });
       }),
   );
+
+  it.effect("staggers restart continuations without holding back a new turn on the thread", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const commandId = CommandId.make("command:outbox-stagger");
+      const effectId = (index: number) => `effect:outbox-stagger-${index}`;
+      const threadIdAt = (index: number) => ThreadId.make(`thread:outbox-stagger-${index}`);
+      yield* outbox.enqueue(
+        Array.from({ length: 6 }, (_, index) => ({
+          id: effectId(index),
+          commandId,
+          threadId: threadIdAt(index),
+          request: {
+            type: "provider-runtime.continue" as const,
+            sourceRunId: RunId.make(`run:outbox-stagger-${index}`),
+          },
+        })),
+      );
+      yield* outbox.reconcileAfterProcessLoss;
+
+      const claimAll = Effect.gen(function* () {
+        const claimed: Array<string> = [];
+        while (true) {
+          const effect = yield* outbox.claimNext({ workerId: "stagger", lane: "turns" });
+          if (Option.isNone(effect)) return claimed;
+          claimed.push(effect.value.id);
+          yield* outbox.succeed({ effectId: effect.value.id, workerId: "stagger" });
+        }
+      });
+      assert.deepEqual(yield* claimAll, [0, 1, 2, 3].map(effectId));
+
+      yield* outbox.enqueue([
+        {
+          id: "effect:outbox-stagger-user-turn",
+          commandId,
+          threadId: threadIdAt(5),
+          request: { type: "provider-turn.start", runId: RunId.make("run:outbox-stagger-user") },
+        },
+      ]);
+      assert.deepEqual(yield* claimAll, ["effect:outbox-stagger-user-turn"]);
+
+      yield* TestClock.adjust("30 seconds");
+      assert.deepEqual(yield* claimAll, [4, 5].map(effectId));
+    }),
+  );
 });

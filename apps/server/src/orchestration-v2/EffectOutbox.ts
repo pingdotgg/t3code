@@ -171,6 +171,9 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "runtime-request.respond",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
+const RESTART_CONTINUATION_BATCH_SIZE = 4;
+const RESTART_CONTINUATION_BATCH_INTERVAL = Duration.seconds(30);
+
 export const EFFECT_LANES = ["control", "turns", "titles", "housekeeping"] as const;
 export type EffectLane = (typeof EFFECT_LANES)[number];
 
@@ -504,6 +507,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               OR (
                 active.status = 'pending'
                 AND active.rowid < candidate.rowid
+                -- A staggered continuation is not due yet; a new turn supersedes it.
+                AND NOT (
+                  active.effect_type = 'provider-runtime.continue'
+                  AND active.available_at > candidate.available_at
+                )
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`
@@ -768,7 +776,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         yield* signalSettled([effectId]);
       }),
       reconcileAfterProcessLoss: Effect.gen(function* () {
-        const now = DateTime.formatIso(yield* DateTime.now);
+        const startedAt = yield* DateTime.now;
+        const now = DateTime.formatIso(startedAt);
         const cancelledRows = yield* sql<{ readonly effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET
@@ -793,6 +802,27 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
           RETURNING effect_id
         `;
+        // Resuming every thread at once starts all their builds and tests together.
+        const continuations = yield* sql<{ readonly effect_id: string }>`
+          SELECT effect_id FROM orchestration_v2_effect_outbox
+          WHERE status = 'pending' AND effect_type = 'provider-runtime.continue'
+          ORDER BY created_at, effect_id
+        `;
+        yield* Effect.forEach(
+          continuations,
+          ({ effect_id }, index) => {
+            const delay = Duration.times(
+              RESTART_CONTINUATION_BATCH_INTERVAL,
+              Math.floor(index / RESTART_CONTINUATION_BATCH_SIZE),
+            );
+            return sql`
+              UPDATE orchestration_v2_effect_outbox
+              SET available_at = ${DateTime.formatIso(DateTime.addDuration(startedAt, delay))}
+              WHERE effect_id = ${effect_id}
+            `;
+          },
+          { discard: true },
+        );
         if (requeuedRows.length > 0 || cancelledRows.length > 0) {
           yield* notifyAvailable(EFFECT_LANES, requeuedRows.length + cancelledRows.length);
         }
