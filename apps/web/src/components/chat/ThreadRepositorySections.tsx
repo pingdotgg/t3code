@@ -42,6 +42,7 @@ import { useThreadRepositoryPins, useThreadRepositoryPinsStore } from "~/threadR
 import { GitActionsControl } from "../GitActionsControl";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useDiffTotalFormat } from "./DiffStatLabel";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
@@ -126,13 +127,23 @@ const RepositorySection = memo(function RepositorySection(props: {
           <span dir={textDirection(props.name)} className="min-w-0 max-w-2/3 truncate">
             {props.name}
           </span>
-          <span dir="ltr" className="min-w-0 flex-1 truncate font-normal text-muted-foreground">
-            {summary === null
-              ? (status.error ?? "")
-              : !summary.isRepository
-                ? gt`Not a Git repository`
-                : (summary.branch ?? gt`Detached HEAD`)}
-          </span>
+          <Tooltip disabled={!summary?.branch}>
+            <TooltipTrigger
+              render={
+                <span
+                  dir="ltr"
+                  className="min-w-0 flex-1 truncate font-normal text-muted-foreground"
+                />
+              }
+            >
+              {summary === null
+                ? (status.error ?? "")
+                : !summary.isRepository
+                  ? gt`Not a Git repository`
+                  : (summary.branch ?? gt`Detached HEAD`)}
+            </TooltipTrigger>
+            <TooltipPopup dir="ltr">{summary?.branch}</TooltipPopup>
+          </Tooltip>
           {summary?.isRepository ? (
             <span className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
               {summary.pullRequest ? (
