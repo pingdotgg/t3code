@@ -356,7 +356,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   template.innerHTML = html;
   const fragment = template.content;
   const destinations = new Map<Node, string>();
-  for (const element of fragment.querySelectorAll("script, style, [hidden]")) element.remove();
+  for (const element of fragment.querySelectorAll(
+    "script, style, title, noscript, svg desc, svg metadata, svg defs, [hidden]",
+  ))
+    element.remove();
   for (const element of fragment.querySelectorAll<HTMLElement | SVGElement>("[style]")) {
     if (element.style.display === "none") element.remove();
   }
