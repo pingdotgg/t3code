@@ -668,6 +668,7 @@ describe("decodePolicyChecksJson", () => {
     const row = evaluation("queued", null, {}, configuration);
     expect(expectSuccess(decodePolicyChecksJson(asJson([row]), { isDraft: false }))).toEqual({
       checks: [],
+      forbiddenMergeStrategies: [],
       rawCount: 1,
     });
   });
@@ -675,5 +676,27 @@ describe("decodePolicyChecksJson", () => {
   it("fails the page on a row it cannot read, which could be a required check", () => {
     const rows = asJson([evaluation("rejected", null), { status: 7 }]);
     expect(Result.isFailure(decodePolicyChecksJson(rows, { isDraft: false }))).toBe(true);
+  });
+
+  it.each([
+    {
+      name: "a blocking policy",
+      configuration: {},
+      expected: ["noFastForward", "squash", "rebase"],
+    },
+    { name: "an optional policy", configuration: { isBlocking: false }, expected: [] },
+  ])("reads the merge types $name forbids", ({ configuration, expected }) => {
+    const row = evaluation(
+      "rejected",
+      null,
+      { allowRebaseMerge: true },
+      {
+        type: { id: "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab" },
+        ...configuration,
+      },
+    );
+    const page = expectSuccess(decodePolicyChecksJson(asJson([row]), { isDraft: false }));
+    expect(page.forbiddenMergeStrategies).toEqual(expected);
+    expect(page.checks).toEqual([]);
   });
 });

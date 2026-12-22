@@ -441,7 +441,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
           Effect.succeed(output(JSON.stringify([policyRow("Tests", "rejected")]))),
         );
       const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
-      const checks = yield* cli.listPolicyChecks({ cwd: "/w", number: 42, isDraft: false });
+      const { checks } = yield* cli.readPolicies({ cwd: "/w", number: 42, isDraft: false });
       assert.deepStrictEqual(argsOfCall(1).slice(0, 12), [
         "repos",
         "pr",
@@ -468,9 +468,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(result));
       const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
-      const error = yield* Effect.flip(
-        cli.listPolicyChecks({ cwd: "/w", number: 42, isDraft: false }),
-      );
+      const error = yield* Effect.flip(cli.readPolicies({ cwd: "/w", number: 42, isDraft: false }));
       assert.strictEqual(error._tag, "AzureDevOpsPullRequestReadError");
     }),
   );
@@ -1157,6 +1155,92 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
 
       assert.strictEqual(error._tag, "AzureDevOpsReviewerNameError");
       assert.strictEqual(mockedExecute.mock.calls.length, 0);
+    }),
+  );
+
+  it.effect("completes a rebase merge with a rebase strategy", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValue(Effect.succeed(output(json(pullRequestRow))));
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+
+      yield* cli.runPullRequestAction({
+        cwd: "/w",
+        number: 42,
+        action: "merge",
+        mergeMethod: "rebase",
+      });
+
+      expect(JSON.stringify(mockedExecute.mock.calls)).toContain("rebase");
+    }),
+  );
+
+  it.effect.each([
+    { action: "merge", allowed: { allowRebase: true, allowRebaseMerge: true }, strategy: "rebase" },
+    { action: "merge", allowed: { allowRebaseMerge: true }, strategy: "rebaseMerge" },
+    {
+      action: "enable-auto-merge",
+      allowed: { allowRebaseMerge: true },
+      strategy: "rebaseMerge",
+    },
+  ] as const)("$action rebases with $strategy where the branch allows $allowed", (scenario) =>
+    Effect.gen(function* () {
+      const sent: unknown[] = [];
+      mockedExecute.mockImplementation(({ args }) =>
+        Effect.sync(() => {
+          if (args.includes("policy")) {
+            return output(
+              JSON.stringify([
+                {
+                  status: "rejected",
+                  configuration: {
+                    isBlocking: true,
+                    type: { id: "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab" },
+                    settings: scenario.allowed,
+                  },
+                },
+              ]),
+            );
+          }
+          const file = args[args.indexOf("--in-file") + 1];
+          if (args.includes("--in-file") && file !== undefined) {
+            expect(args).toContain("repositoryId=web/pullRequests/42");
+            sent.push(JSON.parse(NodeFS.readFileSync(file, "utf8")));
+          }
+          if (args.includes("--auto-complete")) {
+            expect(args).not.toContain("--squash");
+            sent.push("auto-complete");
+          }
+          return output(
+            json({
+              ...pullRequestRow,
+              lastMergeSourceCommit: { commitId: "a".repeat(40) },
+              completionOptions: { deleteSourceBranch: true, mergeCommitMessage: null },
+            }),
+          );
+        }),
+      );
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+
+      yield* cli.runPullRequestAction({
+        cwd: "/w",
+        number: 42,
+        action: scenario.action,
+        mergeMethod: "rebase",
+      });
+
+      // Azure replaces the options as a whole, so the ones already set go along.
+      const completionOptions = { deleteSourceBranch: true, mergeStrategy: scenario.strategy };
+      expect(sent).toEqual(
+        scenario.action === "merge"
+          ? [
+              {
+                status: "completed",
+                lastMergeSourceCommit: { commitId: "a".repeat(40) },
+                completionOptions,
+              },
+            ]
+          : [{ completionOptions }, "auto-complete"],
+      );
     }),
   );
 });

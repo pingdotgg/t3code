@@ -97,8 +97,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
   comment: false,
   actions: [...definition.changeRequestActions],
-  // Azure has no rebase strategy.
-  mergeMethods: ["merge", "squash"],
+  mergeMethods: ["merge", "squash", "rebase"],
   // `az repos pr list` has no text filter.
   search: false,
   reactions: false,
@@ -268,8 +267,8 @@ export const make = Effect.gen(function* () {
         : Deferred.await(pending).pipe(Effect.catchCause(() => ownRead));
     });
 
-  const readChecks = (input: { readonly cwd: string }, pullRequest: AzureDevOpsPullRequest) =>
-    cli.listPolicyChecks({
+  const readPolicies = (input: { readonly cwd: string }, pullRequest: AzureDevOpsPullRequest) =>
+    cli.readPolicies({
       cwd: input.cwd,
       number: pullRequest.number,
       isDraft: pullRequest.isDraft,
@@ -428,7 +427,7 @@ export const make = Effect.gen(function* () {
     getChangeRequestChecks: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestChecks")(
       function* (input) {
         const pullRequest = yield* readPullRequest(input);
-        const checks = yield* readChecks(input, pullRequest);
+        const { checks } = yield* readPolicies(input, pullRequest);
         return { state: pullRequest.state, checks };
       },
       Effect.mapError(fail("getChangeRequestChecks")),
@@ -438,8 +437,8 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const pullRequest = yield* readPullRequest(input);
         // Undefined keeps the last known state; null would claim no checks exist.
-        const checksState = yield* readChecks(input, pullRequest).pipe(
-          Effect.map((checks) => rollupCheckStatuses(checks.map((check) => check.status))),
+        const checksState = yield* readPolicies(input, pullRequest).pipe(
+          Effect.map(({ checks }) => rollupCheckStatuses(checks.map((check) => check.status))),
           Effect.orElseSucceed(() => undefined),
         );
         return {
@@ -479,14 +478,16 @@ export const make = Effect.gen(function* () {
             : cli
                 .listLabels({ cwd: input.cwd, location, number: input.number })
                 .pipe(Effect.orElseSucceed(() => pullRequest.labels));
-        const [{ headSha, changedFiles }, checks, labels] = yield* Effect.all(
+        const [{ headSha, changedFiles }, policies, labels] = yield* Effect.all(
           [
             readIterationsAndChanges,
-            readChecks(input, pullRequest).pipe(Effect.orElseSucceed(() => [])),
+            readPolicies(input, pullRequest).pipe(Effect.orElseSucceed(() => undefined)),
             readLabels,
           ],
           { concurrency: 3 },
         );
+        // Unread policies hide nothing: Azure still refuses a merge type its policy forbids.
+        const forbidden = policies?.forbiddenMergeStrategies;
         const detail: ProviderChangeRequestDetail = {
           ...toChangeRequest(pullRequest),
           labels,
@@ -496,8 +497,13 @@ export const make = Effect.gen(function* () {
           mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
           closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
           reviewers: pullRequest.reviewers,
-          checks,
-          mergeCapabilities: { merge: true, squash: true, rebase: false },
+          checks: policies?.checks ?? [],
+          mergeCapabilities: {
+            merge: forbidden?.has("noFastForward") !== true,
+            squash: forbidden?.has("squash") !== true,
+            // T3's rebase stands for both of Azure's, with and without a merge commit.
+            rebase: !(forbidden?.has("rebase") && forbidden.has("rebaseMerge")),
+          },
           viewerPermissions: AZURE_DEVOPS_VIEWER_PERMISSIONS,
           autoMergeEnabled: pullRequest.autoMergeEnabled,
           ...(pullRequest.autoMergeMethod === undefined
