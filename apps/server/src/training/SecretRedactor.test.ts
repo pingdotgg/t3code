@@ -307,6 +307,7 @@ describe("SecretRedactor", () => {
       `Relay: https://relay.example.test/v1/hooks/0123456789abcdef/hook-1/${relayToken}`,
       `Local: http://127.0.0.1:3773/api/hooks/hook-2/${localToken}`,
       `Encoded: https://example.test/?to=http%3A%2F%2F127.0.0.1%2Fapi%2Fhooks%2Fhook-3%2F${localToken}`,
+      `Slash in id: http://127.0.0.1:3773/api/hooks/team%2Fbuild/${localToken}`,
       `Trailing: https://example.test/?to=%2fv1%2fhooks%2f0123456789abcdef%2fhook-4%2f${relayToken}%2Fmore`,
     ].join("\n");
     const collector = createRedactionAuditCollector();
@@ -320,10 +321,11 @@ describe("SecretRedactor", () => {
     expect(redacted).toContain("/api/hooks/hook-2/[withheld]");
     expect(redacted).toContain("%2Fapi%2Fhooks%2Fhook-3%2F[withheld]");
     expect(redacted).toContain("%2fhook-4%2f[withheld]");
+    expect(redacted).toContain("/api/hooks/team%2Fbuild/[withheld]");
     expect(redacted).not.toContain(relayToken);
     expect(redacted).not.toContain(localToken);
     expect(JSON.stringify(report)).not.toContain(relayToken);
     expect(JSON.stringify(report)).not.toContain(localToken);
-    expect(report.countsByCategory.url_credentials).toBe(4);
+    expect(report.countsByCategory.url_credentials).toBe(5);
   });
 });
