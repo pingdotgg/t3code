@@ -756,6 +756,73 @@ it.effect("recovers a persisted coalescing window after restarting the service",
   );
 });
 
+it.effect(
+  "a delivery an older version queued without a signature does not run after the update",
+  () => {
+    const workers = new Map<string, Effect.Effect<void>>();
+    return withService(
+      ({ service, sql }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({
+              schedule: {
+                type: "webhook",
+                dedupe: { coalesceKey: "{{headers.content-type}}", coalesceWindowSeconds: 10 },
+              },
+            }),
+          );
+          yield* service.triggerWebhook(requestFor(task));
+          yield* sql`UPDATE scheduled_tasks SET webhook_secret = NULL,
+          schedule_json = json_set(schedule_json, '$.signature', NULL) WHERE task_id = ${task.id}`;
+          yield* sql`UPDATE scheduled_task_webhook_pending
+          SET task_json = json_set(task_json, '$.schedule.signature', NULL)
+          WHERE task_id = ${task.id}`;
+          yield* TestClock.adjust("10 seconds");
+          const restartedWorkers = new Map<string, Effect.Effect<void>>();
+          yield* withService(
+            ({ launches }) =>
+              Effect.gen(function* () {
+                yield* waitForSpan(
+                  restartedWorkers.get("webhook-coalescing")!,
+                  "ScheduledTaskService.dispatchPendingWebhook",
+                );
+                assert.equal(yield* Queue.size(launches), 0);
+                assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_pending`).length, 0);
+                const [delivery] = (yield* service.listWebhookDeliveries({
+                  id: task.id,
+                  acceptAnyOutcome: true,
+                })).deliveries;
+                assert.equal(delivery?.outcome, "dispatch_failed");
+                assert.equal(delivery?.error, "The task has no signature to check requests with.");
+              }),
+            { sql, workers: restartedWorkers },
+          );
+        }),
+      { workers },
+    );
+  },
+);
+
+it.effect("a relayed delivery refused for its signature runs once the secret is right", () =>
+  withService(({ service, launches }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(yield* webhookTaskInput());
+      const refused = yield* service.triggerWebhook(
+        requestFor(task, {
+          relayDeliveryId: "relay-1",
+          headers: { [DEFAULT_WEBHOOK_SIGNATURE.header]: "sha256=00" },
+        }),
+      );
+      assert.equal(refused._tag, "rejected_signature");
+      const resent = yield* service.triggerWebhook(
+        requestFor(task, { relayDeliveryId: "relay-1" }),
+      );
+      assert.deepInclude(resent, { outcome: "accepted" });
+      yield* Queue.take(launches);
+    }),
+  ),
+);
+
 it.effect("queue-full deliveries release replay keys so a later retry runs", () =>
   Effect.gen(function* () {
     const gate = yield* Deferred.make<void>();

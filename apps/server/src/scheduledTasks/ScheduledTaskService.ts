@@ -1682,9 +1682,11 @@ export const layer = Layer.effect(
                 ? "The task's trigger changed before this delivery ran."
                 : webhookPolicyBlock !== undefined
                   ? webhookPolicyBlock
-                  : !active.enabled
-                    ? "The task was paused before this delivery ran."
-                    : null;
+                  : active.schedule.signature === null
+                    ? "The task has no signature to check requests with."
+                    : !active.enabled
+                      ? "The task was paused before this delivery ran."
+                      : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
@@ -3435,7 +3437,7 @@ export const layer = Layer.effect(
               yield* log("rejected_signature", { signatureVerified: false });
             }
             yield* observe("rejected_signature");
-            return { _tag: "rejected_signature" as const };
+            return yield* releaseClaim({ _tag: "rejected_signature" as const });
           }
           const bodyHash = webhookBodyHash(request.body);
           const seen = yield* rememberWebhookBody({
