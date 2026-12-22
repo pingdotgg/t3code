@@ -270,15 +270,30 @@ function WorkspaceColumns(
       keys: headerOnly ? new Set() : new Set(props.detail.map((route) => route.key)),
     });
   const inspector = use(NativeWorkspaceInspectorContext);
-  // Every retained tab has its own split, and a column opened in a hidden one can stay open. Match
-  // any page of this tab, not just the top one: a pushed page registers its inspector only after it
-  // mounts, and the panes under it keep their state.
-  const ownsInspector = props.detail.some((route) => route.key === inspector.routeKey);
-  const showInspector = tabActivity?.active === true && ownsInspector && inspector.visible;
+  const activeDetailKey = props.detail.at(-1)?.key;
+  // Every retained tab has its own split, and a column opened in a hidden one can stay open. The
+  // page that registers an inspector is on top, and its tab keeps it until another page registers:
+  // that happens after a push or pop commits, and letting go in between would close the column.
+  const tabActive = tabActivity?.active === true;
+  const [owned, setOwned] = useState<{ tabActive: boolean; routeKey: string | undefined }>({
+    tabActive,
+    routeKey: undefined,
+  });
+  let ownedRouteKey = owned.routeKey;
+  if (activeDetailKey !== undefined && activeDetailKey === inspector.routeKey)
+    ownedRouteKey = activeDetailKey;
+  // A tab reopens on its own page, which may not be the one it owned.
+  else if (tabActive && !owned.tabActive) ownedRouteKey = undefined;
+  if (owned.tabActive !== tabActive || owned.routeKey !== ownedRouteKey)
+    setOwned({ tabActive, routeKey: ownedRouteKey });
+  const showInspector =
+    tabActive &&
+    inspector.visible &&
+    ownedRouteKey !== undefined &&
+    ownedRouteKey === inspector.routeKey;
   const hideInspector = () => {
     if (showInspector) toggleAuxiliaryPane();
   };
-  const activeDetailKey = props.detail.at(-1)?.key;
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
@@ -444,7 +459,7 @@ function WorkspaceColumns(
         </Stack.Host>
       </Split.Column>
       <InspectorColumnScreens
-        content={ownsInspector ? inspector.content : undefined}
+        content={inspector.content}
         onClose={hideInspector}
         overlay={
           showInspector ? (
