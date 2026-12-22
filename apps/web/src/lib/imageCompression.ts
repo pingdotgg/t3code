@@ -1,7 +1,6 @@
 import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
-  IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
 import { msg } from "gt-react";
 
@@ -16,7 +15,6 @@ import {
   iccProfileIsDisplayP3,
   type ImageSize,
   MAX_IMAGE_METADATA_BYTES,
-  readImageColorSpace,
   renderThumbnail,
   renderThumbnailFromBitmap,
 } from "./imageCanvas";
@@ -25,9 +23,17 @@ import type {
   ImageWorkerResults,
   ImageWorkerTask,
 } from "./imageCompression.worker";
+import {
+  dataUrlLength,
+  type ImageCompressionFailureReason,
+  QUALITY_STEPS,
+  type ReencodeResult,
+  reencodeImageWithinBudget,
+} from "./imageReencoding";
 import { createSharedWorker } from "./sharedWorker";
 
-const MAX_DIMENSION = IMAGE_ATTACHMENT_MAX_EDGE;
+export type { ImageCompressionFailureReason } from "./imageReencoding";
+
 /** Attachment contracts cap names at 255 characters. */
 const MAX_ATTACHMENT_NAME_LENGTH = 255;
 export const MAX_STASH_IMAGE_DATA_URL_CHARS = 1_300_000;
@@ -35,8 +41,6 @@ export const MAX_STASH_IMAGE_DATA_URL_CHARS = 1_300_000;
 export const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
 const MAX_HEIC_DECODE_PIXELS = 64_000_000;
 const MAX_HEIC_TOP_LEVEL_BOXES = 64;
-const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;
-const FALLBACK_SCALE_STEPS = [0.75, 0.55] as const;
 const HEIC_IMAGE_MIME_TYPE = /^image\/hei(?:c|f)$/i;
 const HEIC_IMAGE_EXTENSION = /\.(?:heic|heif)$/i;
 
@@ -47,8 +51,6 @@ export interface CompressedStashImage {
   sizeBytes: number;
   recompressed: boolean;
 }
-
-export type ImageCompressionFailureReason = "too-large" | "unreadable";
 
 export type CompressStashImageResult =
   | { ok: true; image: CompressedStashImage }
@@ -189,12 +191,6 @@ export function readFileAsDataUrl(file: Blob): Promise<string> {
     });
     reader.readAsDataURL(file);
   });
-}
-
-function dataUrlLength(blob: Blob): number {
-  return (
-    `data:${blob.type || "application/octet-stream"};base64,`.length + 4 * Math.ceil(blob.size / 3)
-  );
 }
 
 export function dataUrlToFile(dataUrl: string, name: string, mimeType: string): File {
@@ -370,109 +366,22 @@ async function renderComposerImageThumbnailFromBitmap(
   }
 }
 
-async function encodeWithinBudget(
-  bitmap: ImageBitmap,
-  colorSpace: PredefinedColorSpace,
-  maxDimension: number,
-  budgetChars: number,
-  preferredMimeType?: "image/jpeg",
-): Promise<{ blob: Blob; mimeType: string; imageSize: ImageSize } | null> {
-  const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
-  const width = Math.max(1, Math.round(bitmap.width * scale));
-  const height = Math.max(1, Math.round(bitmap.height * scale));
-  const target = createCanvas(width, height, colorSpace);
-  if (!target) return null;
-
-  // Probe the codec before drawing; JPEG needs a white matte because it has no alpha.
-  const mimeType =
-    preferredMimeType ??
-    ((await encodeCanvas(target.canvas, colorSpace, QUALITY_STEPS[0], "image/webp"))
-      ? "image/webp"
-      : "image/jpeg");
-
-  if (mimeType === "image/jpeg") {
-    target.context.fillStyle = "#ffffff";
-    target.context.fillRect(0, 0, width, height);
-  }
-  target.context.drawImage(bitmap, 0, 0, width, height);
-
-  for (const quality of QUALITY_STEPS) {
-    const encoded = await encodeCanvas(target.canvas, colorSpace, quality, mimeType);
-    if (!encoded) break;
-    if (dataUrlLength(encoded) <= budgetChars) {
-      return { blob: encoded, mimeType, imageSize: { width, height } };
-    }
-  }
-  return null;
-}
-
-type ReencodeResult =
-  | { ok: true; blob: Blob; mimeType: string; imageSize: ImageSize }
-  | { ok: false; reason: ImageCompressionFailureReason };
-
 async function reencodeWithinBudget(
   file: File,
   budgetChars: number,
   preferredMimeType?: "image/jpeg",
   resize = true,
 ): Promise<ReencodeResult> {
-  if (!canRecompress()) {
-    return { ok: false, reason: "too-large" };
-  }
+  if (!canRecompress()) return { ok: false, reason: "too-large" };
 
-  let bitmap: ImageBitmap;
-  let colorSpace: PredefinedColorSpace;
-  try {
-    colorSpace = await readImageColorSpace(file);
-    bitmap = await createImageBitmap(file);
-  } catch {
-    return { ok: false, reason: "unreadable" };
-  }
-
-  try {
-    // Shrink the previous target; using MAX_DIMENSION leaves smaller images unchanged.
-    const originalDimension = Math.max(bitmap.width, bitmap.height);
-    const baseDimension = resize ? Math.min(MAX_DIMENSION, originalDimension) : originalDimension;
-    const targetDimensions = [1, ...FALLBACK_SCALE_STEPS].map((dimensionScale) =>
-      Math.max(1, Math.round(baseDimension * dimensionScale)),
-    );
-    if (!resize && originalDimension > MAX_DIMENSION) {
-      for (const dimensionScale of [1, ...FALLBACK_SCALE_STEPS]) {
-        const targetDimension = Math.max(1, Math.round(MAX_DIMENSION * dimensionScale));
-        if (targetDimension < (targetDimensions.at(-1) ?? Number.POSITIVE_INFINITY)) {
-          targetDimensions.push(targetDimension);
-        }
-      }
-    }
-    let encodeFailed = false;
-    for (const targetDimension of targetDimensions) {
-      let encoded: Awaited<ReturnType<typeof encodeWithinBudget>>;
-      try {
-        encoded = await encodeWithinBudget(
-          bitmap,
-          colorSpace,
-          targetDimension,
-          budgetChars,
-          preferredMimeType,
-        );
-      } catch {
-        encodeFailed = true;
-        continue;
-      }
-      encodeFailed = false;
-      if (encoded) {
-        return {
-          ok: true,
-          blob: encoded.blob,
-          mimeType: encoded.mimeType,
-          imageSize: encoded.imageSize,
-        };
-      }
-    }
-    return { ok: false, reason: encodeFailed ? "unreadable" : "too-large" };
-  } finally {
-    bitmap.close();
-  }
+  const encoded = await runInImageWorker({
+    kind: "reencode",
+    file,
+    budgetChars,
+    preferredMimeType,
+    resize,
+  });
+  return encoded?.value ?? reencodeImageWithinBudget(file, budgetChars, preferredMimeType, resize);
 }
 
 export async function compressImageForStash(

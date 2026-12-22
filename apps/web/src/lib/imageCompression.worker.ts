@@ -5,6 +5,7 @@ import {
   type ImageSize,
   renderThumbnail,
 } from "./imageCanvas";
+import { reencodeImageWithinBudget, type ReencodeResult } from "./imageReencoding";
 
 export type ImageWorkerTask =
   | {
@@ -16,6 +17,13 @@ export type ImageWorkerTask =
     }
   | { kind: "fit"; file: Blob; mimeType: string; quality: number }
   | { kind: "thumbnail"; file: Blob }
+  | {
+      kind: "reencode";
+      file: Blob;
+      budgetChars: number;
+      preferredMimeType: "image/jpeg" | undefined;
+      resize: boolean;
+    }
   | { kind: "heic"; file: Blob }
   | { kind: "decode"; file: Blob };
 
@@ -23,6 +31,7 @@ export interface ImageWorkerResults {
   encode: Blob | null;
   fit: { blob: Blob; imageSize: ImageSize } | null;
   thumbnail: string | null;
+  reencode: ReencodeResult;
   heic: ImageBitmap;
   decode: boolean;
 }
@@ -65,6 +74,13 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
       const blob = await renderThumbnail(task.file, encodeCanvasOnThisThread);
       return blob ? readAsDataUrl(blob) : null;
     }
+    case "reencode":
+      return reencodeImageWithinBudget(
+        task.file,
+        task.budgetChars,
+        task.preferredMimeType,
+        task.resize,
+      );
     case "heic": {
       const { heicTo } = await loadHeicDecoder();
       return heicTo({ blob: task.file, type: "bitmap" });
