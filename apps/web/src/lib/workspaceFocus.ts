@@ -121,7 +121,13 @@ export function createWorkspaceFocusController(doc: Document) {
     keyboardArea = target;
     target.setAttribute("data-workspace-keyboard-focus", "");
   };
+  let busyRecovery: MutationObserver | undefined;
+  const cancelBusyRecovery = () => {
+    busyRecovery?.disconnect();
+    busyRecovery = undefined;
+  };
   const remember = (event: FocusEvent) => {
+    cancelBusyRecovery();
     if (event.target !== keyboardArea) unmarkKeyboardArea();
     // Window activation refocuses the same element; only focus arriving from elsewhere counts.
     const arrived = event.target !== previousTarget;
@@ -326,6 +332,7 @@ export function createWorkspaceFocusController(doc: Document) {
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
+    const busy = lost.closest<HTMLElement>('[inert][aria-busy="true"]');
     const attempt = () => {
       // A requested area is still loading. Focus parked elsewhere would read as the user's
       // choice, so recovery waits for the request to give up.
@@ -337,10 +344,13 @@ export function createWorkspaceFocusController(doc: Document) {
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
-        lost.closest("[inert][data-workspace-scroll-swap]") ||
-        (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
+        lost.closest("[inert][data-workspace-scroll-swap]")
       )
         return;
+      if (isWorkspaceElementVisible(lost) && !lost.matches(":disabled")) {
+        if (busy) lost.focus({ preventScroll: true });
+        return;
+      }
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
         (element) =>
           inSameChat(element) &&
@@ -385,7 +395,20 @@ export function createWorkspaceFocusController(doc: Document) {
         if (doc.activeElement !== dialog) focus("content");
       }
     };
-    requestAnimationFrame(attempt);
+    if (!busy) {
+      requestAnimationFrame(attempt);
+      return;
+    }
+
+    // Saving a queued edit makes the editor inert. Wait for the save or unmount
+    // instead of focusing the wrapper and flashing its keyboard outline.
+    busyRecovery = new MutationObserver(() => {
+      if (busy.isConnected && busy.inert) return;
+      cancelBusyRecovery();
+      attempt();
+    });
+    busyRecovery.observe(busy, { attributes: true, attributeFilter: ["inert"] });
+    busyRecovery.observe(doc.body, { childList: true, subtree: true });
   };
   doc.addEventListener("focusout", recover);
 
@@ -434,6 +457,7 @@ export function createWorkspaceFocusController(doc: Document) {
     schedule();
   };
   const onUserInput = () => {
+    cancelBusyRecovery();
     if (cancelOnInput) cancelRequest();
   };
   const onPointerDown = () => {
@@ -451,6 +475,7 @@ export function createWorkspaceFocusController(doc: Document) {
     focus,
     request,
     dispose: () => {
+      cancelBusyRecovery();
       cancelRequest();
       unmarkKeyboardArea();
       doc.removeEventListener("focusin", remember);
