@@ -3231,6 +3231,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
         | DocumentText.DocumentText
+        | PullRequestService.PullRequestService
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;

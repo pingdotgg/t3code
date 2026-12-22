@@ -549,7 +549,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
     it.effect("links the merge request URL an older self-managed GitLab returns", () =>
       Effect.gen(function* () {
         const url = "http://git.example.test/group/project/merge_requests/183";
-        const harness = yield* makeHarness({
+        const options: HarnessOptions = {
           pullRequests: {
             summary: () => Effect.succeed(makeSummary({ state: "open", number: 183, url })),
           },
@@ -563,13 +563,24 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             provider: SourceControlProviderKind.make("gitlab"),
             displayName: "group/project",
           }),
-        });
+        };
+        const harness = yield* makeHarness(options);
         const linked = { host: "git.example.test", repository: "group/project", number: 183, url };
         const { url: _, ...named } = linked;
         for (const input of [{ url }, named]) {
           expect(yield* harness.call("link_pull_request", input)).toMatchObject(linked);
         }
         expect(yield* Ref.get(harness.commands)).toMatchObject([linked, linked]);
+        // Earlier versions saved the address they built, so a saved link is asked about too.
+        const builtUrl = "http://git.example.test/group/project/-/merge_requests/183";
+        const saved = yield* makeHarness({
+          ...options,
+          thread: makeThread([makeLink(183, { ...named, url: builtUrl })]),
+        });
+        expect(yield* saved.call("link_pull_request", named)).toMatchObject({
+          ...linked,
+          alreadyLinked: true,
+        });
       }),
     );
 

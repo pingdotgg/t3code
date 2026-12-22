@@ -3814,6 +3814,8 @@ export const OrchestrationV2Command = Schema.Union([
     url: TrimmedNonEmptyString,
     source: ThreadPullRequestLinkSource,
     repositoryWebUrl: Schema.optional(TrimmedNonEmptyString),
+    /** `url` was built from a number and may not be the host's address: ask it before linking. */
+    urlIsBuilt: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.unlink"),

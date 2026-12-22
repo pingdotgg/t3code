@@ -166,7 +166,7 @@ export function ThreadPullRequestsScreen() {
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
 
   const setLinked = (
-    reference: { host: string; repository: string; number: number; url: string },
+    reference: { host: string; repository: string; number: number; url: string; urlIsBuilt?: true },
     linked: boolean,
   ) => {
     if (thread === null) return;

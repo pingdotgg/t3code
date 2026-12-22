@@ -16,6 +16,7 @@ import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
+import { readHostUrl } from "../pullRequest/hostPullRequestUrl.ts";
 import * as AttachmentClaims from "./AttachmentClaims.ts";
 import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
@@ -135,6 +136,17 @@ export const withQueuedAttachmentsOnSignOutText = Effect.fn(
   return { ...command, attachments };
 });
 
+/** A client builds a pull request's URL from its number; the thread shows the host's own. */
+const withHostPullRequestUrl = Effect.fn("ThreadMessageIntake.withHostPullRequestUrl")(function* ({
+  urlIsBuilt,
+  ...command
+}: Extract<OrchestrationV2Command, { readonly type: "thread.pull-request.link" }>) {
+  if (urlIsBuilt !== true) return command;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const thread = yield* threads.getThreadShell(command.threadId);
+  return thread === null ? command : yield* readHostUrl(thread.projectId, command);
+});
+
 /**
  * `sender.managesProviders` is whether the caller holds `providers:manage`. RPC authorization
  * has already checked every command whose payload shows a provider sign-out; a queued edit
@@ -149,7 +161,9 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       ? yield* withGuestAttachments(incoming)
       : incoming.type === "queued-run.edit" && !sender.managesProviders
         ? yield* withQueuedAttachmentsOnSignOutText(incoming)
-        : incoming;
+        : incoming.type === "thread.pull-request.link"
+          ? yield* withHostPullRequestUrl(incoming)
+          : incoming;
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;

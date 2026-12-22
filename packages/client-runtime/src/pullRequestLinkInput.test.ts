@@ -86,6 +86,15 @@ describe("resolveLinkPullRequestInput", () => {
         url: "https://github.com/acme/web/pull/42",
       },
     });
+    // A self-managed GitLab's version decides its address, so the server asks before linking.
+    const gitlab = {
+      ...project,
+      webUrl: (number: number) =>
+        changeRequestWebUrl("gitlab", "git.acme.test", "acme/web", number),
+    };
+    expect(
+      resolveLinkPullRequestInput({ reference: "42", project: gitlab, hasProject: () => true }),
+    ).toMatchObject({ link: { host: "git.acme.test", number: 42, urlIsBuilt: true } });
   });
 
   it("links a URL from another repository on a host with a project", () => {

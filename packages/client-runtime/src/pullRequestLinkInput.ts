@@ -68,6 +68,8 @@ interface ResolvedLink {
   readonly repository: string;
   readonly number: number;
   readonly url: string;
+  /** Set when `url` was built from a number for a host that may serve it elsewhere. */
+  readonly urlIsBuilt?: true;
 }
 
 export function resolveLinkPullRequestInput(
@@ -118,21 +120,22 @@ export function resolveLinkPullRequestInput(
     };
   }
   const webUrl = input.project.webUrl(number);
-  const webReference =
-    webUrl === null ? undefined : sourceControlClients.parseChangeRequestUrl(webUrl)?.link;
-  if (webUrl === null || webReference === undefined) {
+  const webReference = webUrl === null ? null : sourceControlClients.parseChangeRequestUrl(webUrl);
+  if (webUrl === null || webReference === null) {
     return {
       error: resolve(
         msg`Paste a full URL; this project's host has no known ${{ changeRequest: input.project.terminology.singular }} URL.`,
       ),
     };
   }
+  const { definition, link } = webReference;
   return {
     link: {
-      host: webReference.host,
-      repository: webReference.repository,
-      number: webReference.number,
+      host: link.host,
+      repository: link.repository,
+      number: link.number,
       url: webUrl,
+      ...(definition.changeRequestUrlVariesOn?.(link.host) ? { urlIsBuilt: true as const } : {}),
     },
   };
 }

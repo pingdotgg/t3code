@@ -16,10 +16,9 @@ import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as PullRequestService from "./PullRequestService.ts";
+import { builtUrlIsUncertain, readHostUrl, withHostUrl } from "./hostPullRequestUrl.ts";
 import {
-  hasUncertainUrl,
   resolveTarget,
-  withHostUrl,
   type PullRequestTarget,
   type PullRequestTargetError,
   type ResolvedTarget,
@@ -151,7 +150,7 @@ const make = Effect.gen(function* () {
         return named !== undefined && threadPullRequestKeysEqual(named, target);
       });
     const key = before ?? target;
-    const uncertainUrl = hasUncertainUrl(input.target, target);
+    const uncertainUrl = input.target.url === undefined && builtUrlIsUncertain(target);
     if (uncertainUrl && before !== undefined) target = withHostUrl(target, before.url);
     const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
     if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
@@ -170,6 +169,12 @@ const make = Effect.gen(function* () {
       wasWatching,
       state,
     });
+    // A new watch takes the address from its own read below.
+    if (uncertainUrl && watching && (wasWatching || before?.snapshot?.state === "merged")) {
+      target = yield* readHostUrl(thread.projectId, target).pipe(
+        Effect.provideService(PullRequestService.PullRequestService, pullRequests),
+      );
+    }
     // A closed snapshot still gets a read below, since the PR may have reopened.
     if (watching && before?.snapshot?.state === "merged") return alreadyEnded("merged");
     // A pending rollup has no failure yet, so any failure the first read finds is news.

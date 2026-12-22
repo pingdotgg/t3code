@@ -52,7 +52,12 @@ export function usePullRequestLinking(environmentId: EnvironmentId | null | unde
       )
     );
   };
-  const changeLink = async (threadRef: ScopedThreadRef, url: string, linked: boolean) => {
+  const changeLink = async (
+    threadRef: ScopedThreadRef,
+    url: string,
+    linked: boolean,
+    urlIsBuilt?: true,
+  ) => {
     const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
     if (
       parsed === undefined ||
@@ -64,7 +69,7 @@ export function usePullRequestLinking(environmentId: EnvironmentId | null | unde
       capabilities: appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId)
         ?.environment.capabilities,
       threadId: threadRef.threadId,
-      reference: { ...parsed, url },
+      reference: { ...parsed, url, ...(urlIsBuilt && { urlIsBuilt }) },
       linked,
     });
     if (mutation === null)

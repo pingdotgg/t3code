@@ -13,6 +13,7 @@ import {
   MessageId,
   RunId,
   RuntimeRequestId,
+  SourceControlProviderKind,
   ThreadId,
   type OrchestrationV2Command,
   type OrchestrationV2ServerCommand,
@@ -44,6 +45,7 @@ import {
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
 
 const dispatchCommand = (command: OrchestrationV2Command, sender = { managesProviders: true }) =>
   ThreadMessageIntake.dispatchCommand(command, sender);
@@ -53,6 +55,23 @@ const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
 }).pipe(
   Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(
+    pullRequestServiceTestLayer({
+      summary: ({ projectId, repository, number }) =>
+        Effect.succeed({
+          provider: SourceControlProviderKind.make("gitlab"),
+          projectId,
+          repository,
+          number,
+          title: "Merge request",
+          url: `http://git.example.test/${repository}/merge_requests/${number}`,
+          state: "open",
+          headBranch: "feature",
+          baseBranch: "main",
+          updatedAt: "2026-08-27T00:00:00.000Z",
+        }),
+    }),
+  ),
 );
 
 function makeIntakeRuntime(captured: Array<OrchestrationV2ServerCommand>) {
@@ -126,6 +145,42 @@ it.effect("claims question uploads and passes readable paths through the V2 requ
     expect(command.answers?.q).toEqual([
       "Selected option",
       `Attached image "screen.png": ${JSON.stringify(path)}`,
+    ]);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("links a merge request a client named by number at its host's own address", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread-link");
+    const captured: Array<OrchestrationV2ServerCommand> = [];
+    const link = {
+      type: "thread.pull-request.link",
+      threadId,
+      host: "git.example.test",
+      repository: "group/project",
+      number: 183,
+      url: "http://git.example.test/group/project/-/merge_requests/183",
+      source: "manual",
+    } as const;
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({
+        events: [threadCreatedEvent("intake:link:thread", makeThread(threadId, now), now)],
+      });
+      for (const command of [
+        { ...link, commandId: CommandId.make("link-number"), urlIsBuilt: true },
+        { ...link, commandId: CommandId.make("link-pasted") },
+      ])
+        yield* dispatchCommand(command).pipe(Effect.result);
+    }).pipe(Effect.provide(makeIntakeRuntime(captured)));
+    expect(captured).toEqual([
+      {
+        ...link,
+        commandId: "link-number",
+        url: "http://git.example.test/group/project/merge_requests/183",
+      },
+      { ...link, commandId: "link-pasted" },
     ]);
   }).pipe(Effect.provide(layerIntakeTest)),
 );

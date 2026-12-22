@@ -38,13 +38,9 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
-import {
-  hasUncertainUrl,
-  resolveTarget,
-  withHostUrl,
-  type ResolvedTarget,
-} from "../../../pullRequest/pullRequestTarget.ts";
+import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
+import { readHostUrl, withHostUrl } from "../../../pullRequest/hostPullRequestUrl.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import { reviewPositionsInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
 import {
@@ -146,7 +142,6 @@ const listCursors = {
 /** Keeps one conversation page near the size of a capped CI log. */
 const CONVERSATION_PAGE_CHARS = 32_000;
 const THREAD_COMMENT_PAGES = 4;
-const LINK_URL_READ_TIMEOUT = "10 seconds";
 /** Diff pages searched for review comment lines; a PR past this is too big to review by line. */
 const REVIEW_DIFF_PAGES = 10;
 
@@ -1075,25 +1070,19 @@ const make = Effect.gen(function* () {
         const existing = threadPullRequestsOf(thread).find((link) =>
           threadPullRequestKeysEqual(link, named),
         );
-        const uncertainUrl = hasUncertainUrl(input, named);
+        // A saved link can hold a built URL too, so it is no proof of the host's address.
+        const target =
+          input.url === undefined
+            ? yield* readHostUrl(
+                thread.projectId,
+                existing === undefined ? named : withHostUrl(named, existing.url),
+              ).pipe(Effect.provideService(PullRequestService.PullRequestService, pullRequests))
+            : named;
         if (existing && existing.source !== "stack-dismissed") {
-          const target = uncertainUrl ? withHostUrl(named, existing.url) : named;
           // The sweep skips settled threads, so a relink is how an agent refreshes a stale state.
           yield* pullRequestSync.requestSync(target);
           return { ...target, alreadyLinked: true, ...next };
         }
-        // An unreadable host still gets its link; a later sync corrects the URL.
-        const summary = uncertainUrl
-          ? yield* pullRequests
-              .summary({
-                projectId: thread.projectId,
-                host: named.host,
-                repository: named.repository,
-                number: named.number,
-              })
-              .pipe(Effect.timeout(LINK_URL_READ_TIMEOUT), Effect.option)
-          : Option.none();
-        const target = Option.isSome(summary) ? withHostUrl(named, summary.value.url) : named;
         const alreadyLinked = yield* engine
           .dispatch({
             type: "thread.pull-request.link",

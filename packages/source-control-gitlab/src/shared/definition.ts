@@ -19,8 +19,9 @@ import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 const CHECKOUT_COMMAND = /^glab\s+mr\s+checkout\s+(.+)$/i;
 // GitLab 12.5 serves merge requests without `/-/`. Without it, an API route or a file below
 // `merge_requests/` would read as one too, so names GitLab reserves are not part of a project path.
+// The leading lookahead refuses line breaks once; a trailing `.*$` would rescan at every match.
 const CHANGE_REQUEST_REFERENCE =
-  /^https?:\/\/[^/?#\s]+\/(?!(?:api|groups)\/)[^/?#\s]+(?:\/(?!(?:-|blame|blob|edit|raw|tree)\/)[^/?#\s]+)+(?:\/-)?\/merge_requests\/(\d+)(?:[/?#].*)?$/i;
+  /^(?=.*$)https?:\/\/[^/?#\s]+\/(?!(?:api|groups)\/)[^/?#\s]+(?:\/(?!(?:-|blame|blob|edit|raw|tree)\/)[^/?#\s]+)+(?:\/-)?\/merge_requests\/(\d+)(?:[/?#]|$)/i;
 
 // Self-managed GitLab runs on any hostname and nests projects in groups.
 const CHANGE_REQUEST_PATH =

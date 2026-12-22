@@ -33,7 +33,7 @@ export function planThreadPullRequestMutation({
 }: {
   capabilities: ExecutionEnvironmentCapabilities | null | undefined;
   threadId: ThreadId;
-  reference: ThreadPullRequestKey & { readonly url: string };
+  reference: ThreadPullRequestKey & { readonly url: string; readonly urlIsBuilt?: true };
   linked: boolean;
 }) {
   const key = normalizeThreadPullRequestKey(reference);

@@ -187,7 +187,7 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
     setSubmitError(null);
     setPending(true);
     const result = await settlePromise(() =>
-      linking.changeLink(threadRef, resolved.link.url, true),
+      linking.changeLink(threadRef, resolved.link.url, true, resolved.link.urlIsBuilt),
     );
     submittingRef.current = false;
     setPending(false);
