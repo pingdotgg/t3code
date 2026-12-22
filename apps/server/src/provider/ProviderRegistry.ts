@@ -1749,7 +1749,9 @@ export const layer = Layer.effect(
         return;
       }
       const instance = live.get(instanceId);
-      if (instance) yield* refreshOneUsage(instance, fresh);
+      if (instance && !skipDrivers.includes(instance.driverKind)) {
+        yield* refreshOneUsage(instance, fresh);
+      }
     });
 
     return {

@@ -528,6 +528,7 @@ it.effect(
   () => {
     let usedPercent = 35;
     let pollCount = 0;
+    let disabled = false;
     const client = HttpClient.make((request) =>
       Effect.sync(() => {
         if (new URL(request.url).pathname.endsWith("/auth-files")) {
@@ -541,6 +542,7 @@ it.effect(
                   auth_index: "a",
                   provider: "codex",
                   email: "first@example.com",
+                  disabled,
                   id_token: { chatgpt_account_id: "account-a" },
                 },
               ],
@@ -697,6 +699,10 @@ it.effect(
         yield* TestClock.adjust("1 minute");
         yield* sources.refreshExcept([ProviderDriverKind.make("codex")]);
         expect((yield* sources.current)[0]?.accounts).toEqual(updated[0]?.accounts);
+        disabled = true;
+        yield* sources.refreshExcept([ProviderDriverKind.make("codex")]);
+        expect((yield* sources.current)[0]?.accounts).toEqual([]);
+        disabled = false;
         yield* sources.refreshExcept([]);
         expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(
           70,

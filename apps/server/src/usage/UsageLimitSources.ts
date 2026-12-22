@@ -67,7 +67,7 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
-    /** Accounts of the given drivers are not read; their last readings stay. */
+    /** Accounts of the given drivers are not read; those a hub still lists keep their readings. */
     readonly refreshExcept: (drivers: ReadonlyArray<ProviderDriverKind>) => Effect.Effect<void>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
@@ -120,18 +120,6 @@ function keepLastGoodReadings(
       }),
     };
   });
-}
-
-function keepSkippedAccounts(
-  source: UsageLimitSourceSnapshot,
-  previous: ReadonlyArray<UsageLimitSourceSnapshot>,
-  skipDrivers: ReadonlyArray<ProviderDriverKind>,
-): UsageLimitSourceSnapshot {
-  if (source.error !== undefined) return source;
-  const kept = previous
-    .find((candidate) => candidate.id === source.id && candidate.endpoint === source.endpoint)
-    ?.accounts.filter((account) => skipDrivers.includes(account.driver));
-  return kept?.length ? { ...source, accounts: [...source.accounts, ...kept] } : source;
 }
 
 function samePlainValue(left: unknown, right: unknown): boolean {
@@ -263,7 +251,16 @@ export const make = Effect.gen(function* () {
       return { ...base, accounts: [], error: missingManagementKey(config) };
     }
     const accounts = yield* api
-      .readAccounts({ url: config.url, managementKey }, skipDrivers)
+      .readAccounts(
+        { url: config.url, managementKey },
+        {
+          drivers: skipDrivers,
+          accounts:
+            (yield* Ref.get(stateRef)).find(
+              (source) => source.id === id && source.endpoint === base.endpoint,
+            )?.accounts ?? [],
+        },
+      )
       .pipe(Effect.result);
     if (accounts._tag === "Failure") {
       yield* Effect.logDebug("usage limit source read failed", { id, cause: accounts.failure });
@@ -288,6 +285,8 @@ export const make = Effect.gen(function* () {
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
+  // A read that skips drivers must not put off the next automatic read of their accounts.
+  const fullReadAt = new Map<string, number>();
   const refreshSources = Effect.fn("UsageLimitSources.refresh")(
     function* (automatic: boolean, skipDrivers: ReadonlyArray<ProviderDriverKind> = []) {
       const settings = yield* settingsService.getSettings.pipe(
@@ -305,11 +304,11 @@ export const make = Effect.gen(function* () {
             automatic && config.kind === "cliproxy"
               ? previous.find((source) => source.id === id)
               : undefined;
-          return last && now - Date.parse(last.checkedAt) < HUB_AUTOMATIC_READ_INTERVAL_MS
-            ? Effect.succeed(last)
-            : readSource(id as UsageLimitSourceId, config, skipDrivers).pipe(
-                Effect.map((source) => keepSkippedAccounts(source, previous, skipDrivers)),
-              );
+          if (last && now - (fullReadAt.get(id) ?? 0) < HUB_AUTOMATIC_READ_INTERVAL_MS) {
+            return Effect.succeed(last);
+          }
+          if (skipDrivers.length === 0) fullReadAt.set(id, now);
+          return readSource(id as UsageLimitSourceId, config, skipDrivers);
         },
         { concurrency: "unbounded" },
       );

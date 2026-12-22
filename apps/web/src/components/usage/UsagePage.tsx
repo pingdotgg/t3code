@@ -432,7 +432,8 @@ export function UsagePage() {
             onChange={(next) => {
               updatePreferences({ hiddenProviders: next });
               const shown = [...hiddenProviders].filter((entry) => !next.includes(entry));
-              if (showingLimits && shown.length > 0) void refreshLimits(false, shown);
+              // Also outside Limits: opening Limits soon after a refresh does not read again.
+              if (shown.length > 0) void refreshLimits(false, shown);
             }}
           />
         </WorkspaceBreadcrumbItem>

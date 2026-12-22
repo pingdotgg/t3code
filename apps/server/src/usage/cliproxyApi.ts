@@ -527,7 +527,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
 
   const readAccounts = Effect.fn("CliproxyApi.readAccounts")(function* (
     hub: CliproxyHub,
-    skipDrivers: ReadonlyArray<ProviderDriverKind> = [],
+    /** Accounts of these drivers keep the reading in `accounts` while the hub still lists them. */
+    skip: {
+      readonly drivers: ReadonlyArray<ProviderDriverKind>;
+      readonly accounts: ReadonlyArray<UsageLimitSourceAccount>;
+    } = { drivers: [], accounts: [] },
   ): Effect.fn.Return<
     {
       readonly accounts: ReadonlyArray<UsageLimitSourceAccount>;
@@ -542,12 +546,22 @@ export const makeCliproxyApi = Effect.gen(function* () {
           : new UsageLimitSourceError({ detail: "The hub could not list accounts." }),
       ),
     );
-    const readable = accounts.flatMap((account) => {
+    const listed = accounts.flatMap((account) => {
       const provider = HUB_PROVIDERS.get(account.provider);
-      return provider && !account.disabled && !skipDrivers.includes(provider.driver)
-        ? [{ account, provider }]
-        : [];
+      return provider && !account.disabled ? [{ account, provider }] : [];
     });
+    const readable = listed.filter(({ provider }) => !skip.drivers.includes(provider.driver));
+    const kept = skip.accounts.filter(
+      (last) =>
+        skip.drivers.includes(last.driver) &&
+        listed.some(
+          ({ account, provider }) =>
+            account.id === last.id &&
+            provider.driver === last.driver &&
+            // Auth file names can be reused for another login.
+            (!account.email || !last.email || account.email === last.email),
+        ),
+    );
     const unreadProviders = [
       ...new Set(
         accounts.flatMap((account) =>
@@ -577,10 +591,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
       { concurrency: 2 },
     );
     return {
-      accounts: readings.map((reading, index) => {
-        const listed = models[index];
-        return listed && Option.isSome(listed) ? { ...reading, models: listed.value } : reading;
-      }),
+      accounts: readings
+        .map((reading, index) => {
+          const routed = models[index];
+          return routed && Option.isSome(routed) ? { ...reading, models: routed.value } : reading;
+        })
+        .concat(kept),
       unreadProviders,
     };
   });
