@@ -383,6 +383,35 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect(
+    "[#62929] a queued message that names its model does not follow a scheduled run queued ahead of it",
+    () => {
+      const t = Thread.ref("queued-behind-queued-schedule");
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.when(
+          Thread.queue(t, "daily check", {
+            modelSelection: claudeModel,
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          }),
+        ),
+        Story.when(Thread.queue(t, "queued reply", { modelSelection: claudeModel })),
+        Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
+        Story.projection(t, (p) => {
+          const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
+          assert.notEqual(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+        }),
+      );
+    },
+  );
 });
 
 describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {
