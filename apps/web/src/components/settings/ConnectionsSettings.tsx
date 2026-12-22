@@ -809,7 +809,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     }
   };
   const requestRevokeOtherClients = () => {
-    if (accessLists !== null && revokesConnectDevices(accessLists)) {
+    if (revokesConnectDevices(accessLists)) {
       requestConnectRevoke(gt`Revoke all other clients?`, handleRevokeOtherDesktopClients);
     } else {
       void handleRevokeOtherDesktopClients();
@@ -1148,6 +1148,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     clientSessions: typeof desktopClientSessions,
   ) => (
     <PairingClientsList
+      environmentId={accessEnvironmentId}
       servedByEnvironment={isPrimaryAccess}
       endpointUrl={desktopServerExposureState?.endpointUrl}
       endpoints={visibleDesktopAdvertisedEndpoints}

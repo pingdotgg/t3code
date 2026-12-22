@@ -1,4 +1,5 @@
 import { useFocusEffect, type StaticScreenProps } from "@react-navigation/native";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   delegatableScopes,
   pairingScopePreset,
@@ -67,7 +68,7 @@ export function SettingsPairingLinkRouteScreen({
     <SettingsScreen title={gt`New pairing link`}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
-        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
@@ -259,11 +260,11 @@ function SharePairingLink({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { lists } = useEnvironmentAccess(environmentId);
+  const { canRead, lists, error } = useEnvironmentAccess(environmentId);
   const options = usePairingShareOptions(environmentId, created.credential);
   const [optionId, setOptionId] = useState<string | null>(null);
   const option = selectPairingShareOption(options, optionId, null);
-  const nowMs = useVisibleSecondClock(true);
+  const nowMs = toServerClock(environmentId, useVisibleSecondClock(true));
   // The list can trail the reply that carried this link, so only its going away means it ended.
   const listed = lists?.pairingLinks.some((link) => link.id === created.id) ?? false;
   const [wasListed, setWasListed] = useState(false);
@@ -305,6 +306,14 @@ function SharePairingLink({
             <Text className="px-2 text-center text-sm text-foreground-muted">{option.detail}</Text>
           )}
         </>
+      )}
+      {canRead && error === null ? null : (
+        <Text className="px-2 text-sm text-foreground-muted">
+          <T>
+            This connection cannot see when the link is used or revoked, so it may already have
+            stopped working.
+          </T>
+        </Text>
       )}
       <SettingsSection
         title={formatExpiresInLabel(created.expiresAt, nowMs, messages)}

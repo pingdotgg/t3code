@@ -15843,7 +15843,7 @@
   "4c036a30f07c7caf": ["Last connected at ", ["time"]],
   "3590f38baae16865": "Not connected yet.",
   "a23b92692940232f": "It disconnects now and needs a new pairing link to connect again.",
-  "971674a5d4c65cfa": "The device has to be approved here before it can connect again.",
+  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
   "6926af8ef81aa40a": "Desktop",
   "e29138233134f2b1": "Mobile",
   "b496347fa0c25ab7": "Tablet",

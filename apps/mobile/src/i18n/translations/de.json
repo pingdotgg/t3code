@@ -14922,7 +14922,6 @@
   "4c036a30f07c7caf": ["Zuletzt verbunden um ", ["time"]],
   "3590f38baae16865": "Noch nicht verbunden.",
   "a23b92692940232f": "Er wird jetzt getrennt und braucht einen neuen Kopplungslink, um sich wieder zu verbinden.",
-  "971674a5d4c65cfa": "Das Gerät muss hier genehmigt werden, bevor es sich erneut verbinden kann.",
   "8d9150851ebc6c50": "Andere gekoppelte Clients brauchen einen neuen Kopplungslink, bevor sie sich wieder verbinden.",
   "8dd67277f2d1cd24": "Die Genehmigung neuer Geräte ist aus, daher kann sich ein widerrufenes Gerät, das bei deinem T3-Connect-Konto angemeldet ist, von selbst wieder verbinden.",
   "2a2edb6abfed5ac8": "Verbinde diese Umgebung, um zu verwalten, wer darauf zugreifen kann.",
@@ -14957,5 +14956,8 @@
   "8f8ba5038bf094fa": [["count"], " s"],
   "3b920b9d4a91546f": "Abgelaufen",
   "8cdd7f00d12998d9": "Läuft gleich ab",
-  "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"]
+  "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"],
+  "414ba0bf9da5e49a": "Diese Verbindung kann nicht sehen, wann der Link verwendet oder widerrufen wird. Er funktioniert also möglicherweise schon nicht mehr.",
+  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann.",
+  "a9ed221624758acd": "Diese Verbindung kann nicht sehen, wann der Link verwendet oder widerrufen wird. Er funktioniert also möglicherweise schon nicht mehr."
 }

@@ -17425,7 +17425,7 @@
   "4c036a30f07c7caf": ["Ostatnio połączono ", ["time"]],
   "3590f38baae16865": "Jeszcze nie połączono.",
   "a23b92692940232f": "Zostanie teraz rozłączony i do ponownego połączenia będzie potrzebował nowego linku parowania.",
-  "971674a5d4c65cfa": "Urządzenie musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
+  "ba804d5da65a41af": "Zostanie teraz rozłączony. Jeśli to inne urządzenie, musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
   "6926af8ef81aa40a": "Komputer stacjonarny",
   "e29138233134f2b1": "Telefon",
   "b496347fa0c25ab7": "Tablet",
@@ -18041,7 +18041,7 @@
       "count",
       "plural",
       {
-        "few": [["count"], " klienty"],
+        "few": [["count"], " klienci"],
         "many": [["count"], " klientów"],
         "one": [["count"], " klient"],
         "other": [["count"], " klientów"]

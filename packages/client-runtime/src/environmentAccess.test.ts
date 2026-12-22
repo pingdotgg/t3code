@@ -5,13 +5,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { BearerConnectionProfile, type ConnectionRoute } from "./connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import {
-  type AccessClientSession,
   connectedPairingEndpoints,
   pairingShareOptions,
   resolveCurrentOriginPairingUrl,
   selectPairingShareOption,
-  sortClientSessions,
-  summarizeAuthorizedClients,
   togglePairingScopeSelection,
 } from "./environmentAccess.ts";
 
@@ -88,28 +85,6 @@ describe("selectPairingShareOption", () => {
     expect(selectPairingShareOption(options, "tailscale-ip:gone", "nope")?.id).toBe(
       "tailscale-ip:http://100.84.12.7:4780",
     );
-  });
-});
-
-describe("sortClientSessions", () => {
-  it("puts the current session first, then connected ones, then newest issued", () => {
-    const session = (sessionId: string, issuedAt: string, current = false, connected = false) =>
-      ({ sessionId, issuedAt, current, connected }) as unknown as AccessClientSession;
-    const sorted = sortClientSessions([
-      session("old", "2026-01-01T00:00:00.000Z"),
-      session("connected", "2026-01-02T00:00:00.000Z", false, true),
-      session("new", "2026-01-03T00:00:00.000Z"),
-      session("current", "2025-12-01T00:00:00.000Z", true),
-    ]);
-    expect(sorted.map((entry) => entry.sessionId)).toEqual(["current", "connected", "new", "old"]);
-  });
-});
-
-describe("summarizeAuthorizedClients", () => {
-  it("shows loading, not zero clients, until the access snapshot arrives", () => {
-    expect(summarizeAuthorizedClients(null, true)).toBe("Loading…");
-    expect(summarizeAuthorizedClients(null, false)).toBeNull();
-    expect(summarizeAuthorizedClients({ sessions: [], links: [] }, false)).toBe("0 clients");
   });
 });
 

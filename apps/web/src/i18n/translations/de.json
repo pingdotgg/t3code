@@ -16101,7 +16101,7 @@
   "4c036a30f07c7caf": ["Zuletzt verbunden um ", ["time"]],
   "3590f38baae16865": "Noch nicht verbunden.",
   "a23b92692940232f": "Er wird jetzt getrennt und braucht einen neuen Kopplungslink, um sich wieder zu verbinden.",
-  "971674a5d4c65cfa": "Das Gerät muss hier genehmigt werden, bevor es sich erneut verbinden kann.",
+  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann.",
   "6926af8ef81aa40a": "Desktop",
   "e29138233134f2b1": "Mobilgerät",
   "b496347fa0c25ab7": "Tablet",

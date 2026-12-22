@@ -78,7 +78,7 @@ function sortPairingLinks(links: ReadonlyArray<AccessPairingLink>) {
     .map(({ link }) => link);
 }
 
-export function sortClientSessions(sessions: ReadonlyArray<AccessClientSession>) {
+function sortClientSessions(sessions: ReadonlyArray<AccessClientSession>) {
   if (sessions.length < 2) return [...sessions];
   return sessions
     .map((session) => ({ session, time: Date.parse(session.issuedAt) }))
@@ -241,11 +241,15 @@ export function canRevokeOtherClients(
 export const isConnectClientSession = (session: Pick<AccessClientSession, "subject">): boolean =>
   session.subject === CLOUD_CONNECT_SESSION_SUBJECT;
 
-/** Whether "revoke all others" cuts off T3 Connect devices, which may sign straight back in. */
+/**
+ * Whether "revoke all others" cuts off T3 Connect devices, which may sign straight back in. While
+ * the lists are unknown, it may.
+ */
 export function revokesConnectDevices(
-  lists: Pick<EnvironmentAccessLists, "clientSessions" | "connectDevices">,
+  lists: Pick<EnvironmentAccessLists, "clientSessions" | "connectDevices"> | null,
 ): boolean {
   return (
+    lists === null ||
     (lists.connectDevices?.length ?? 0) > 0 ||
     lists.clientSessions.some((session) => !session.current && isConnectClientSession(session))
   );
@@ -260,8 +264,14 @@ export function revokeClientConsequence(
   if (!isConnectClientSession(session)) {
     return resolve(msg("It disconnects now and needs a new pairing link to connect again."));
   }
+  // The host keeps this device's own approval when it revokes another of its sessions, and the
+  // list does not say which sessions share a device.
   return approvalRequired === true
-    ? resolve(msg("The device has to be approved here before it can connect again."))
+    ? resolve(
+        msg(
+          "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
+        ),
+      )
     : connectDeviceReturnsWarning(resolve);
 }
 
@@ -273,7 +283,7 @@ export function revokeOtherClientsConsequence(
   const consequence = resolve(
     msg("Other paired clients will need a new pairing link before reconnecting."),
   );
-  return lists !== null && revokesConnectDevices(lists) && approvalRequired !== true
+  return revokesConnectDevices(lists) && approvalRequired !== true
     ? `${consequence}\n\n${connectDeviceReturnsWarning(resolve)}`
     : consequence;
 }

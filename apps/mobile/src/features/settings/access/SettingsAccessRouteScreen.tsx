@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   type AccessClientSession,
   type AccessPairingLink,
@@ -249,6 +250,7 @@ function EnvironmentAccess({
                 ) : null
               ) : (
                 <PairingLinkRows
+                  environmentId={environmentId}
                   links={lists.pairingLinks}
                   canRevoke={access.canWrite}
                   revoking={revoking}
@@ -324,6 +326,7 @@ function EnvironmentAccess({
 
 /** Ticks on its own, so counting down does not redraw the clients. */
 function PairingLinkRows(props: {
+  readonly environmentId: EnvironmentId;
   readonly links: ReadonlyArray<AccessPairingLink>;
   readonly canRevoke: boolean;
   readonly revoking: string | null;
@@ -331,7 +334,7 @@ function PairingLinkRows(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const nowMs = useVisibleSecondClock(props.links.length > 0);
+  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(props.links.length > 0));
   const links = props.links.filter((link) => Date.parse(link.expiresAt) > nowMs);
   if (links.length === 0) return <SectionNote>{gt`No pairing links.`}</SectionNote>;
   return links.map((link) => (

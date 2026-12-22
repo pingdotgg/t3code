@@ -20,6 +20,7 @@ import {
   selectPairingShareOption,
   togglePairingScopeSelection,
 } from "@t3tools/client-runtime/environment-access";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   formatElapsedDurationLabel,
@@ -79,6 +80,12 @@ import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+/** The server stamps expiry and connection times, so they are read against its clock. */
+function useServerNowSecond(environmentId: EnvironmentId | null): number {
+  const nowMs = useNowSecond();
+  return environmentId === null ? nowMs : toServerClock(environmentId, nowMs);
+}
+
 function AccessScopeSummary({
   scopes,
   label,
@@ -135,6 +142,7 @@ function endpointRowClassName(isAvailable: boolean) {
 }
 
 type PairingLinkListRowProps = {
+  environmentId: EnvironmentId | null;
   pairingLink: AccessPairingLink;
   credential: string | undefined;
   defaultShareOpen: boolean;
@@ -149,6 +157,7 @@ type PairingLinkListRowProps = {
 };
 
 const PairingLinkListRow = memo(function PairingLinkListRow({
+  environmentId,
   pairingLink,
   credential,
   defaultShareOpen,
@@ -162,7 +171,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
 }: PairingLinkListRowProps) {
   const gt = useGT();
   const m = useMessages();
-  const nowMs = useNowSecond();
+  const nowMs = useServerNowSecond(environmentId);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const expiresAtMs = new Date(pairingLink.expiresAt).getTime();
   const [isRevealDialogOpen, setIsRevealDialogOpen] = useState(false);
@@ -493,14 +502,21 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   );
 });
 
-function ConnectedDurationTooltip({ lastConnectedAt }: { lastConnectedAt: string }) {
+function ConnectedDurationTooltip({
+  environmentId,
+  lastConnectedAt,
+}: {
+  environmentId: EnvironmentId | null;
+  lastConnectedAt: string;
+}) {
   const gt = useGT();
   const m = useMessages();
-  const nowMs = useNowSecond();
+  const nowMs = useServerNowSecond(environmentId);
   return gt`Connected for ${{ duration: formatElapsedDurationLabel(lastConnectedAt, nowMs, m) }}`;
 }
 
 type ConnectedClientListRowProps = {
+  environmentId: EnvironmentId | null;
   clientSession: AccessClientSession;
   revokingClientSessionId: string | null;
   onRevokeSession: (sessionId: AccessClientSession["sessionId"]) => void;
@@ -508,6 +524,7 @@ type ConnectedClientListRowProps = {
 };
 
 const ConnectedClientListRow = memo(function ConnectedClientListRow({
+  environmentId,
   clientSession,
   revokingClientSessionId,
   onRevokeSession,
@@ -535,7 +552,10 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
               tooltipText={statusLabel}
               tooltipContent={
                 isLive && lastConnectedAt ? (
-                  <ConnectedDurationTooltip lastConnectedAt={lastConnectedAt} />
+                  <ConnectedDurationTooltip
+                    environmentId={environmentId}
+                    lastConnectedAt={lastConnectedAt}
+                  />
                 ) : null
               }
               dotClassName={isLive ? "bg-success" : "bg-muted-foreground/30"}
@@ -830,6 +850,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
 });
 
 type PairingClientsListProps = {
+  environmentId: EnvironmentId | null;
   servedByEnvironment: boolean;
   endpointUrl: string | null | undefined;
   endpoints: ReadonlyArray<AdvertisedEndpoint>;
@@ -847,6 +868,7 @@ type PairingClientsListProps = {
 };
 
 export const PairingClientsList = memo(function PairingClientsList({
+  environmentId,
   servedByEnvironment,
   endpointUrl,
   endpoints,
@@ -868,6 +890,7 @@ export const PairingClientsList = memo(function PairingClientsList({
     <>
       {pairingLinks.map((pairingLink) => (
         <PairingLinkListRow
+          environmentId={environmentId}
           key={pairingLink.id}
           pairingLink={pairingLink}
           credential={createdPairingCredentials.get(pairingLink.id)}
@@ -884,6 +907,7 @@ export const PairingClientsList = memo(function PairingClientsList({
 
       {clientSessions.map((clientSession) => (
         <ConnectedClientListRow
+          environmentId={environmentId}
           key={clientSession.sessionId}
           clientSession={clientSession}
           revokingClientSessionId={revokingClientSessionId}

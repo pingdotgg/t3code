@@ -15986,7 +15986,7 @@
       "count",
       "plural",
       {
-        "few": [["count"], " klienty"],
+        "few": [["count"], " klienci"],
         "many": [["count"], " klientów"],
         "one": [["count"], " klient"],
         "other": [["count"], " klientów"]
@@ -16024,7 +16024,6 @@
   "4c036a30f07c7caf": ["Ostatnio połączono ", ["time"]],
   "3590f38baae16865": "Jeszcze nie połączono.",
   "a23b92692940232f": "Zostanie teraz rozłączony i do ponownego połączenia będzie potrzebował nowego linku parowania.",
-  "971674a5d4c65cfa": "Urządzenie musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
   "8d9150851ebc6c50": "Inni sparowani klienci przed ponownym połączeniem będą potrzebowali nowego linku parowania.",
   "8dd67277f2d1cd24": "Zatwierdzanie nowych urządzeń jest wyłączone, więc odwołane urządzenie zalogowane do Twojego konta T3 Connect może połączyć się ponownie samodzielnie.",
   "2a2edb6abfed5ac8": "Połącz to środowisko, aby zarządzać tym, kto ma do niego dostęp.",
@@ -16055,5 +16054,8 @@
   "8f8ba5038bf094fa": [["count"], "s"],
   "3b920b9d4a91546f": "Wygasło",
   "8cdd7f00d12998d9": "Wygasa za chwilę",
-  "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]]
+  "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]],
+  "414ba0bf9da5e49a": "To połączenie nie widzi, kiedy link zostanie użyty lub unieważniony, więc link może już nie działać.",
+  "ba804d5da65a41af": "Zostanie teraz rozłączony. Jeśli to inne urządzenie, musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
+  "a9ed221624758acd": "To połączenie nie widzi, kiedy link zostanie użyty lub unieważniony, więc link może już nie działać."
 }

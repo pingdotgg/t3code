@@ -1,3 +1,4 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   delegatableScopes,
   pairingScopePreset,
@@ -241,11 +242,11 @@ function SharePairingLink({
   readonly onEnded: () => void;
 }) {
   const m = useMessages();
-  const { lists } = useEnvironmentAccess(environmentId);
+  const { canRead, lists, error } = useEnvironmentAccess(environmentId);
   const options = usePairingShareOptions(environmentId, created.credential);
   const [optionId, setOptionId] = useState<string | null>(null);
   const option = selectPairingShareOption(options, optionId, null);
-  const nowMs = useSecondClock(true);
+  const nowMs = toServerClock(environmentId, useSecondClock(true));
   // The list can trail the reply that carried this link, so only its going away means it ended.
   const listed = lists?.pairingLinks.some((link) => link.id === created.id) ?? false;
   const [wasListed, setWasListed] = useState(false);
@@ -291,6 +292,15 @@ function SharePairingLink({
             <Note>{option.detail}</Note>
           )}
         </>
+      )}
+      {canRead && error === null ? null : (
+        <Note>
+          {m(
+            msg(
+              "This connection cannot see when the link is used or revoked, so it may already have stopped working.",
+            ),
+          )}
+        </Note>
       )}
       <GroupedSection
         title={formatExpiresInLabel(created.expiresAt, nowMs, m)}

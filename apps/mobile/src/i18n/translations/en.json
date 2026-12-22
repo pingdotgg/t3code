@@ -14642,7 +14642,6 @@
   "4c036a30f07c7caf": ["Last connected at ", ["time"]],
   "3590f38baae16865": "Not connected yet.",
   "a23b92692940232f": "It disconnects now and needs a new pairing link to connect again.",
-  "971674a5d4c65cfa": "The device has to be approved here before it can connect again.",
   "8d9150851ebc6c50": "Other paired clients will need a new pairing link before reconnecting.",
   "8dd67277f2d1cd24": "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
   "2a2edb6abfed5ac8": "Connect this environment to manage who can access it.",
@@ -14671,5 +14670,8 @@
   "8f8ba5038bf094fa": [["count"], "s"],
   "3b920b9d4a91546f": "Expired",
   "8cdd7f00d12998d9": "Expires in a moment",
-  "6d29eb163aa86dc7": ["Expires in ", ["duration"]]
+  "6d29eb163aa86dc7": ["Expires in ", ["duration"]],
+  "414ba0bf9da5e49a": "This connection cannot see when the link is used or revoked, so it may already have stopped working.",
+  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
+  "a9ed221624758acd": "This connection cannot see when the link is used or revoked, so it may already have stopped working."
 }

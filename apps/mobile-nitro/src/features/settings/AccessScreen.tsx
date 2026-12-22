@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   type AccessClientSession,
   type AccessPairingLink,
@@ -236,6 +237,7 @@ function EnvironmentAccess({
             ) : null}
             {!access.canRead ? null : lists !== null ? (
               <PairingLinkRows
+                environmentId={environmentId}
                 links={lists.pairingLinks}
                 canRevoke={access.canWrite}
                 revoking={revoking}
@@ -311,6 +313,7 @@ function EnvironmentAccess({
 
 /** Ticks on its own, so counting down does not redraw the clients. */
 function PairingLinkRows(props: {
+  readonly environmentId: EnvironmentId;
   readonly links: ReadonlyArray<AccessPairingLink>;
   readonly canRevoke: boolean;
   readonly revoking: string | null;
@@ -318,7 +321,8 @@ function PairingLinkRows(props: {
 }) {
   const m = useMessages();
   const focused = useIsFocused();
-  const nowMs = useSecondClock(focused && props.links.length > 0);
+  const clockMs = useSecondClock(focused && props.links.length > 0);
+  const nowMs = toServerClock(props.environmentId, clockMs);
   const links = props.links.filter((link) => Date.parse(link.expiresAt) > nowMs);
   if (links.length === 0) return <TextBlock lines={[m(msg("No pairing links."))]} />;
   return (
@@ -330,7 +334,7 @@ function PairingLinkRows(props: {
           title={link.label ?? m(msg("Pairing link"))}
           subtitle={[
             // The clock reads 0 while the page is covered; nothing shows the countdown then.
-            nowMs === 0 ? null : formatExpiresInLabel(link.expiresAt, nowMs, m),
+            clockMs === 0 ? null : formatExpiresInLabel(link.expiresAt, nowMs, m),
             accessScopeCountLabel(link.scopes, m),
           ]
             .filter((part) => part !== null)

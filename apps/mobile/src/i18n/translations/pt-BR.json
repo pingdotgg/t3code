@@ -14869,7 +14869,6 @@
   "4c036a30f07c7caf": ["Última conexão às ", ["time"]],
   "3590f38baae16865": "Ainda não conectado.",
   "a23b92692940232f": "Ele é desconectado agora e vai precisar de um novo link de pareamento para se conectar de novo.",
-  "971674a5d4c65cfa": "O dispositivo precisa ser aprovado aqui antes de poder se conectar novamente.",
   "8d9150851ebc6c50": "Os outros clientes pareados vão precisar de um novo link de pareamento para se reconectar.",
   "8dd67277f2d1cd24": "A aprovação de novos dispositivos está desativada, então um dispositivo revogado conectado à sua conta T3 Connect pode se conectar novamente sozinho.",
   "2a2edb6abfed5ac8": "Conecte este ambiente para gerenciar quem pode acessá-lo.",
@@ -14904,5 +14903,8 @@
   "8f8ba5038bf094fa": [["count"], "s"],
   "3b920b9d4a91546f": "Expirado",
   "8cdd7f00d12998d9": "Expira em instantes",
-  "6d29eb163aa86dc7": ["Expira em ", ["duration"]]
+  "6d29eb163aa86dc7": ["Expira em ", ["duration"]],
+  "414ba0bf9da5e49a": "Esta conexão não consegue ver quando o link é usado ou revogado, então ele pode já ter parado de funcionar.",
+  "ba804d5da65a41af": "Ele é desconectado agora. Se for outro dispositivo, precisa ser aprovado aqui antes de poder se conectar novamente.",
+  "a9ed221624758acd": "Esta conexão não consegue ver quando o link é usado ou revogado, então ele pode já ter parado de funcionar."
 }

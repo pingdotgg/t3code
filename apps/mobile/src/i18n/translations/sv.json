@@ -14728,7 +14728,6 @@
   "4c036a30f07c7caf": ["Senast ansluten ", ["time"]],
   "3590f38baae16865": "Inte ansluten än.",
   "a23b92692940232f": "Den kopplas från nu och behöver en ny parkopplingslänk för att ansluta igen.",
-  "971674a5d4c65cfa": "Enheten måste godkännas här innan den kan ansluta igen.",
   "8d9150851ebc6c50": "Andra parkopplade klienter behöver en ny parkopplingslänk innan de kan återansluta.",
   "8dd67277f2d1cd24": "Godkännande för nya enheter är avstängt, så en återkallad enhet som är inloggad på ditt T3 Connect-konto kan ansluta igen på egen hand.",
   "2a2edb6abfed5ac8": "Anslut miljön för att hantera vem som har åtkomst till den.",
@@ -14766,5 +14765,8 @@
   "8f8ba5038bf094fa": [["count"], " s"],
   "3b920b9d4a91546f": "Utgången",
   "8cdd7f00d12998d9": "Går ut om ett ögonblick",
-  "6d29eb163aa86dc7": ["Går ut om ", ["duration"]]
+  "6d29eb163aa86dc7": ["Går ut om ", ["duration"]],
+  "414ba0bf9da5e49a": "Den här anslutningen kan inte se när länken används eller återkallas, så den kan redan ha slutat fungera.",
+  "ba804d5da65a41af": "Den kopplas från nu. Om det är en annan enhet måste den godkännas här innan den kan ansluta igen.",
+  "a9ed221624758acd": "Den här anslutningen kan inte se när länken används eller återkallas, så den kan redan ha slutat fungera."
 }

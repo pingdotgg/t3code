@@ -14930,7 +14930,6 @@
   "4c036a30f07c7caf": ["Dernière connexion à ", ["time"]],
   "3590f38baae16865": "Pas encore connecté.",
   "a23b92692940232f": "Il est déconnecté immédiatement et aura besoin d’un nouveau lien d’appairage pour se reconnecter.",
-  "971674a5d4c65cfa": "L’appareil doit être approuvé ici avant de pouvoir se reconnecter.",
   "8d9150851ebc6c50": "Les autres clients appairés auront besoin d’un nouveau lien d’appairage avant de se reconnecter.",
   "8dd67277f2d1cd24": "L’approbation des nouveaux appareils est désactivée : un appareil révoqué connecté à votre compte T3 Connect peut donc se reconnecter de lui-même.",
   "2a2edb6abfed5ac8": "Connectez cet environnement pour gérer qui peut y accéder.",
@@ -14965,5 +14964,8 @@
   "8f8ba5038bf094fa": [["count"], " s"],
   "3b920b9d4a91546f": "Expiré",
   "8cdd7f00d12998d9": "Expire dans un instant",
-  "6d29eb163aa86dc7": ["Expire dans ", ["duration"]]
+  "6d29eb163aa86dc7": ["Expire dans ", ["duration"]],
+  "414ba0bf9da5e49a": "Cette connexion ne peut pas voir quand le lien est utilisé ou révoqué : il ne fonctionne peut-être déjà plus.",
+  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter.",
+  "a9ed221624758acd": "Cette connexion ne peut pas voir quand le lien est utilisé ou révoqué : il ne fonctionne peut-être déjà plus."
 }
