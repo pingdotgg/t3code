@@ -12,6 +12,7 @@ import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
+import { isRunningCheck, isWaitingCheck } from "@t3tools/client-runtime/pull-request-checks";
 import {
   allowedPullRequestUpdateMethods,
   canPerformPullRequestAction,
@@ -322,15 +323,6 @@ export function classifyPullRequestChecks(
     return "pending";
   }
   return "passing";
-}
-
-/** A pending check that has not started: queued for a runner or held for approval. */
-export function isWaitingCheck(check: Pick<PullRequestCheck, "status" | "waiting">): boolean {
-  return check.status === "pending" && check.waiting === true;
-}
-
-export function isRunningCheck(check: Pick<PullRequestCheck, "status" | "waiting">): boolean {
-  return check.status === "pending" && check.waiting !== true;
 }
 
 /** The check the summary names first: one needing action, then running, then waiting. */

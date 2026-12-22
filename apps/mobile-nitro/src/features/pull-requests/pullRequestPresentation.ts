@@ -2,6 +2,7 @@ import {
   allowedPullRequestMergeMethods,
   type PullRequestActionSubject,
 } from "@t3tools/client-runtime/pull-request-actions";
+import { isRunningCheck } from "@t3tools/client-runtime/pull-request-checks";
 import type {
   PullRequestActivity,
   PullRequestCheck,
@@ -163,7 +164,7 @@ export function pullRequestChecksSummary(
     } as const;
   if (pending)
     return {
-      title: checks.some((check) => check.status === "pending" && check.waiting !== true)
+      title: checks.some(isRunningCheck)
         ? resolve(msg("Checks running"))
         : resolve(msg("Checks waiting")),
       count: resolve(

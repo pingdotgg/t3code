@@ -34,7 +34,7 @@ import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { isRunningCheck, isWaitingCheck } from "./pullRequestDetail.logic";
+import { isRunningCheck, isWaitingCheck } from "@t3tools/client-runtime/pull-request-checks";
 import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
 import {
