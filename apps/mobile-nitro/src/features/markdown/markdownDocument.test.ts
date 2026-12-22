@@ -375,6 +375,11 @@ describe("a streaming reply", () => {
       'href="https://example.com/a">this</a> and https://example.com/b.',
     ].join("\n\n"),
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
+    "comparisons, multiline HTML tags, and comments across fences": [
+      "Check a<b and a<b && c>d.",
+      'Link: <a\nhref="https://example.com">Docs</a> and [API](https://example.com/users/<id>/details).',
+      "<!--\n[ref]: https://example.com -->\nKEEP ME",
+    ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -411,5 +416,34 @@ describe("a streaming reply", () => {
       "src/index.ts",
       "src/other.ts",
     ]);
+  });
+
+  it("rewrites inline HTML edge cases without corrupting comments, links, images, or containers", () => {
+    expect(markdownWithHtml("<!--\n[ref]: https://example.com -->\nKEEP ME\n<!-- end -->")).toBe(
+      "\nKEEP ME\n",
+    );
+    expect(markdownWithHtml("<!--\n```js\nconst x = 1;\n```\n-->\nvisible")).toBe("\nvisible");
+    expect(markdownWithHtml("[API](https://example.com/users/<id>/details)")).toBe(
+      "[API](https://example.com/users/<id>/details)",
+    );
+    expect(markdownWithHtml('<a href="https://example.com">first\n\nsecond</a>')).toBe(
+      "first\n\nsecond",
+    );
+    expect(markdownWithHtml("A<summary-note>B</summary-note>C <p-label>D</p-label>")).toBe("ABC D");
+    expect(markdownWithHtml("> first<br>second")).toBe("> first  \n> second");
+    expect(markdownWithHtml("- first<br>second")).toBe("- first  \n  second");
+    expect(markdownWithHtml("> first<p>second</p>")).toBe("> first\n>\n> second\n>\n> ");
+    expect(markdownWithHtml('<a href="https://example.com">one<br>two</a>')).toBe(
+      "[one two](<https://example.com>)",
+    );
+    expect(markdownWithHtml('<img src="https://example.com/a.png" alt="&lt;br&gt;">')).toBe(
+      "![<br>](<https://example.com/a.png>)",
+    );
+    expect(markdownWithHtml("![<kbd>](https://example.com/a.png)")).toBe(
+      "![<kbd>](https://example.com/a.png)",
+    );
+    expect(markdownWithHtml('Link: <a\nhref="https://example.com">Docs</a>')).toBe(
+      "Link: [Docs](<https://example.com>)",
+    );
   });
 });

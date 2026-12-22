@@ -469,6 +469,90 @@ interface ParsedImageToken {
   readonly image: MarkdownImage;
 }
 
+function parseInlineLinkTail(
+  text: string,
+  openParen: number,
+): {
+  readonly end: number;
+  readonly destStart: number;
+  readonly destEnd: number;
+  readonly angled: boolean;
+  readonly url: string;
+} | null {
+  let pos = openParen + 1;
+  while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
+  if (pos >= text.length) return null;
+
+  let url = "";
+  let destStart = pos;
+  let destEnd = pos;
+  let angled = false;
+  if (text[pos] === "<") {
+    angled = true;
+    pos += 1;
+    destStart = pos;
+    while (pos < text.length && text[pos] !== ">" && text[pos] !== "\n" && text[pos] !== "\r") {
+      if (text[pos] === "\\" && pos + 1 < text.length) {
+        pos += 2;
+        continue;
+      }
+      pos += 1;
+    }
+    if (text[pos] !== ">") return null;
+    destEnd = pos;
+    url = text.slice(destStart, destEnd).trim();
+    pos += 1;
+  } else {
+    destStart = pos;
+    let parenDepth = 0;
+    while (pos < text.length) {
+      const ch = text[pos]!;
+      if (ch === "\\" && pos + 1 < text.length) {
+        pos += 2;
+        continue;
+      }
+      if (ch === "(") {
+        parenDepth += 1;
+      } else if (ch === ")") {
+        if (parenDepth === 0) break;
+        parenDepth -= 1;
+      } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+        break;
+      }
+      pos += 1;
+    }
+    destEnd = pos;
+    url = text.slice(destStart, destEnd);
+  }
+
+  if (url.length === 0) return null;
+  const afterDest = pos;
+  while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
+
+  // Optional title: "..." or '...' or (...)
+  if (pos < text.length && text[pos] !== ")") {
+    if (pos === afterDest) return null;
+    const openQuote = text[pos]!;
+    const closeQuote =
+      openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
+    if (closeQuote === null) return null;
+    pos += 1;
+    while (pos < text.length && text[pos] !== closeQuote) {
+      if (text[pos] === "\\" && pos + 1 < text.length) {
+        pos += 2;
+        continue;
+      }
+      pos += 1;
+    }
+    if (text[pos] !== closeQuote) return null;
+    pos += 1;
+    while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
+  }
+
+  if (text[pos] !== ")") return null;
+  return { end: pos + 1, destStart, destEnd, angled, url };
+}
+
 /** Parses one `![alt](dest "title")` or `![alt][ref]` starting at `start` (where `text[start] === '!'`). */
 function parseMarkdownImageAt(
   text: string,
@@ -497,82 +581,15 @@ function parseMarkdownImageAt(
 
   // Inline destination: ![alt](...)
   if (text[pos] === "(") {
-    pos += 1;
-    while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
-    if (pos >= text.length) return null;
-
-    let url = "";
-    let destStart = pos;
-    let destEnd = pos;
-    let angled = false;
-    if (text[pos] === "<") {
-      angled = true;
-      pos += 1;
-      destStart = pos;
-      while (pos < text.length && text[pos] !== ">" && text[pos] !== "\n" && text[pos] !== "\r") {
-        if (text[pos] === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        pos += 1;
-      }
-      if (text[pos] !== ">") return null;
-      destEnd = pos;
-      url = text.slice(destStart, destEnd).trim();
-      pos += 1;
-    } else {
-      destStart = pos;
-      let parenDepth = 0;
-      while (pos < text.length) {
-        const ch = text[pos]!;
-        if (ch === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        if (ch === "(") {
-          parenDepth += 1;
-        } else if (ch === ")") {
-          if (parenDepth === 0) break;
-          parenDepth -= 1;
-        } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-          break;
-        }
-        pos += 1;
-      }
-      destEnd = pos;
-      url = text.slice(destStart, destEnd);
-    }
-
-    if (url.length === 0) return null;
-    while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
-
-    // Optional title: "..." or '...' or (...)
-    if (pos < text.length && text[pos] !== ")") {
-      const openQuote = text[pos]!;
-      const closeQuote =
-        openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
-      if (closeQuote === null) return null;
-      pos += 1;
-      while (pos < text.length && text[pos] !== closeQuote) {
-        if (text[pos] === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        pos += 1;
-      }
-      if (text[pos] !== closeQuote) return null;
-      pos += 1;
-      while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
-    }
-
-    if (text[pos] !== ")") return null;
+    const tail = parseInlineLinkTail(text, pos);
+    if (tail === null) return null;
     return {
       start,
-      end: pos + 1,
-      destStart,
-      destEnd,
-      angled,
-      image: { alt, url: imageDestination(url) },
+      end: tail.end,
+      destStart: tail.destStart,
+      destEnd: tail.destEnd,
+      angled: tail.angled,
+      image: { alt, url: imageDestination(tail.url) },
     };
   }
 
@@ -1020,6 +1037,11 @@ const MAY_HOLD_HTML = /<(?:!--|\/?[a-z])/i;
 const AUTOLINK = /<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>/iy;
 const HTML_INLINE_TAG =
   /<\/[a-z][a-z0-9-]*[ \t]*>|<[a-z][a-z0-9-]*(?:[ \t]+[a-z_:][a-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>/iy;
+const HTML_TAG_NAME = /<\/?[a-z][a-z0-9-]*/iy;
+const HTML_ATTR_NAME = /[a-z_:][a-z0-9_.:-]*/iy;
+const HTML_ATTR_UNQUOTED = /[^\s"'=<>`]+/y;
+const HTML_LINE_BLOCK_BREAK =
+  /^(?:`{3,}(?![^`\r\n]*`)|~{3,}|#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$|>|(?:[-+*]|1[.)])(?:[ \t]|$))/;
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;
 const RUBY_TAG = /^<\/?(?:ruby|rt|rp)[\s/>]/i;
 const RUBY_TAGS = /(?:<\/?(?:ruby|rt|rp)(?:[\s/][^>]*)?>)*/iy;
@@ -1041,7 +1063,117 @@ const escapeLinkLabel = (text: string): string =>
     )
     .replace(/\\+$/, (s) => (s.length % 2 ? `${s}\\` : s));
 
-type HtmlToken = readonly [start: number, end: number, tag: string, inTableCell: boolean];
+function lineContinuationPrefix(
+  line: string,
+  inContainer: boolean,
+): { readonly cont: string; readonly blank: string; readonly quoteDepth: number } {
+  if (!inContainer) return { cont: "", blank: "", quoteDepth: 0 };
+  let pos = 0;
+  let cont = "";
+  let blank = "";
+  let quoteDepth = 0;
+  for (;;) {
+    const rest = line.slice(pos);
+    const q = /^[ \t]*>[ \t]?/.exec(rest);
+    if (q) {
+      cont += q[0];
+      blank = cont.trimEnd();
+      quoteDepth += 1;
+      pos += q[0].length;
+      continue;
+    }
+    const list = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/.exec(rest);
+    if (list) {
+      cont += " ".repeat(columnWidth(list[0]));
+      pos += list[0].length;
+      continue;
+    }
+    break;
+  }
+  const indent = /^[ \t]+/.exec(line.slice(pos));
+  if (indent && (pos === 0 || columnWidth(indent[0]) >= 2)) {
+    cont += " ".repeat(columnWidth(indent[0]));
+  }
+  return { cont, blank, quoteDepth };
+}
+
+function advanceMultilineTagLine(scan: string, at: number, quoteDepth: number): number {
+  let p = scan[at] === "\r" && scan[at + 1] === "\n" ? at + 2 : at + 1;
+  for (let i = 0; i < quoteDepth; i += 1) {
+    let q = p;
+    while (scan[q] === " " || scan[q] === "\t") q += 1;
+    if (scan[q] !== ">") break;
+    p = q + 1 + (scan[q + 1] === " " || scan[q + 1] === "\t" ? 1 : 0);
+  }
+  const wsStart = p;
+  while (scan[p] === " " || scan[p] === "\t") p += 1;
+  if (p >= scan.length || scan[p] === "\n" || scan[p] === "\r") return -1;
+  if (columnWidth(scan.slice(wsStart, p)) < 4) {
+    const lineEnd = scan.indexOf("\n", p);
+    const rest = scan.slice(p, lineEnd < 0 ? undefined : lineEnd).replace(/\r$/, "");
+    if (HTML_LINE_BLOCK_BREAK.test(rest)) return -1;
+  }
+  return p;
+}
+
+function matchMultilineHtmlTag(scan: string, at: number, quoteDepth: number): number {
+  HTML_TAG_NAME.lastIndex = at;
+  if (!HTML_TAG_NAME.test(scan)) return -1;
+  let p = HTML_TAG_NAME.lastIndex;
+  const skipWs = (from: number): number => {
+    let cur = from;
+    for (;;) {
+      while (cur < scan.length && (scan[cur] === " " || scan[cur] === "\t")) cur += 1;
+      if (scan[cur] !== "\n" && scan[cur] !== "\r") return cur;
+      cur = advanceMultilineTagLine(scan, cur, quoteDepth);
+      if (cur < 0) return -1;
+    }
+  };
+  if (scan[at + 1] === "/") {
+    p = skipWs(p);
+    return p >= 0 && scan[p] === ">" ? p + 1 : -1;
+  }
+  for (;;) {
+    const beforeWs = p;
+    p = skipWs(p);
+    if (p < 0 || p >= scan.length) return -1;
+    if (scan[p] === ">") return p + 1;
+    if (scan[p] === "/" && scan[p + 1] === ">") return p + 2;
+    if (p === beforeWs) return -1;
+    HTML_ATTR_NAME.lastIndex = p;
+    if (!HTML_ATTR_NAME.test(scan)) return -1;
+    p = HTML_ATTR_NAME.lastIndex;
+    const eqPos = skipWs(p);
+    if (eqPos < 0 || scan[eqPos] !== "=") continue;
+    p = skipWs(eqPos + 1);
+    if (p < 0 || p >= scan.length) return -1;
+    const ch = scan[p]!;
+    if (ch === '"' || ch === "'") {
+      p += 1;
+      while (p < scan.length && scan[p] !== ch) {
+        if (scan[p] === "\n" || scan[p] === "\r") {
+          p = advanceMultilineTagLine(scan, p, quoteDepth);
+          if (p < 0) return -1;
+        } else p += 1;
+      }
+      if (scan[p] !== ch) return -1;
+      p += 1;
+    } else {
+      HTML_ATTR_UNQUOTED.lastIndex = p;
+      if (!HTML_ATTR_UNQUOTED.test(scan)) return -1;
+      p = HTML_ATTR_UNQUOTED.lastIndex;
+    }
+  }
+}
+
+type HtmlToken = readonly [
+  start: number,
+  end: number,
+  tag: string,
+  inTableCell: boolean,
+  cont: string,
+  blank: string,
+];
 
 function appendRewrittenHtmlGroup(
   out: string[],
@@ -1090,7 +1222,7 @@ function appendRewrittenHtmlGroup(
   let cursor = from;
   let openCount = 0;
   for (const token of tokens) {
-    const [start, end, tag, inTableCell] = token;
+    const [start, end, tag, inTableCell, cont, blank] = token;
     const text = source.slice(cursor, start);
     if (text) out.push(openCount > 0 ? escapeLinkLabel(text) : text);
     let rep = paired.get(token) ?? "";
@@ -1110,10 +1242,17 @@ function appendRewrittenHtmlGroup(
         out[out.length - 1] = `${prev.slice(0, -1)}\\!`;
       if (rep) openCount += rep === "[" ? 1 : -1;
     } else if (/^<\/?br[\s/>]/i.test(tag)) {
-      rep = inTableCell ? "&#10;" : openCount > 0 ? "\\\n" : "  \n";
-    } else if (/^<\/?(?:summary|p|div|details)\b/i.test(tag)) {
-      const sep = openCount > 0 ? " " : inTableCell ? "&#10;" : "\n\n";
-      rep = /^<summary\b/i.test(tag) ? `${sep}**` : /^<\/summary\s*>/i.test(tag) ? `**${sep}` : sep;
+      rep = inTableCell ? "&#10;" : openCount > 0 ? " " : `  \n${cont}`;
+    } else if (/^<\/?(?:summary|p|div|details)[\s/>]/i.test(tag)) {
+      const sep = openCount > 0 ? " " : inTableCell ? "&#10;" : `\n${blank}\n${cont}`;
+      rep = /^<summary[\s/>]/i.test(tag)
+        ? `${sep}**`
+        : /^<\/summary\s*>/i.test(tag)
+          ? `**${sep}`
+          : sep;
+    } else if (/^<img[\s/>]/i.test(tag)) {
+      const parsed = parseHtmlImgTag(tag);
+      if (parsed) rep = mediaMarkdown(parsed.alt, mediaDestination(parsed.url), "image");
     }
     if (rep) out.push(rep);
     cursor = end;
@@ -1121,30 +1260,66 @@ function appendRewrittenHtmlGroup(
   return cursor;
 }
 
-/** Rewrites HTML outside code, link destinations, and autolinks so native renderers match apps/mobile. */
-export const markdownWithHtml = cached((markdown: string): string => {
-  if (!MAY_HOLD_HTML.test(markdown)) return markdown;
-  const source = markdownWithHtmlImages(markdown);
-  if (!MAY_HOLD_HTML.test(source)) return source;
-  const scan = mediaScanSource(source);
-  const out: string[] = [];
-  let cursor = 0;
-  let current: HtmlToken[] = [];
+function scanMarkdownHtml(
+  source: string,
+  scan: string,
+  onToken: (token: HtmlToken) => boolean | void,
+  onFlush: () => void,
+  stopOnOpenComment = false,
+): boolean {
+  const definitions = source.includes("]:")
+    ? collectReferenceDefinitions(scan.split(/\r?\n/))
+    : NO_REPLACEMENTS;
   let inTable = false;
   let commentStart = -1;
-  const flush = () => {
-    if (current.length === 0) return;
-    cursor = appendRewrittenHtmlGroup(out, source, cursor, current);
-    current = [];
-  };
-  visitMarkdownLines(scan, (line, start, code) => {
-    if (code || line.trim().length === 0) {
+  let prevEnd = -1;
+  let skipUntil = -1;
+  let stopped = false;
+  visitMarkdownLines(scan, (line, start, code, boundary, containerLine) => {
+    if (stopped) return;
+    const hadBlank = prevEnd >= 0 && start > prevEnd + 1;
+    prevEnd = start + line.length;
+    if (hadBlank) inTable = false;
+    let pos = 0;
+    if (skipUntil >= 0) {
+      if (start + line.length <= skipUntil) return;
+      pos = Math.max(0, skipUntil - start);
+      skipUntil = -1;
+    }
+    let closedComment = false;
+    if (commentStart >= 0) {
+      const close = line.indexOf("-->", pos);
+      if (close < 0) return;
+      const end = start + close + 3;
+      if (onToken([commentStart, end, source.slice(commentStart, end), false, "", ""])) {
+        stopped = true;
+        return;
+      }
+      commentStart = -1;
+      pos = close + 3;
+      closedComment = true;
+      if (code) {
+        inTable = false;
+        onFlush();
+        return;
+      }
+    }
+    if (code) {
       inTable = false;
-      if (code) commentStart = -1;
-      if (commentStart < 0) flush();
+      onFlush();
       return;
     }
-    if (isTableDelimiterLine(line)) return void (inTable = true);
+    if (
+      !closedComment &&
+      pos === 0 &&
+      (hadBlank || boundary === "start" || boundary === "around")
+    ) {
+      onFlush();
+    }
+    if (!closedComment && pos === 0 && isTableDelimiterLine(line)) {
+      inTable = true;
+      return;
+    }
     const nextStart = start + line.length + 1;
     const nextEnd = nextStart < scan.length ? scan.indexOf("\n", nextStart) : -1;
     const inTableCell =
@@ -1153,13 +1328,20 @@ export const markdownWithHtml = cached((markdown: string): string => {
       ) ||
       (inTable && line.includes("|"));
     if (!inTableCell) inTable = false;
-    if (LINK_REF_DEF.test(line)) return;
-    const push = (s: number, e: number) => current.push([s, e, source.slice(s, e), inTableCell]);
-    for (let pos = 0; pos < line.length;) {
+    if (!closedComment && pos === 0 && LINK_REF_DEF.test(line)) return;
+    const { cont, blank, quoteDepth } = lineContinuationPrefix(line, containerLine !== undefined);
+    const emit = (s: number, e: number): boolean => {
+      if (onToken([s, e, source.slice(s, e), inTableCell, cont, blank])) {
+        stopped = true;
+        return true;
+      }
+      return false;
+    };
+    while (pos < line.length) {
       if (commentStart >= 0) {
         const close = line.indexOf("-->", pos);
         if (close < 0) return;
-        push(commentStart, start + close + 3);
+        if (emit(commentStart, start + close + 3)) return;
         commentStart = -1;
         pos = close + 3;
         continue;
@@ -1177,18 +1359,20 @@ export const markdownWithHtml = cached((markdown: string): string => {
         )
           s += 1;
         pos = s >= 0 ? s + ticks : pos + ticks;
+      } else if (ch === "!" && line[pos + 1] === "[") {
+        const img = parseMarkdownImageAt(line, pos, definitions);
+        pos = img !== null ? img.end : pos + 1;
       } else if (ch === "]" && line[pos + 1] === "(") {
-        let p = pos + 2;
-        while (line[p] === " " || line[p] === "\t") p += 1;
-        if (line[p] === "<") {
-          for (p += 1; p < line.length && line[p] !== ">"; p += line[p] === "\\" ? 2 : 1);
-          pos = line[p] === ">" ? p + 1 : pos + 1;
-        } else pos += 1;
+        const tail = parseInlineLinkTail(line, pos + 1);
+        pos = tail !== null ? tail.end : pos + 1;
       } else if (ch === "<" && line.startsWith("<!--", pos)) {
         const close = line.indexOf("-->", pos + 4);
         if (close >= 0) {
-          push(start + pos, start + close + 3);
+          if (emit(start + pos, start + close + 3)) return;
           pos = close + 3;
+        } else if (stopOnOpenComment) {
+          stopped = true;
+          return;
         } else if (scan.indexOf("-->", start + pos + 4) >= 0) {
           commentStart = start + pos;
           return;
@@ -1197,12 +1381,60 @@ export const markdownWithHtml = cached((markdown: string): string => {
         AUTOLINK.lastIndex = HTML_INLINE_TAG.lastIndex = pos;
         if (AUTOLINK.test(line)) pos = AUTOLINK.lastIndex;
         else if (HTML_INLINE_TAG.test(line)) {
-          push(start + pos, start + HTML_INLINE_TAG.lastIndex);
+          if (emit(start + pos, start + HTML_INLINE_TAG.lastIndex)) return;
           pos = HTML_INLINE_TAG.lastIndex;
-        } else pos += 1;
+        } else {
+          const mlEnd =
+            boundary !== "around" && !inTableCell
+              ? matchMultilineHtmlTag(scan, start + pos, quoteDepth)
+              : -1;
+          if (mlEnd > start + pos) {
+            if (emit(start + pos, mlEnd)) return;
+            if (mlEnd > start + line.length) {
+              skipUntil = mlEnd;
+              return;
+            }
+            pos = mlEnd - start;
+          } else pos += 1;
+        }
       } else pos += 1;
     }
+    if (boundary === "around" && commentStart < 0) onFlush();
   });
+  return stopped;
+}
+
+const noop = () => {};
+
+function blockNeedsHtml(block: string): boolean {
+  if (!MAY_HOLD_HTML.test(block) || (!block.includes(">") && !block.includes("<!--"))) {
+    return false;
+  }
+  if (/<img\b/i.test(block) && markdownWithHtmlImages(block) !== block) return true;
+  return scanMarkdownHtml(block, mediaScanSource(block), () => true, noop, true);
+}
+
+/** Rewrites HTML outside code, link destinations, and autolinks so native renderers match apps/mobile. */
+export const markdownWithHtml = cached((markdown: string): string => {
+  if (!MAY_HOLD_HTML.test(markdown) || !markdown.includes(">")) return markdown;
+  const source = markdownWithHtmlImages(markdown);
+  if (!MAY_HOLD_HTML.test(source) || !source.includes(">")) return source;
+  const out: string[] = [];
+  let cursor = 0;
+  let current: HtmlToken[] = [];
+  const flush = () => {
+    if (current.length === 0) return;
+    cursor = appendRewrittenHtmlGroup(out, source, cursor, current);
+    current = [];
+  };
+  scanMarkdownHtml(
+    source,
+    mediaScanSource(source),
+    (token) => {
+      current.push(token);
+    },
+    flush,
+  );
   flush();
   return cursor === 0 ? source : out.join("") + source.slice(cursor);
 });
@@ -1226,7 +1458,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
   const fold = createMarkdownBlockFold(
     // HTML is rewritten whole so `<ruby>`, `<a>`, comments, and `<img>` definitions stay paired.
     (source) => {
-      if (MAY_HOLD_HTML.test(source)) return null;
+      if (blockNeedsHtml(source)) return null;
       const { markdown, closed } = prepared(source);
       return closed ? { source, markdown } : null;
     },
@@ -1244,7 +1476,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     const blocks = fold(text);
     if (
       blocks === null ||
-      MAY_HOLD_HTML.test(blocks.tail) ||
+      blockNeedsHtml(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
       return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
