@@ -1558,6 +1558,7 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
         kind: "subagent",
         label: "audit (id agent-thread)",
         id: "resume:codex:agent-thread",
+        runId: settledRun,
       },
     ]);
   }).pipe(Effect.provide(layerRecoveryTest)),

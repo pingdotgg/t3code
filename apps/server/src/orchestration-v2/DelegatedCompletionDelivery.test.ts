@@ -5652,6 +5652,97 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
     }),
   );
 
+  it.effect("holds a follow-up whose awaited command a restart cut after a later follow-up", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:cut-wait-parent");
+      const projectId = ProjectId.make("project:cut-wait");
+      const parentRunId = RunId.make("run:cut-wait-parent");
+      const rootNodeId = NodeId.make("node:cut-wait-parent-root");
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId,
+        runId: parentRunId,
+        rootNodeId,
+        taskId: NodeId.make("node:cut-wait-settled"),
+        deliveryState: "delivered",
+        now,
+      });
+      const { childThreadId } = yield* seedRestartCancelledChild({
+        parentThreadId: threadId,
+        projectId,
+        parentRunId,
+        rootNodeId,
+        name: "cut-wait-child",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "completed",
+        now,
+      });
+      const buildTaskId = NodeId.make("node:cut-wait-build");
+      const noteTaskId = NodeId.make("node:cut-wait-note");
+      const buildRunId = RunId.make("run:cut-wait-child:build");
+      const noteRunId = RunId.make("run:cut-wait-child:note");
+      const followUp = (
+        runId: RunId,
+        ordinal: number,
+        overrides: Pick<OrchestrationV2Run, "delegatedTaskId" | "restartCancelledBackgroundWork">,
+      ) => {
+        const event = runEvent({
+          threadId: childThreadId,
+          runId,
+          ordinal,
+          status: "completed",
+          now,
+        });
+        return { ...event, payload: { ...event.payload, ...overrides } };
+      };
+      yield* eventSink.writeWithEffects({
+        commandId: reconcileCommandId("cut-wait-followups"),
+        events: [
+          followUp(buildRunId, 2, { delegatedTaskId: buildTaskId }),
+          followUp(noteRunId, 3, {
+            delegatedTaskId: noteTaskId,
+            restartCancelledBackgroundWork: [
+              { kind: "shell", label: "build", id: "build", awaited: true, runId: buildRunId },
+            ],
+          }),
+        ],
+        effects: [
+          {
+            id: `effect:restart-continuation:${noteRunId}`,
+            commandId: reconcileCommandId("cut-wait-followups"),
+            threadId: childThreadId,
+            request: { type: "provider-runtime.continue", sourceRunId: noteRunId },
+          },
+        ],
+      });
+
+      assert.isTrue(yield* orchestrator.delegatedTaskResultPending(childThreadId, buildTaskId));
+
+      const messageId = MessageId.make("message:cut-wait-continuation");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "server",
+        commandId: CommandId.make("command:cut-wait-continuation"),
+        threadId: childThreadId,
+        restartContinuationOfRunId: noteRunId,
+        messageId,
+        text: "Continue where you left off.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const { runs } = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.equal(
+        runs.find((run) => run.userMessageId === messageId)?.delegatedTaskId,
+        buildTaskId,
+      );
+    }),
+  );
+
   it.effect("settles a restart-cancelled child whose continuation declines to start", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

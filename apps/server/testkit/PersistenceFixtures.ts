@@ -4,17 +4,25 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderSessionId,
+  type ProviderThreadId,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
 
+import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+
 const TEST_PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
+const TEST_PROVIDER_DRIVER = ProviderDriverKind.make("codex");
 const TEST_MODEL_SELECTION = {
   instanceId: TEST_PROVIDER_INSTANCE_ID,
   model: "gpt-5.4",
@@ -83,6 +91,52 @@ export function makeRun(
   };
 }
 
+export function makeProviderSession(
+  id: ProviderSessionId,
+  now: DateTime.Utc,
+  overrides: Partial<OrchestrationV2ProviderSession> = {},
+): OrchestrationV2ProviderSession {
+  return {
+    id,
+    driver: TEST_PROVIDER_DRIVER,
+    providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+    status: "ready",
+    cwd: process.cwd(),
+    model: TEST_MODEL_SELECTION.model,
+    capabilities: CodexProviderCapabilitiesV2,
+    createdAt: now,
+    updatedAt: now,
+    lastError: null,
+    ...overrides,
+  };
+}
+
+export function makeProviderThread(
+  threadId: ThreadId,
+  providerThreadId: ProviderThreadId,
+  now: DateTime.Utc,
+  overrides: Partial<OrchestrationV2ProviderThread> = {},
+): OrchestrationV2ProviderThread {
+  return {
+    id: providerThreadId,
+    driver: TEST_PROVIDER_DRIVER,
+    providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
 export function makeMessage(
   threadId: ThreadId,
   messageId: MessageId,
@@ -137,6 +191,29 @@ export function runEvent(
     providerInstanceId: run.providerInstanceId,
     occurredAt,
     payload: run,
+  };
+}
+
+export function providerThreadUpdatedEvent(
+  eventId: string,
+  providerThread: OrchestrationV2ProviderThread,
+  occurredAt: DateTime.Utc = providerThread.updatedAt,
+  threadId?: ThreadId,
+): Extract<OrchestrationV2DomainEvent, { readonly type: "provider-thread.updated" }> {
+  const resolvedThreadId = threadId ?? providerThread.appThreadId;
+  if (resolvedThreadId === null) {
+    throw new Error(
+      `providerThreadUpdatedEvent(${eventId}) requires threadId when appThreadId is null`,
+    );
+  }
+  return {
+    id: EventId.make(eventId),
+    type: "provider-thread.updated",
+    threadId: resolvedThreadId,
+    driver: providerThread.driver,
+    providerInstanceId: providerThread.providerInstanceId,
+    occurredAt,
+    payload: providerThread,
   };
 }
 
