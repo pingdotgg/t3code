@@ -229,21 +229,28 @@ describe("IssueDetailPanel", () => {
       const input = page.getByRole("textbox", { name: "Issue title" });
       await userEvent.fill(input, "Edited title");
 
-      await act(() => {
-        const element = input.element();
-        const end = () =>
-          element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-        if (compositionEndFirst) end();
-        element.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "Escape",
-            ...keydown,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-        if (!compositionEndFirst) end();
+      const imeEscape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        ...keydown,
+        bubbles: true,
+        cancelable: true,
       });
+      const reachedWindow = vi.fn();
+      window.addEventListener("keydown", reachedWindow);
+      try {
+        await act(() => {
+          const element = input.element();
+          const end = () =>
+            element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+          if (compositionEndFirst) end();
+          element.dispatchEvent(imeEscape);
+          if (!compositionEndFirst) end();
+        });
+      } finally {
+        window.removeEventListener("keydown", reachedWindow);
+      }
+      expect(imeEscape.defaultPrevented).toBe(false);
+      expect(reachedWindow).toHaveBeenCalledExactlyOnceWith(imeEscape);
       await expect.element(input).toHaveValue("Edited title");
       expect(onCloseSheet).not.toHaveBeenCalled();
 
