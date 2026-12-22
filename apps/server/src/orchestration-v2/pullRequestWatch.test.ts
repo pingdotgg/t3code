@@ -1067,7 +1067,7 @@ describe("evaluatePullRequestWatch", () => {
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [held] })).flat(),
       ["checks-awaiting-approval"],
     );
-    // One that read as running first stopped the clock, and is still news on every host.
+    // Reading as running first stops the clock, and being held starts it again, on every host.
     const anywhere = { capabilities: capabilities(false) };
     const planning = evaluatePullRequestWatch(
       watch({ awaitingBaseline: "all" }),
