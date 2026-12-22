@@ -952,7 +952,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let heldLines: string[] = [];
   const holdLine = () => {
     heldLines.push(html);
-    completedLength += html.length;
+    completedLength += html.length + "<br>".length;
     html = "";
   };
   const resolveLines = () => {
@@ -960,7 +960,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     let resolved = "";
     for (const line of heldLines) {
       resolved += line + lineBreak();
-      completedLength -= line.length;
+      completedLength -= line.length + "<br>".length;
     }
     html = resolved + html;
     heldLines = [];
@@ -1341,6 +1341,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   }
   if (stack.length) throw new PreviewError({ code: "rtf-damaged" });
   flush();
+  resolveLines();
   if (html || notes || !pages.length) finishPage();
   return { type: "document", navigation: "page", pages };
 }

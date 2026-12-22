@@ -154,6 +154,12 @@ describe("document preview contents", () => {
     expect(lateTableProperties.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>A B\t<br>E<br>F<br></p>",
     );
+    const unfinishedParagraph = openRtf(bytes(String.raw`{\rtf1 First\page Last\line}`));
+    if (unfinishedParagraph.type !== "document") throw new Error("Expected document");
+    expect(unfinishedParagraph.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>First</p>",
+      "<p data-rtf-whitespace>Last<br></p>",
+    ]);
     const underlines = openRtf(
       bytes(
         String.raw`{\rtf1\ansi{\ul single} {\uldb double\uldb0  plain} {\ulw words} {\uld dotted} {\ulwave wave} {\ulc1 color}}`,
