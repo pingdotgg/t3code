@@ -364,7 +364,9 @@ export const layer = Api.make(
           layerTunnelReleaseQueueSender,
         ),
       ),
-      Layer.provideMerge(IdentityProvider.layerClerk),
+      Layer.provideMerge(
+        IdentityProvider.layerClerk.pipe(Layer.provide(RelayRuntime.layerWebcrypto)),
+      ),
       Layer.provideMerge(layerDb),
       Layer.provideMerge(layerConfig),
     );
