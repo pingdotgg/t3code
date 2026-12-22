@@ -1006,7 +1006,7 @@ export function dropAttributeLists(node: Root | Element) {
 }
 
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
-  if (walk.options.extensions.attributeLists) dropAttributeLists(node);
+  if (walk.options.extensions.attributeLists && !inCode) dropAttributeLists(node);
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
   const children = node.children as ElementContent[];

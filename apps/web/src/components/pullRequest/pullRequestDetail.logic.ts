@@ -823,10 +823,10 @@ function markdownExcerpt(
         }
       }
     }
-    if (definition?.attributeLists && (node.type === "root" || node.type === "element")) {
+    const code = inCode || (node.type === "element" && node.tagName === "code");
+    if (definition?.attributeLists && !code && (node.type === "root" || node.type === "element")) {
       dropAttributeLists(node);
     }
-    const code = inCode || (node.type === "element" && node.tagName === "code");
     if (block) pending.push(" ");
     if ("children" in node) {
       for (let index = node.children.length - 1; index >= 0; index--) {

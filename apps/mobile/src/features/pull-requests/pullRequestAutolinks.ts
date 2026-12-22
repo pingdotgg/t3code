@@ -1,6 +1,7 @@
 import {
+  attributeListRanges,
   githubEmojiAliases,
-  LEADING_ATTRIBUTE_LIST,
+  mayHaveAttributeLists,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import remarkGfm from "remark-gfm";
@@ -34,10 +35,10 @@ const UNLINKED_TYPES = new Set([
 ]);
 
 /**
- * Rewrites the references `autolinks` finds in the markdown's prose as markdown links, and GitHub's
- * `:alias:` emoji as the emoji, because the native renderer takes markdown text. Text is searched
- * as written, escapes included. The result drops a leading BOM, which the native parser would read
- * as text, and the attribute lists Bitbucket writes after links. `sourceOffset` maps an offset in the result back to `markdown`.
+ * Rewrites references and GitHub's `:alias:` emoji in the prose, and drops Bitbucket's attribute
+ * lists, because the native renderer takes markdown text. Text is searched as written, escapes
+ * included. The result drops a leading BOM, which the native parser would read as text.
+ * `sourceOffset` maps an offset in the result back to `markdown`.
  */
 export function nativePullRequestMarkdown(
   markdown: string,
@@ -49,8 +50,9 @@ export function nativePullRequestMarkdown(
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
   const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
   const mayExpand = githubEmoji && /:[^:\s]+:/u.test(source);
-  if (!mayLink && !mayExpand && !(attributeLists && source.includes("{:"))) return unchanged;
-  const edits: { start: number; end: number; value: string }[] = [];
+  const mayDropLists = attributeLists && mayHaveAttributeLists(source);
+  if (!mayLink && !mayExpand && !mayDropLists) return unchanged;
+  let edits: { start: number; end: number; value: string }[] = [];
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
     const labelled = source[node.position?.start.offset ?? -1] === "[";
@@ -87,14 +89,9 @@ export function nativePullRequestMarkdown(
       }
     } else if (node.children !== undefined) {
       let protectedHtmlDepth = 0;
-      for (const [index, child] of node.children.entries()) {
-        const start = child.position?.start.offset;
-        const before = node.children[index - 1]?.type;
-        if (attributeLists && start !== undefined && (before === "link" || before === "image")) {
-          const list = LEADING_ATTRIBUTE_LIST.exec(source.slice(start, child.position?.end.offset));
-          if (list) edits.push({ start, end: start + list[0].length, value: "" });
-        }
+      for (const child of node.children) {
         if (child.type === "html" && !HTML_BLOCK_PARENTS.has(node.type)) {
+          const start = child.position?.start.offset;
           const end = child.position?.end.offset;
           const tag = start === undefined || end === undefined ? "" : source.slice(start, end);
           const match = /^<(\/)?(?:a|code|pre|script|style)(?=[\s>])/iu.exec(tag);
@@ -105,7 +102,15 @@ export function nativePullRequestMarkdown(
       }
     }
   };
-  visit(parser.parse(markdown), false);
+  const tree = parser.parse(markdown);
+  visit(tree, false);
+  if (mayDropLists) {
+    const lists = attributeListRanges(tree, source);
+    edits = edits
+      .filter((edit) => !lists.some((list) => edit.start < list.end && list.start < edit.end))
+      .concat(lists.map((list) => ({ ...list, value: "" })))
+      .sort((left, right) => left.start - right.start);
+  }
   if (edits.length === 0) return unchanged;
   let rewritten = "";
   let cursor = 0;
