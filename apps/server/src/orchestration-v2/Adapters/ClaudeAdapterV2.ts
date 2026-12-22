@@ -4808,7 +4808,48 @@ function claudeFileChangeApprovalPrompt(
     );
   }
   if (patch.hunks.length === 0) return undefined;
+  dropEndOfFileMarkers(patch);
   return bound(`${scope}${formatPatch(patch, FILE_HEADERS_ONLY)}`);
+}
+
+// Edit's old_string and new_string are fragments: their last line is not the end of the file.
+function dropEndOfFileMarkers(patch: { readonly hunks: ReadonlyArray<{ lines: string[] }> }) {
+  for (const hunk of patch.hunks) {
+    hunk.lines = hunk.lines.filter((line) => !line.startsWith("\\"));
+  }
+}
+
+// Before the tool runs, Open diff has only the tool input: give the Diff panel the proposed change.
+function claudePendingFileChangeDiff(
+  toolName: string,
+  input: ClaudeNativeToolInput,
+): string | undefined {
+  const normalizedName = classifyClaudeNativeTool(toolName).normalizedName;
+  if (normalizedName !== "edit" && normalizedName !== "write") return undefined;
+  if (input.type !== "record") return undefined;
+  const change =
+    normalizedName === "write"
+      ? Option.map(decodeClaudeFileWriteApprovalInput(input.value), (write) => ({
+          filePath: write.file_path,
+          // The current file is not read here, so a Write shows its new body as added lines.
+          before: "",
+          after: write.content,
+        }))
+      : Option.map(decodeClaudeFileEditApprovalInput(input.value), (edit) => ({
+          filePath: edit.file_path,
+          before: edit.old_string,
+          after: edit.new_string,
+        }));
+  if (Option.isNone(change)) return undefined;
+  const { filePath, before, after } = change.value;
+  const patch = structuredPatch(filePath, filePath, before, after, undefined, undefined, {
+    maxEditLength: MAX_FILE_CHANGE_APPROVAL_DIFF_EDIT_LENGTH,
+    timeout: MAX_FILE_CHANGE_APPROVAL_DIFF_TIME_MS,
+  });
+  if (patch === undefined || patch.hunks.length === 0) return undefined;
+  if (normalizedName === "edit") dropEndOfFileMarkers(patch);
+  const text = formatPatch(patch, FILE_HEADERS_ONLY);
+  return text.length <= MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH ? text : undefined;
 }
 
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
@@ -8373,6 +8414,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : itemType === "file_change"
                 ? claudeFileChangeText(input.output)
                 : claudeNativeToolOutputText(input.output);
+          const pendingFileChangeDiff =
+            itemType === "file_change" &&
+            outputText.length === 0 &&
+            ["pending", "running", "waiting"].includes(input.status)
+              ? claudePendingFileChangeDiff(input.toolName, input.toolInput)
+              : undefined;
           const turnItem: OrchestrationV2TurnItem =
             itemType === "command_execution"
               ? {
@@ -8386,7 +8433,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ...itemBase,
                     type: "file_change",
                     fileName: fileNameFromClaudeTool(input.toolName, input.toolInput),
-                    ...(outputText.length === 0 ? {} : { diffStr: outputText }),
+                    ...(outputText.length > 0
+                      ? { diffStr: outputText }
+                      : pendingFileChangeDiff === undefined
+                        ? {}
+                        : { diffStr: pendingFileChangeDiff }),
                   }
                 : itemType === "web_search"
                   ? {

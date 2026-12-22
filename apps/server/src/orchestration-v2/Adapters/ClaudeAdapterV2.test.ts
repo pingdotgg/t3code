@@ -1233,6 +1233,7 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
           approval?.turnItem.type === "approval_request" ? approval.turnItem.prompt : undefined;
         assert.isDefined(prompt);
         for (const line of testCase.expected) assert.include(prompt, line);
+        if (testCase.toolName === "Edit") assert.notInclude(prompt, "No newline at end of file");
 
         yield* runtime.respondToRuntimeRequest({
           requestId: request!.runtimeRequest.id,
@@ -13469,6 +13470,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         userModified: false,
         replaceAll: false,
       },
+      pendingDiffStr:
+        "--- /workspace/src/math.ts\n+++ /workspace/src/math.ts\n@@ -1,1 +1,1 @@\n-  return a - b;\n+  return a + b;\n",
       diffStr:
         "--- /workspace/src/math.ts\n+++ /workspace/src/math.ts\n@@ -1,3 +1,3 @@\n export function add(a: number, b: number) {\n-  return a - b;\n+  return a + b;\n }\n",
     },
@@ -13484,6 +13487,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         originalFile: null,
         userModified: false,
       },
+      pendingDiffStr:
+        "--- /workspace/notes.md\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
       diffStr: "--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
     },
   ])("stores the diff panel patch for $case", (testCase) =>
@@ -13550,16 +13555,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       yield* harness.awaitTerminal(1);
 
-      const fileChange = harness.events.findLast(
-        (event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.nativeItemRef?.nativeId === toolUseId,
+      const fileChangeDiffs = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.nativeItemRef?.nativeId === toolUseId &&
+        event.turnItem.type === "file_change"
+          ? [event.turnItem.diffStr]
+          : [],
       );
+      // Before the result, the Diff panel shows the change proposed by the tool input.
       assert.deepEqual(
-        fileChange?.type === "turn_item.updated" && fileChange.turnItem.type === "file_change"
-          ? { diffStr: fileChange.turnItem.diffStr }
-          : undefined,
-        { diffStr: testCase.diffStr },
+        { pending: fileChangeDiffs[0], stored: fileChangeDiffs.at(-1) },
+        { pending: testCase.pendingDiffStr, stored: testCase.diffStr },
       );
     }).pipe(
       Effect.provide(
