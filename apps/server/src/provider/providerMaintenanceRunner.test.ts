@@ -426,7 +426,7 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(installed, ["native-agent", "native-agent"]);
 
       // A newer release waits its own day, and the older release's failure is not its retry.
-      const advise = (latestVersion: string) =>
+      const advise = (latestVersion: string | null) =>
         Ref.update(providersRef, (providers) =>
           providers.map((provider) =>
             provider.driver === NATIVE_CLI_DRIVER
@@ -476,6 +476,25 @@ describe("providerMaintenanceRunner", () => {
       yield* runner.updateProvider({ ...target, canStart: () => Effect.succeed(false) });
       assert.strictEqual(installed.length, 4);
       assert.strictEqual((yield* registry.getProviders)[0]?.updateState?.status, "failed");
+
+      // The channel rolls back to the installed version, then publishes 1.0.0 again.
+      yield* TestClock.adjust("12 hours");
+      yield* advise(baseNativeCliProvider.version);
+      yield* sweep;
+      yield* TestClock.adjust("13 hours");
+      yield* advise("1.0.0");
+      yield* sweep;
+      assert.strictEqual(installed.length, 4);
+      yield* TestClock.adjust("23 hours");
+      yield* sweep;
+      assert.strictEqual(installed.length, 4);
+      // A failed lookup does not mean the release was pulled.
+      yield* advise(null);
+      yield* sweep;
+      yield* TestClock.adjust("1 hour");
+      yield* advise("1.0.0");
+      yield* sweep;
+      assert.strictEqual(installed.length, 5);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

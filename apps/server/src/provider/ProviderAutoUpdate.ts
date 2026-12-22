@@ -42,8 +42,8 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     const compatibility = next?.compatibilityAdvisory?.latestVersionStatus;
     if (
       !next?.enabled ||
-      next.versionAdvisory?.status !== "behind_latest" ||
-      !next.versionAdvisory.canUpdate ||
+      !next.versionAdvisory?.canUpdate ||
+      next.versionAdvisory.status === "unknown" ||
       !latest
     )
       continue;
@@ -65,6 +65,13 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     let [release] = yield* sql<{ version: string; installAt: number; attempts: number }>`
       SELECT version, install_at AS "installAt", attempts
       FROM provider_auto_update_releases WHERE installation = ${installation}`;
+    if (next.versionAdvisory.status === "current") {
+      // Rolling back to the installed version withdraws the release whose wait we recorded.
+      if (release && release.version !== latest) {
+        yield* sql`DELETE FROM provider_auto_update_releases WHERE installation = ${installation}`;
+      }
+      continue;
+    }
     if (release?.version !== latest) {
       release = { version: latest, installAt: now + DAY_MS, attempts: 0 };
       yield* sql`
