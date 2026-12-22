@@ -1,4 +1,5 @@
 import * as Aead from "effect/crypto/Aead";
+import type * as CryptoError from "effect/crypto/CryptoError";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -13,7 +14,10 @@ import * as Result from "effect/Result";
 const algorithm = Aead.xchacha20Poly1305;
 
 export interface ConnectorTokenSealer {
-  readonly seal: (tunnelId: string, connectorToken: string) => Effect.Effect<string>;
+  readonly seal: (
+    tunnelId: string,
+    connectorToken: string,
+  ) => Effect.Effect<string, CryptoError.CryptoError>;
   /** None when the value is malformed or was sealed under another key. */
   readonly open: (tunnelId: string, sealed: string) => Effect.Effect<Option.Option<string>>;
 }
@@ -24,7 +28,7 @@ export const make = Effect.fnUntraced(function* (secret: Redacted.Redacted<strin
   const random = yield* SecureRandom.SecureRandom;
   const encoder = new TextEncoder();
   const keyBytes = yield* digest.digest(Digest.sha256, encoder.encode(Redacted.value(secret)));
-  const key = yield* Aead.key(algorithm, keyBytes).pipe(Effect.orDie);
+  const key = yield* Aead.key(algorithm, keyBytes);
 
   return {
     seal: Effect.fn("ManagedEndpointConnectorTokens.seal")(function* (
@@ -40,7 +44,7 @@ export const make = Effect.fnUntraced(function* (secret: Redacted.Redacted<strin
       sealed.set(nonce);
       sealed.set(ciphertext, nonce.length);
       return Base64.encode(sealed);
-    }, Effect.orDie),
+    }),
     open: Effect.fn("ManagedEndpointConnectorTokens.open")(function* (
       tunnelId: string,
       sealed: string,

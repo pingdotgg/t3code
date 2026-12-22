@@ -603,10 +603,18 @@ const make = Effect.gen(function* () {
   const dns = yield* ManagedEndpointDnsClient;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+  // Caching only saves Cloudflare calls, so a crypto failure falls back to fetching the token.
   const connectorTokens =
     config.managedEndpointConnectorTokenKey === undefined
       ? undefined
-      : yield* ManagedEndpointConnectorTokens.make(config.managedEndpointConnectorTokenKey);
+      : yield* ManagedEndpointConnectorTokens.make(config.managedEndpointConnectorTokenKey).pipe(
+          Effect.catchTags({
+            CryptoError: (error) =>
+              Effect.logWarning("Connector token caching disabled", error).pipe(
+                Effect.as(undefined),
+              ),
+          }),
+        );
 
   const sealConnectorToken = (
     tunnelId: string,
@@ -614,7 +622,14 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<string | null> =>
     connectorTokens === undefined
       ? Effect.succeed(null)
-      : connectorTokens.seal(tunnelId, connectorToken);
+      : connectorTokens.seal(tunnelId, connectorToken).pipe(
+          Effect.catchTags({
+            CryptoError: (error) =>
+              Effect.logWarning("Could not seal managed endpoint connector token", error).pipe(
+                Effect.as(null),
+              ),
+          }),
+        );
 
   const updateExistingDnsRecords = Effect.fnUntraced(function* (
     records: ReadonlyArray<{ readonly id: string }>,
