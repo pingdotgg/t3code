@@ -2368,7 +2368,11 @@
   "cd6d6c0e481568bc": "Miljön kunde inte uppdateras.",
   "4d740e0fd35a516f": ["Försöker igen · försök ", ["attempt"]],
   "2ca15ba9ec14d00b": "Kopiera spårnings-ID",
-  "67e439ff3d0be9b6": ["Hanteras av ", ["product"], ". Tunneldetaljer uppdateras automatiskt."],
+  "70ad1163f8600e5b": [
+    "Den här miljön ansluter via ",
+    ["product"],
+    ", så dess adress kan inte redigeras här."
+  ],
   "cecfa113874fcc15": "Tillgänglig · Reläet online",
   "f2435b5aff67d882": "Reläet är offline.",
   "8c90379238e33099": "Tillgänglig · Kontrollerar reläets status...",

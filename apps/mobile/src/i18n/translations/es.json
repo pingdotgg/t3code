@@ -2378,10 +2378,10 @@
   "cd6d6c0e481568bc": "No se pudo actualizar el entorno.",
   "4d740e0fd35a516f": ["Reintentando · intento ", ["attempt"]],
   "2ca15ba9ec14d00b": "Copiar ID de traza",
-  "67e439ff3d0be9b6": [
-    "Gestionado por ",
+  "70ad1163f8600e5b": [
+    "Este entorno se conecta a través de ",
     ["product"],
-    ". Los detalles del túnel se actualizan automáticamente."
+    ", así que su dirección no se puede editar aquí."
   ],
   "cecfa113874fcc15": "Disponible · Relay en línea",
   "f2435b5aff67d882": "El relay está sin conexión.",

@@ -226,7 +226,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 expanded={connectionExpanded}
                 onToggle={() => setConnectionExpanded((value) => !value)}
                 onReconnect={connections.onReconnectEnvironment}
-                onRemove={connections.onRemoveEnvironmentPress}
                 onSetEnabled={connections.onSetEnvironmentEnabled}
                 onSetPinned={connections.onSetEnvironmentPinned}
                 onUpdate={connections.onUpdateEnvironment}
@@ -240,6 +239,14 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   void connections.onSetEnvironmentPinned(environmentId, pinned)
                 }
               />
+              <View className="border-t border-border-subtle">
+                <SettingsActionRow
+                  icon="trash"
+                  label={gt`Remove environment`}
+                  tone="danger"
+                  onPress={() => connections.onRemoveEnvironmentPress(environmentId)}
+                />
+              </View>
             </SettingsSection>
             <EnvironmentRoutesSection
               environmentId={environmentId}

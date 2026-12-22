@@ -2360,7 +2360,11 @@
   "cd6d6c0e481568bc": "The environment could not be updated.",
   "4d740e0fd35a516f": ["Retrying · attempt ", ["attempt"]],
   "2ca15ba9ec14d00b": "Copy trace ID",
-  "67e439ff3d0be9b6": ["Managed by ", ["product"], ". Tunnel details update automatically."],
+  "70ad1163f8600e5b": [
+    "This environment connects through ",
+    ["product"],
+    ", so its address can't be edited here."
+  ],
   "cecfa113874fcc15": "Available · Relay online",
   "f2435b5aff67d882": "Relay is offline.",
   "8c90379238e33099": "Available · Checking relay status...",
