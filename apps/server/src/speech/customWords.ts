@@ -248,8 +248,10 @@ export function makeSpeechTextCorrector(
         if (
           match &&
           (!best || match.score < best.score || (match.score === best.score && count < best.count))
-        )
+        ) {
           best = { count, ...match };
+          if (best.score === 0) break;
+        }
       }
       if (!best) {
         index += 1;
