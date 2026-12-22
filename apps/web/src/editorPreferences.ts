@@ -81,7 +81,8 @@ function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[])
   }
   if (stored && availableEditorIds.has(stored)) return stored;
   const editor = EDITORS.find((editor) => availableEditorIds.has(editor.id))?.id ?? null;
-  if (editor) {
+  // A saved editor this environment lacks is still the user's choice elsewhere.
+  if (editor && stored === null) {
     try {
       setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
     } catch (error) {

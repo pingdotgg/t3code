@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  EditorId,
   EnvironmentAuthorizationError,
   EnvironmentId,
 } from "@t3tools/contracts";
@@ -91,4 +92,24 @@ it("opens a saved Devin preference", async () => {
     environmentId: secondary,
     input: { cwd: "/work", editor: "devin" },
   });
+});
+
+it("preserves a saved editor this environment lacks while persisting an unset fallback", async () => {
+  state.allowed.add(secondary);
+  state.getPreference.mockReturnValue("zed");
+  const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+  expect(await open("/work")).toMatchObject({ _tag: "Success", value: "vscode" });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/work", editor: "vscode" },
+  });
+  expect(state.setPreference).not.toHaveBeenCalled();
+
+  state.getPreference.mockReturnValue(null);
+  expect(await open("/work")).toMatchObject({ _tag: "Success", value: "vscode" });
+  expect(state.setPreference).toHaveBeenCalledExactlyOnceWith(
+    "t3code:last-editor",
+    "vscode",
+    EditorId,
+  );
 });
