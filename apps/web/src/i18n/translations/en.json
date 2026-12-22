@@ -3498,6 +3498,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Off",
+  "990b6a78dc878559": "Minimal",
+  "d4c47b2921ebb786": "Full",
+  "928306326d4ebe04": "Sends no usage data, error reports or diagnostics.",
+  "e2975947d89f00fb": "Sends basic usage data, such as the providers and models you use.",
+  "22f223ff60f70712": "Also sends error reports, performance data and custom model names.",
+  "501567d807c92c56": "T3 Code is open source. Telemetry tells us how many people use it and which providers and models they use.",
   "f5655e9e3559a718": "Working",
   "8f87dd57633cf866": "Needs approval",
   "775c4a4f12684201": "Needs your input",
@@ -6522,6 +6529,8 @@
   "b10f802fa3f8a882": "Try replying after the connection or pending input is resolved.",
   "837993cecee361ca": "Conversation",
   "8199deb7ae65312b": "Parent thread",
+  "da7eaac788ee189c": ["Forked from ", ["title"]],
+  "9387a8ef7971f6fa": ["Started by ", ["title"]],
   "0e6e50ef4a7327bf": "Step of the workflow run",
   "dbd3febb5f3e109a": "Open run",
   "687716a9a272fdbc": ["Could not download ", ["name"]],
@@ -6531,6 +6540,8 @@
   "730483f0d07d3c11": "The composer is busy; try again once it is ready.",
   "271a3606de81e9f3": "Messages from apps need a started thread.",
   "94dd8557c6472b2a": "Could not send the app's message.",
+  "b0cfab8608b4fb40": ["Open workflow run: ", ["title"]],
+  "06833c1a3d034eac": "Source thread",
   "a3bf0c85c10be78d": "Side chats cannot start side chats.",
   "809d0e3585ae77f9": "Subagent threads cannot start side chats.",
   "2bf8fbd744403f7e": "Side chats are not ready yet. Try again in a moment.",
@@ -10266,7 +10277,6 @@
   "aa48b4d278b7fae5": "Editing in the composer",
   "49414ffb9aed57ab": "Remove from queue",
   "de5c52c3f47ff209": "Sent by T3 Code",
-  "ded43a280aed9f20": "Open thread",
   "7635dd64bbbe10ec": "Open automation",
   "6f0e108a57a89d78": "Pull requests unavailable",
   "41a63028636d3638": "Update this environment's T3 Code server to browse pull requests.",
@@ -10688,6 +10698,7 @@
   "70821a606b7a7b4f": "Stop entire workflow",
   "14172f88d51d8511": "Failed",
   "2a61b633ec5035a5": "No agents yet",
+  "ef739f0494c3851b": ["Open thread ", ["title"]],
   "46a1f59b084a6fbe": "Starting",
   "9d5919ee08628e3e": "Running",
   "e5a415ec6e6134ad": "Queued",
@@ -10712,9 +10723,8 @@
   "a0670e2dc3d3c7af": ["Open on ", ["label"]],
   "658f0fb266dfb29d": "Could not open the parent thread",
   "7e2cba596d81ca14": "The parent thread was deleted",
-  "d31763024acacb68": ["Delegated from ", ["label"], ". Connect to it to open the parent thread."],
-  "31c8f30f37ec949b": "Delegated from a linked environment. Connect to it to open the parent thread.",
   "a11ac76703e592b9": ["Open parent agent on ", ["label"]],
+  "d888e308d64709c6": "Open parent agent on a linked environment",
   "2f1833ad03b2c8e2": "Previous agents",
   "a5e8accd9ab1ecdd": "Could not merge back",
   "23d9cb78e50a71b5": "Could not disconnect agent session",
@@ -10830,15 +10840,18 @@
   "ff8499f923b0d7d6": "Thread moved from",
   "f58539dda26ef3a3": "Thread moved",
   "bec2ae5558e973aa": "from another machine",
+  "dd551f89d570c20b": "Open original thread",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "The snapshot is too large to copy.",
   "dfcaa7a8efd41b6e": "You",
   "62ded9fcbceb5b7b": [["name"], " (guest)"],
   "2f61fd8d7d7dc60d": "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
+  "c200964be0b383bb": "Stopped before the agent confirmed reading this. It may not have been delivered.",
   "90005ecaf617a07c": "Originally queued, then promoted to steer the active turn",
   "ad7ed8b0d622f0f2": "Steered the active turn",
   "5661986afecc9e5e": "Steer · waiting to be read",
   "7aed2deab99c1f43": "Steer",
+  "70e007bc58648755": "Cancelled",
   "6e597eeb80483dda": "Edit from here",
   "5b30ae788fdc4fd0": "Sending…",
   "835b802a3c6cb7ef": [
@@ -10953,6 +10966,7 @@
     }
   ],
   "91aadfc843c600de": "Verify Google account",
+  "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "answered by" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "Open chat",
   "3a02a2fef4bc8115": "Activity",
   "2e3883e61e916493": "image",
@@ -12683,7 +12697,15 @@
   "9d82ebf35bfb4043": "Nothing has happened here yet.",
   "72676bb6ee0259c2": "State",
   "b41dac24853bef0c": "Involvement",
-  "5bcb1854d06fdb27": [["hidden"], " hidden"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " hidden"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Any",
   "2b234896c0ffea22": [
     [
@@ -13025,6 +13047,7 @@
   "43849f5989514f7f": "Set up your agents.",
   "5305bbc5e369b63b": ["Set up your agents on ", ["computer"], "."],
   "379879dcccc4b8de": "Install, sign in, paste a code.",
+  "da747dbbf25cb77b": ["Not changed: ", ["names"], "."],
   "1c91c20dd24869e1": ["Could not turn on ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Turn on: ", ["agent"]],
@@ -13121,17 +13144,13 @@
   ],
   "e91952ce5869d80c": "now",
   "216ab7514aea1d61": "Start without an agent",
-  "3ea437f214bc0c1d": "Back",
-  "b089e0792d542bed": [
-    "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the",
+  "eaedd21a082e28dd": [
+    "T3 Code collects pseudonymous product usage data to improve the app. To change the level or turn it off, open Settings. For details, see the",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "privacy policy"
-    },
+    { "t": "a", "i": 1, "c": "privacy policy" },
     "."
   ],
+  "3ea437f214bc0c1d": "Back",
   "b33f35083757b42c": [
     "See the",
     " ",
@@ -18732,6 +18751,7 @@
       "i": 1
     }
   ],
+  "95b576909ec269d0": ["Scheduled by", " ", { "i": 1, "v": "v" }],
   "f2a687289f3b3c81": "Deliveries",
   "fdf273ca647a967f": "Delete",
   "bb8f728be563f991": [
@@ -19036,6 +19056,7 @@
   "62510e88066336b3": "Reset language to default",
   "3f671ca6449aa067": "Reset time format to default",
   "f2450e56e5c042ec": "Timestamp format",
+  "63d8ab81051a8bf2": "Privacy & telemetry",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter for multiline prompts"],
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter always"],
   "0c806b0d379af99e": "Show formatted Markdown as you type.",
@@ -20189,6 +20210,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Locked by ", ["source"]],
+  "7f88501bdc37dd74": "Older version",
+  "91918dfbe73ab070": "Paused until its login shell answers",
+  "97f824a265ee1e18": "Telemetry is off on this computer.",
+  "6cbc054cf15f1091": "Turn telemetry off?",
+  "c80d8d0fee52ffa6": ["Use ", ["level"], " telemetry?"],
+  "f9a8bf7a0e75f97a": ["Applies to: ", ["names"], "."],
+  "688280f8a1e75025": "Turn off",
+  "0ee7299e06421f87": ["Use ", ["level"]],
+  "2521a9e6a981eb30": "Telemetry level",
+  "5fbc215fa4304404": "Also send more from",
+  "22b99825e8a1eb24": "Learn more",
+  "16d979b18d797ea4": "Apply everywhere",
   "97585565390197f6": "Discard",
   "9d751177d2dfe094": "Connect",
   "1be0173cb31a7f78": "Use it",
@@ -21086,6 +21120,8 @@
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
   "0aa70bdc67e51816": "notification sound quiet completion finished approval input failure",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
+  "6cb68f069d92ec24": "Telemetry",
+  "5d54f2709400fd46": "privacy analytics usage data tracking opt out diagnostics crash reports off minimal full",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "timestamp clock locale system browser os 12 hour 24 hour",
   "91e5a5c66217e7d0": "output token paragraph buffered wait turn legacy",
