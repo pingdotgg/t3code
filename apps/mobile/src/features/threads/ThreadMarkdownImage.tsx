@@ -8,7 +8,7 @@ import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
 import { createContext, useContext, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
-import { parse, SvgAst, type JsxAST } from "react-native-svg";
+import { parse, SvgAst, type JsxAST, type Middleware } from "react-native-svg";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -63,6 +63,17 @@ async function readSvgXml(uri: string, signal: AbortSignal): Promise<string> {
 
 type SvgDocument = { readonly ast: JsxAST; readonly size: ImageSize | null };
 
+function parseSvgXml(xml: string, applyStylesheet: Middleware | undefined): JsxAST | null {
+  if (applyStylesheet) {
+    try {
+      return parse(xml, applyStylesheet);
+    } catch {
+      // css-select rejects some valid CSS (e.g. namespace selectors); render without the stylesheet.
+    }
+  }
+  return parse(xml);
+}
+
 // Feed rows unmount as they scroll away. Only parsed documents outlive their
 // readers (for the row that scrolls back); a failed load is dropped with its last
 // reader so the next mount fetches again.
@@ -81,8 +92,13 @@ const svgDocumentAtom = Atom.family((uri: string) =>
     return Effect.tryPromise({
       try: async (signal): Promise<SvgDocument> => {
         const xml = await readSvgXml(uri, signal);
+        // parse() ignores <style> without this middleware, which is loaded on demand because
+        // its CSS parser is too large to evaluate at launch.
+        const applyStylesheet = xml.includes("<style")
+          ? (await import("react-native-svg/css")).inlineStyles
+          : undefined;
         signal.throwIfAborted();
-        const ast = parse(xml);
+        const ast = parseSvgXml(xml, applyStylesheet);
         if (!ast) throw new Error("SVG has no root element");
         return { ast, size: resolveSvgImageSize(ast.props) };
       },
