@@ -3032,6 +3032,9 @@ const make = Effect.gen(function* () {
       const encoder = tab.recording?.encoder;
       const hasViewer = hasActiveViewer(tab);
       if (!hasViewer && !encoder && !tab.desktop) return;
+      // A desktop tab off screen still gets the cursor's position, but nobody sees it glide there.
+      const watched =
+        hasViewer || encoder || desktopChannel.isShown(tab) || desktopChannel.isRecording(tab);
       const show = (next: "move" | "click") => {
         const sequence = ++pointerSequence;
         for (const viewer of tab.viewers) {
@@ -3053,10 +3056,10 @@ const make = Effect.gen(function* () {
           .catch(constVoid);
       };
       show("move");
-      await sleepUntil(Date.now() + AGENT_CURSOR_MOVE_MS);
+      if (watched) await sleepUntil(Date.now() + AGENT_CURSOR_MOVE_MS);
       if (phase !== "click") return;
       show("click");
-      await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
+      if (watched) await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
     };
 
   const recordAction = <A>(tab: ServerTab, action: string, run: () => Promise<A>): Promise<A> => {
