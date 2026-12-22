@@ -14,6 +14,8 @@ import {
 } from "@t3tools/contracts";
 import { mSource } from "gt-i18n";
 
+import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
+import { buildReviewParsedDiff } from "../review/reviewModel.ts";
 import {
   appendPullRequestListPage,
   EMPTY_PULL_REQUEST_STATS_CACHE,
@@ -32,6 +34,25 @@ import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-requ
 import { pullRequestReviewSummary, resolveMergeMethod } from "./pullRequestPresentation.ts";
 
 const projectId = ProjectId.make("project");
+
+describe("getCachedNativeReviewDiffData", () => {
+  it("refreshes cached notices when the language changes without a new diff", () => {
+    const parsedDiff = buildReviewParsedDiff(
+      "diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n",
+      "locale",
+    );
+    const before = getCachedNativeReviewDiffData({ parsedDiff });
+    expect(before.rows.find((row) => row.kind === "notice")?.text).toBe(
+      "This file was renamed without modifications.",
+    );
+    const after = getCachedNativeReviewDiffData({
+      parsedDiff,
+      locale: "de",
+      resolve: () => "Umbenannt",
+    });
+    expect(after.rows.find((row) => row.kind === "notice")?.text).toBe("Umbenannt");
+  });
+});
 
 function entry(number: number, updatedAt: string, repository = "t3/code"): PullRequestListEntry {
   return {
