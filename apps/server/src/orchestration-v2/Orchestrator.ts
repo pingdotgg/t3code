@@ -1748,31 +1748,28 @@ function appendContextHandoffId(
   return handoffId === null ? handoffIds : Array.from(new Set([...handoffIds, handoffId]));
 }
 
-/** Matches the private sessions of fresh-session schedule runs, which never saw the thread's conversation. */
-function startedByScheduledFreshRunIn(
+/** The private session of a fresh-session schedule run, which never saw the thread's conversation. */
+function startedByScheduledFreshRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
-): (providerThread: OrchestrationV2ProviderThread) => boolean {
-  const freshScheduleIds = new Set(
-    projection.runs
-      .filter(
-        (run) =>
-          run.status !== "queued" &&
-          !cancelledBeforeStart(run) &&
-          isScheduledFreshRun(run, projection.turnItems),
-      )
-      .map((run) => scheduledRunTaskId(run, projection.turnItems)),
+  providerThread: OrchestrationV2ProviderThread,
+): boolean {
+  const { runs, turnItems } = projection;
+  return runs.some(
+    (run) =>
+      run.ordinal === providerThread.firstRunOrdinal &&
+      (isScheduledFreshRun(run, turnItems) ||
+        // A fresh-session schedule that launched the thread sent its first run without freshContext;
+        // once another run continued that session, it is the thread's conversation.
+        (run.ordinal === 1 &&
+          providerThread.lastRunOrdinal === run.ordinal &&
+          runs.some(
+            (other) =>
+              other.status !== "queued" &&
+              !cancelledBeforeStart(other) &&
+              isScheduledFreshRun(other, turnItems) &&
+              scheduledRunTaskId(other, turnItems) === scheduledRunTaskId(run, turnItems),
+          ))),
   );
-  // A fresh-session schedule that launched the thread sent its first run without freshContext;
-  // once another run continued that session, it is the thread's conversation.
-  return (providerThread) =>
-    projection.runs.some(
-      (run) =>
-        run.ordinal === providerThread.firstRunOrdinal &&
-        (isScheduledFreshRun(run, projection.turnItems) ||
-          (run.ordinal === 1 &&
-            providerThread.lastRunOrdinal === run.ordinal &&
-            freshScheduleIds.has(scheduledRunTaskId(run, projection.turnItems)))),
-    );
 }
 
 /** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
@@ -1782,14 +1779,16 @@ function conversationProviderThread(
     "thread" | "providerThreads" | "runs" | "turnItems"
   >,
 ): OrchestrationV2ProviderThread | undefined {
-  const startedByScheduledFreshRun = startedByScheduledFreshRunIn(projection);
   const active = projection.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,
   );
   if (active === undefined) return active;
   const boundary = contextBoundaryOrdinal(projection);
   // A pre-clear session that is still alive (background work) can become active again on its updates.
-  if (!startedByScheduledFreshRun(active) && !providerThreadPredatesBoundary(active, boundary)) {
+  if (
+    !startedByScheduledFreshRun(projection, active) &&
+    !providerThreadPredatesBoundary(active, boundary)
+  ) {
     return active;
   }
   return (
@@ -1800,7 +1799,7 @@ function conversationProviderThread(
           candidate.ownerNodeId === null &&
           candidate.lastRunOrdinal !== null &&
           !providerThreadPredatesBoundary(candidate, boundary) &&
-          !startedByScheduledFreshRun(candidate),
+          !startedByScheduledFreshRun(projection, candidate),
       )
       .toSorted((left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0))[0] ??
     active
@@ -1881,7 +1880,6 @@ function rootProviderThreadsForProvider(
   retiredByCompaction: ReadonlySet<ProviderThreadId>,
 ): ReadonlyArray<OrchestrationV2ProviderThread> {
   const boundary = contextBoundaryOrdinal(projection);
-  const startedByScheduledFreshRun = startedByScheduledFreshRunIn(projection);
   return projection.providerThreads
     .filter(
       (providerThread) =>
@@ -1890,7 +1888,7 @@ function rootProviderThreadsForProvider(
         providerThread.ownerNodeId === null &&
         !providerThreadPredatesBoundary(providerThread, boundary) &&
         !retiredByCompaction.has(providerThread.id) &&
-        !startedByScheduledFreshRun(providerThread),
+        !startedByScheduledFreshRun(projection, providerThread),
     )
     .toSorted(
       (left, right) =>
@@ -3177,9 +3175,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? pendingForkTransferForThread(projection)
           : undefined;
       const activeProviderThread = dispatchProviderThread(projection, queuedMessage, freshContext);
-      const activeProviderDiffers =
-        activeProviderThread !== undefined &&
-        activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
       // Read at delivery: another instance may have compacted since this run reserved its session.
       const retiredByCompaction = yield* readProviderThreadsRetiredByCompaction(projection);
@@ -3190,10 +3185,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
           providerThreadPredatesBoundary(storedProviderThread, contextBoundary) ||
           retiredByCompaction.has(storedProviderThread.id) ||
-          // A scheduled run queued ahead took the row this message was bound to.
-          (activeProviderDiffers &&
-            queuedMessage.notification === undefined &&
-            startedByScheduledFreshRunIn(projection)(storedProviderThread)));
+          // A scheduled run took the row this message was bound to, and the conversation is elsewhere.
+          (queuedMessage.notification === undefined &&
+            activeProviderThread !== undefined &&
+            activeProviderThread.id !== storedProviderThread.id &&
+            startedByScheduledFreshRun(projection, storedProviderThread) &&
+            !startedByScheduledFreshRun(projection, activeProviderThread)));
       const targetProviderThread = followsLatestContext
         ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
           !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
@@ -3269,6 +3266,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.modelSelection,
         queuedRun.modelSelection,
       );
+      const activeProviderDiffers =
+        activeProviderThread !== undefined &&
+        activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
       // The picker may already have moved ahead of the native conversation.
       const switchFromActiveProvider = followsCurrent && activeProviderDiffers;
       // Another provider is handed what ran since it last saw the thread, so a provider switch

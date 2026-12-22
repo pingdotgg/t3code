@@ -385,7 +385,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   );
 
   it.effect(
-    "[#62929] a queued message that names its model does not follow a scheduled run queued ahead of it",
+    "[#62929] queued messages that name their model do not follow a scheduled run queued ahead of them",
     () => {
       const t = Thread.ref("queued-behind-queued-schedule");
       return story(
@@ -398,6 +398,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
           }),
         ),
         Story.when(Thread.queue(t, "queued reply", { modelSelection: claudeModel })),
+        Story.when(Thread.queue(t, "second reply", { modelSelection: claudeModel })),
         Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
         Story.emit(Provider.turnCompleted(t)),
         Story.call(codex.unloadThread, { threadId: t }),
@@ -405,9 +406,12 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.turnStarts(t, /daily check/, { provider: claude }),
         Story.emit(Provider.turnCompleted(t)),
         Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, "second reply", { provider: claude }),
         Story.projection(t, (p) => {
           const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
           assert.notEqual(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+          assert.equal(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
         }),
       );
     },
