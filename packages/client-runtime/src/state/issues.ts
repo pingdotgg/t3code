@@ -31,6 +31,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
+  isAwaitingAnswer,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
@@ -608,7 +609,7 @@ export function createMergedIssueListAtoms<E>({
       for (const target of JSON.parse(key) as ReadonlyArray<IssueListTarget>) {
         const result = get(list(target));
         isPending ||= result.waiting;
-        awaitingFirstAnswer ||= result.waiting && result._tag !== "Failure";
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result._tag === "Failure" && failure === null) failure = result.cause;
         const value = Option.getOrNull(AsyncResult.value(result));
         if (value !== null) answers.push([target.environmentId, value]);

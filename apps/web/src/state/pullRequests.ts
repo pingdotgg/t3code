@@ -19,6 +19,7 @@ import {
   pullRequestHostAnswer,
   type PullRequestPendingEdit,
 } from "@t3tools/client-runtime/state/pull-requests";
+import { isAwaitingAnswer } from "@t3tools/client-runtime/state/runtime";
 
 export { newestPullRequestSummary };
 import {
@@ -1001,7 +1002,7 @@ function createMergedEnvironmentQuery<Input, A>(
       for (const target of targets) {
         const result = get(atomFor(target));
         isPending ||= result.waiting;
-        awaitingFirstAnswer ||= result.waiting && result._tag !== "Failure";
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result.waiting) pendingEnvironments.add(target.environmentId);
         if (result._tag === "Failure" && error === null) {
           error = {
