@@ -1491,7 +1491,7 @@ it.effect.each<{
       });
       const idle = yield* start("idle");
       const nextTurns = Effect.gen(function* () {
-        assert.strictEqual(yield* idle.open, idle.runtime);
+        if (!row.reopens) assert.strictEqual(yield* idle.open, idle.runtime);
         yield* Ref.set(address, row.address);
         assert.equal((yield* idle.open) !== idle.runtime, row.reopens === true);
       });

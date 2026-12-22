@@ -388,7 +388,7 @@ interface LiveSessionEntry {
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
-  readonly internetAddressByThread: Map<ThreadId, string>;
+  readonly internetAddressByThread: Map<ThreadId, string | undefined>;
 }
 
 interface IdleThreadUnload {
@@ -2131,12 +2131,12 @@ export const layerWithOptions = (
       // An open connection dies when its network is gone, or when a tunnel (an interface without a
       // hardware address) takes over or ends. It usually lives on between two network cards.
       // A sandbox can forbid the list, and then no connection counts as dead.
-      const isOnNetworkCard = (address: string) =>
-        Effect.sync(() =>
-          Object.values(networkInterfaces())
-            .flat()
-            .some((entry) => entry?.address === address && entry.mac !== "00:00:00:00:00:00"),
-        ).pipe(Effect.catchCause(() => Effect.succeed(true)));
+      const areOnNetworkCards = (...addresses: ReadonlyArray<string | undefined>) =>
+        Effect.sync(() => {
+          const entries = Object.values(networkInterfaces()).flat();
+          const cards = entries.filter((entry) => entry?.mac !== "00:00:00:00:00:00");
+          return addresses.every((address) => cards.some((card) => card?.address === address));
+        }).pipe(Effect.catchCause(() => Effect.succeed(true)));
 
       // After a network change an agent waits minutes for an answer on its dead connection. This runs
       // the idle release now, with its guards for background work and dev servers. The timer it
@@ -3795,19 +3795,16 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-              const address = yield* internetAddress;
               let existing = (yield* Ref.get(sessions)).get(key);
-              if (existing?.runtime.releaseOnNetworkChange && address !== undefined) {
-                const last = existing.internetAddressByThread.get(input.threadId) ?? address;
-                const dead =
-                  last !== address &&
-                  !((yield* isOnNetworkCard(last)) && (yield* isOnNetworkCard(address)));
+              if (existing?.runtime.releaseOnNetworkChange) {
+                const now = yield* internetAddress;
+                const last = existing.internetAddressByThread.get(input.threadId) ?? now;
+                const dead = now && last !== now && !(yield* areOnNetworkCards(last, now));
                 if (dead && (yield* existing.runtime.releaseOnNetworkChange)) {
                   yield* dropIdleConnection(existing, input.threadId);
-                  existing = (yield* Ref.get(sessions)).get(key);
                 }
                 // A session that is kept waits this once, then has a new connection.
-                existing?.internetAddressByThread.set(input.threadId, dead ? address : last);
+                existing.internetAddressByThread.set(input.threadId, dead ? now : last);
               }
               if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog.
@@ -3982,7 +3979,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
-                internetAddressByThread: new Map(address ? [[input.threadId, address]] : []),
+                internetAddressByThread: new Map(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
               // live replacement whose release still looks stale.
@@ -4039,6 +4036,8 @@ export const layerWithOptions = (
                 yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
               }
               yield* scheduleIdleRelease(input.providerSessionId);
+              if (runtime.releaseOnNetworkChange)
+                entry.internetAddressByThread.set(input.threadId, yield* internetAddress);
               return exposedRuntime;
             }),
           ),
