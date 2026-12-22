@@ -802,7 +802,19 @@ export class GhosttyTerminalCore {
       this.kittyKeyboardFlags() === 0
     )
       return legacy;
-    return MODIFIED_F3.test(encoded) && this.modeEnabled(66) && this.kittyKeyboardFlags() === 0
+    const kittyFlags = this.kittyKeyboardFlags();
+    if (
+      event.code === "NumpadDecimal" &&
+      event.key === "," &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      kittyFlags === 0 &&
+      encoded === "."
+    )
+      return event.key;
+    return MODIFIED_F3.test(encoded) && this.modeEnabled(66) && kittyFlags === 0
       ? encoded.replace(MODIFIED_F3, "\x1b[1;$1R")
       : encoded;
   }
