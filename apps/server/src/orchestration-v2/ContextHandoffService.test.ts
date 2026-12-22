@@ -462,7 +462,7 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
     };
     const items = yield* ContextHandoffService.readInheritedHandoffItems(
       {
-        getHandoffItems: () => Effect.succeed([]),
+        getBoundedHandoffItems: () => Effect.succeed([]),
         getForkSourceRunIds: () => Effect.succeed([]),
         getThreadRecords: (missing) =>
           Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId: missing })),
@@ -567,7 +567,7 @@ const readClearFork = Effect.fn(function* (
       Effect.succeed(
         threadId === clearSourceId ? [clearAncestorRunId] : sourceRuns.map((run) => run.id),
       ),
-    getHandoffItems: (threadId: ThreadId) =>
+    getBoundedHandoffItems: (threadId: ThreadId) =>
       Effect.succeed(
         threadId === clearAncestorId
           ? [clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1)]
@@ -594,7 +594,7 @@ const readClearFork = Effect.fn(function* (
     sourceRuns.at(-1)!,
     fork,
   );
-  return items.map((item) => (item.type === "user_message" ? item.text : ""));
+  return items.map((item) => ("type" in item && item.type === "user_message" ? item.text : ""));
 });
 
 it.effect("portable fork history stops at /clear (freshContext) and drops ancestor history", () =>
@@ -689,7 +689,7 @@ it.effect(
                 ? [sideRun1]
                 : [],
           ),
-        getHandoffItems: (threadId: ThreadId) =>
+        getBoundedHandoffItems: (threadId: ThreadId) =>
           Effect.succeed(
             threadId === parentId
               ? [
@@ -713,7 +713,9 @@ it.effect(
         sideThread,
       );
       assert.deepEqual(
-        sideInherited.map((item) => (item.type === "user_message" ? item.text : "")),
+        sideInherited.map((item) =>
+          "type" in item && item.type === "user_message" ? item.text : "",
+        ),
         ["PARENT_DECISION_ALPHA", "PARENT_TURN_TWO"],
       );
 
@@ -722,7 +724,9 @@ it.effect(
         promotedThread,
       );
       assert.deepEqual(
-        promotedInherited.map((item) => (item.type === "user_message" ? item.text : "")),
+        promotedInherited.map((item) =>
+          "type" in item && item.type === "user_message" ? item.text : "",
+        ),
         ["PARENT_DECISION_ALPHA", "PARENT_TURN_TWO", "SIDE_ANSWER_BETA"],
       );
 
@@ -733,7 +737,9 @@ it.effect(
         promotedThread,
       );
       assert.deepEqual(
-        promotedForkItems.map((item) => (item.type === "user_message" ? item.text : "")),
+        promotedForkItems.map((item) =>
+          "type" in item && item.type === "user_message" ? item.text : "",
+        ),
         ["PARENT_DECISION_ALPHA", "PARENT_TURN_TWO", "SIDE_ANSWER_BETA"],
       );
     }),
@@ -790,5 +796,43 @@ it.layer(layerTest)("ContextHandoffService command output truncation", (it) => {
         assert.notInclude(body, "prefix-that-gets-dropped");
         assert.notMatch(body, /[\uDC00-\uDFFF]/u);
       }),
+  );
+
+  it.effect("counts history too old to fit by its run instead of listing every item", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const runId = RunId.make("run:source");
+      const unread = (id: string, ordinal: number, itemRunId: RunId | null = runId) => ({
+        id: TurnItemId.make(id),
+        runId: itemRunId,
+        ordinal,
+        unread: true as const,
+      });
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:target"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("pt:from")],
+        toProviderThreadId: ProviderThreadId.make("pt:to"),
+        fromProviderInstanceId: ProviderInstanceId.make("claude"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "full_thread_summary",
+        items: [
+          unread("imported", 0, null),
+          unread("first", 1),
+          unread("second", 2),
+          importedItem({ role: "user", id: "kept", text: "KEPT", ordinal: 3 }),
+        ],
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
+      assert.deepEqual(
+        handoff.history?.messages.map((message) => message.text),
+        ["KEPT"],
+      );
+      assert.equal(handoff.history?.omittedItems, 3);
+      assert.deepEqual(handoff.history?.omittedRuns, [{ runId, throughOrdinal: 2 }]);
+      assert.include(handoff.summaryText, "3");
+    }),
   );
 });

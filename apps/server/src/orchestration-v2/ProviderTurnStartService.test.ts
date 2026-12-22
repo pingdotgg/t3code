@@ -1630,7 +1630,7 @@ function makeLocalCommandHarness(input: {
           getInheritedBackgroundTurnItems,
           getThread,
           getRun,
-          getHandoffItems: (targetThreadId, runIds) =>
+          getBoundedHandoffItems: (targetThreadId, runIds) =>
             input.recoveryAfterRollback === true ||
             input.sideChat !== undefined ||
             input.previousTurn !== undefined
@@ -1651,9 +1651,11 @@ function makeLocalCommandHarness(input: {
             getThreadRecords(targetThreadId, ["turnItems"]).pipe(
               Effect.map(({ turnItems }) => turnItems.reduce((sum, item) => sum + cost(item), 0)),
             ),
-          getTurnStartHistory: () =>
+          getProviderSwitchHistory: (_targetThreadId, runIds) =>
             input.recoveryAfterRollback === true
-              ? Effect.succeed(recoveryHistoryItems)
+              ? Effect.succeed(
+                  recoveryHistoryItems.filter((item) => runIds?.includes(item.runId) ?? true),
+                )
               : input.sideChat !== undefined || input.previousTurn !== undefined
                 ? Effect.succeed([])
                 : Effect.fail(
