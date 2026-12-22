@@ -86,6 +86,8 @@ export const relayEnvironmentLinks = pgTable(
     directAccessEnabled: boolean("direct_access_enabled").notNull().default(false),
     // Where the host itself answers. Null until it reports, and again once the link is revoked.
     routes: jsonb("routes").$type<ReadonlyArray<RelayEnvironmentRoute>>(),
+    // When the host last reported them. It repeats an unchanged report only every few hours.
+    routesUpdatedAt: varchar("routes_updated_at", { length: 64 }),
     createdByDeviceId: varchar("created_by_device_id", { length: 191 }),
     revokedAt: varchar("revoked_at", { length: 64 }),
     createdAt: varchar("created_at", { length: 64 }).notNull(),

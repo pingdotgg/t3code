@@ -272,6 +272,7 @@ const make = Effect.gen(function* () {
                   directAccessEnabled: input.directAccess,
                   // The host reports again once it is linked.
                   routes: null,
+                  routesUpdatedAt: null,
                   createdByDeviceId: request.deviceId ?? null,
                   revokedAt: null,
                   updatedAt: now,
@@ -280,7 +281,7 @@ const make = Effect.gen(function* () {
               });
             yield* db
               .update(relayEnvironmentLinks)
-              .set({ revokedAt: now, updatedAt: now, routes: null })
+              .set({ revokedAt: now, updatedAt: now, routes: null, routesUpdatedAt: null })
               .where(
                 and(
                   eq(relayEnvironmentLinks.environmentId, environmentId),
@@ -553,11 +554,12 @@ const make = Effect.gen(function* () {
     // time the link last gave its tunnel up.
     saveRoutes: Effect.fn("relay.environment_links.save_routes")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+      const routesUpdatedAt = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* (
         db
           .update(relayEnvironmentLinks)
           // Only a host that accepts devices without a tunnel reports its routes.
-          .set({ routes: input.routes, directAccessEnabled: true })
+          .set({ routes: input.routes, routesUpdatedAt, directAccessEnabled: true })
           .where(
             and(
               eq(relayEnvironmentLinks.environmentId, input.environmentId),
@@ -661,6 +663,7 @@ const make = Effect.gen(function* () {
           revokedAt,
           updatedAt: revokedAt,
           routes: null,
+          routesUpdatedAt: null,
         })
         .where(
           and(

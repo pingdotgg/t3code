@@ -7,6 +7,7 @@ import * as Result from "effect/Result";
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../src/environments/ManagedEndpointReaper.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
+import type * as Boundaries from "../testkit/story/Boundaries.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -299,6 +300,18 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       const oldHost = Story.Host.ref("env-routes-old");
       const activityOnly = Story.Host.ref("env-routes-activity");
       const tailnet = { kind: "tailnet", httpBaseUrl: "http://100.64.0.4:3773/" };
+      const savedRoutes = Effect.fnUntraced(function* (
+        ctx: Boundaries.RelayTestContext,
+        host: Story.HostRef,
+      ) {
+        const { routes, routesUpdatedAt } = RelaySchema.relayEnvironmentLinks;
+        return yield* Effect.promise(() =>
+          ctx.db
+            .select({ routes, routesUpdatedAt })
+            .from(RelaySchema.relayEnvironmentLinks)
+            .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, host.id)),
+        );
+      });
       const listed = (environmentId: string, fields: Record<string, unknown>) =>
         Story.response(`${environmentId} is listed as ${JSON.stringify(fields)}`, (res) => {
           const { environments } = res.body as {
@@ -330,6 +343,13 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         }),
         Story.Host.publishRoutes(fourth, [tailnet]),
         Story.ok({ ok: true }),
+        Story.expect("the report is dated", ({ ctx }) =>
+          savedRoutes(ctx, fourth).pipe(
+            Effect.map((rows) =>
+              expect(rows).toEqual([{ routes: [tailnet], routesUpdatedAt: expect.any(String) }]),
+            ),
+          ),
+        ),
         Story.User.listEnvironments(alice, { version: 2 }),
         listed(fourth.id, { directAccess: true, tunnelActive: false, routes: [tailnet] }),
         listed(first.id, { directAccess: true, tunnelActive: true, routes: [] }),
@@ -364,12 +384,9 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.User.unlink(alice, fourth),
         Story.ok(),
         Story.expect("no routes kept for a revoked link", ({ ctx }) =>
-          Effect.promise(() =>
-            ctx.db
-              .select({ routes: RelaySchema.relayEnvironmentLinks.routes })
-              .from(RelaySchema.relayEnvironmentLinks)
-              .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, fourth.id)),
-          ).pipe(Effect.map((rows) => expect(rows).toEqual([{ routes: null }]))),
+          savedRoutes(ctx, fourth).pipe(
+            Effect.map((rows) => expect(rows).toEqual([{ routes: null, routesUpdatedAt: null }])),
+          ),
         ),
 
         // A host too old to work without its tunnel keeps it.

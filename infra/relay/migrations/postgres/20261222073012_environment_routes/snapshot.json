@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "8c6f90ad-559a-438a-aa79-a05a51b5255b",
+  "id": "8d4626b8-1fd0-456a-8c44-a60b8c9fd9a7",
   "prevIds": ["3eba2a90-0b4f-475b-8d2f-9b7319f89202"],
   "footprints": [
     {
@@ -22,6 +22,16 @@
         "s|col|public.relay_environment_links.routes",
         "n|col|public.relay_environment_links.routes",
         "e|col|public.relay_environment_links.routes"
+      ],
+      "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_environment_links", "routes_updated_at"],
+      "writes": [
+        "s|col|public.relay_environment_links.routes_updated_at",
+        "n|col|public.relay_environment_links.routes_updated_at",
+        "e|col|public.relay_environment_links.routes_updated_at"
       ],
       "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
     }
@@ -50,6 +60,22 @@
         "table": "relay_environment_links",
         "name": "routes",
         "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "routes_updated_at",
+        "type": "varchar(64)",
         "typeSchema": null,
         "notNull": false,
         "dimensions": 0,
