@@ -21,6 +21,7 @@ import {
   type ThreadListThreadRow,
 } from "@t3tools/client-runtime/state/thread-list";
 import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
+import { threadJumpHintLabels } from "@t3tools/client-runtime/thread-jump-hints";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
   areAllVisibleThreadsSelected,
@@ -59,7 +60,10 @@ import {
   toProjectFolderGroups,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  pickableProjectGroups,
+  sameProjects,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
@@ -114,6 +118,7 @@ import {
   pendingTasksAtom,
   selectNewChatProject,
 } from "../../state/newChat.ts";
+import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,
@@ -165,10 +170,11 @@ import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navig
 import {
   type HardwareKeyboardCommand,
   nextEnvironmentId,
+  threadJumpHints,
   threadJumpIndex,
   useHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
-import { PendingTaskRow } from "./PendingTaskRow.tsx";
+import { openPendingTask, PendingTaskRow } from "./PendingTaskRow.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import {
   HomeEmptyState,
@@ -187,7 +193,6 @@ import {
 } from "./threadSearchHistory.ts";
 import {
   ENVIRONMENT_MACHINE_SYMBOLS,
-  sameProjects,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
@@ -220,6 +225,7 @@ type Rows = {
     readonly machine: EnvironmentMachineKind | undefined;
     readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
     readonly sidebarPane: boolean;
+    readonly jumpHint: string | undefined;
   };
   projectFolder: {
     readonly scope: HomeProjectScope;
@@ -273,6 +279,7 @@ const chatRenderers: ListRenderers<Rows> = {
       machine={item.data.machine}
       projectIconFallbacks={item.data.projectIconFallbacks}
       sidebarPane={item.data.sidebarPane}
+      jumpHint={item.data.jumpHint}
     />
   ),
   projectFolder: ({ item }) => {
@@ -299,6 +306,10 @@ const chatRenderers: ListRenderers<Rows> = {
   ),
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
 };
+
+// Android's list holds its first visible row in place, also at rest at its top, where a new thread
+// would then go in out of sight. A row that never moves, first in the list, is held there instead.
+const ANDROID_TOP_ROW_HEIGHT = 1;
 
 // Keep every thread in its own native cell so inserts above the viewport preserve the
 // visible thread. Only lists that could fit need to measure their remaining space.
@@ -395,6 +406,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   threadSlim: sameThreadRow,
   pending: (left, right) =>
     left.data.task === right.data.task &&
+    left.data.jumpHint === right.data.jumpHint &&
     left.data.showDivider === right.data.showDivider &&
     left.data.environmentLabel === right.data.environmentLabel &&
     left.data.machine === right.data.machine &&
@@ -1002,7 +1014,6 @@ function ChatsContent() {
         settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
         snoozeLabelNow,
-        snoozeEnvironmentIds,
         moveAvailability,
         groupHeadings: layout.groupHeadings,
         resolve: m,
@@ -1014,10 +1025,31 @@ function ChatsContent() {
       snoozedShelfExpanded,
       settledShelfExpanded,
       snoozeLabelNow,
-      snoozeEnvironmentIds,
       moveAvailability,
       m,
     ],
+  );
+  const jumpRows = useMemo(
+    () => items.filter((entry) => entry.type === "list-thread" || entry.type === "list-pending"),
+    [items],
+  );
+  // A new hold can freeze a different order while scrolling delays the native row update.
+  const submittedJumpOrder = useRef<ReadonlyArray<string> | null>(null);
+  const jumpHintsVisible = useSyncExternalStore(
+    threadJumpHints.subscribe,
+    threadJumpHints.getSnapshot,
+    threadJumpHints.getSnapshot,
+  );
+  // Chats and Settings each keep a list mounted; only the one on screen may fix the numbering.
+  const jumpHintByKey = useMemo(
+    () =>
+      jumpHintsVisible && focused
+        ? threadJumpHintLabels(
+            threadJumpHints.order(jumpRows.map((entry) => entry.key)),
+            Platform.OS === "ios" ? "ios" : "android",
+          )
+        : null,
+    [jumpHintsVisible, focused, jumpRows],
   );
 
   const visibleThreads = useMemo(
@@ -1172,6 +1204,10 @@ function ChatsContent() {
       const { thread, pinned } = item.item;
       const environmentId = thread.environmentId;
       const matchKey = threadSearchMatchKey({ environmentId, threadId: thread.id });
+      // Only rows listed for their messages show one.
+      const searchMatch = layout.contentOnlyThreadKeys.has(matchKey)
+        ? searchMatches.get(matchKey)
+        : undefined;
       const operate = operateScopes.get(environmentId);
       const projectKey = `${environmentId}:${thread.projectId}`;
       return {
@@ -1196,11 +1232,9 @@ function ChatsContent() {
         reorderSupported: pinned
           ? pinReorderEnvironmentIds.has(environmentId)
           : !activeReorderDisabled && activeReorderEnvironmentIds.has(environmentId),
-        // Only rows listed for their messages show one.
-        searchMatch: layout.contentOnlyThreadKeys.has(matchKey)
-          ? searchMatches.get(matchKey)
-          : undefined,
-        searchQuery: rowSearchQuery,
+        searchMatch,
+        // Only rows that show the query get it, so a new one does not render the others.
+        searchQuery: searchMatch ? rowSearchQuery : "",
         threadSwipes: preferences.threadSwipes,
         titleQuery: searchQuery,
         rowLayout: threadRowLayout,
@@ -1266,7 +1300,8 @@ function ChatsContent() {
       return next;
     });
   }, []);
-  const startNewThreadInProject = useCallback((project: HomeProjectScope["representative"]) => {
+  const startNewThreadInProject = useCallback((picked: HomeProjectScope["representative"]) => {
+    const project = readNewThreadProject(picked);
     beginNewChat();
     selectNewChatProject(project.environmentId, project.id);
     openNewChatWithDraft();
@@ -1336,7 +1371,9 @@ function ChatsContent() {
   const bottomInset = useBottomInset();
   const listBottomPadding = useListBottomPadding(16, noticeClearance);
   const listHeight =
-    height - listBottomPadding - (Platform.OS === "ios" ? topInset + bottomInset : 0);
+    height -
+    listBottomPadding -
+    (Platform.OS === "ios" ? topInset + bottomInset : ANDROID_TOP_ROW_HEIGHT);
   const [shelfGap, setShelfGap] = useState(0);
   const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
@@ -1409,7 +1446,11 @@ function ChatsContent() {
         listRows.push({
           type: threadRowCellType(entry.item),
           key: entry.key,
-          data: { item: entry, context: contextFor(entry) },
+          data: {
+            item: entry,
+            context: contextFor(entry),
+            jumpHint: jumpHintByKey?.get(entry.key),
+          },
         });
       } else if (entry.type === "list-group") {
         listRows.push({
@@ -1448,6 +1489,7 @@ function ChatsContent() {
             projectIconFallbacks: projectIconFallbacksByKey.get(
               `${environmentId}:${entry.pendingTask.projectId}`,
             ),
+            jumpHint: jumpHintByKey?.get(entry.key),
           },
         });
       } else if (entry.type === "list-project-folder") {
@@ -1531,27 +1573,28 @@ function ChatsContent() {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }
     }
+    if (Platform.OS === "android") {
+      next.unshift({ type: "shelfGap", key: "top", height: ANDROID_TOP_ROW_HEIGHT, data: null });
+    }
     // Retained row versions still incur a native snapshot apply when the source publishes.
     const changed =
       rows.itemCount !== next.length ||
       next.some((item, index) => !sameListItem(rows.getItem(index), item));
-    if (!changed) {
+    const submit = () => {
+      if (changed) rows.replaceData(next);
+      submittedJumpOrder.current = jumpHintByKey ? [...jumpHintByKey.keys()] : null;
       if (includesThread) markFirstThreadRowsSubmitted();
-      return;
-    }
-    if (rows.itemCount > 0 && isListScrolling()) {
+    };
+    if (changed && rows.itemCount > 0 && isListScrolling()) {
       let cancelled = false;
       void waitForScrollIdle().then(() => {
-        if (cancelled) return;
-        rows.replaceData(next);
-        if (includesThread) markFirstThreadRowsSubmitted();
+        if (!cancelled) submit();
       });
       return () => {
         cancelled = true;
       };
     }
-    rows.replaceData(next);
-    if (includesThread) markFirstThreadRowsSubmitted();
+    submit();
   }, [
     focused,
     hasAnyThreads,
@@ -1560,6 +1603,7 @@ function ChatsContent() {
     rowChips,
     gap,
     items,
+    jumpHintByKey,
     contextFor,
     labelByEnvironmentId,
     machineByEnvironmentId,
@@ -1604,22 +1648,29 @@ function ChatsContent() {
 
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
     if (deletingSelection) return false;
-    let index = threadJumpIndex(command);
+    const index = threadJumpIndex(command);
     if (index < 0) return false;
-    for (const entry of items) {
-      if (entry.type !== "list-thread") continue;
-      if (index-- === 0) {
-        if (selectionMode) cancelSelection();
-        rememberActiveThreadSearch();
-        openAppLink({
-          kind: "thread",
-          environmentId: entry.item.thread.environmentId,
-          threadId: entry.item.thread.id,
-        });
-        return true;
-      }
+    const order =
+      submittedJumpOrder.current ?? threadJumpHints.order(jumpRows.map((row) => row.key));
+    const key = order[index];
+    const entry = jumpRows.find((row) => row.key === key);
+    if (entry === undefined) return false;
+    if (selectionMode) cancelSelection();
+    if (entry.type === "list-pending") {
+      const { pendingTask } = entry;
+      void openPendingTask(
+        pendingTask,
+        environmentCount > 1 ? (labelByEnvironmentId.get(pendingTask.environmentId) ?? null) : null,
+      );
+      return true;
     }
-    return false;
+    rememberActiveThreadSearch();
+    openAppLink({
+      kind: "thread",
+      environmentId: entry.item.thread.environmentId,
+      threadId: entry.item.thread.id,
+    });
+    return true;
   });
 
   useHardwareKeyboardCommand("cycleHost", () => {
