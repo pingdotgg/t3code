@@ -151,7 +151,7 @@ function pruneResolvedRequestDrafts(
 }
 
 /**
- * Stop cancels an open question and a provider timeout expires it; neither sent
+ * Stop, a provider timeout, or a dismiss closes an open question without sending
  * its typed answers or attachments, so they move to the thread's own draft before pruning.
  */
 function returnUnsentAnswersToThreadDraft(

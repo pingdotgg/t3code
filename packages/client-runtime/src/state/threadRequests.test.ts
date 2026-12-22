@@ -213,7 +213,33 @@ describe("announcing resolved thread requests", () => {
     expect(recorder.events).toEqual([
       { environmentId, threadId, pendingRequestIds: [first], unansweredRequestIds: [] },
       { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [first] },
-      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [first] },
+      // Second settled resolved with no answers recorded (a provider timeout or a
+      // dismiss), so it too closed unanswered; first is still cancelled in the snapshot.
+      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [second, first] },
+    ]);
+  });
+
+  it("leaves a request answered with recorded answers alone, and returns one that vanishes", () => {
+    using recorder = record();
+    const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+
+    const pending = (id: RuntimeRequestId) => ({ id, status: "pending" as const });
+    announce([pending(first), pending(second)]);
+    announce([
+      { id: first, status: "resolved" as const, answers: { q1: "Deep teal" } },
+      pending(second),
+    ]);
+    announce([{ id: first, status: "resolved" as const, answers: { q1: "Deep teal" } }]);
+
+    expect(recorder.events).toEqual([
+      {
+        environmentId,
+        threadId,
+        pendingRequestIds: [first, second],
+        unansweredRequestIds: [],
+      },
+      { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [] },
+      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [second] },
     ]);
   });
 });
