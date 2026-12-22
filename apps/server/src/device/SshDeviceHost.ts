@@ -11,6 +11,7 @@ import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady } from "@t3tools/shared/httpReadiness";
 import * as Digest from "effect/crypto/Digest";
 import * as Exit from "effect/Exit";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -81,11 +82,14 @@ export class SshConnectError extends Schema.TaggedError<SshConnectError>()("SshC
 }
 export const isSshConnectError = Schema.is(SshConnectError);
 
+const BACKGROUND_PROBE_INTERVAL_MS = 10_000;
+
 const Probe = Schema.Struct({
   nodePath: Schema.String,
   tools: Schema.optional(DeviceToolVersions),
   platforms: Schema.Array(DevicePlatformAvailability),
-  xcodeSetupPending: Schema.optionalKey(Schema.Boolean),
+  /** Only Macs report it. */
+  xcodeSetup: Schema.optionalKey(Schema.Literals(["ready", "missing", "pending", "unknown"])),
 });
 const Started = Schema.Struct({
   ...Probe.fields,
@@ -254,7 +258,7 @@ const probeHost = Effect.fn("SshDeviceHost.probeHost")(function* (
       value.tools?.agent.installedVersions.includes(value.tools.agent.requiredVersion) ?? false,
     platforms: value.platforms,
   } satisfies DeviceHostSummary;
-  return { summary, xcodeSetupPending: value.xcodeSetupPending ?? false };
+  return { summary, xcodeSetup: value.xcodeSetup };
 });
 
 export const probe = (config: SshDeviceHostConfig) =>
@@ -302,7 +306,8 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   let stopped = false;
   let activated = false;
   let wantsAgent = false;
-  let xcodeSetupPending = false;
+  let xcodeSetup: (typeof Probe.Type)["xcodeSetup"];
+  let probedAtMillis = 0;
   /** The connected hub was started for Android only, to keep it off a Mac with unfinished setup. */
   let hubAwaitsXcode = false;
   let ready:
@@ -345,8 +350,15 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     );
 
   const probeCurrent = provide(probeHost(config, owner)).pipe(
+    Effect.tap(() =>
+      Clock.currentTimeMillis.pipe(
+        Effect.map((now) => {
+          probedAtMillis = now;
+        }),
+      ),
+    ),
     Effect.map((value) => {
-      xcodeSetupPending = value.xcodeSetupPending;
+      xcodeSetup = value.xcodeSetup;
       return value.summary;
     }),
   );
@@ -366,12 +378,20 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       })),
     );
 
+  // Listings and reconnects do not wait for this; the next listing follows its result.
+  const probeInBackground = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (now - probedAtMillis < BACKGROUND_PROBE_INTERVAL_MS) return;
+    probedAtMillis = now;
+    yield* Effect.forkIn(platformAvailability("ios"), parentScope);
+  });
+
   const connectOnce = Effect.fn("SshDeviceHost.connectOnce")(function* (): Effect.fn.Return<
     DeviceHost.DeviceHostReady & { agentDevice?: DeviceHost.DeviceHostAgentReady["agentDevice"] },
     DeviceHost.DeviceHostError
   > {
     activated = true;
-    const xcodeReady = summary.platforms.some((p) => p.platform === "ios" && p.available);
+    const xcodeReady = xcodeSetup === "ready";
     const result = yield* provide(
       bootstrap(config, owner, wantsAgent ? "agent-start" : "start", xcodeReady),
     );
@@ -386,8 +406,8 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           }),
       ),
     );
-    xcodeSetupPending = remote.xcodeSetupPending ?? false;
-    hubAwaitsXcode = xcodeSetupPending;
+    if (!xcodeReady) xcodeSetup = remote.xcodeSetup;
+    hubAwaitsXcode = remote.xcodeSetup === "pending" || remote.xcodeSetup === "unknown";
     summary = {
       ...summary,
       platforms: remote.platforms,
@@ -568,6 +588,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ? { ...next, releaseAgentSession: releaseAgentDeviceSession(http, next.agentDevice) }
       : next;
     yield* onStatus("ready");
+    if (xcodeReady) yield* probeInBackground;
     reconnectScope = scope;
     // Reconnect also repairs helpers that died while SSH itself stayed connected.
     // A loaded host can miss a probe or two while still working, and reconnecting
@@ -648,8 +669,12 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       Effect.gen(function* () {
         stopped = false;
         if (ready) {
-          if (!hubAwaitsXcode || xcodeSetupPending) return ready;
-          // Setup finished since: starting again replaces the Android-only hub.
+          // An inconclusive check never replaces a working hub.
+          const hubOutdated = hubAwaitsXcode
+            ? xcodeSetup === "ready" || xcodeSetup === "missing"
+            : xcodeSetup === "pending";
+          if (!hubOutdated) return ready;
+          // Starting again replaces the hub with one whose filter fits the Xcode setup.
           reconnectScope = null;
           yield* closeConnection;
         }
@@ -744,8 +769,9 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     stopAgent: changeAgent(false).pipe(Effect.asVoid, Effect.ignore),
     stop,
     platformAvailability,
-    recheckPlatforms: Effect.suspend(() =>
-      ready && hubAwaitsXcode ? Effect.asVoid(platformAvailability("ios")) : Effect.void,
-    ),
+    recheckPlatforms: Effect.suspend(() => {
+      if (!ready || xcodeSetup === undefined) return Effect.void;
+      return hubAwaitsXcode ? Effect.asVoid(platformAvailability("ios")) : probeInBackground;
+    }),
   } satisfies DeviceHost.DeviceHost["Service"];
 });

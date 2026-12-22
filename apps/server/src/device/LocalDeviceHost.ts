@@ -1136,7 +1136,13 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     label: LOCAL_DEVICE_HOST_LABEL,
     summary,
     platformAvailability,
-    recheckPlatforms: Effect.asVoid(recentIosCheck),
+    recheckPlatforms: Effect.gen(function* () {
+      const first = (yield* Ref.get(lastIosCheckRef)) === null;
+      // Starting the hub needs the first check, so run it beside the preparations for that.
+      if (first && (yield* platformAvailability("android")).available)
+        yield* Effect.forkDetach(currentIosCheck);
+      else yield* recentIosCheck;
+    }),
     ensureReady,
     ensureAgentReady,
     current,

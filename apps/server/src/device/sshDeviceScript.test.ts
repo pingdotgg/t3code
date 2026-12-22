@@ -52,13 +52,13 @@ const probePlatforms = (setup: (home: string) => Promise<Record<string, string>>
         },
       );
       const [inventory = "", ...rest] = result.stdout.trim().split("\n");
-      const { platforms, xcodeSetupPending } = JSON.parse(inventory);
+      const { platforms, xcodeSetup } = JSON.parse(inventory);
       const find = (platform: string) =>
         platforms.find((entry: { platform: string }) => entry.platform === platform);
       return {
         android: find("android"),
         ios: find("ios"),
-        xcodeSetupPending,
+        xcodeSetup,
         after: rest.join("\n"),
       };
     } finally {
@@ -327,8 +327,8 @@ it.effect("runs no Apple device tool while Xcode setup is unfinished", () =>
       available: false,
       reason: expect.stringContaining("Xcode setup is unfinished"),
     });
-    // The server rechecks a connected host only while this is set.
-    expect(result.xcodeSetupPending).toBe(true);
+    // The server picks a connected host's hub filter from this.
+    expect(result.xcodeSetup).toBe("pending");
     expect(result.after).toBe("untouched");
   }),
 );

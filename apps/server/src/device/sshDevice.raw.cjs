@@ -206,7 +206,8 @@ async function install(name, version, entry) {
 }
 (async () => {
   let ios = false;
-  let xcodeSetupPending = false;
+  // Undefined off macOS. "unknown" is a check that timed out.
+  let xcodeSetup;
   let iosReason = "iOS needs macOS with Xcode and working xcrun simctl.";
   if (process.platform === "darwin" && mode !== "stop" && mode !== "stop-agent") {
     // With setup unfinished, Apple's device tools start `xcodebuild -runFirstLaunch` on every call,
@@ -214,17 +215,22 @@ async function install(name, version, entry) {
     const setup = xcodeReady
       ? { status: 0 }
       : run("xcodebuild", ["-checkFirstLaunchStatus"], { timeout: 10000, killSignal: "SIGKILL" });
-    if (setup.status === 0) ios = run("xcrun", ["simctl", "help"]).status === 0;
-    else if (setup.error?.code === "ETIMEDOUT") {
-      xcodeSetupPending = true;
+    if (setup.status === 0) {
+      xcodeSetup = "ready";
+      ios = run("xcrun", ["simctl", "help"]).status === 0;
+    } else if (setup.error?.code === "ETIMEDOUT") {
+      xcodeSetup = "unknown";
       iosReason =
         "Could not check whether Xcode setup is finished. Open Xcode or run `sudo xcodebuild -runFirstLaunch` on the SSH host, then retry.";
-    } else if (!setup.error && !setup.stderr.includes("requires Xcode")) {
-      xcodeSetupPending = true;
+    } else if (setup.error || setup.stderr.includes("requires Xcode")) {
+      xcodeSetup = "missing";
+    } else {
+      xcodeSetup = "pending";
       iosReason =
         "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) on the SSH host to complete it, then retry.";
     }
   }
+  const avoidAppleTools = xcodeSetup === "pending" || xcodeSetup === "unknown";
   // The SSH shell setup chose ANDROID_HOME, so later commands use the SDK accepted here.
   const sdk = process.env.ANDROID_HOME;
   const executable = (relative) => {
@@ -270,7 +276,7 @@ async function install(name, version, entry) {
       JSON.stringify({
         nodePath: process.execPath,
         platforms,
-        xcodeSetupPending,
+        xcodeSetup,
         tools: versions(),
       }),
     );
@@ -326,7 +332,7 @@ async function install(name, version, entry) {
     const hubEntry = await install("expo-device-hub", hubVersion, "dist/server/cli.mjs");
     // Only a Mac can list Apple simulators, and not before Xcode setup is finished. Recording the
     // filter replaces hubs started with another one.
-    const hubPlatform = process.platform === "darwin" && !xcodeSetupPending ? undefined : "android";
+    const hubPlatform = process.platform === "darwin" && !avoidAppleTools ? undefined : "android";
     const cameraArgs = android
       ? ["front", "back"].flatMap((facing) => {
           const emulator = process.env.ANDROID_HOME
@@ -472,12 +478,7 @@ async function install(name, version, entry) {
         delete env.AGENT_DEVICE_CONFIG;
         run(
           process.execPath,
-          [
-            agentEntry,
-            "devices",
-            ...(xcodeSetupPending ? ["--platform", "android"] : []),
-            "--json",
-          ],
+          [agentEntry, "devices", ...(avoidAppleTools ? ["--platform", "android"] : []), "--json"],
           { env },
         );
         daemon = read(daemonFile);
@@ -501,7 +502,7 @@ async function install(name, version, entry) {
       JSON.stringify({
         nodePath: process.execPath,
         platforms,
-        xcodeSetupPending,
+        xcodeSetup,
         tools: versions(),
         hubPort: hub.port,
         hubToken: hub.token,

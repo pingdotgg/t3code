@@ -622,8 +622,19 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const deviceSettings = yield* applySettings;
       if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
       const host = yield* resolveHost(hostId);
-      if (platform !== undefined) yield* ensurePlatform(host, platform);
-      else if (!(yield* hasPlatform(host))) return null;
+      if (platform === undefined) {
+        if (!(yield* hasPlatform(host))) return null;
+      } else {
+        // The caller picked the device from a listing, which refreshed the summary.
+        const known = (yield* host.summary).platforms.find((entry) => entry.platform === platform);
+        if (known && !known.available) {
+          return yield* new DevicePlatformUnavailableError({
+            hostId: host.id,
+            platform,
+            reason: known.reason ?? "Platform toolchain missing.",
+          });
+        }
+      }
       const ready = yield* host
         .ensureAgentReady((phase, detail) =>
           setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),

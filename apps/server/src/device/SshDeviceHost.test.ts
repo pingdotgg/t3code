@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Net from "@t3tools/shared/Net";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -457,13 +458,18 @@ it.effect("lists Android devices without probing the host again once it reports 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-// regression: #62940 an Android-only hub outlived the Xcode setup it was waiting for
-it.effect("lists simulators on the same connection once Xcode setup is finished", () =>
+// regression: #62940 a connected hub kept the filter it started with when Xcode setup changed
+it.effect("follows Xcode setup in both directions on a connected SSH Mac", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
     const modes: string[] = [];
-    let xcodeSetupPending = true;
+    let xcodeSetup = "pending";
+    const slowProbe = {
+      started: yield* Deferred.make<void>(),
+      finish: yield* Deferred.make<void>(),
+    };
+    let slow = false;
     let hubListsSimulators = false;
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
@@ -478,14 +484,18 @@ it.effect("lists simulators on the same connection once Xcode setup is finished"
           const script = yield* stdin.stream.pipe(Stream.decodeText(), Stream.mkString);
           const mode = /const mode = "([^"]+)"/.exec(script)?.[1] ?? "";
           modes.push(mode);
-          if (mode === "start") hubListsSimulators = !xcodeSetupPending;
+          if (mode === "start") hubListsSimulators = xcodeSetup === "ready";
+          if (slow) {
+            yield* Deferred.succeed(slowProbe.started, undefined);
+            yield* Deferred.await(slowProbe.finish);
+          }
           output = JSON.stringify({
             nodePath: "/node",
             platforms: [
-              { platform: "ios", available: !xcodeSetupPending },
+              { platform: "ios", available: xcodeSetup === "ready" },
               { platform: "android", available: true },
             ],
-            xcodeSetupPending,
+            xcodeSetup,
             hubPort: 1234,
             hubToken: "hub-token",
             helpers: { serveSimAxSettings: null, serveSimCli: null },
@@ -535,12 +545,30 @@ it.effect("lists simulators on the same connection once Xcode setup is finished"
     expect(modes).toEqual([]);
     expect(yield* listing).toEqual({ hubListsSimulators: false, modes: ["probe"] });
 
-    xcodeSetupPending = false;
+    xcodeSetup = "ready";
     expect(yield* listing).toEqual({
       hubListsSimulators: true,
       modes: ["probe", "probe", "start"],
     });
     expect(yield* listing).toEqual({ hubListsSimulators: true, modes: [] });
+
+    // An Xcode update leaves setup unfinished. A listing starts a probe without waiting for it.
+    slow = true;
+    yield* TestClock.adjust("10 seconds");
+    yield* listing;
+    yield* Deferred.await(slowProbe.started);
+    slow = false;
+    yield* Deferred.succeed(slowProbe.finish, undefined);
+
+    // A check that timed out does not replace the hub.
+    xcodeSetup = "unknown";
+    yield* host.inspect;
+    modes.splice(0);
+    expect(yield* listing).toEqual({ hubListsSimulators: true, modes: [] });
+    xcodeSetup = "pending";
+    yield* host.inspect;
+    modes.splice(0);
+    expect(yield* listing).toEqual({ hubListsSimulators: false, modes: ["probe", "start"] });
     yield* host.stop;
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
