@@ -412,6 +412,59 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("lets a run continue past its answer after turn-ended, a tool call or a steer", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const answered = yield* Deferred.make<void>();
+      const steered = yield* Deferred.make<void>();
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ emitDelta, agentId, runId }) => {
+          let stepId = 0;
+          const answerTwice = Effect.gen(function* () {
+            for (let pass = 0; pass < 2; pass++) {
+              yield* emitDelta({ type: "step-started", stepId });
+              yield* emitDelta({ type: "text-delta", text: "The work is done." });
+              yield* emitDelta({ type: "step-completed", stepId: stepId++, stepDurationMs: 1 });
+            }
+          });
+          const call = {
+            callId: "read",
+            modelCallId: "model-call",
+            toolCall: { type: "read" as const, args: { path: "a.ts" } },
+          };
+          return Effect.succeed({
+            agentId,
+            runId,
+            wait: Effect.gen(function* () {
+              yield* answerTwice;
+              yield* emitDelta({ type: "turn-ended" });
+              yield* answerTwice;
+              yield* emitDelta({ type: "tool-call-started", ...call });
+              yield* emitDelta({ type: "tool-call-completed", ...call });
+              yield* answerTwice;
+              yield* Deferred.succeed(answered, undefined);
+              yield* Deferred.await(steered);
+              yield* answerTwice;
+              yield* emitDelta({ type: "turn-ended" });
+              return cursorRunResult("finished", { id: runId });
+            }),
+            steer: () =>
+              Deferred.succeed(steered, undefined).pipe(Effect.as("complete_delivered" as const)),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          });
+        },
+      });
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(answered);
+      yield* turn.steer("One more thing.");
+      const terminal = yield* turn.awaitTerminal();
+      assert.isFalse(cancelled);
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
