@@ -294,12 +294,14 @@ final class ComposerTextView: UITextView {
   override func paste(_ sender: Any?) {
     guard isEditable else { return }
     let pasteboard = UIPasteboard.general
-    let imageProviders = pasteboard.itemProviders.filter { $0.canLoadObject(ofClass: UIImage.self) }
+    let providers = pasteboard.itemProviders
+    let imageProviders = providers.filter { $0.canLoadObject(ofClass: UIImage.self) }
     if !imageProviders.isEmpty {
       loadImages(from: imageProviders)
-      return
+      // Text or a link copied beside the images still pastes below.
+      if imageProviders.count == providers.count { return }
     }
-    let images = pasteboard.images ?? []
+    let images = imageProviders.isEmpty ? pasteboard.images ?? [] : []
     if !images.isEmpty {
       let urls = images.compactMap { $0.pngData() }.compactMap {
         Self.writeTemporaryImage($0, fileExtension: "png")

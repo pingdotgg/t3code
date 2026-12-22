@@ -274,19 +274,16 @@ private final class ComposerTextView: UITextView {
       return
     }
     let providers = pasteboard.itemProviders
-    // A file copied beside separate text items pastes the text, so the text is never dropped.
-    let pastesFiles = providers.allSatisfy {
-      $0.canLoadObject(ofClass: UIImage.self) || Self.pastedFileType(of: $0) != nil
-    }
     let attachmentProviders = providers.filter {
-      $0.canLoadObject(ofClass: UIImage.self) || (pastesFiles && Self.pastedFileType(of: $0) != nil)
+      $0.canLoadObject(ofClass: UIImage.self) || Self.pastedFileType(of: $0) != nil
     }
     if !attachmentProviders.isEmpty {
       loadAttachments(from: attachmentProviders)
-      return
+      // Text or a link copied beside the attachments still pastes below.
+      if attachmentProviders.count == providers.count { return }
     }
 
-    let images = pasteboard.images ?? []
+    let images = attachmentProviders.isEmpty ? pasteboard.images ?? [] : []
     if !images.isEmpty {
       let urls = images.compactMap(Self.writeTemporaryImage)
       if !urls.isEmpty {
