@@ -2702,10 +2702,6 @@
   "b4dc01021faf4127": "Vincule este ambiente ao T3 Connect para ter uma URL pública.",
   "c197c95f5ed66584": "Só este computador pode acessar este endereço. Vincule o T3 Connect para ter uma URL pública.",
   "656bc2938fa43ab7": "Funciona onde o endereço deste ambiente for acessível, por exemplo pelo Tailscale ou pelo seu próprio proxy. Vincule o T3 Connect para ter uma URL pública.",
-  "50bf2c8a1914d74d": "Não está mais registrado neste servidor",
-  "ff740b9a85183f7a": "Executa como parte de outros workflows",
-  "3a22d6e521b377c5": "Iniciado manualmente",
-  "8aa55921887920b0": ["Inicia com ", ["triggers"]],
   "a39bd5adbd093b60": "Precisam de você",
   "8f12754030c723ca": "Trabalhando",
   "295506a7f56f39ef": "Pausada",
@@ -7546,15 +7542,6 @@
       "v": "v"
     }
   ],
-  "ca25a5a511f44f1f": [
-    "Executar ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "93fa9502d3486944": "Ações do projeto",
-  "4951ced799fd3053": "Adicionar ação do projeto…",
   "58ed621df434a204": "Ações de script",
   "b61178c878fa19de": "Ações",
   "497de5948b2f22db": [["provider"], " atualizado: ", ["version"]],
@@ -10330,14 +10317,6 @@
   "c301d61dac5c8752": ["Aberto no ", ["editor"]],
   "08a0961d90770ea1": "Escolher editor",
   "a034c6eed75c3256": "Nenhum editor instalado encontrado",
-  "264293d91243f251": [
-    "Abrir no ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d951cb8c12ccd52e": "Abrir no…",
   "88c91fd12cf0f7d7": "Escolher editor",
   "cdda050d769e26c1": "Alternar painel de detalhes da thread",
   "635f510f4af6bde9": ["Alternar detalhes da thread (", ["shortcut"], ")"],
@@ -12272,11 +12251,8 @@
   "95dc8e41958f66ae": [["tool"], ": versão desconhecida. Mostrar detalhes"],
   "0ff2465b58b32b0c": "Não instalado",
   "43958d41c4759e96": "Versão desconhecida",
-  "75fbeae8ec601c58": "Versões indisponíveis",
-  "43fcfd1dcb02d09d": "Versões",
   "5ed9495418623c58": "Não está em execução",
   "277c54422507ab47": "Nenhuma",
-  "23ff609ac6345c85": ["Gerenciado por ", ["owner"], "."],
   "0c3df6a672267e1c": "As ferramentas são atualizadas automaticamente neste host quando necessário.",
   "05f89c8c6ec39a3f": "Em execução",
   "1e3375e17e0b0704": "Exigida",

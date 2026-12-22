@@ -2709,10 +2709,6 @@
   "b4dc01021faf4127": "Länka den här miljön till T3 Connect för en publik URL.",
   "c197c95f5ed66584": "Bara den här datorn kan anropa den här adressen. Länka T3 Connect för en publik URL.",
   "656bc2938fa43ab7": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy. Länka T3 Connect för en publik URL.",
-  "50bf2c8a1914d74d": "Inte längre registrerat på den här servern",
-  "ff740b9a85183f7a": "Körs som en del av andra arbetsflöden",
-  "3a22d6e521b377c5": "Startas manuellt",
-  "8aa55921887920b0": ["Startar vid ", ["triggers"]],
   "a39bd5adbd093b60": "Behöver dig",
   "8f12754030c723ca": "Arbetar",
   "295506a7f56f39ef": "Pausad",
@@ -7485,15 +7481,6 @@
       "v": "v"
     }
   ],
-  "ca25a5a511f44f1f": [
-    "Kör ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "93fa9502d3486944": "Projektåtgärder",
-  "4951ced799fd3053": "Lägg till projektåtgärd…",
   "58ed621df434a204": "Skriptåtgärder",
   "b61178c878fa19de": "Åtgärder",
   "497de5948b2f22db": [["provider"], " uppdaterad: ", ["version"]],
@@ -10250,14 +10237,6 @@
   "c301d61dac5c8752": ["Öppnades i ", ["editor"]],
   "08a0961d90770ea1": "Välj redigerare",
   "a034c6eed75c3256": "Inga installerade redigerare hittades",
-  "264293d91243f251": [
-    "Öppna i ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d951cb8c12ccd52e": "Öppna i…",
   "88c91fd12cf0f7d7": "Välj redigerare",
   "cdda050d769e26c1": "Växla panelen med tråddetaljer",
   "635f510f4af6bde9": ["Växla tråddetaljer (", ["shortcut"], ")"],
@@ -12184,11 +12163,8 @@
   "95dc8e41958f66ae": [["tool"], ": okänd version. Visa detaljer"],
   "0ff2465b58b32b0c": "Inte installerad",
   "43958d41c4759e96": "Okänd version",
-  "75fbeae8ec601c58": "Versioner är inte tillgängliga",
-  "43fcfd1dcb02d09d": "Versioner",
   "5ed9495418623c58": "Körs inte",
   "277c54422507ab47": "Inga",
-  "23ff609ac6345c85": ["Hanteras av ", ["owner"], "."],
   "0c3df6a672267e1c": "Verktygen uppdateras automatiskt på den här värden vid behov.",
   "05f89c8c6ec39a3f": "Körs",
   "1e3375e17e0b0704": "Krävs",

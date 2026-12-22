@@ -3356,10 +3356,6 @@
   "b4dc01021faf4127": "Powiąż to środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
   "c197c95f5ed66584": "Tylko ten komputer może wywołać ten adres. Powiąż środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
   "656bc2938fa43ab7": "Działa wszędzie tam, gdzie dostępny jest adres tego środowiska, na przykład przez Tailscale lub własne proxy. Powiąż środowisko z T3 Connect, aby uzyskać publiczny adres URL.",
-  "50bf2c8a1914d74d": "Nie jest już zarejestrowane na tym serwerze",
-  "ff740b9a85183f7a": "Uruchamia się w ramach innych przepływów pracy",
-  "3a22d6e521b377c5": "Uruchomione ręcznie",
-  "8aa55921887920b0": ["Uruchamia się przy: ", ["triggers"]],
   "a39bd5adbd093b60": "Potrzebuje Ciebie",
   "8f12754030c723ca": "Pracuje",
   "295506a7f56f39ef": "Wstrzymane",
@@ -8307,15 +8303,6 @@
       "v": "v"
     }
   ],
-  "ca25a5a511f44f1f": [
-    "Uruchom ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "93fa9502d3486944": "Działania projektu",
-  "4951ced799fd3053": "Dodaj działanie projektu…",
   "58ed621df434a204": "Działania skryptu",
   "b61178c878fa19de": "Działania",
   "497de5948b2f22db": [["provider"], " zaktualizowany: ", ["version"]],
@@ -11299,14 +11286,6 @@
   "c301d61dac5c8752": ["Otwarto w ", ["editor"]],
   "08a0961d90770ea1": "Wybierz edytor",
   "a034c6eed75c3256": "Nie znaleziono zainstalowanych edytorów",
-  "264293d91243f251": [
-    "Otwórz w ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d951cb8c12ccd52e": "Otwórz w…",
   "88c91fd12cf0f7d7": "Wybierz edytor",
   "cdda050d769e26c1": "Przełącz panel szczegółów wątku",
   "635f510f4af6bde9": ["Przełącz szczegóły wątku (", ["shortcut"], ")"],
@@ -13311,11 +13290,8 @@
   "95dc8e41958f66ae": [["tool"], ": nieznana wersja. Pokaż szczegóły"],
   "0ff2465b58b32b0c": "Nie zainstalowano",
   "43958d41c4759e96": "Nieznana wersja",
-  "75fbeae8ec601c58": "Wersje niedostępne",
-  "43fcfd1dcb02d09d": "Wersje",
   "5ed9495418623c58": "Nieuruchomione",
   "277c54422507ab47": "Brak",
-  "23ff609ac6345c85": ["Zarządzane przez ", ["owner"], "."],
   "0c3df6a672267e1c": "Narzędzia aktualizują się automatycznie na tym hoście, gdy jest to potrzebne.",
   "05f89c8c6ec39a3f": "Uruchomione",
   "1e3375e17e0b0704": "Wymagane",

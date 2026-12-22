@@ -2708,10 +2708,6 @@
   "b4dc01021faf4127": "Vincula este entorno a T3 Connect para tener una URL pública.",
   "c197c95f5ed66584": "Solo este equipo puede llamar a esta dirección. Vincula T3 Connect para tener una URL pública.",
   "656bc2938fa43ab7": "Funciona donde se pueda acceder a la dirección de este entorno, por ejemplo a través de Tailscale o de tu propio proxy. Vincula T3 Connect para tener una URL pública.",
-  "50bf2c8a1914d74d": "Ya no está registrado en este servidor",
-  "ff740b9a85183f7a": "Se ejecuta como parte de otros flujos de trabajo",
-  "3a22d6e521b377c5": "Se inicia a mano",
-  "8aa55921887920b0": ["Se inicia con ", ["triggers"]],
   "a39bd5adbd093b60": "Te necesitan",
   "8f12754030c723ca": "Trabajando",
   "295506a7f56f39ef": "En pausa",
@@ -7546,15 +7542,6 @@
       "v": "v"
     }
   ],
-  "ca25a5a511f44f1f": [
-    "Ejecutar ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "93fa9502d3486944": "Acciones del proyecto",
-  "4951ced799fd3053": "Añadir acción del proyecto…",
   "58ed621df434a204": "Acciones de scripts",
   "b61178c878fa19de": "Acciones",
   "497de5948b2f22db": [["provider"], " actualizado: ", ["version"]],
@@ -10289,14 +10276,6 @@
   "c301d61dac5c8752": ["Abierto en ", ["editor"]],
   "08a0961d90770ea1": "Elegir editor",
   "a034c6eed75c3256": "No se encontraron editores instalados",
-  "264293d91243f251": [
-    "Abrir en ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d951cb8c12ccd52e": "Abrir en…",
   "88c91fd12cf0f7d7": "Elegir editor",
   "cdda050d769e26c1": "Mostrar u ocultar el panel de detalles del hilo",
   "635f510f4af6bde9": ["Mostrar u ocultar los detalles del hilo (", ["shortcut"], ")"],
@@ -12242,11 +12221,8 @@
   "95dc8e41958f66ae": [["tool"], ": versión desconocida. Mostrar detalles"],
   "0ff2465b58b32b0c": "No instalado",
   "43958d41c4759e96": "Versión desconocida",
-  "75fbeae8ec601c58": "Versiones no disponibles",
-  "43fcfd1dcb02d09d": "Versiones",
   "5ed9495418623c58": "No se está ejecutando",
   "277c54422507ab47": "Ninguna",
-  "23ff609ac6345c85": ["Gestionado por ", ["owner"], "."],
   "0c3df6a672267e1c": "Las herramientas se actualizan automáticamente en este host cuando hace falta.",
   "05f89c8c6ec39a3f": "En ejecución",
   "1e3375e17e0b0704": "Requerida",

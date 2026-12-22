@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
+import { parseRateTable, priceUsageWithCacheSavings } from "../../usage/usagePricing.ts";
 import { claudeUsageFormat, parseClaudeLine } from "./claudeUsage.ts";
 
 function claudeLine(overrides: {
@@ -182,6 +182,6 @@ describe("Claude cache write pricing", () => {
 
     if (record === undefined) throw new Error("expected a usage record");
     // 0.4M x $6.25/M + 0.6M x $10/M
-    expect(priceUsage(rates, record).costUsd).toBeCloseTo(8.5, 9);
+    expect(priceUsageWithCacheSavings(rates, record).costUsd).toBeCloseTo(8.5, 9);
   });
 });
