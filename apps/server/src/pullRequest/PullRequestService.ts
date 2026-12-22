@@ -188,6 +188,7 @@ const routingCredential = Context.Reference<{
   readonly viewer: string;
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
+const checksAskedAt = Symbol("pullRequestChecksAskedAt");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
 export class PullRequestService extends Context.Service<
@@ -3944,6 +3945,41 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** `checksAskedAt` only sets when the entry expires. Clients compare `observedAt`. */
+  type HeldChecks = PullRequestChecks & {
+    readonly observedAt: number;
+    readonly [checksAskedAt]?: number;
+  };
+  type ChecksRead = Effect.Effect<HeldChecks, PullRequestError>;
+  const checksFromDetail = (detail: PullRequestDetail, observedAt: number): HeldChecks => ({
+    state: detail.state,
+    checks: detail.checks,
+    observedAt,
+    ...(detail.hasHiddenCancellation ? { hasHiddenCancellation: true } : {}),
+    ...(detail.workflowApprovalsRequired === undefined
+      ? {}
+      : { workflowApprovalsRequired: detail.workflowApprovalsRequired }),
+  });
+  // GitHub's detail includes the same checks, so a read of them waits for a detail read that runs
+  // and takes those. A refresh changes the key, so they never come from before it. A routed read
+  // first asks for free whether they changed; skipped, that would only be paid in a later read.
+  const orChecksOfRunningDetail: (kind: string, key: string, read: ChecksRead) => ChecksRead =
+    Effect.fn("PullRequestService.orChecksOfRunningDetail")(function* (kind, key, read) {
+      if (
+        kind !== "github" ||
+        (yield* routingCredential) !== null ||
+        Option.isSome(yield* Cache.getSuccess(detailCache, key))
+      )
+        return yield* read;
+      const askedAt = yield* Clock.currentTimeMillis;
+      const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
+      if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
+      const value = detail.value.value;
+      return {
+        ...checksFromDetail(value, value.observedAt ?? askedAt),
+        [checksAskedAt]: askedAt,
+      };
+    });
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
@@ -3971,6 +4007,7 @@ const make = Effect.gen(function* () {
                       observedAt,
                     }),
                   ),
+                  (read) => orChecksOfRunningDetail(project.api.kind, key, read),
                 ),
         ),
       );
@@ -3986,7 +4023,7 @@ const make = Effect.gen(function* () {
             : Duration.millis(
                 Math.max(
                   0,
-                  exit.value.observedAt +
+                  (exit.value[checksAskedAt] ?? exit.value.observedAt) +
                     Duration.toMillis(CHECKS_CACHE_TTL) -
                     clock.currentTimeMillisUnsafe(),
                 ),
@@ -4033,15 +4070,7 @@ const make = Effect.gen(function* () {
               value.observedAt !== undefined &&
               !(yield* Cache.has(checksCache, key))
             ) {
-              yield* Cache.set(checksCache, key, {
-                state: value.state,
-                checks: value.checks,
-                ...(value.hasHiddenCancellation ? { hasHiddenCancellation: true } : {}),
-                observedAt: value.observedAt,
-                ...(value.workflowApprovalsRequired === undefined
-                  ? {}
-                  : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
-              });
+              yield* Cache.set(checksCache, key, checksFromDetail(value, value.observedAt));
             }
             recordStats(
               statsKey,

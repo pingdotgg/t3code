@@ -1236,7 +1236,7 @@ describe("pullRequestLinkSubject", () => {
       id: "c5",
       kind: "issue-comment",
       author: null,
-      body: "Looks good :tada: but keep `:tada:` in code.",
+      body: "Looks good :tada: :warning: but keep `:tada:` in code.",
       createdAt: "2026-12-01T00:00:00Z",
       url,
       path: null,
@@ -1249,7 +1249,7 @@ describe("pullRequestLinkSubject", () => {
     });
     expect(subject).toMatchObject({
       kind: "comment",
-      excerpt: "Looks good 🎉 but keep :tada: in code.",
+      excerpt: "Looks good 🎉 ⚠\u{fe0f} but keep :tada: in code.",
     });
     expect(
       pullRequestLinkSubject(url, {

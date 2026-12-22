@@ -74,6 +74,16 @@ const COMMENT_LINE = new RegExp(
 );
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
+const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
+// Node's lookup order for a relative `require`, with the sources that compile to `.js` before it: a
+// diff that converts `a.js` to `a.ts`, or `a.ts` to `a.tsx`, also lists the deleted file.
+// An unchanged `.js` that shadows a changed `.json` is not in the diff, so it is missed.
+const REQUIRE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".json", ".node"];
+const REQUIRE_SUFFIXES = [
+  "",
+  ...REQUIRE_EXTENSIONS,
+  ...REQUIRE_EXTENSIONS.map((extension) => `/index${extension}`),
+];
 
 function importedPaths(
   path: string,
@@ -92,20 +102,32 @@ function importedPaths(
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
+      const isRelativeRequire = isRelative && match[0].startsWith("require");
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
-      const specifier =
-        isRelative && !match[0].startsWith("require") ? request.replace(/#.*$/, "") : request;
+      const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
+      // `.` or `..` that lands on the repository root can only mean its index file, and a directory
+      // such as `.` or `./config/` never means `config.js` beside it.
+      const isDirectory = resolvedPath === "" || (isRelative && DIRECTORY_REQUEST.test(specifier));
+      const indexPath = resolvedPath === "" ? "index" : `${resolvedPath}/index`;
+      const modulePath = isDirectory ? indexPath : resolvedPath;
+      // Node never loads a directory's extensionless `index`.
+      const suffixes = isDirectory ? REQUIRE_EXTENSIONS : REQUIRE_SUFFIXES;
+      const required = isRelativeRequire
+        ? suffixes
+            .map((suffix) => modulePath + suffix)
+            .find((candidate) => exactPaths.has(candidate))
+        : undefined;
       const resolved = stripModuleExtension(resolvedPath);
-      // `.` or `..` that lands on the repository root can only mean its index file.
       const target =
-        resolvedPath === ""
-          ? byModulePath.get("index")
+        required ??
+        (isDirectory
+          ? byModulePath.get(indexPath)
           : ((exactPaths.has(resolvedPath) ? resolvedPath : undefined) ??
             byModulePath.get(resolved) ??
             byModulePath.get(`${resolved}/index`) ??
-            (isRelative ? undefined : byModuleName.get(moduleName(resolved))));
+            (isRelative ? undefined : byModuleName.get(moduleName(resolved)))));
       if (target !== undefined && target !== path) imported.add(target);
     }
   };

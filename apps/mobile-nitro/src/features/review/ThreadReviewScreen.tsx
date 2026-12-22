@@ -20,7 +20,7 @@ import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -109,6 +109,7 @@ export interface ThreadReviewInspectorProps {
  */
 export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewInspectorProps }) {
   const m = useMessages();
+  const locale = useLocale();
   const theme = useTheme();
   const insets = useSafeArea("left", "right");
   const selectionBarBottom = useFloatingBottom(12);
@@ -233,8 +234,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     [pending, section?.id],
   );
   const data = useMemo(
-    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments }),
-    [parsed, comments],
+    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments, locale, resolve: m }),
+    [parsed, comments, locale, m],
   );
 
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
