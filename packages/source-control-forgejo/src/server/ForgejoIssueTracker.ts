@@ -23,11 +23,13 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as ForgejoCli from "./ForgejoCli.ts";
+import { isForgejoWipTitle } from "./forgejoPullRequests.ts";
 import {
   ForgejoIssue,
   ForgejoIssueConfig,
   ForgejoIssueRepository,
   ForgejoIssueTemplate,
+  ForgejoLinkedPull,
   ForgejoTimelineEntry,
   ISSUE_STATES,
   forgejoIssue,
@@ -111,13 +113,19 @@ const commentKey = (comment: typeof ForgejoComment.Type): CommentKey => ({
 
 const isBefore = (a: CommentKey, b: CommentKey) => a.at < b.at || (a.at === b.at && a.id < b.id);
 
-/** An issue-list cursor is `page:rows-before-it`; a bare page is from before rows were counted. */
+/** `page:rows-before-it` may end with issue keys already returned on this page. A bare page is legacy. */
 function parseIssuesCursor(cursor: string | undefined) {
-  if (cursor === undefined) return { page: 1, seen: 0 };
-  const match = /^([1-9]\d{0,6})(?::(\d{1,9}))?$/.exec(cursor);
+  if (cursor === undefined) return { page: 1, seen: 0, emittedKeys: new Set<string>() };
+  const match = /^([1-9]\d{0,6})(?::(\d{1,9})(?::([1-9]\d{0,14}(?:,[1-9]\d{0,14})*))?)?$/.exec(
+    cursor,
+  );
   if (match === null) return null;
+  const keys = match[3]?.split(",") ?? [];
+  const emittedKeys = new Set(keys);
+  if (keys.length >= PAGE_SIZE || emittedKeys.size !== keys.length) return null;
   const page = Number(match[1]);
-  return { page, seen: match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]) };
+  const seen = match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]);
+  return { page, seen, emittedKeys };
 }
 
 function reasonFor(error: ForgejoCli.ForgejoCliError): IssueTrackerError["reason"] {
@@ -414,39 +422,52 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         }),
       );
 
-    /** Pull requests the timeline shows citing this issue, each read once for its state. */
+    /**
+     * Pull requests the timeline shows citing this issue. Forgejo computes diff statistics on every
+     * read of a pull request, so one is read only when its row leaves out a field shown here.
+     */
     const linkedPullRequests = (
       target: Target,
       timeline: ReadonlyArray<typeof ForgejoTimelineEntry.Type>,
     ): Effect.Effect<ReadonlyArray<IssueLinkedPullRequest>, IssueTrackerError> => {
-      // A reference may come from another repository, which is where that pull request is read.
-      const cited = new Map<string, { readonly repository: string; readonly number: number }>();
+      const cited = new Map<
+        string,
+        {
+          readonly repository: string;
+          readonly number: number;
+          readonly pull: typeof ForgejoLinkedPull.Type | null;
+        }
+      >();
       for (const entry of timeline) {
-        if (entry.type !== "pull_ref" || !entry.ref_issue?.pull_request) continue;
-        const named = entry.ref_issue.repository?.full_name;
+        const ref = entry.ref_issue;
+        if (entry.type !== "pull_ref" || !ref?.pull_request) continue;
+        const named = ref.repository?.full_name;
         // The scope may carry the server's mount path in front of the same repository.
         const repository =
           named === undefined || target.scope.endsWith(`/${named}`) ? target.scope : named;
-        cited.set(`${repository}#${entry.ref_issue.number}`, {
+        const { number, title, state, html_url } = ref;
+        const { merged, draft } = ref.pull_request;
+        cited.set(`${repository}#${number}`, {
           repository,
-          number: entry.ref_issue.number,
+          number,
+          pull:
+            title != null && state != null && draft != null
+              ? { number, title, state, html_url, merged, draft }
+              : null,
         });
       }
       return Effect.forEach(
         cited.values(),
-        ({ repository, number }) =>
-          read(
-            target,
-            "getIssue",
-            { path: `${repoPath(repository)}/pulls/${number}` },
-            Schema.Struct({
-              number: Schema.Int,
-              title: Schema.String,
-              html_url: Schema.String,
-              state: Schema.String,
-              merged: Schema.Boolean,
-              draft: Schema.optional(Schema.Boolean),
-            }),
+        ({ repository, number, pull }) =>
+          (pull
+            ? Effect.succeed(pull)
+            : // A reference may come from another repository, which is where that pull request is read.
+              read(
+                target,
+                "getIssue",
+                { path: `${repoPath(repository)}/pulls/${number}` },
+                ForgejoLinkedPull,
+              )
           ).pipe(
             Effect.map((pull) => [
               {
@@ -459,7 +480,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                   : pull.state === "closed"
                     ? ("closed" as const)
                     : ("open" as const),
-                isDraft: pull.draft ?? false,
+                isDraft: pull.draft ?? isForgejoWipTitle(pull.title),
                 // Forgejo's timeline cites the pull request without saying whether it closes the issue.
                 closesIssue: false,
               },
@@ -524,16 +545,30 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
               ),
           ),
         );
+        const matches = rows
+          .flatMap((issue) => (issue.pull_request ? [] : [forgejoIssue(issue)]))
+          // Forgejo documents `labels` as matching any of them; every one is what was asked.
+          .filter(
+            (issue) =>
+              !cursor.emittedKeys.has(issue.key) &&
+              labels.every((label) => issue.labels.some((carried) => carried.name === label)) &&
+              (alsoAssignedTo === null ||
+                issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
+          );
+        const items = matches.slice(0, Math.min(Math.max(input.limit, 1), PAGE_SIZE));
+        if (items.length < matches.length) {
+          const emittedKeys = new Set(items.map((issue) => issue.key));
+          for (const row of rows) {
+            const key = String(row.number);
+            if (cursor.emittedKeys.has(key)) emittedKeys.add(key);
+          }
+          return {
+            items,
+            nextCursor: `${cursor.page}:${cursor.seen}:${[...emittedKeys].join(",")}`,
+          };
+        }
         return {
-          items: rows
-            .flatMap((issue) => (issue.pull_request ? [] : [forgejoIssue(issue)]))
-            // Forgejo documents `labels` as matching any of them; every one is what was asked.
-            .filter(
-              (issue) =>
-                labels.every((label) => issue.labels.some((carried) => carried.name === label)) &&
-                (alsoAssignedTo === null ||
-                  issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
-            ),
+          items,
           nextCursor: nextCursor === null ? null : `${nextCursor}:${cursor.seen + rows.length}`,
         };
       }),
