@@ -1,3 +1,5 @@
+import { Platform } from "./HostProcess.ts";
+
 export interface ParsedCliArgs {
   readonly flags: Record<string, string | null>;
   readonly positionals: string[];
@@ -9,7 +11,22 @@ export interface ParseCliArgsOptions {
   readonly valueFlags?: readonly string[];
 }
 
-export function tokenizeCliArgs(args?: string): ReadonlyArray<string> {
+// Inside double quotes `\\` is normally an escaped backslash. Windows UNC
+// (`\\server\share`), extended-length (`\\?\C:\`), and device (`\\.\COM1`)
+// values start with two literal backslashes. Require a non-empty segment after
+// the separator so escaped text such as `\\server\"` or `\\?\` is unchanged.
+const quotedWindowsPathPrefix = /^\\\\[^\\\s"']+\\[^\\\s"']/u;
+
+function startsQuotedWindowsPath(input: string, index: number, current: string): boolean {
+  if (input[index + 1] !== "\\") return false;
+  if (current !== "" && !current.endsWith("=")) return false;
+  return quotedWindowsPathPrefix.test(input.slice(index));
+}
+
+export function tokenizeCliArgs(
+  args?: string,
+  platform: NodeJS.Platform = Platform.defaultValue(),
+): ReadonlyArray<string> {
   const input = args;
   if (!input) return [];
 
@@ -28,7 +45,10 @@ export function tokenizeCliArgs(args?: string): ReadonlyArray<string> {
         quoted = true;
       } else if (char === "\\" && quote === '"') {
         const next = input[index + 1];
-        if (next !== undefined && ['"', "\\", "$", "`"].includes(next)) {
+        if (platform === "win32" && startsQuotedWindowsPath(input, index, current)) {
+          current += "\\\\";
+          index++;
+        } else if (next !== undefined && ['"', "\\", "$", "`"].includes(next)) {
           current += next;
           index++;
         } else {
