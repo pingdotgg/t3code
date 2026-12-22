@@ -209,6 +209,7 @@ export function planPullRequestActivityRead(input: {
     readonly isSuccess: boolean;
     readonly hasData: boolean;
     readonly updatedAt: number;
+    readonly isStale?: boolean;
   };
 }): PullRequestActivityReadPlan {
   const marker = input.marker?.key === input.key ? input.marker : null;
@@ -258,6 +259,18 @@ export function planPullRequestActivityRead(input: {
       };
     }
     if (marker === null) {
+      if (activity.isStale === true) {
+        return {
+          marker: null,
+          attempt: {
+            key: input.key,
+            updatedAt,
+            baselineUpdatedAt: activity.updatedAt,
+            pendingObserved: false,
+          },
+          refresh: true,
+        };
+      }
       return { marker: { key: input.key, updatedAt }, attempt: null, refresh: false };
     }
     return {
@@ -1996,6 +2009,14 @@ export function shouldRefreshPullRequestActivityRead(
   if (result.waiting) return false;
   if (result._tag === "Failure") return true;
   return result._tag === "Success" && now - result.timestamp >= staleTimeMs;
+}
+
+export function isPullRequestActivityTimestampStale(
+  updatedAt: number,
+  staleTimeMs: number,
+  now = Date.now(),
+): boolean {
+  return now - updatedAt >= staleTimeMs;
 }
 
 const OBSERVATION_STAMPS = new Set(["observedAt", "readAt"]);

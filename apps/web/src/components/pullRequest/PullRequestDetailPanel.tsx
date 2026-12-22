@@ -173,6 +173,7 @@ import {
   type PullRequestFinding,
   type PullRequestActivityReadAttempt,
   type PullRequestActivityReadMarker,
+  isPullRequestActivityTimestampStale,
   planPullRequestActivityRead,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
@@ -403,38 +404,48 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
 // restored position and its scroll compensation would move the view.
 const condensedByScopeKey = new Map<string, Partial<Record<PullRequestDetailTab, boolean>>>();
 
-// A closed panel's read marker survives with the cached result, so returning does not take unseen
-// comments as read.
+// A closed panel's read marker (and any in-flight attempt) survives with the cached result, so
+// returning does not take unseen comments as read.
 const ACTIVITY_READ_MARKER_TTL_MS = 5 * 60_000;
 const MAX_ACTIVITY_READ_MARKERS = 500;
 const activityReadMarkers = new Map<
   string,
-  { readonly marker: PullRequestActivityReadMarker; readonly storedAt: number }
+  { readonly value: PullRequestActivityReadMarker; readonly storedAt: number }
+>();
+const activityReadAttempts = new Map<
+  string,
+  { readonly value: PullRequestActivityReadAttempt; readonly storedAt: number }
 >();
 
-function readActivityReadMarker(key: string): PullRequestActivityReadMarker | null {
-  const entry = activityReadMarkers.get(key);
+function readActivityReadEntry<T>(
+  map: Map<string, { readonly value: T; readonly storedAt: number }>,
+  key: string,
+): T | null {
+  const entry = map.get(key);
   if (entry === undefined) return null;
   if (Date.now() - entry.storedAt >= ACTIVITY_READ_MARKER_TTL_MS) {
-    activityReadMarkers.delete(key);
+    map.delete(key);
     return null;
   }
-  return entry.marker;
+  return entry.value;
 }
 
-function rememberActivityReadMarker(marker: PullRequestActivityReadMarker) {
+function rememberActivityReadEntry<T extends { readonly key: string }>(
+  map: Map<string, { readonly value: T; readonly storedAt: number }>,
+  value: T,
+) {
   const now = Date.now();
-  activityReadMarkers.delete(marker.key);
-  if (activityReadMarkers.size >= MAX_ACTIVITY_READ_MARKERS) {
-    for (const [key, entry] of activityReadMarkers) {
-      if (now - entry.storedAt >= ACTIVITY_READ_MARKER_TTL_MS) activityReadMarkers.delete(key);
+  map.delete(value.key);
+  if (map.size >= MAX_ACTIVITY_READ_MARKERS) {
+    for (const [key, entry] of map) {
+      if (now - entry.storedAt >= ACTIVITY_READ_MARKER_TTL_MS) map.delete(key);
     }
-    if (activityReadMarkers.size >= MAX_ACTIVITY_READ_MARKERS) {
-      const oldest = activityReadMarkers.keys().next().value;
-      if (oldest !== undefined) activityReadMarkers.delete(oldest);
+    if (map.size >= MAX_ACTIVITY_READ_MARKERS) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
     }
   }
-  activityReadMarkers.set(marker.key, { marker, storedAt: now });
+  map.set(value.key, { value, storedAt: now });
 }
 
 export function PullRequestDetailPanel({
@@ -886,27 +897,40 @@ export function PullRequestDetailPanel({
   const unseenHeadSha =
     detail?.state === "open" && detail.headSha !== shownHeadSha ? detail.headSha : undefined;
   const [activityReadMarker, setActivityReadMarker] =
-    useState<PullRequestActivityReadMarker | null>(() => readActivityReadMarker(tabScopeKey));
+    useState<PullRequestActivityReadMarker | null>(() =>
+      readActivityReadEntry(activityReadMarkers, tabScopeKey),
+    );
   const [activityAttempt, setActivityAttempt] = useState<PullRequestActivityReadAttempt | null>(
-    null,
+    () => readActivityReadEntry(activityReadAttempts, tabScopeKey),
   );
   const [activityRevalidations, setActivityRevalidations] = useState(0);
   const storedActivityReadMarker =
     activityReadMarker?.key === tabScopeKey
       ? activityReadMarker
-      : readActivityReadMarker(tabScopeKey);
+      : readActivityReadEntry(activityReadMarkers, tabScopeKey);
+  const storedActivityAttempt =
+    activityAttempt?.key === tabScopeKey
+      ? activityAttempt
+      : readActivityReadEntry(activityReadAttempts, tabScopeKey);
   const coreUpdatedAt = coreDetail?.updatedAt ?? null;
   const activityReadPlan = planPullRequestActivityRead({
     loadActivity,
     key: tabScopeKey,
     updatedAt: coreUpdatedAt,
     marker: storedActivityReadMarker,
-    attempt: activityAttempt,
+    attempt: storedActivityAttempt,
     activity: {
       isPending: activityQuery.isPending,
       isSuccess: activityQuery.isSuccess,
       hasData: activityQuery.data != null,
       updatedAt: activityQuery.dataUpdatedAt,
+      isStale:
+        activityQuery.isSuccess &&
+        activityQuery.data != null &&
+        isPullRequestActivityTimestampStale(
+          activityQuery.dataUpdatedAt,
+          PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
+        ),
     },
   });
   if (
@@ -929,11 +953,28 @@ export function PullRequestDetailPanel({
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the closed panel's read marker with its cached query until the cache expires
   useEffect(() => {
-    if (activityReadMarker !== null) rememberActivityReadMarker(activityReadMarker);
+    if (activityReadMarker !== null)
+      rememberActivityReadEntry(activityReadMarkers, activityReadMarker);
     return () => {
-      if (activityReadMarker !== null) rememberActivityReadMarker(activityReadMarker);
+      if (activityReadMarker !== null) {
+        rememberActivityReadEntry(activityReadMarkers, activityReadMarker);
+      }
     };
   }, [activityReadMarker]);
+  const persistPendingAttempt = activityAttempt !== null && activityQuery.isPending;
+  // Only in-flight attempts survive unmount so a settled failure still retries on the next visit.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps an in-flight activity read attempt with the cached query across unmounts
+  useEffect(() => {
+    const syncAttempt = () => {
+      if (persistPendingAttempt && activityAttempt !== null) {
+        rememberActivityReadEntry(activityReadAttempts, activityAttempt);
+      } else {
+        activityReadAttempts.delete(tabScopeKey);
+      }
+    };
+    syncAttempt();
+    return syncAttempt;
+  }, [activityAttempt, persistPendingAttempt, tabScopeKey]);
   const revalidateActivity = useEffectEvent(() => {
     if (loadActivity) refreshActivityIfIdle();
   });

@@ -1468,6 +1468,45 @@ describe("planPullRequestActivityRead", () => {
       refresh: true,
     });
   });
+
+  it("refreshes stale cached activity before advancing a null marker", () => {
+    const rev1 = "2026-12-01T00:00:00Z";
+    const staleFirst = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: rev1,
+      marker: null,
+      attempt: null,
+      activity: { ...settled, isStale: true },
+    });
+    expect(staleFirst).toEqual({
+      marker: null,
+      attempt: { key, updatedAt: rev1, baselineUpdatedAt: 100, pendingObserved: false },
+      refresh: true,
+    });
+
+    const pending = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: rev1,
+      marker: staleFirst.marker,
+      attempt: staleFirst.attempt,
+      activity: { ...settled, isPending: true, isStale: false, updatedAt: 100 },
+    });
+    const refreshed = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: rev1,
+      marker: pending.marker,
+      attempt: pending.attempt,
+      activity: { ...settled, isStale: false, updatedAt: 200 },
+    });
+    expect(refreshed).toEqual({
+      marker: { key, updatedAt: rev1 },
+      attempt: null,
+      refresh: false,
+    });
+  });
 });
 
 describe("shouldRefreshPullRequestActivityRead", () => {
