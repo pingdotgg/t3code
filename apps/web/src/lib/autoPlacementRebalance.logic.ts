@@ -1,3 +1,4 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import {
   type EnvironmentId,
@@ -13,6 +14,8 @@ const OVERLOAD_MUST_LAST_MS = 5 * 60_000;
 const MACHINE_COOLDOWN_MS = 10 * 60_000;
 /** Each move costs the thread its prompt cache and its ignored files. */
 const THREAD_COOLDOWN_MS = 60 * 60_000;
+/** How long a thread whose turn could not be stopped is left alone. */
+const BUSY_THREAD_PAUSE_MS = 10 * 60_000;
 const SAMPLE_MAX_AGE_MS = 15_000;
 /** Longer than this between checks and nobody saw whether the overload lasted, as after sleep. */
 const CHECK_GAP_MAX_MS = 4 * 60_000;
@@ -110,6 +113,8 @@ export function pickRebalanceMove<Thread extends RebalanceThread>(input: {
   readonly overloadedSince: ReadonlyMap<EnvironmentId, number>;
   /** When this client last looked for a move off each machine, whether or not it found one. */
   readonly lastTryFrom: ReadonlyMap<EnvironmentId, number>;
+  /** When each thread's turn last could not be stopped, as with commands in the background. */
+  readonly busySince: ReadonlyMap<string, number>;
   readonly now: number;
 }): {
   readonly threads: ReadonlyArray<Thread>;
@@ -155,14 +160,26 @@ export function pickRebalanceMove<Thread extends RebalanceThread>(input: {
     rest = rest.filter((sample) => sample.environmentId !== best);
   }
   if (targets.length === 0) return null;
-  for (const [environmentId] of sources) {
-    // The youngest has the least context to carry and to read again there.
-    const threads = input.threads
-      .filter(
-        (thread) => thread.environmentId === environmentId && threadIsWorthMoving(thread, now),
-      )
-      .toSorted((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
-    if (threads.length > 0) return { threads, targets };
-  }
-  return null;
+  const busyAt = (thread: Thread) =>
+    input.busySince.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))) ?? 0;
+  // A thread not tried yet comes first, also across machines, or a few busy ones would keep the
+  // rest waiting. The youngest has the least context to carry and to read again there.
+  const threads = sources
+    .map(([environmentId]) =>
+      input.threads
+        .filter(
+          (thread) =>
+            thread.environmentId === environmentId &&
+            threadIsWorthMoving(thread, now) &&
+            now - busyAt(thread) >= BUSY_THREAD_PAUSE_MS,
+        )
+        .toSorted(
+          (left, right) =>
+            busyAt(left) - busyAt(right) ||
+            Date.parse(right.createdAt) - Date.parse(left.createdAt),
+        ),
+    )
+    .filter((candidates) => candidates.length > 0)
+    .toSorted(([left], [right]) => busyAt(left!) - busyAt(right!))[0];
+  return threads === undefined ? null : { threads, targets };
 }
