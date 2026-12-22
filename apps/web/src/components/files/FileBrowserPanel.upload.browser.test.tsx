@@ -237,7 +237,7 @@ describe("FileBrowserPanel workspace uploads", () => {
       replacedExisting: true,
     }));
 
-    setProjectFileQueryData(ENV_ID, "/repo-upload", "src/dirty.ts", "unsaved local edit");
+    setProjectFileQueryData(ENV_ID, "/repo-upload", "src/dirty.ts", "unsaved local edit", "");
     using _cleanDirty = {
       [Symbol.dispose]: () => clearProjectFileQueryData(ENV_ID, "/repo-upload", "src/dirty.ts"),
     };

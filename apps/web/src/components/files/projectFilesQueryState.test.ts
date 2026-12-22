@@ -1,6 +1,7 @@
 import type { ProjectReadFileResult } from "@t3tools/contracts";
 import { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const registryTasks = vi.hoisted(() => new Set<() => void>());
@@ -26,7 +27,7 @@ import {
   clearProjectFileQueryData,
   confirmProjectFileQueryData,
   getOptimisticProjectFileQueryData,
-  getUnsavedProjectFileQueryData,
+  getUnsavedProjectFile,
   resolveProjectFileQueryData,
   setProjectFileQueryData,
 } from "./projectFilesQueryState";
@@ -71,7 +72,7 @@ describe("project files queries", () => {
           confirmProjectFileQueryData(environmentId, "/repo", "convex.json", contents),
       });
     const initial = makeCoordinator();
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", "unsaved draft");
+    setProjectFileQueryData(environmentId, "/repo", "convex.json", "unsaved draft", "");
     initial.change("unsaved draft");
     canWrite = false;
     initial.dispose();
@@ -81,18 +82,18 @@ describe("project files queries", () => {
 
     expect(persist).not.toHaveBeenCalled();
     expect(onPendingChange).toHaveBeenLastCalledWith(true);
-    const unsaved = getUnsavedProjectFileQueryData(environmentId, "/repo", "convex.json");
-    expect(unsaved?.contents).toBe("unsaved draft");
+    const unsaved = getUnsavedProjectFile(environmentId, "/repo", "convex.json");
+    expect(unsaved?.data.contents).toBe("unsaved draft");
 
     canWrite = true;
     const reopened = makeCoordinator();
-    reopened.change(unsaved!.contents);
+    reopened.change(unsaved!.data.contents);
     await vi.advanceTimersByTimeAsync(500);
 
     expect(persist).toHaveBeenCalledOnce();
     expect(persist).toHaveBeenCalledWith("unsaved draft");
     expect(onPendingChange).toHaveBeenLastCalledWith(false);
-    expect(getUnsavedProjectFileQueryData(environmentId, "/repo", "convex.json")).toBeNull();
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")).toBeNull();
     reopened.dispose();
     drainRegistryTasks();
     expect(appAtomRegistry.getNodes().has(optimisticFile)).toBe(true);
@@ -124,13 +125,13 @@ describe("project files queries", () => {
       });
 
     const initial = makeCoordinator();
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", "first draft");
+    setProjectFileQueryData(environmentId, "/repo", "convex.json", "first draft", "");
     initial.change("first draft");
     await vi.advanceTimersByTimeAsync(500);
     initial.dispose();
 
     const reopened = makeCoordinator();
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", "newer draft");
+    setProjectFileQueryData(environmentId, "/repo", "convex.json", "newer draft", "first draft");
     reopened.change("newer draft");
     canWrite = false;
     finishFirstWrite(saved);
@@ -138,7 +139,7 @@ describe("project files queries", () => {
 
     expect(persist).toHaveBeenCalledOnce();
     expect(onPendingChange).toHaveBeenLastCalledWith(true);
-    expect(getUnsavedProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents).toBe(
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.data.contents).toBe(
       "newer draft",
     );
 
@@ -147,7 +148,7 @@ describe("project files queries", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(persist).toHaveBeenLastCalledWith("newer draft");
     expect(onPendingChange).toHaveBeenLastCalledWith(false);
-    expect(getUnsavedProjectFileQueryData(environmentId, "/repo", "convex.json")).toBeNull();
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")).toBeNull();
     reopened.dispose();
   });
 
@@ -159,8 +160,14 @@ describe("project files queries", () => {
       byteLength: 20,
       truncated: false,
     } satisfies ProjectReadFileResult;
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}');
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"22"}');
+    const older = '{"nodeVersion":"220"}';
+    const latest = '{"nodeVersion":"22"}';
+    setProjectFileQueryData(environmentId, "/repo", "convex.json", older, initial.contents);
+    setProjectFileQueryData(environmentId, "/repo", "convex.json", latest, older);
+    // Nothing is saved yet, so a save still replaces the text that was read.
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([
+      fileContentRevision(initial.contents),
+    ]);
 
     expect(getOptimisticProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents).toBe(
       '{"nodeVersion":"22"}',
@@ -169,6 +176,9 @@ describe("project files queries", () => {
     expect(
       confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}'),
     ).toBe(false);
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([
+      fileContentRevision(older),
+    ]);
 
     expect(resolveProjectFileQueryData(environmentId, "/repo", "convex.json", initial)).toEqual({
       relativePath: "convex.json",

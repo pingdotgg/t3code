@@ -37,7 +37,7 @@ import {
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
 import { candidatesFromFileList, makeExternalUploadDropHandlers } from "./fileTreeUploadDrop";
 import { loadFileAncestors } from "./loadFileAncestors";
-import { getProjectFileQueryAtom, getUnsavedProjectFileQueryData } from "./projectFilesQueryState";
+import { getProjectFileQueryAtom, getUnsavedProjectFile } from "./projectFilesQueryState";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileBrowserEntryContextMenu } from "./useFileBrowserEntryContextMenu";
 import { useWorkspaceFileUpload } from "./useWorkspaceFileUpload";
@@ -382,7 +382,7 @@ export default function FileBrowserPanel({
       }
       if (!hostFolder) {
         for (const overwrittenPath of summary.overwrittenPaths) {
-          if (getUnsavedProjectFileQueryData(environmentId, cwd, overwrittenPath) !== null) {
+          if (getUnsavedProjectFile(environmentId, cwd, overwrittenPath) !== null) {
             continue;
           }
           appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, overwrittenPath));

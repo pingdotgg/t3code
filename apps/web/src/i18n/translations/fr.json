@@ -5757,6 +5757,7 @@
   "bacac727c7de559b": "Impossible de charger ce fichier.",
   "413897ed760fe724": "Impossible de copier le fichier",
   "122b9cea7561b102": "Impossible de charger le fichier. Réessayez.",
+  "5c1095124930fa19": "{path} a changé sur le disque pendant votre modification. Rouvrez-le pour choisir la version à conserver.",
   "dc429ef6ac7de65e": "Impossible d’enregistrer le fichier",
   "d32b07774b698afa": "Veuillez réessayer.",
   "9ca4c5ac872f9163": "Impossible de charger l’audio.",

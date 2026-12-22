@@ -5756,6 +5756,7 @@
   "bacac727c7de559b": "No se pudo cargar este archivo.",
   "413897ed760fe724": "No se pudo copiar el archivo",
   "122b9cea7561b102": "No se pudo cargar el archivo. Vuelve a intentarlo.",
+  "5c1095124930fa19": "{path} cambió en disco mientras lo editabas. Ábrelo de nuevo para elegir qué versión conservar.",
   "dc429ef6ac7de65e": "No se pudo guardar el archivo",
   "d32b07774b698afa": "Vuelve a intentarlo.",
   "9ca4c5ac872f9163": "No se puede cargar el audio.",

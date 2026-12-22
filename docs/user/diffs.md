@@ -21,6 +21,7 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing up to 50 MB.
 - Files outside the workspace open read-only.
+- Edits save on their own. If an agent changes the same file while you edit it, AgentVela keeps both texts and asks which one to use.
 
 ## Inline review comments
 

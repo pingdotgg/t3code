@@ -5758,6 +5758,7 @@
   "bacac727c7de559b": "Could not load this file.",
   "413897ed760fe724": "Could not copy file",
   "122b9cea7561b102": "The file could not be loaded. Try again.",
+  "5c1095124930fa19": "{path} changed on disk while you were editing. Open it again to choose which version to keep.",
   "dc429ef6ac7de65e": "Could not save file",
   "d32b07774b698afa": "Please try again.",
   "9ca4c5ac872f9163": "Unable to load audio.",

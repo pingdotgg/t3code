@@ -227,7 +227,12 @@ describe("writeFile metadata", () => {
       expect(refreshed).toBe(original);
       expect(h.registry.get(overlay)).toBeNull();
 
-      h.registry.set(overlay, { data: { ...saved, contents: "newer draft" }, saved: false });
+      h.registry.set(overlay, {
+        data: { ...saved, contents: "newer draft" },
+        saved: false,
+        replaces: [],
+        changedOnDisk: false,
+      });
       h.registry.refresh(query);
       yield* read();
       expect(h.registry.get(overlay)?.data.contents).toBe("newer draft");
