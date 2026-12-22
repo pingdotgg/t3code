@@ -1734,6 +1734,26 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
       both,
     );
 
+    const traced = traceSqlStatements();
+    const running = yield* store
+      .getThreadRecords(threadId, ["providerTurns"], { runningProviderTurnsOnly: true })
+      .pipe(Effect.withTracer(traced.tracer));
+    assert.deepEqual(
+      running.providerTurns.map((turn) => turn.ordinal),
+      [2, 15],
+    );
+    const runningQuery = traced.statements.find((statement) =>
+      statement.includes("FROM orchestration_v2_projection_provider_turns"),
+    );
+    assert.isDefined(runningQuery);
+    const sql = yield* SqlClient.SqlClient;
+    assert.match(
+      (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${runningQuery}`))
+        .map((row) => row.detail)
+        .join("\n"),
+      /^SEARCH orchestration_v2_projection_provider_turns USING INDEX orchestration_v2_projection_provider_turns_live_idx /,
+    );
+
     // A prompt that clients do not show cannot anchor a model switch. With the recent ones, and
     // run 4's, folded into async answers, the switch is measured from run 10, so its prompt is
     // read, with run 9's from the same batch.
