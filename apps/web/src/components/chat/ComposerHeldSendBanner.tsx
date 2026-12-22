@@ -1,7 +1,7 @@
-import { msg, useGT } from "gt-react";
+import { mSource, msg, useGT, plural, part } from "gt-react";
 
 import { composerTargetKey, type ComposerThreadTarget } from "../../composerDraftStore";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -14,11 +14,14 @@ function HeldComposerSendStatus({ draftTarget }: { readonly draftTarget: Compose
   const preparingCount = usePreparingComposerImages(composerTargetKey(draftTarget)).length;
   const label =
     preparingCount > 0
-      ? gt(
-          "{count, plural, one {Sending once image is ready} other {Sending once {count} images are ready}}",
+      ? gt`${plural(
           { count: preparingCount },
-        )
-      : gt("Sending message");
+          {
+            one: "Sending once image is ready",
+            other: part`Sending once ${{ count: preparingCount }} images are ready`,
+          },
+        )}`
+      : gt`Sending message`;
   return <span aria-live="polite">{label}</span>;
 }
 
@@ -28,7 +31,7 @@ export function heldComposerSendBannerItem(
     readonly draftTarget: ComposerThreadTarget;
     readonly onCancel: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   return {
     id: HELD_COMPOSER_SEND_BANNER_ID,

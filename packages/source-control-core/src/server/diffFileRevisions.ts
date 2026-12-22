@@ -94,6 +94,10 @@ function parseEntries(patch: string): ReadonlyArray<Omit<Entry, "inBody">> {
       entry.revision = headRevision(line.slice("index ".length));
     } else if (line.startsWith("deleted file mode")) {
       entry.deleted = true;
+    } else if (line.startsWith("copy from ")) {
+      entry.oldPath = unquoteGitPatchPath(line.slice("copy from ".length));
+    } else if (line.startsWith("copy to ")) {
+      entry.newPath = unquoteGitPatchPath(line.slice("copy to ".length));
     } else if (line.startsWith("rename from ")) {
       entry.oldPath = unquoteGitPatchPath(line.slice("rename from ".length));
     } else if (line.startsWith("rename to ")) {
@@ -152,6 +156,16 @@ export function diffFileSection(patch: string, path: string): string | null {
 
 /** Cuts hunk lines past `maxLength` and says how much was cut; headers stay whole. */
 export function truncateLongDiffLines(patch: string, maxLength: number): string {
+  // Jump across groups of short lines without allocating a string per line.
+  if (Number.isSafeInteger(maxLength) && maxLength >= 0) {
+    let start = 0;
+    while (start + maxLength + 1 < patch.length) {
+      const newline = patch.lastIndexOf("\n", start + maxLength + 1);
+      if (newline < start) break;
+      start = newline + 1;
+    }
+    if (patch.length - start <= maxLength + 1) return patch;
+  }
   let inBody = false;
   return patch
     .split("\n")

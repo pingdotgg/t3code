@@ -1,9 +1,41 @@
-import type { ToolLifecycleItemType } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2TurnItem,
+  ToolLifecycleItemType,
+} from "@t3tools/contracts";
+
+const MULTI_COMMAND_NOTIFICATION_JOINER =
+  /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?: and command "|, command(?: "|(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))? and command "))/u;
+
+// The single-command summary written by backgroundWorkNotification, including optional exit code.
+export function commandNotificationLabel(
+  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+) {
+  if (notification.source.kind !== "command") return undefined;
+  const match =
+    /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
+      notification.summary,
+    );
+  if (!match || MULTI_COMMAND_NOTIFICATION_JOINER.test(match[2]!)) return undefined;
+  return { label: match[1]!, command: match[2]!, suffix: match[3]! };
+}
+
+export function truncatedCommandNotificationPrefix(
+  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+): string | undefined {
+  const command = commandNotificationLabel(notification)?.command;
+  return command?.endsWith("…") && command.length > 1 ? command.slice(0, -1) : undefined;
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+export function commandDescription(input: unknown) {
+  const description = asRecord(input)?.description;
+  return typeof description === "string" && description.trim() ? { description } : {};
 }
 
 function asTrimmedString(value: unknown): string | undefined {
@@ -12,6 +44,30 @@ function asTrimmedString(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function fileChangeOperation(
+  item: Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+) {
+  if (!item.changes?.length) return item.operation;
+  if (item.changes.length !== 1) return undefined;
+  const change = item.changes[0]!;
+  switch (change.operation) {
+    case "add":
+    case "added":
+    case "create":
+      return "create";
+    case "modify":
+    case "modified":
+    case "update":
+    case "edit":
+      return change.oldPath && change.oldPath !== change.path ? "move" : "edit";
+    case "delete":
+    case "deleted":
+      return "delete";
+    case "move":
+      return "move";
+  }
 }
 
 export function claudeSkillInvocation(
@@ -189,8 +245,8 @@ function collectPaths(value: unknown, paths: string[], seen: Set<string>, depth:
     return;
   }
   for (const key of PATH_KEYS) {
-    const candidate = asTrimmedString(record[key]);
-    if (!candidate || seen.has(candidate)) {
+    const candidate = record[key];
+    if (typeof candidate !== "string" || !candidate.trim() || seen.has(candidate)) {
       continue;
     }
     seen.add(candidate);

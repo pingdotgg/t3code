@@ -1,13 +1,25 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import {
+  applyServerProviderCheckStamps,
+  applyServerProviderDeltas,
+  applyUsageLimitSourceCheckStamps,
+  expandSnapshotUnchangedConfig,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  serverConfigSnapshotDigest,
   type ServerConfig,
   type ServerConfigStreamEvent,
+  type ServerProvider,
+  type UsageLimitSourceSnapshot,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import {
+  DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
+  SOCKET_ACK_WINDOW_QUERY_PARAM,
+  SOCKET_BYTE_WINDOWED_STREAMS,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
 } from "@t3tools/shared/socketFrameParts";
 import * as Cause from "effect/Cause";
@@ -18,6 +30,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -36,6 +50,7 @@ import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from 
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
   ConnectionAttemptError,
+  ConnectionTarget,
   ConnectionTransientError,
   PreparedConnection,
 } from "../connection/model.ts";
@@ -45,13 +60,240 @@ import {
 } from "../connection/model.ts";
 import {
   applyServerConfigProjection,
+  expandServerConfigStreamEvent,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
+import * as Persistence from "../platform/persistence.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
+const DEFAULT_PING_INTERVAL = Duration.seconds(5);
+const MAX_PING_REPLY_GRACE_NANOS = Duration.toNanosUnsafe("5 seconds");
+const MIN_COALESCED_PING_IDLE_NANOS = Duration.toNanosUnsafe("1 second");
+const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
+
+const minBigInt = (a: bigint, b: bigint) => (a < b ? a : b);
+const maxBigInt = (a: bigint, b: bigint) => (a > b ? a : b);
+
+/** Sockets of one client; a due ping lets the others ping early so the radio wakes once. */
+type PingCohort = Set<() => void>;
+
+function resolveAckWindow(advertised: number | undefined): number {
+  if (advertised === undefined) return 1;
+  return Math.max(1, Math.min(Math.floor(advertised), DEFAULT_SOCKET_ACK_WINDOW));
+}
+
+function withIdleOnlyClientPings(
+  socket: Socket.Socket,
+  clock: Clock.Clock,
+  options: {
+    readonly pingInterval: Duration.Duration;
+    readonly pingTimeout: Duration.Duration;
+    readonly onPingTimeout: () => void;
+    readonly pingCohort: PingCohort;
+  },
+): Socket.Socket {
+  const intervalMillis = Duration.toMillis(options.pingInterval);
+  const timeoutMillis = Duration.toMillis(options.pingTimeout);
+  if (!Number.isFinite(intervalMillis) || intervalMillis <= 0 || !Number.isFinite(timeoutMillis)) {
+    return socket;
+  }
+  const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
+  const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
+  // A delayed first tick still needs time for a reply, but a longer idle interval
+  // must not extend the 15s silence deadline by another full interval after sleep.
+  const probeReplyWindowNanos = minBigInt(intervalNanos, MAX_PING_REPLY_GRACE_NANOS);
+  // Sockets that just received a frame stay quiet while other idle sockets share the burst.
+  const minCoalescedIdleNanos = minBigInt(intervalNanos / 4n, MIN_COALESCED_PING_IDLE_NANOS);
+  return Socket.make({
+    reader: Effect.gen(function* () {
+      const reader = yield* socket.reader;
+      const writer = yield* socket.writer;
+      type PullResult = Effect.Success<typeof reader.pull>;
+      type PullError = Effect.Error<typeof reader.pull>;
+      let lastInboundNanos = clock.monotonicTimeNanosUnsafe();
+      let firstPingSentNanos: bigint | undefined;
+      let lastPingSentNanos: bigint | undefined;
+      let closed = false;
+      let coalescedPingRequested = false;
+      let pingWakeup: ((effect: Effect.Effect<void>) => void) | undefined;
+      let readyBatch: PullResult | undefined;
+      let terminalEffect: Effect.Effect<never, PullError> | undefined;
+      let consumerWaiter: ((effect: Effect.Effect<PullResult, PullError>) => void) | undefined;
+      let demandWaiter: ((effect: Effect.Effect<void>) => void) | undefined;
+
+      const pingCohort = options.pingCohort;
+      const wakeForCoalescedPing = () => {
+        if (closed) return;
+        coalescedPingRequested = true;
+        if (pingWakeup === undefined) return;
+        const wake = pingWakeup;
+        pingWakeup = undefined;
+        wake(Effect.void);
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => pingCohort.add(wakeForCoalescedPing)),
+        () => Effect.sync(() => pingCohort.delete(wakeForCoalescedPing)),
+      );
+
+      const waitForCoalescedPing = Effect.callback<void>((resume) => {
+        if (coalescedPingRequested || closed) return resume(Effect.void);
+        pingWakeup = resume;
+        return Effect.sync(() => {
+          if (pingWakeup === resume) pingWakeup = undefined;
+        });
+      });
+
+      const sleepForPing = (delayNanos: bigint) =>
+        Effect.raceFirst(Effect.sleep(Duration.nanos(delayNanos)), waitForCoalescedPing);
+
+      // Only a due ping wakes the cohort, so early pings never cascade.
+      const sendPing = (now: bigint, due: boolean) => {
+        lastPingSentNanos = now;
+        if (due) {
+          for (const wake of pingCohort) {
+            if (wake !== wakeForCoalescedPing) wake();
+          }
+        }
+        return writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+      };
+
+      const wakeDemand = () => {
+        if (demandWaiter === undefined) return;
+        const wake = demandWaiter;
+        demandWaiter = undefined;
+        wake(Effect.void);
+      };
+
+      const failPull = (effect: Effect.Effect<never, PullError>) => {
+        terminalEffect ??= effect;
+        if (consumerWaiter !== undefined) {
+          const resume = consumerWaiter;
+          consumerWaiter = undefined;
+          resume(terminalEffect);
+        }
+      };
+
+      const waitForDemand = Effect.callback<void>((resume) => {
+        if (readyBatch === undefined || closed) return resume(Effect.void);
+        demandWaiter = resume;
+        return Effect.sync(() => {
+          if (demandWaiter === resume) demandWaiter = undefined;
+        });
+      });
+
+      const pullExit = Effect.exit(reader.pull);
+      const readerPump = Effect.gen(function* () {
+        for (;;) {
+          if (closed) return;
+          const exit = yield* pullExit;
+          if (Exit.isFailure(exit)) {
+            closed = true;
+            if (!Cause.hasInterruptsOnly(exit.cause)) {
+              failPull(Effect.failCause(exit.cause));
+            }
+            return;
+          }
+          if (closed) return;
+          lastInboundNanos = clock.monotonicTimeNanosUnsafe();
+          firstPingSentNanos = undefined;
+          lastPingSentNanos = undefined;
+          if (consumerWaiter !== undefined) {
+            const resume = consumerWaiter;
+            consumerWaiter = undefined;
+            resume(Effect.succeed(exit.value));
+            continue;
+          }
+          readyBatch = exit.value;
+          yield* waitForDemand;
+        }
+      });
+
+      const pumpFiber = yield* Effect.forkScoped(readerPump);
+
+      // Only arm ping timeout once a Ping frame is actually sent, so suppressed
+      // ticks or background-tab timer throttling never time out an unprobed socket.
+      const pingLoop = Effect.gen(function* () {
+        while (!closed) {
+          const now = clock.monotonicTimeNanosUnsafe();
+          const coalesced = coalescedPingRequested;
+          coalescedPingRequested = false;
+          if (firstPingSentNanos !== undefined) {
+            const timeoutAt = maxBigInt(
+              lastInboundNanos + timeoutNanos,
+              firstPingSentNanos + probeReplyWindowNanos,
+            );
+            if (now >= timeoutAt) {
+              closed = true;
+              readyBatch = undefined;
+              options.onPingTimeout();
+              failPull(
+                Effect.fail(
+                  new Socket.SocketError({
+                    reason: new Socket.SocketReadError({
+                      cause: new Error("ping timeout"),
+                    }),
+                  }),
+                ),
+              );
+              wakeDemand();
+              yield* Fiber.interrupt(pumpFiber);
+              return;
+            }
+            const lastPingAt = lastPingSentNanos ?? firstPingSentNanos;
+            const nextPingAt = lastPingAt + intervalNanos;
+            const due = now >= nextPingAt;
+            if (due || (coalesced && now - lastPingAt >= minCoalescedIdleNanos)) {
+              yield* sendPing(now, due);
+              continue;
+            }
+            yield* sleepForPing(minBigInt(timeoutAt, nextPingAt) - now);
+            continue;
+          }
+
+          const nextPingAt = lastInboundNanos + intervalNanos;
+          const due = now >= nextPingAt;
+          if (due || (coalesced && now - lastInboundNanos >= minCoalescedIdleNanos)) {
+            firstPingSentNanos = now;
+            yield* sendPing(now, due);
+            continue;
+          }
+          yield* sleepForPing(nextPingAt - now);
+        }
+      });
+
+      yield* Effect.forkScoped(pingLoop);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          closed = true;
+          wakeDemand();
+        }),
+      );
+
+      return {
+        upgrade: reader.upgrade,
+        pull: Effect.callback<PullResult, PullError>((resume) => {
+          if (readyBatch !== undefined) {
+            const batch = readyBatch;
+            readyBatch = undefined;
+            wakeDemand();
+            return resume(Effect.succeed(batch));
+          }
+          if (terminalEffect !== undefined) {
+            return resume(terminalEffect);
+          }
+          consumerWaiter = resume;
+          return Effect.sync(() => {
+            if (consumerWaiter === resume) consumerWaiter = undefined;
+          });
+        }),
+      };
+    }),
+    writer: socket.writer,
+  });
+}
 
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
@@ -65,19 +307,37 @@ export interface RpcSession {
   readonly inboundFrames: Effect.Effect<number>;
   /** Whether a request went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
+  /** Wakes the supervisor on the first request after a frame, including one already sent. */
+  readonly awaitRequest?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
 export interface RpcSessionOptions {
-  readonly environmentThemes?: boolean;
+  readonly omitKeybindings?: boolean;
+  readonly keybindingsOverridesOnly?: boolean;
+  readonly sparseSettings?: boolean;
+  readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
+  readonly modelCapabilityProfiles?: boolean;
   readonly pingInterval?: Duration.Input;
+  readonly onInitialConfig?: () => void;
 }
+
+export type ServerConfigSubscriptionDefaults = Omit<
+  RpcSessionOptions,
+  "pingInterval" | "onInitialConfig"
+>;
+
+/** Config subscription options the connection's sessions were opened with. */
+export const ServerConfigSubscription = Context.Reference<ServerConfigSubscriptionDefaults>(
+  "@t3tools/client-runtime/rpc/session/ServerConfigSubscription",
+  { defaultValue: () => ({}) },
+);
 
 export class RpcSessionFactory extends Context.Service<
   RpcSessionFactory,
@@ -146,6 +406,7 @@ function serverConfigReplayEvents(
 }
 
 const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
+const PING_TIMEOUT_DURATION = Duration.fromInputUnsafe(PING_TIMEOUT);
 const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
 
 function mapSessionRpcError(
@@ -193,22 +454,83 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
-  const serverConfigInput: ServerConfigSubscriptionInput = {
-    ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
-    ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
-    ...(options.hostPressure === true ? { hostPressure: true } : {}),
-    ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
-    ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
-    ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
-    ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+  const cacheStore = yield* Effect.serviceOption(Persistence.EnvironmentCacheStore);
+  const keybindingsOverridesOnly =
+    options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
+  const serverConfigInputFor = (target: ConnectionTarget): ServerConfigSubscriptionInput => {
+    const environmentThemes =
+      typeof options.environmentThemes === "function"
+        ? options.environmentThemes(target)
+        : options.environmentThemes === true;
+    return {
+      ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
+      ...(keybindingsOverridesOnly ? { keybindingsOverridesOnly: true } : {}),
+      ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
+      ...(environmentThemes ? { environmentThemes: true } : {}),
+      ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
+      ...(options.hostPressure === true ? { hostPressure: true } : {}),
+      ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
+      ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
+      ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
+      ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+      ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
+    };
   };
-  // Config state merges the snapshots it fetches back in, so no subscriber needs them broadcast.
-  const onDemandSnapshots = (input: ServerConfigSubscriptionInput) => ({
+  // Config state merges fetched snapshots, discovery deltas, and check-stamp deltas back in,
+  // so no subscriber needs them broadcast. An explicit `false` opts a subscriber out.
+  const withSessionConfigDefaults = (
+    input: ServerConfigSubscriptionInput,
+  ): ServerConfigSubscriptionInput => ({
+    ...input,
+    discoveryDeltas: input.discoveryDeltas ?? true,
+    checkStampDeltas: input.checkStampDeltas ?? true,
+  });
+  const withWireSubscriptionDefaults = (input: ServerConfigSubscriptionInput) => ({
     ...input,
     workspaceSnapshotsOnDemand: true,
+    ...(input.omitKeybindings !== true &&
+    input.keybindingsOverridesOnly === true &&
+    input.keybindingsDefaultsDigest === undefined
+      ? { keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST }
+      : {}),
+    ...(input.sparseSettings === true && input.settingsDefaultsDigest === undefined
+      ? { settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST }
+      : {}),
   });
+  const normalizedSubscriptionInput = (input: ServerConfigSubscriptionInput) =>
+    withWireSubscriptionDefaults(withSessionConfigDefaults(input));
+  const pingInterval =
+    options.pingInterval === undefined
+      ? DEFAULT_PING_INTERVAL
+      : Duration.fromInputUnsafe(options.pingInterval);
+  const pingCohort: PingCohort = new Set();
+  const withoutDeltaOptions = (
+    input: ServerConfigSubscriptionInput,
+  ): ServerConfigSubscriptionInput => {
+    const {
+      providerStatusDeltas: _deltas,
+      checkStampDeltas: _checkStamps,
+      knownConfigDigest: _knownConfigDigest,
+      ...rest
+    } = input;
+    return rest;
+  };
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
+    const serverConfigInput = serverConfigInputFor(connection.target);
+    const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
+    const cachedConfigFiber = Option.isSome(cacheStore)
+      ? yield* cacheStore.value.loadServerConfig(connection.environmentId).pipe(
+          Effect.map((loaded) =>
+            Option.filter(
+              loaded,
+              (config) => config.environment.environmentId === connection.environmentId,
+            ),
+          ),
+          Effect.catch(() => Effect.succeedNone),
+          Effect.forkScoped({ startImmediately: true }),
+        )
+      : undefined;
     const via = connection.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
     yield* Effect.annotateCurrentSpan({
       "connection.environment.id": connection.environmentId,
@@ -225,51 +547,64 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         // often overloaded or asleep than blocked.
         ...(!Deferred.isDoneUnsafe(connected)
           ? translatableDetail(
-              msg("{host} could not establish a WebSocket connection.", {
-                host: connection.label,
-              }),
+              msg`${{ host: connection.label }} could not establish a WebSocket connection.`,
               ...(via === "relay" ? [NETWORK_BLOCKING_HINT] : []),
             )
           : pingTimedOut
             ? translatableDetail(
-                msg("{host} stopped responding for {seconds}s.", {
-                  host: connection.label,
-                  seconds: String(PING_TIMEOUT_SECONDS),
-                }),
+                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(PING_TIMEOUT_SECONDS) }}s.`,
                 UNRESPONSIVE_HOST_HINT,
               )
-            : translatableDetail(msg("{host} disconnected.", { host: connection.label }))),
+            : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
         ...socketFailureLocation(via),
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
+    let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
+    const byteWindowedRequests = new Set<string>();
+    const ackedChunksByRequest = new Map<string, number>();
     const hooks = RpcClient.ConnectionHooks.of({
       onConnect: Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
-      onDisconnect: Effect.suspend(() => Deferred.fail(disconnected, socketFailure())).pipe(
-        Effect.asVoid,
-      ),
+      onDisconnect: Effect.suspend(() => {
+        byteWindowedRequests.clear();
+        ackedChunksByRequest.clear();
+        return Deferred.fail(disconnected, socketFailure());
+      }).pipe(Effect.asVoid),
     });
     // The protocol never reopens its socket, so every frame counted here came
     // from this session's one socket.
     let inboundFrames = 0;
-    let awaitingReply = false;
+    const awaitingReply = yield* Latch.make();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
-        awaitingReply = false;
+        awaitingReply.closeUnsafe();
       });
       return socket;
     };
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+    socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
     const layerSocket = Layer.effect(
       Socket.Socket,
-      Effect.map(Effect.service(Socket.Socket), joinSocketFrameParts),
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
+        return withIdleOnlyClientPings(socket, clock, {
+          pingInterval,
+          pingTimeout: PING_TIMEOUT_DURATION,
+          onPingTimeout: () => {
+            pingTimedOut = true;
+          },
+          pingCohort,
+        });
+      }),
     ).pipe(
       Layer.provide(
         Socket.layerWebSocket(socketUrl.toString(), {
           openTimeout: SOCKET_OPEN_TIMEOUT,
+          ...(connection.socketHeaders ? { headers: connection.socketHeaders } : {}),
         }),
       ),
       Layer.provide(Layer.succeed(Socket.WebSocketConstructor, countingWebSocketConstructor)),
@@ -277,28 +612,85 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const layerProtocol = Layer.effect(
       RpcClient.Protocol,
       RpcClient.makeProtocolSocket({
-        pingInterval: options.pingInterval,
-        pingTimeout: PING_TIMEOUT,
+        // Owned by withIdleOnlyClientPings so idle suppression never arms a stale timeout.
+        pingInterval: Duration.infinity,
+        pingTimeout: Duration.infinity,
         retryTransientErrors: false,
         retryPolicy: Schedule.recurs(0),
-        // RpcClient runs this before it fails the open requests.
-        onPingTimeout: Effect.sync(() => {
-          pingTimedOut = true;
-        }),
       }).pipe(
         // Teardown sends an interrupt per open stream, and a write to a closed
         // socket waits out the client's 1s interrupt timeout before reconnecting.
         // Requests still go through, so they fail with the protocol error.
         Effect.map((protocol) => ({
           ...protocol,
+          run: (clientId, handle) =>
+            protocol.run(clientId, (message) =>
+              Effect.suspend(() => {
+                if (message._tag === "Chunk") {
+                  const id = String(message.requestId);
+                  if (!byteWindowedRequests.has(id) && !ackedChunksByRequest.has(id)) {
+                    ackedChunksByRequest.set(id, 0);
+                  }
+                } else if (message._tag === "Exit") {
+                  const id = String(message.requestId);
+                  byteWindowedRequests.delete(id);
+                  ackedChunksByRequest.delete(id);
+                } else if (message._tag === "Defect" || message._tag === "ClientProtocolError") {
+                  byteWindowedRequests.clear();
+                  ackedChunksByRequest.clear();
+                }
+                return handle(message);
+              }),
+            ),
           send: (clientId, request, transferables) =>
-            request._tag === "Request"
-              ? Effect.sync(() => {
-                  awaitingReply = true;
-                }).pipe(Effect.andThen(protocol.send(clientId, request, transferables)))
-              : Deferred.isDoneUnsafe(disconnected)
-                ? Effect.void
-                : protocol.send(clientId, request, transferables),
+            Effect.suspend(() => {
+              if (request._tag === "Request") {
+                awaitingReply.openUnsafe();
+                const id = String(request.id);
+                if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
+                  byteWindowedRequests.add(id);
+                }
+                return protocol.send(clientId, request, transferables).pipe(
+                  Effect.onError(() =>
+                    Effect.sync(() => {
+                      byteWindowedRequests.delete(id);
+                      ackedChunksByRequest.delete(id);
+                    }),
+                  ),
+                );
+              }
+              if (request._tag === "Interrupt") {
+                const id = String(request.requestId);
+                byteWindowedRequests.delete(id);
+                ackedChunksByRequest.delete(id);
+              }
+              if (Deferred.isDoneUnsafe(disconnected)) {
+                return Effect.void;
+              }
+              if (request._tag === "Ack") {
+                const id = String(request.requestId);
+                if (byteWindowedRequests.has(id)) {
+                  return protocol.send(clientId, request, transferables);
+                }
+                if (effectiveAckWindow <= 1) {
+                  if (ackedChunksByRequest.has(id)) {
+                    ackedChunksByRequest.set(id, 0);
+                  }
+                  return protocol.send(clientId, request, transferables);
+                }
+                const ackedChunks = ackedChunksByRequest.get(id);
+                if (ackedChunks === undefined) {
+                  return Effect.void;
+                }
+                const nextAckedChunks = ackedChunks + 1;
+                if (nextAckedChunks < effectiveAckWindow) {
+                  ackedChunksByRequest.set(id, nextAckedChunks);
+                  return Effect.void;
+                }
+                ackedChunksByRequest.set(id, 0);
+              }
+              return protocol.send(clientId, request, transferables);
+            }),
         })),
       ),
     ).pipe(
@@ -336,12 +728,173 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     });
     // An interrupt while the session is not closing came from the server; it ends the subscription.
     let closingSession = false;
-    const configRequestedAtMs = yield* Clock.currentTimeMillis;
-    const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
-      onDemandSnapshots(serverConfigInput),
+    let configRequestedAtMs = yield* Clock.currentTimeMillis;
+    const openResolvedServerConfigStream = (
+      input: ServerConfigSubscriptionInput,
+      baselineConfig?: ServerConfig,
+    ): ServerConfigSubscription => {
+      // Expand compact snapshots, keybindings, profiles, and settings first, then resolve
+      // provider and check-stamp deltas against this stream's own settings, provider, and
+      // usage-limit baselines so fetched catalogs never leak back in. A delta with no baseline
+      // entry recovers once on the same socket with a full subscription without delta flags.
+      const resolvedInput = withSessionConfigDefaults(input);
+      const subscribeOnce = (
+        requestInput: ServerConfigSubscriptionInput,
+        canFallbackToFull: boolean,
+        unchangedBaseline: ServerConfig | undefined,
+      ): ServerConfigSubscription =>
+        Stream.unwrap(
+          Effect.sync(() => {
+            let wireProviders: ReadonlyArray<ServerProvider> = [];
+            let wireSettings: ServerConfig["settings"] | undefined;
+            let wireUsageLimitSources: ReadonlyArray<UsageLimitSourceSnapshot> | undefined;
+            let needsFullFallback = false;
+            const resolved = protocolClient[WS_METHODS.subscribeServerConfig](
+              withWireSubscriptionDefaults(requestInput),
+            ).pipe(
+              Stream.map((wireEvent): ServerConfigStreamEvent | null => {
+                if (wireEvent.type === "snapshotUnchanged") {
+                  if (unchangedBaseline === undefined) {
+                    if (canFallbackToFull) {
+                      needsFullFallback = true;
+                      return null;
+                    }
+                    return wireEvent;
+                  }
+                  const reconstructed = expandSnapshotUnchangedConfig(unchangedBaseline, wireEvent);
+                  wireProviders = reconstructed.providers;
+                  wireSettings = reconstructed.settings;
+                  return {
+                    version: 1 as const,
+                    type: "snapshot" as const,
+                    config: reconstructed,
+                  };
+                }
+                const expanded = expandServerConfigStreamEvent(
+                  wireEvent,
+                  wireSettings === undefined ? undefined : { settings: wireSettings },
+                );
+                if (expanded.type === "snapshot") {
+                  wireProviders = expanded.config.providers;
+                  wireSettings = expanded.config.settings;
+                  return expanded;
+                }
+                if (expanded.type === "settingsUpdated") {
+                  wireSettings = expanded.payload.settings;
+                  return expanded;
+                }
+                if (expanded.type === "providerStatuses") {
+                  wireProviders = expanded.payload.providers;
+                  return expanded;
+                }
+                if (expanded.type === "usageLimitSourcesUpdated") {
+                  wireUsageLimitSources = expanded.payload.sources;
+                  return expanded;
+                }
+                if (expanded.type === "providerStatusDeltas") {
+                  const rebuilt = applyServerProviderDeltas(
+                    wireProviders,
+                    expanded.payload.providers,
+                  );
+                  if (canFallbackToFull && rebuilt.length < expanded.payload.providers.length) {
+                    needsFullFallback = true;
+                    return null;
+                  }
+                  wireProviders = rebuilt;
+                  return {
+                    version: 1,
+                    type: "providerStatuses",
+                    payload: { providers: rebuilt },
+                  };
+                }
+                if (expanded.type === "checkStampsUpdated") {
+                  const providerStamps = expanded.payload.providers;
+                  if (providerStamps !== undefined && providerStamps.length > 0) {
+                    const knownProviders = new Set(
+                      wireProviders.map((provider) => provider.instanceId),
+                    );
+                    if (
+                      canFallbackToFull &&
+                      providerStamps.some((stamp) => !knownProviders.has(stamp.instanceId))
+                    ) {
+                      needsFullFallback = true;
+                      return null;
+                    }
+                    wireProviders = applyServerProviderCheckStamps(wireProviders, providerStamps);
+                  }
+                  const sourceStamps = expanded.payload.usageLimitSources;
+                  if (sourceStamps !== undefined && sourceStamps.length > 0) {
+                    const knownSources =
+                      wireUsageLimitSources === undefined
+                        ? null
+                        : new Set(wireUsageLimitSources.map((source) => source.id));
+                    if (
+                      canFallbackToFull &&
+                      (knownSources === null ||
+                        sourceStamps.some((stamp) => !knownSources.has(stamp.id)))
+                    ) {
+                      needsFullFallback = true;
+                      return null;
+                    }
+                    if (wireUsageLimitSources !== undefined) {
+                      wireUsageLimitSources = applyUsageLimitSourceCheckStamps(
+                        wireUsageLimitSources,
+                        sourceStamps,
+                      );
+                    }
+                  }
+                  return expanded;
+                }
+                return expanded;
+              }),
+              Stream.takeWhile((event): event is ServerConfigStreamEvent => event !== null),
+            );
+            return Stream.concat(
+              resolved,
+              Stream.suspend(() =>
+                needsFullFallback
+                  ? subscribeOnce(withoutDeltaOptions(requestInput), false, undefined)
+                  : Stream.empty,
+              ),
+            );
+          }),
+        );
+      return subscribeOnce(
+        resolvedInput,
+        resolvedInput.providerStatusDeltas === true ||
+          resolvedInput.checkStampDeltas === true ||
+          resolvedInput.knownConfigDigest !== undefined,
+        baselineConfig,
+      );
+    };
+    const serverConfigSource = Stream.unwrap(
+      Effect.gen(function* () {
+        const cachedConfig =
+          cachedConfigFiber === undefined
+            ? Option.none<ServerConfig>()
+            : yield* Fiber.join(cachedConfigFiber);
+        const baselineConfig = Option.getOrUndefined(cachedConfig);
+        configRequestedAtMs = yield* Clock.currentTimeMillis;
+        const initialInput: ServerConfigSubscriptionInput =
+          baselineConfig === undefined
+            ? serverConfigInput
+            : {
+                ...serverConfigInput,
+                knownConfigDigest: serverConfigSnapshotDigest(baselineConfig),
+              };
+        return openResolvedServerConfigStream(initialInput, baselineConfig);
+      }),
     ).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
+          const isInitialConfig =
+            event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
+          if (isInitialConfig) {
+            effectiveAckWindow = resolveAckWindow(
+              event.config.environment.capabilities.wsAckWindow,
+            );
+            options.onInitialConfig?.();
+          }
           const buffered = yield* Ref.modify(serverConfigState, (current) => {
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),
@@ -350,6 +903,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             if (Option.isNone(projection)) {
               return [Option.none<BufferedServerConfigEvent>(), current] as const;
             }
+            const previous = Option.getOrUndefined(current);
             const next = {
               projection: projection.value,
               revision: Option.match(current, {
@@ -357,30 +911,34 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 onSome: (state) => state.revision + 1,
               }),
               themesEvent:
-                event.type === "environmentThemesUpdated"
-                  ? event
-                  : Option.getOrUndefined(current)?.themesEvent,
+                event.type === "environmentThemesUpdated" ? event : previous?.themesEvent,
               sourcesEvent:
                 event.type === "usageLimitSourcesUpdated"
                   ? event
-                  : Option.getOrUndefined(current)?.sourcesEvent,
-              pressureEvent:
-                event.type === "hostPressureUpdated"
-                  ? event
-                  : Option.getOrUndefined(current)?.pressureEvent,
+                  : event.type === "checkStampsUpdated" &&
+                      event.payload.usageLimitSources !== undefined &&
+                      previous?.sourcesEvent !== undefined
+                    ? {
+                        version: 1 as const,
+                        type: "usageLimitSourcesUpdated" as const,
+                        payload: { sources: projection.value.config.usageLimitSources ?? [] },
+                      }
+                    : previous?.sourcesEvent,
+              pressureEvent: event.type === "hostPressureUpdated" ? event : previous?.pressureEvent,
             } satisfies ServerConfigReplayState;
             return [
               Option.some({ event, replay: next, revision: next.revision }),
               Option.some(next),
             ] as const;
           });
-          if (Option.isSome(buffered)) {
+          // Config subscribers wait for readiness and replay the first snapshot from the ref.
+          if (!isInitialConfig && Option.isSome(buffered)) {
             yield* PubSub.publish(serverConfigUpdates, buffered.value);
           }
           if (event.type === "snapshot") {
             // Later snapshots may repeat the first one's serverTime. Record
             // before readiness so the first timers already use its clock.
-            if (!(yield* Deferred.isDone(initialConfigDeferred))) {
+            if (isInitialConfig) {
               const { serverTime } = event.config;
               recordServerClock(connection.environmentId, {
                 serverTimeMs: serverTime === undefined ? undefined : Date.parse(serverTime),
@@ -406,10 +964,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     ? new ConnectionTransientErrorClass({
                         reason: "remote-unavailable",
                         ...translatableDetail(
-                          msg(
-                            "{host} sent a server configuration update this client could not read.",
-                            { host: connection.label },
-                          ),
+                          msg`${{ host: connection.label }} sent a server configuration update this client could not read.`,
                         ),
                         hop: "server",
                         via,
@@ -417,9 +972,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     : new ConnectionBlockedError({
                         reason: "unsupported",
                         ...translatableDetail(
-                          msg("{host} sent an incompatible server configuration.", {
-                            host: connection.label,
-                          }),
+                          msg`${{ host: connection.label }} sent an incompatible server configuration.`,
                           msg("Update the client and server to compatible versions."),
                         ),
                         hop: "server",
@@ -525,16 +1078,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           }),
       ),
     );
-    const subscribeServerConfig = (input: ServerConfigSubscriptionInput = serverConfigInput) =>
-      Stream.unwrap(
+    const subscribeServerConfig = (input: ServerConfigSubscriptionInput = serverConfigInput) => {
+      const wireInput = normalizedSubscriptionInput(input);
+      return Stream.unwrap(
         validatedInitialConfig.pipe(
           Effect.as(
-            Equal.equals(input, serverConfigInput)
+            Equal.equals(wireInput, sessionWireSubscriptionInput)
               ? serverConfigEvents
-              : protocolClient[WS_METHODS.subscribeServerConfig](onDemandSnapshots(input)),
+              : openResolvedServerConfigStream(input),
           ),
         ),
       );
+    };
     const probe = initialConfig.pipe(
       Effect.flatMap(() =>
         Effect.gen(function* () {
@@ -561,7 +1116,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ready: initialConfig.pipe(Effect.asVoid),
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
-      awaitingReply: Effect.sync(() => awaitingReply),
+      awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
+      awaitRequest: awaitingReply.await,
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;
