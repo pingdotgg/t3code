@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { AtomRegistry } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
@@ -39,6 +40,7 @@ import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { Button, Toast } from "../../ui/index.ts";
 import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
+import { hasPendingKeys } from "../composer/pendingKeys.ts";
 import { linkPage } from "./linkPage.ts";
 
 // NewThreadView's draft session, which that lazy page owns; the link writes one for it to open,
@@ -211,9 +213,15 @@ class PlaceThreadPrompt extends Command.Service<PlaceThreadPrompt>()("t3/PromptL
           const key = threadKey(thread);
           const draft = Option.getOrNull(yield* composer.loadDraft(key));
           const existing = draft?.text ?? "";
-          // apps/web asks before replacing files too, an image-only draft included.
+          // apps/web asks before replacing files too, an image-only draft included, and pasted
+          // keys not yet secured.
           const files = (draft?.attachments.length ?? 0) + (draft?.files?.length ?? 0);
-          if (!replace && ((existing.trim().length > 0 && existing !== prompt) || files > 0)) {
+          const registry = Option.getOrNull(yield* Effect.serviceOption(AtomRegistry.AtomRegistry));
+          const pendingKeys = registry !== null && hasPendingKeys(registry, key);
+          if (
+            !replace &&
+            ((existing.trim().length > 0 && existing !== prompt) || files > 0 || pendingKeys)
+          ) {
             return NewThreadLinkMessage.FoundThreadDraft({ thread });
           }
           yield* composer.saveDraft(key, { text: prompt, attachments: [] });
