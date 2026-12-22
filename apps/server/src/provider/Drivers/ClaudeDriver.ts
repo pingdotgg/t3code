@@ -160,18 +160,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
     const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
     const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
-    // Claude Code prefers this token to the config directory's login, so its limits belong to the token.
-    const oauthToken = processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-    // macOS keys logins by the literal config directory, even across symlinks.
-    const usageLimitKey = oauthToken
-      ? `token:${Hex.encode(
-          yield* (yield* Digest.Digest)
-            .digest(Digest.sha256, new TextEncoder().encode(oauthToken))
-            .pipe(Effect.orDie),
-        )}`
-      : (yield* HostProcess.Platform) === "darwin"
-        ? configDir
-        : undefined;
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
       effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()
         ? configDir
@@ -371,7 +359,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       }
       const capabilities = probed.success;
       const usesSavedOAuth =
-        Boolean(capabilities.subscriptionType) && !capabilities.apiKeySource && !oauthToken;
+        Boolean(capabilities.subscriptionType) &&
+        !capabilities.apiKeySource &&
+        !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
       const auth =
         capabilities.email || workspaceId
@@ -537,6 +527,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       ),
     );
 
+    const oauthToken = processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+    const digest = yield* Digest.Digest;
+    const tokenHash = oauthToken
+      ? yield* digest
+          .digest(Digest.sha256, new TextEncoder().encode(oauthToken))
+          .pipe(Effect.map(Hex.encode), Effect.orDie)
+      : undefined;
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -544,7 +542,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ...fallbackContinuationIdentity,
         continuationKey: continuationGroupKey,
       },
-      ...(usageLimitKey && { usageLimitKey }),
+      // macOS keys logins by the literal config directory, even across symlinks.
+      ...((yield* HostProcess.Platform) === "darwin" && { usageLimitKey: configDir }),
+      // Claude Code prefers this token to the directory's login, so its limits belong to the token.
+      ...(tokenHash && { usageLimitKey: `token:${tokenHash}` }),
       displayName,
       accentColor,
       enabled,
