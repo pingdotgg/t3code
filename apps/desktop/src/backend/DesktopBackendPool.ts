@@ -257,8 +257,8 @@ export const layer = Layer.effect(
       ...(recovery === undefined
         ? {}
         : {
-            trackProcess: (pid) =>
-              Effect.promise(() => recovery.track(pid)).pipe(
+            trackProcess: (pid, executablePath) =>
+              Effect.promise(() => recovery.track(pid, executablePath)).pipe(
                 Effect.map((forget) =>
                   forget === undefined ? Effect.void : Effect.promise(forget),
                 ),

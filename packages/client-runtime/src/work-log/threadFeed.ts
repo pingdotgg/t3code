@@ -15,6 +15,7 @@ import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subag
 import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
+  isSameRunDelegatedTaskNotification,
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
@@ -1253,6 +1254,7 @@ function groupAdjacentActivities(
   entries: ReadonlyArray<RawThreadFeedEntry>,
   childrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>,
   activeAttemptId: RunAttemptId | undefined,
+  childThreadsByRun: ReadonlyMap<RunId, ReadonlySet<ThreadId>>,
   onRestart?: (entryIndex: number, groupedLength: number) => void,
 ): ThreadFeedEntry[] {
   const grouped: ThreadFeedEntry[] = [];
@@ -1287,6 +1289,9 @@ function groupAdjacentActivities(
     const entry = entries[entryIndex]!;
     if (entry.type === "activity") {
       const item = entry.activity.projectedItem.item;
+      if (isSameRunDelegatedTaskNotification(item, childrenByRun, childThreadsByRun)) {
+        continue;
+      }
       if (
         item.type === "dynamic_tool" &&
         item.runId !== null &&
@@ -1601,6 +1606,10 @@ function groupFeedEntriesByRun(
   runlessKey: RunId | null;
   wakeTargetByRunId: ReadonlyMap<RunId, RunId>;
   wakeEntryIds: ReadonlySet<string>;
+  unmergedMatchedWakes: ReadonlyArray<{
+    readonly wakeEntryId: string;
+    readonly subagentActivityIds: ReadonlyArray<string>;
+  }>;
 } {
   const promptIndexByRunId = new Map<RunId, number>();
   for (const [index, entry] of feed.entries()) {
@@ -1620,6 +1629,11 @@ function groupFeedEntriesByRun(
   let pendingUserBoundary: string | null = null;
   const wakeTargetByRunId = new Map<RunId, RunId>();
   const wakeEntryIds = new Set<string>();
+  const unmergedWakeParentByRunId = new Map<RunId, RunId>();
+  const unmergedMatchedWakes: Array<{
+    readonly wakeEntryId: string;
+    readonly subagentActivityIds: ReadonlyArray<string>;
+  }> = [];
   const wakes = createSubagentWakeMatcher();
   let previousKey: RunId | null = null;
   for (const [index, entry] of feed.entries()) {
@@ -1645,6 +1659,23 @@ function groupFeedEntriesByRun(
     if (!ownRunId) continue;
     if (
       previousKey !== null &&
+      entry.type === "activity-group" &&
+      separateWakeRunIds.has(ownRunId)
+    ) {
+      const wakeItem = entry.activities[0]?.projectedItem.item;
+      const launchKey =
+        previousKey !== ownRunId
+          ? (unmergedWakeParentByRunId.get(previousKey) ?? previousKey)
+          : unmergedWakeParentByRunId.get(previousKey);
+      if (launchKey !== undefined) {
+        const matchedIds = wakes.matchedCardEntryIds(wakeItem, launchKey);
+        if (matchedIds !== null) {
+          if (previousKey !== ownRunId) unmergedWakeParentByRunId.set(ownRunId, launchKey);
+          unmergedMatchedWakes.push({ wakeEntryId: entry.id, subagentActivityIds: matchedIds });
+        }
+      }
+    } else if (
+      previousKey !== null &&
       previousKey !== ownRunId &&
       !separateWakeRunIds.has(ownRunId) &&
       entry.type === "activity-group" &&
@@ -1663,7 +1694,9 @@ function groupFeedEntriesByRun(
       entry.type === "activity-group" &&
       entry.activities[0]?.projectedItem.item.type === "subagent"
     ) {
-      for (const activity of entry.activities) wakes.record(activity.projectedItem.item, runId);
+      for (const activity of entry.activities) {
+        wakes.record(activity.projectedItem.item, runId, activity.id);
+      }
     }
     previousKey = runId;
     let group = groupsByRunId.get(runId);
@@ -1685,7 +1718,7 @@ function groupFeedEntriesByRun(
     }
     group.entries.push(entry);
   }
-  return { groupsByRunId, runlessKey, wakeTargetByRunId, wakeEntryIds };
+  return { groupsByRunId, runlessKey, wakeTargetByRunId, wakeEntryIds, unmergedMatchedWakes };
 }
 
 function feedRunGroupIsStreaming(group: FeedRunGroup): boolean {
@@ -2423,7 +2456,7 @@ export function deriveThreadFeedPresentation(
   const failedRunIds = failedFeedRunIds(feed, latestRun);
   const zen = toolCallVisibility === "zen";
   const answering = isWorking && latestRun?.turnEnded !== true;
-  const { groupsByRunId, runlessKey } = groupFeedEntriesByRun(
+  const { groupsByRunId, runlessKey, unmergedMatchedWakes } = groupFeedEntriesByRun(
     start === 0 ? feed : feed.slice(start),
     separateSubagentWakeRunIds(latestRun),
   );
@@ -2594,6 +2627,17 @@ export function deriveThreadFeedPresentation(
           resolve,
         ),
       );
+    }
+    if (unmergedMatchedWakes.length > 0) {
+      const visibleSubagentActivityIds = new Set<string>();
+      for (const agents of agentsByRun.values()) {
+        for (const activity of agents.visible) visibleSubagentActivityIds.add(activity.id);
+      }
+      for (const { wakeEntryId, subagentActivityIds } of unmergedMatchedWakes) {
+        if (subagentActivityIds.every((id) => visibleSubagentActivityIds.has(id))) {
+          collapsedEntryIds.add(wakeEntryId);
+        }
+      }
     }
   }
   const liveAgents = liveFold && agentsByRun.get(liveFold.runId);
@@ -3325,6 +3369,7 @@ interface ThreadFeedBuild {
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  readonly subagentChildThreadsByRun: ReadonlyMap<RunId, ReadonlySet<ThreadId>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
@@ -3448,6 +3493,7 @@ export function buildThreadFeed(
   // An answer that started a later run stays a normal message at that run's position.
   const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
   const delegatedChildrenByRun = new Map<RunId, Set<string>>();
+  const subagentChildThreadsByRun = new Map<RunId, Set<ThreadId>>();
   // A stopped compaction's own row already says it stopped. A `/compact` run stopped
   // before its provider started has no such row, so it keeps the interrupted one.
   const compactPromptRunIds = new Set<RunId>();
@@ -3456,10 +3502,17 @@ export function buildThreadFeed(
     const item = visibleTurnItems[i]!.item;
     if (item.type === "user_input_request" && item.questionAnswer) {
       foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
-    } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
-      const children = delegatedChildrenByRun.get(item.runId);
-      if (children !== undefined) children.add(item.subagentId);
-      else delegatedChildrenByRun.set(item.runId, new Set([item.subagentId]));
+    } else if (item.type === "subagent" && item.runId !== null) {
+      if (item.origin === "app_owned") {
+        const children = delegatedChildrenByRun.get(item.runId);
+        if (children !== undefined) children.add(item.subagentId);
+        else delegatedChildrenByRun.set(item.runId, new Set([item.subagentId]));
+      }
+      if (item.childThreadId !== null) {
+        const threads = subagentChildThreadsByRun.get(item.runId);
+        if (threads !== undefined) threads.add(item.childThreadId);
+        else subagentChildThreadsByRun.set(item.runId, new Set([item.childThreadId]));
+      }
     } else if (
       item.type === "user_message" &&
       item.runId !== null &&
@@ -3480,7 +3533,8 @@ export function buildThreadFeed(
     previous.attempts === options?.attempts &&
     previous.nodes === options?.nodes &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
-    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
+    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun) &&
+    setMapsEqual(previous.subagentChildThreadsByRun, subagentChildThreadsByRun)
   ) {
     const firstChanged =
       getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
@@ -3698,6 +3752,7 @@ export function buildThreadFeed(
     entries,
     delegatedChildrenByRun,
     options?.attempts?.findLast((attempt) => attempt.status === "running")?.id,
+    subagentChildThreadsByRun,
     // Anchored messages shift entries away from their rows; such a build is not reused.
     anchoredMessages.length > 0
       ? undefined
@@ -3719,6 +3774,7 @@ export function buildThreadFeed(
             nodes: options?.nodes,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
+            subagentChildThreadsByRun,
             feed,
             restarts,
           };

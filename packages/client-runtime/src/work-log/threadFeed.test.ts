@@ -514,6 +514,130 @@ it("keeps a long answer visible when a delegated task wakes the run after it", (
   expect(ids.some((id) => id.includes("read-logs"))).toBe(false);
 });
 
+it("deduplicates same-run steered and active failed delegated task notifications", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
+    ...item,
+    runId: RunId.make(run),
+  });
+  const child = (
+    id: string,
+    run: string,
+    second: number,
+    ordinal: number,
+    status: OrchestrationV2TurnItem["status"],
+  ): OrchestrationV2TurnItem =>
+    inRun(run, {
+      ...base(`child-${id}`, at(second), ordinal),
+      type: "subagent",
+      subagentId: NodeId.make(id),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: ThreadId.make(`thread-${id}`),
+      prompt: id,
+      status,
+      result: status === "failed" ? "boom" : null,
+    });
+  const notice = (
+    id: string,
+    run: string,
+    second: number,
+    ordinal: number,
+    source: Extract<OrchestrationV2TurnItem, { type: "notification" }>["source"],
+    outcome: Extract<OrchestrationV2TurnItem, { type: "notification" }>["outcome"],
+  ): OrchestrationV2TurnItem =>
+    inRun(run, {
+      ...base(id, at(second), ordinal),
+      type: "notification",
+      source,
+      outcome,
+      summary: id,
+    });
+
+  // Same-run steered failure notification is stripped by buildThreadFeed while updated and non-subagent notices stay.
+  const sameRunFeed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      child("task-1", "run-1", 2, 1, "failed"),
+      notice(
+        "steer-fail",
+        "run-1",
+        3,
+        2,
+        { kind: "delegated_task", taskIds: [NodeId.make("task-1")] },
+        "failed",
+      ),
+      notice(
+        "question-wake",
+        "run-1",
+        4,
+        3,
+        { kind: "delegated_task", taskIds: [NodeId.make("task-1")] },
+        "updated",
+      ),
+      notice("command-notice", "run-1", 5, 4, { kind: "command" }, "completed"),
+    ].map((item, index) => projected(item, index)),
+  );
+  const sameRunIds = sameRunFeed.map((entry) => entry.id);
+  expect(sameRunIds.some((id) => id.includes("steer-fail"))).toBe(false);
+  expect(sameRunIds.some((id) => id.includes("question-wake"))).toBe(true);
+  expect(sameRunIds.some((id) => id.includes("command-notice"))).toBe(true);
+  for (const status of ["running", "completed"] as const) {
+    const presented = deriveThreadFeedPresentation(
+      sameRunFeed,
+      {
+        runId,
+        status,
+        startedAt: at(1),
+        completedAt: status === "completed" ? at(6) : null,
+      },
+      new Set(),
+      new Set(),
+      status === "running" ? at(1) : null,
+      false,
+      undefined,
+      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    ).map((entry) => entry.id);
+    expect(presented.some((id) => id.includes("steer-fail"))).toBe(false);
+    expect(presented.some((id) => id.includes("question-wake"))).toBe(true);
+    expect(presented.some((id) => id.includes("command-notice"))).toBe(true);
+  }
+
+  // Active separate-run failed wake hides when its failed launching subagent stays visible outside the fold.
+  const wakeFeed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      child("task-fail", "run-1", 2, 1, "failed"),
+      notice(
+        "wake-fail",
+        "wake-1",
+        10,
+        2,
+        { kind: "delegated_task", taskIds: [NodeId.make("task-fail")] },
+        "failed",
+      ),
+    ].map((item, index) => projected(item, index)),
+  );
+  const wakePresented = deriveThreadFeedPresentation(
+    wakeFeed,
+    {
+      runId: RunId.make("wake-1"),
+      status: "running",
+      startedAt: at(10),
+      completedAt: null,
+    },
+    new Set(),
+    new Set(),
+    at(10),
+    false,
+    undefined,
+    { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+  ).map((entry) => entry.id);
+  expect(wakePresented.some((id) => id.includes("wake-fail"))).toBe(false);
+  expect(wakePresented.some((id) => id.includes("child-task-fail"))).toBe(true);
+});
+
 it.each(["/compact", "Continue"])(
   "keeps a completed compaction divider visible while other settled work folds for %s",
   (promptText) => {

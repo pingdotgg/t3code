@@ -209,12 +209,14 @@ export function make(input: {
 
   return {
     /** Returns the record path, which the launcher removes after observing the backend exit. */
-    async track(backendPid: number): Promise<string | undefined> {
+    async track(backendPid: number, backendExecutable?: string): Promise<string | undefined> {
       try {
-        const [native, bootId, { prefix, executable }] = await Promise.all([
+        const [native, bootId, { prefix, executable }, expected] = await Promise.all([
           loadProcessIdentity(),
           readBootId(),
           scope(),
+          // A Bun AOT backend is its own binary; the Node backend reuses the launcher's.
+          backendExecutable === undefined ? undefined : NodeFSP.realpath(backendExecutable),
         ]);
         const launcher = native.read(input.launcherPid);
         const backend = native.read(backendPid);
@@ -223,7 +225,7 @@ export function make(input: {
           launcher === undefined ||
           backend === undefined ||
           native.parent(backendPid) !== input.launcherPid ||
-          native.executable(backendPid) !== executable ||
+          native.executable(backendPid) !== (expected ?? executable) ||
           native.read(backendPid) !== backend
         ) {
           throw new Error("Could not verify desktop ownership of the backend");

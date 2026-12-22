@@ -4193,6 +4193,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     "Orchestrator.getWorkspaceMoveBlocker",
   )(function* (records) {
     if (threadHasUnfinishedWork(records)) return "unfinished-work" as const;
+    // A turn waiting to resume after a restart would resume in the new workspace.
+    const resumes = yield* effectOutbox
+      .hasUnsettledContinuation(records.thread.id)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: records.thread.id, cause }),
+        ),
+      );
+    if (resumes) return "unfinished-work" as const;
     return (yield* hasUnsettledCheckpointCapture(records.thread.id))
       ? ("checkpoint-capture" as const)
       : null;
