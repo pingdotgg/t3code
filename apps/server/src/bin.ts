@@ -84,3 +84,5 @@ if (
     await runCliCommand();
   }
 }
+
+// ci verification probe
