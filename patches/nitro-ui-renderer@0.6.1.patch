@@ -698,6 +698,23 @@ index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10
    let width: CGFloat
    let height: CGFloat
    let contain: Bool
+diff --git a/Sources/NitroUIRenderer/Components/List/HybridListView.swift b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
+index cc7d74d95406bdfcf3ea792f859fa3802947307c..57a10de3a248733e2944966218eae7092baa17c9 100644
+--- a/Sources/NitroUIRenderer/Components/List/HybridListView.swift
++++ b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
+@@ -131,9 +131,10 @@ final class HybridListView: HybridListViewSpec {
+   }
+ 
+   func clearDataSource() throws {
++    // The rows stay: the list may be on a screen that is still animating out. If it gets another
++    // data source instead, its first snapshot reconfigures or removes every one of them.
+     view.collectionView.disconnectRenderer()
+-    pendingUpdate = .clear
+-    try scheduleApply()
++    pendingUpdate = nil
+   }
+ 
+   func setFrame(frame: Frame) throws {
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1deee4415 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
@@ -747,7 +764,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d3e0c9b750a10c957cb4843e82b085d56c22dbfa 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..1331126cd5afccc4168acd4bf26689808daf095f 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,88 @@
@@ -933,7 +950,16 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d3e0c9b750a10c957cb4843e82b085d5
      let previous = isHorizontal ? contentOffset.x : contentOffset.y
      let difference = abs(offset - previous)
      guard difference >= 1 / traitCollection.displayScale else { return }
-@@ -140,6 +237,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -114,6 +211,8 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+     onApplied = nil
+     snapshot = nil
+     renderableIds.removeAll()
++    // Rows scrolled in from here on would have no content.
++    if isDecelerating { setContentOffset(contentOffset, animated: false) }
+   }
+ 
+   func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
+@@ -140,6 +239,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    }
  
    func apply(_ update: NativeListUpdate, crossAxisChanged: Bool) {
@@ -946,12 +972,16 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d3e0c9b750a10c957cb4843e82b085d5
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -179,17 +282,295 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
-       cellRenderer = nil
-       onApplied = nil
-       renderableIds.removeAll()
-+      measuredSizes.removeAll()
-       animated = false
+@@ -174,22 +279,293 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+       cellRenderer = renderer
+       onApplied = completion
+       animated = shouldAnimate
+-    case .clear:
+-      snapshot = nil
+-      cellRenderer = nil
+-      onApplied = nil
+-      renderableIds.removeAll()
+-      animated = false
      }
      if crossAxisChanged {
 +      measuredSizes.removeAll()
@@ -1242,7 +1272,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d3e0c9b750a10c957cb4843e82b085d5
    func updateContentLayout(crossAxisChanged: Bool) {
      if crossAxisChanged {
        for visibleCell in visibleCells {
-@@ -205,20 +586,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,20 +581,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1269,7 +1299,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d3e0c9b750a10c957cb4843e82b085d5
    }
  
    private func snapshotApplied(generation: Int) {
-@@ -227,9 +601,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +596,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1283,7 +1313,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d3e0c9b750a10c957cb4843e82b085d5
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +645,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +640,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -1346,6 +1376,16 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..d3e0c9b750a10c957cb4843e82b085d5
 +    entries.append(Entry(type: type, start: start, end: end))
 +    if entries.count > 64 { entries.removeFirst(entries.count - 64) }
    }
+ }
+diff --git a/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift b/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift
+index 5d76f4497f913f17a6cdc9bb960e27db8483a457..985e210388c9e4816b695920f789d56f49e0414a 100644
+--- a/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift
++++ b/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift
+@@ -7,5 +7,4 @@ enum NativeListUpdate {
+     renderer: any Callback<(Double, any HybridViewSpec, String, Double), Void>,
+     onApplied: any Callback<(), Void>
+   )
+-  case clear
  }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 index 2c888df47875060857e816a82afd7b2c9efb8ae3..b60518f0c4ad82bb32889690e1bee2ca94f5eb6e 100644
@@ -2514,7 +2554,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabdc09cea04 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..c30213408dfc8bdb10eb46cd65541efc156ef24d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2790,12 +2830,15 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -308,25 +491,30 @@ class HybridListView private constructor(
+@@ -308,25 +491,32 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
-+      val hadClear = needsClearDataSource
-       if (needsClearDataSource) clearNativeDataSource()
+-      if (needsClearDataSource) clearNativeDataSource()
++      if (needsClearDataSource) recyclerView.stopScroll()
++      // The rows stay until another data source replaces them: the list may be on a screen that is still animating out.
++      val hadClear = needsClearDataSource && (pendingSnapshot != null || isClosed)
++      if (hadClear) clearNativeDataSource()
        if (isClosed) return
        val frame = nativeState.layoutFrame
 +      var needsContentLayout = hadClear
@@ -2829,7 +2872,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -337,22 +525,53 @@ class HybridListView private constructor(
+@@ -337,22 +527,53 @@ class HybridListView private constructor(
        appliedCrossAxisSize = crossAxisSize
        val snapshot = pendingSnapshot
        pendingSnapshot = null
@@ -2891,7 +2934,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +579,7 @@ class HybridListView private constructor(
+@@ -360,6 +581,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -2899,7 +2942,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        }
      } finally {
        isApplying = false
-@@ -369,6 +589,7 @@ class HybridListView private constructor(
+@@ -369,6 +591,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -2907,7 +2950,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -387,7 +608,11 @@ class HybridListView private constructor(
+@@ -387,7 +610,11 @@ class HybridListView private constructor(
      val next = snapshot.items.map { descriptor ->
        val previousItem = previousById[descriptor.id]
        val stableId = previousItem?.stableId ?: nextItemId++
@@ -2920,7 +2963,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -430,7 +655,10 @@ class HybridListView private constructor(
+@@ -430,7 +657,10 @@ class HybridListView private constructor(
      onScroll = null
      trackedFirst.holder = null
      trackedLast.holder = null
@@ -2931,7 +2974,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -543,9 +771,12 @@ class HybridListView private constructor(
+@@ -543,9 +773,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -2945,7 +2988,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,8 +785,16 @@ class HybridListView private constructor(
+@@ -554,8 +787,16 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -4505,7 +4548,7 @@ index 967d224fb75a7afd9cd3cea3478953b818a43e7e..055457a36347f211d89e256f46997540
    }
  }
 diff --git a/src/NitroRendererHostConfig.ts b/src/NitroRendererHostConfig.ts
-index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1f96e5583 100644
+index 436e9d6818209de2bce9491a0f0261a7ef9e9630..d6ddf133842e7829fc89385304c88c74a0435e3b 100644
 --- a/src/NitroRendererHostConfig.ts
 +++ b/src/NitroRendererHostConfig.ts
 @@ -12,8 +12,20 @@ import type {
@@ -4630,17 +4673,26 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
        parentInstance.removeChild(child);
        const parentLayoutNode = getViewLayoutNode(parentInstance);
        const childLayoutNode = getViewLayoutNode(child);
-@@ -131,6 +175,9 @@ export function createNitroRenderer(rootView: View) {
+@@ -131,9 +175,17 @@ export function createNitroRenderer(rootView: View) {
      },
  
      removeChildFromContainer(container, child) {
 +      if (activePortalFlush !== null && container !== activePortalFlush) {
 +        activePortalFlush = null;
 +      }
++      const childLayoutNode = getViewLayoutNode(child);
++      if (container.isLeaving === true) {
++        mountedViews.delete(childLayoutNode);
++        portalRoots.delete(container);
++        return;
++      }
        container.rootView.removeChild(child);
        const parentLayoutNode = getViewLayoutNode(container.rootView);
-       const childLayoutNode = getViewLayoutNode(child);
-@@ -148,7 +195,9 @@ export function createNitroRenderer(rootView: View) {
+-      const childLayoutNode = getViewLayoutNode(child);
+       nitroLayout.NLRemoveChild(parentLayoutNode, childLayoutNode);
+       mountedViews.delete(childLayoutNode);
+       const childCount = nitroLayout.NLChildCount(parentLayoutNode);
+@@ -148,7 +200,9 @@ export function createNitroRenderer(rootView: View) {
      detachDeletedInstance(instance) {
        if (disposesImageViews && disposedViews.has(instance)) return;
        // Break native gesture callback cycles, including callbacks that capture this view.
@@ -4651,7 +4703,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
        const layoutNode = getViewLayoutNode(instance);
        mountedViews.delete(layoutNode);
        // TODO: eagerly "gc", figure out if this is a good idea performance wise
-@@ -200,22 +249,37 @@ export function createNitroRenderer(rootView: View) {
+@@ -200,22 +254,37 @@ export function createNitroRenderer(rootView: View) {
        return null;
      },
      resetAfterCommit() {
@@ -4691,7 +4743,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
        setInstanceHidden(instance, false);
      },
  
-@@ -317,25 +381,28 @@ export function createNitroRenderer(rootView: View) {
+@@ -317,25 +386,28 @@ export function createNitroRenderer(rootView: View) {
      queueMicrotask(() => {
        if (isLayoutPending) {
          performLayout();
@@ -4727,7 +4779,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
    }
  
    const reconciler = createReconciler(HostConfig);
-@@ -347,11 +414,22 @@ export function createNitroRenderer(rootView: View) {
+@@ -347,11 +419,22 @@ export function createNitroRenderer(rootView: View) {
      return reconciler.createPortal(children, container, null, key);
    }
  
@@ -4752,7 +4804,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
    }
  
    return {
-@@ -359,6 +437,7 @@ export function createNitroRenderer(rootView: View) {
+@@ -359,6 +442,7 @@ export function createNitroRenderer(rootView: View) {
      requestLayout: requestLayout,
      createPortal: createPortal,
      flushSync: flushSync,
@@ -4760,7 +4812,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
    };
  }
  
-@@ -384,6 +463,307 @@ function insertBefore(parent: View, child: View, beforeChild: View): void {
+@@ -384,6 +468,307 @@ function insertBefore(parent: View, child: View, beforeChild: View): void {
    nitroLayout.NLInsertBefore(parentNode, childNode, beforeNode);
  }
  
@@ -5068,7 +5120,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
  const updatePropsOnView = ((
    view: View,
    type: ReconcilerElementType,
-@@ -434,7 +814,7 @@ const updatePropsOnView = ((
+@@ -434,7 +819,7 @@ const updatePropsOnView = ((
      propSetter(view, propValue, previousPropValue)
      needsAfterUpdate = true
    }
@@ -5194,12 +5246,12 @@ index de99141abd689a65371537dc988909a8810b18a1..004d8a5e7e2a8cd40d684ee265f97719
    style(view, style, previousStyle) {
      applyStyleProps(view, style, previousStyle, imageStylePropSetters);
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9ec333e30e 100644
+index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..d3bf068fc0e5fd188efb1980708f8f12f7ac90d4 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
 -import { useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-+import { memo, useCallback, useContext, useState, useSyncExternalStore, type ContextType, type ReactNode } from 'react'
++import { memo, useCallback, useContext, useInsertionEffect, useState, useSyncExternalStore, type ContextType, type ReactNode } from 'react'
  import { useOnScroll } from '../../hooks/useOnScroll'
  import type { ScrollEvent } from '../../specs/ScrollEvent'
  import { RendererContext } from '../../contexts/RendererContext'
@@ -5264,7 +5316,24 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9e
  /** A recycling native list driven by stable, typed data-source snapshots. */
  export function List<Types>(props: ListProps<Types>) {
    const estimate = props.estimatedItemSize
-@@ -197,24 +223,23 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -113,6 +139,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
+   })
+   const [, setRevision] = useState(0)
+ 
++  // React removes a deleted portal's children even when the views around it go too, which would
++  // empty the rows of a screen that is still animating out. Unlike a ref or layout effect, an
++  // insertion effect cleans up only on deletion, not when Activity hides the list.
++  useInsertionEffect(() => {
++    for (const slot of slots.values()) slot.container.isLeaving = false
++    return () => {
++      for (const slot of slots.values()) slot.container.isLeaving = true
++    }
++  }, [slots])
++
+   const attachList = useCallback((view: ListView | null) => {
+     listRef.current = view
+     if (view === null) {
+@@ -197,24 +233,23 @@ function ListInstance<Types>(props: ListProps<Types>) {
          if (entry === undefined) {
            throw new Error(`Native List requested an item outside its snapshot: ${itemId}`)
          }
@@ -5300,7 +5369,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9e
          if (__DEV__ && warnedTypes !== undefined) {
            const elapsed = performance.now() - start
            const type = entry.item.type
-@@ -237,7 +262,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -237,7 +272,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
          outgoing = undefined
          let removedSlot = false
          for (const [cellId, slot] of slots) {
@@ -5309,7 +5378,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9e
              slots.delete(cellId)
              removedSlot = true
            }
-@@ -270,10 +295,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -270,10 +305,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
  
    const portals: ReactNode[] = []
    for (const slot of slots.values()) {
@@ -5566,4 +5635,18 @@ index 1202f93186b05b34743ed595975aec61a8b30392..bda6c507c2510139a5446001357f71bb
 +
 +export function setCachedViewLayoutNode(view: View, node: NLNodeRef): void {
 +  layoutNodeCache.set(view, node)
+ }
+diff --git a/src/types/ReactRoot.ts b/src/types/ReactRoot.ts
+index fc727f6f58749db4c83bafbd057e0d0f61c53d35..eda375bad04b76489a092e46f533c1002bd52ec0 100644
+--- a/src/types/ReactRoot.ts
++++ b/src/types/ReactRoot.ts
+@@ -11,4 +11,9 @@ import type { View } from "../specs/View.nitro";
+  */
+ export type ReactRoot = {
+   rootView: View
++  /**
++   * The native owner of this container is unmounting. Its content stays in place,
++   * because the screen it is on can still be visible while it animates out.
++   */
++  isLeaving?: boolean
  }
