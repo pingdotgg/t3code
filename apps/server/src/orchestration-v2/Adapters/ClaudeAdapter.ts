@@ -15370,10 +15370,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (toolName === "ExitPlanMode") {
             const markdown = claudeProposedPlan(nativeToolInput);
-            if (
-              markdown !== null &&
-              (session !== undefined || heldToolUseIds(context).has(nativeRequestId))
-            ) {
+            // Claude's own call waits for its turn's run. A subagent's call has been read already.
+            const callUnread =
+              (session !== undefined && callbackOptions.agentID === undefined) ||
+              heldToolUseIds(context).has(nativeRequestId);
+            if (markdown !== null && callUnread) {
               heldProposedPlansByToolUseId.set(nativeRequestId, markdown);
             } else if (markdown !== null) {
               yield* emitClaudePlanProjection({
