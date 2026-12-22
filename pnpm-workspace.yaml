@@ -101,6 +101,7 @@ overrides:
   alchemy: "catalog:"
   expo-audio: 58.0.12
   expo-camera: 58.0.14
+  expo-image-manipulator: 58.0.16
   expo-network: 58.0.5
   "@cursor/sdk": 1.5.2
   expo-sharing: 58.0.23
@@ -222,6 +223,7 @@ patchedDependencies:
   mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
   expo-camera@58.0.14: patches/expo-camera@58.0.14.patch
+  expo-image-manipulator@58.0.16: patches/expo-image-manipulator@58.0.16.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   "@effect/vitest@4.1.6": patches/@effect__vitest@4.1.6.patch
