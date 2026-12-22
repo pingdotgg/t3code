@@ -9893,6 +9893,47 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps a cloud subagent running after launch until its notification", () =>
+    Effect.gen(function* () {
+      const TASK_ID = "task-cloud";
+      const TOOL_USE_ID = "toolu-cloud";
+      const h = yield* makeClaudeHarness();
+      const statuses = () => h.harness.eventsOf("subagent.updated").map((e) => e.subagent.status);
+
+      yield* h.startTurn("Check the last commit in a cloud session.");
+      yield* h.claude.emitAll([
+        F.taskStarted({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          description: "Check the last commit",
+          isBackgrounded: true,
+          taskType: "remote_agent",
+        }),
+        F.toolResult(
+          { toolUseId: TOOL_USE_ID, content: "Launched." },
+          {
+            toolUseResult: {
+              status: "remote_launched",
+              taskId: TASK_ID,
+              sessionUrl: "https://claude.ai/code/session_test",
+              description: "Check the last commit",
+              prompt: "sleep 75; git log --oneline -1",
+              outputFile: "/tmp/task-cloud.output",
+            },
+          },
+        ),
+      ]);
+      yield* h.finishTurn("Launched.");
+      assert.include(statuses(), "running");
+      assert.notInclude(statuses(), "completed");
+
+      yield* h.claude.emit(
+        F.taskNotification({ taskId: TASK_ID, toolUseId: TOOL_USE_ID, summary: "Done." }),
+      );
+      yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "completed");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("streams a background subagent's work while the root turn is idle", () =>
     Effect.gen(function* () {
       const TASK_ID = "task-live-idle";
