@@ -12,7 +12,6 @@ import {
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
 } from "@t3tools/client-runtime/pull-request-references";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
@@ -99,13 +98,6 @@ export function ForgeChangeRequest(props: {
       {props.children}
     </ForgeChangeRequestContext.Provider>
   );
-}
-
-/** `text` as its forge shows it. Prewarmed text goes through this too, or it misses the native cache. */
-export function forgeMarkdownText(text: string, provider: string | undefined): string {
-  return sourceControlClients.find(provider ?? "")?.attributeLists
-    ? withoutAttributeLists(text)
-    : text;
 }
 
 function useForgeMediaLocation(): ForgeMediaLocation | null {
@@ -349,7 +341,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
 
   const provider = changeRequest?.provider;
   const expanded = useMemo(
-    () => expandGithubEmojiAliases(forgeMarkdownText(props.text, provider)),
+    () => expandGithubEmojiAliases(withoutAttributeLists(props.text, provider)),
     [props.text, provider],
   );
   const segments = useMemo(

@@ -8,6 +8,7 @@ import { mSource, msg, plural, part } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 import type { NativeReviewDiffRow } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
+import { withoutAttributeLists } from "@t3tools/client-runtime/pull-request-markdown";
 import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 
 export function reviewPosition(row: NativeReviewDiffRow): PullRequestReviewPosition | null {
@@ -61,6 +62,7 @@ export function annotatePullRequestDiff(
   threads: readonly PullRequestReviewThread[],
   drafts: readonly PendingReviewComment[],
   headSha: string | undefined,
+  provider?: string,
   resolve: MessageResolver = mSource,
 ): NativeReviewDiffData {
   if (threads.length === 0 && drafts.length === 0) return data;
@@ -128,7 +130,7 @@ export function annotatePullRequestDiff(
       `discussion:${thread.id}`,
       `${first?.author?.login ?? resolve(msg("Discussion"))}${
         thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
-      }\n${first?.body ?? ""}\n${resolve(
+      }\n${withoutAttributeLists(first?.body ?? "", provider)}\n${resolve(
         msg`${plural(
           { count: thread.commentCount ?? thread.comments.length },
           {

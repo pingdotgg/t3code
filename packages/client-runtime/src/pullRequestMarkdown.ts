@@ -696,8 +696,9 @@ function splitBodyAt(
   return segments;
 }
 
-/** Markdown without the attribute lists Bitbucket's own pages hide after links and images. */
-export function withoutAttributeLists(markdown: string): string {
+/** Markdown without the attribute lists `provider`'s own pages hide after links and images. */
+export function withoutAttributeLists(markdown: string, provider: string | undefined): string {
+  if (!sourceControlClients.find(provider ?? "")?.attributeLists) return markdown;
   let kept = "";
   let cursor = 0;
   for (const { start, end } of linkAttributeListRanges(markdown)) {

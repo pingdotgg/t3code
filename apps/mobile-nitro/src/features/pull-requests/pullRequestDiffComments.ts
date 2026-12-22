@@ -1,3 +1,4 @@
+import { withoutAttributeLists } from "@t3tools/client-runtime/pull-request-markdown";
 import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 import type {
   PullRequestDiffSide,
@@ -53,6 +54,7 @@ export function annotatePullRequestDiff(
   threads: readonly PullRequestReviewThread[],
   drafts: readonly PendingReviewComment[],
   headSha: string | undefined,
+  provider: string | undefined,
   resolve: MessageResolver,
 ): NativeReviewDiffData {
   if (threads.length === 0 && drafts.length === 0) return data;
@@ -121,7 +123,7 @@ export function annotatePullRequestDiff(
       `discussion:${thread.id}`,
       `${first?.author?.login ?? resolve(msg("Discussion"))}${
         thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
-      }\n${first?.body ?? ""}\n${resolve(
+      }\n${withoutAttributeLists(first?.body ?? "", provider)}\n${resolve(
         msg`${plural({ count }, { one: part`${{ count }} comment · Tap to open`, other: part`${{ count }} comments · Tap to open` })}`,
       )}`,
       thread.line === null ? "file" : String(thread.line),

@@ -79,6 +79,7 @@ export function PullRequestDiffScreen() {
     [parsed, locale, m],
   );
   const reviewThreads = activity?.reviewThreads;
+  const provider = detail?.provider;
   const data = useMemo(
     () =>
       annotatePullRequestDiff(
@@ -86,9 +87,10 @@ export function PullRequestDiffScreen() {
         staleDiff ? [] : (reviewThreads ?? []),
         reviewDraft.draft.comments,
         diffHead.sha ?? undefined,
+        provider,
         m,
       ),
-    [baseData, staleDiff, reviewThreads, reviewDraft.draft.comments, diffHead.sha, m],
+    [baseData, staleDiff, reviewThreads, reviewDraft.draft.comments, diffHead.sha, provider, m],
   );
   const handle = useRef<ReviewDiffHandle | null>(null);
   const { draftId: replacingDraftId, resetOnReload } = reviewDraftReplacement(

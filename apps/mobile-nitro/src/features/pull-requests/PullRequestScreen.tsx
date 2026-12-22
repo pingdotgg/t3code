@@ -18,6 +18,7 @@ import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
+import { withoutAttributeLists } from "@t3tools/client-runtime/pull-request-markdown";
 import {
   pullRequestArtifactPage,
   type PullRequestArtifactPage,
@@ -140,7 +141,7 @@ import {
 } from "./PullRequestTimeline.tsx";
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
-import { ForgeChangeRequest, ForgeMarkdown, forgeMarkdownText } from "../forge/ForgeMarkdown.tsx";
+import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CardGroup, CardRow, DiffStats, PrimaryButton, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import {
@@ -1161,7 +1162,8 @@ export function PullRequestScreen() {
     if (embedWidth <= 0) return;
     if (section === "overview") {
       if (pr && pr.body.trim().length > 0) {
-        prewarmMarkdown(forgeMarkdownText(pr.body, provider), theme, m, { width: embedWidth });
+        // The native cache is keyed by the text ForgeMarkdown draws.
+        prewarmMarkdown(withoutAttributeLists(pr.body, provider), theme, m, { width: embedWidth });
       }
       return;
     }
@@ -1174,7 +1176,7 @@ export function PullRequestScreen() {
       for (const event of events) {
         if (event.kind !== "comment") continue;
         if (event.comment.body.trim().length === 0) continue;
-        const text = forgeMarkdownText(commentPreviewMarkdown(event.comment.body), provider);
+        const text = withoutAttributeLists(commentPreviewMarkdown(event.comment.body), provider);
         prewarmMarkdown(text, theme, m, { width: commentWidth });
         prewarmed += 1;
         if (prewarmed >= 30) break;
