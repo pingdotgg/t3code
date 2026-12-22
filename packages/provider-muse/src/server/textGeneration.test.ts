@@ -158,11 +158,24 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
 
   it.effect("applies branch naming settings to generated names", () =>
     Effect.gen(function* () {
-      for (const { naming, expected } of [
-        { naming: { mode: "static", prefix: "t3", instructions: "" }, expected: "t3/fix-login" },
-        { naming: { mode: "custom", prefix: "", instructions: "" }, expected: "Fix Login" },
+      for (const { output, naming, expected } of [
+        {
+          output: "Fix Login",
+          naming: { mode: "static", prefix: "t3", instructions: "" },
+          expected: "t3/fix-login",
+        },
+        {
+          output: "Feature/Fix-Login",
+          naming: { mode: "custom", prefix: "", instructions: "" },
+          expected: "Feature/Fix-Login",
+        },
+        {
+          output: "Fix Login",
+          naming: { mode: "custom", prefix: "", instructions: "" },
+          expected: "fix-login",
+        },
       ] as const) {
-        const service = yield* fixture(finish('{"branch":"Fix Login"}')).make;
+        const service = yield* fixture(finish(JSON.stringify({ branch: output }))).make;
         expect(yield* service.generateBranchName({ ...titleInput, naming })).toEqual({
           branch: expected,
         });

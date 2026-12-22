@@ -304,6 +304,24 @@ describe("resolveAutoFeatureBranchName", () => {
 });
 
 describe("formatGeneratedBranchName", () => {
+  it.each([
+    ["Feature/Fix-Login", "Feature/Fix-Login"],
+    ["  Équipe/Fix.Login  ", "Équipe/Fix.Login"],
+    ["Fix Login", "fix-login"],
+    ["feature/.hidden", "feature/-hidden"],
+    ["feature/bad.lock", "feature/bad-lock"],
+    ["feature//name", "feature/name"],
+    ["foo..bar", "foo-bar"],
+    ["bug@{1}", "bug-1"],
+    ["-bug", "bug"],
+    ["foo/hello world", "foo/hello-world"],
+    ["bad\u007fname", "bad-name"],
+    ["@", "@"],
+  ])("formats custom branch %s", (input, expected) => {
+    expect(formatGeneratedBranchName(input, { mode: "custom", prefix: "", instructions: "" })).toBe(
+      expected,
+    );
+  });
   it.each([[" Team / Jules.lock/", "Team/Jules-lock/add-search"]])(
     "normalizes invalid static prefix %s",
     (prefix, expected) => {
