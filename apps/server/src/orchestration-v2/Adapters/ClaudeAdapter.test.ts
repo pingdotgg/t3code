@@ -7893,6 +7893,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         const file = path.join(tasks, `${WAKE_TASK_ID}.output`);
         yield* fileSystem.makeDirectory(tasks, { recursive: true });
         yield* fileSystem.writeFileString(file, "[1/3] fetch\n");
+        const movedFile = path.join(tasks, "moved-shell.output");
+        yield* fileSystem.writeFileString(movedFile, "test 1\n");
 
         const h = yield* makeClaudeHarness({ environment: { CLAUDE_CODE_TMPDIR: tmpRoot } });
         yield* h.startTurn("Run the build in the background.");
@@ -7903,6 +7905,24 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             input: { command: "vp run build", run_in_background: true },
           }),
           wakeTaskStarted,
+          F.assistantToolUse({
+            id: "toolu_moved_shell",
+            name: "Bash",
+            input: { command: "vp test run" },
+          }),
+          F.taskStarted({
+            taskId: "moved-shell",
+            toolUseId: "toolu_moved_shell",
+            description: "Foreground tests",
+            isBackgrounded: false,
+            taskType: "local_bash",
+          }),
+          // Only the roster says this one moved; its result is plain text.
+          F.bgTasksChanged([
+            { task_id: WAKE_TASK_ID, task_type: "local_bash", description: WAKE_TASK_DESCRIPTION },
+            { task_id: "moved-shell", task_type: "local_bash", description: "Foreground tests" },
+          ]),
+          F.toolResult({ toolUseId: "toolu_moved_shell", content: "Moved to the background." }),
           F.toolResult(
             {
               toolUseId: WAKE_TOOL_USE_ID,
@@ -7921,6 +7941,14 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             .map((e) => e.chunk)
             .join("")
             .includes("[2/3] compile"),
+        );
+        yield* fileSystem.writeFileString(movedFile, "test 1\ntest 2\n");
+        yield* h.harness.awaitMatchingEvent(() =>
+          h.harness
+            .eventsOf("command_output.delta")
+            .map((e) => e.chunk)
+            .join("")
+            .includes("test 2"),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
   );

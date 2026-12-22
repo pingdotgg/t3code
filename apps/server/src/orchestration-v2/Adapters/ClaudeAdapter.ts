@@ -12469,7 +12469,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             for (const entry of roster) {
               const task = parseClaudeBackgroundTaskEntry(entry, monitorTasks, toolUseIds);
               if (task !== null) {
-                // A foreground command Claude moved to the background first appears here.
+                // A foreground command Claude moved to the background first appears here. Mark its
+                // call, so a result without a backgroundTaskId doesn't end its output tail.
+                const moved =
+                  task.nativeItemId === undefined
+                    ? undefined
+                    : (input.activeContext?.toolCalls.get(task.nativeItemId) ??
+                      subagentToolCalls.get(task.nativeItemId));
+                if (moved !== undefined) moved.backgrounded = true;
                 nextTasks.push({
                   ...backgroundTaskLaunch(input.activeContext, task.nativeItemId),
                   ...task,
