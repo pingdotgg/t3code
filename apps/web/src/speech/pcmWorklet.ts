@@ -33,9 +33,10 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     const tailSeconds = options?.processorOptions?.tailSeconds ?? 0;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
-      if (data !== "stop") return;
+      if (data !== "stop" && data !== "stop-now") return;
       // Sound spoken before Stop is still on its way from the microphone, so keep listening.
-      if (this.recording && tailSeconds > 0) this.stopAt = currentTime + tailSeconds;
+      if (data === "stop" && this.recording && tailSeconds > 0)
+        this.stopAt = currentTime + tailSeconds;
       else this.stop();
     };
   }

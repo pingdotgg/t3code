@@ -186,7 +186,7 @@ export function createBrowserPcmCapture(
       recordingStarted?.();
       recordingStarted = undefined;
     },
-    stop: async () => {
+    stop: async (options) => {
       if (!worklet) return;
       if (signal?.aborted) {
         cleanupCapture();
@@ -200,7 +200,7 @@ export function createBrowserPcmCapture(
         5_000,
       );
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-      worklet.port.postMessage("stop");
+      worklet.port.postMessage(options?.immediate ? "stop-now" : "stop");
       // Cancelling turns the microphone off without waiting for the worklet's tail.
       signal?.addEventListener("abort", cleanupCapture, { once: true });
       try {

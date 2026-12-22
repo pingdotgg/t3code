@@ -192,6 +192,16 @@ describe("environment voice input", () => {
       await backgrounded;
       expect(harness.recorder.stop).toHaveBeenCalledOnce();
       expect(harness.commits).toHaveLength(2);
+
+      // A raw recording is sized against the attachment limit, so it gets no tail.
+      const raw = createHarness({
+        inputTailMillis: 400,
+        getRecordingHandler: () => async () => {},
+      });
+      await raw.controller.start();
+      void raw.controller.stop();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(raw.recorder.stop).toHaveBeenCalledWith({ immediate: true });
     } finally {
       vi.useRealTimers();
     }

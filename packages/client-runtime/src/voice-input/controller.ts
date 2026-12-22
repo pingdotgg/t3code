@@ -111,7 +111,8 @@ export interface VoiceRecorder {
   readonly uri: string | null;
   prepareToRecordAsync(signal?: AbortSignal): Promise<void>;
   record(): void;
-  stop(): Promise<void>;
+  /** `immediate` cuts capture at once, where the recorder would otherwise wait for late sound. */
+  stop(options?: { readonly immediate?: boolean }): Promise<void>;
 }
 
 export type VoiceRecordingHandler = (
@@ -671,8 +672,11 @@ export class VoiceInputController {
     try {
       let durationMillis: number | undefined;
       if (!alreadyStopped) {
+        // A raw recording is attached as captured and sized against the attachment limit, so it
+        // stops at once. Only dictation waits for the microphone's late sound.
+        const immediate = this.recordingHandler !== null;
         const inputTailMillis = this.dependencies.inputTailMillis;
-        if (inputTailMillis) {
+        if (inputTailMillis && !immediate) {
           const tail = Promise.withResolvers<void>();
           this.endInputTail = tail.resolve;
           // oxlint-disable-next-line effecttsgo/global-timers -- Clients call the controller outside an Effect runtime.
@@ -688,7 +692,7 @@ export class VoiceInputController {
             durationMillis = this.dependencies.recordingDurationMillis?.();
           } catch {}
         }
-        await this.dependencies.recorder.stop();
+        await this.dependencies.recorder.stop({ immediate });
       }
       // The recorder listens until `stop` settles, so the recording state stays visible until then.
       if (this.isCurrent(operationToken))
