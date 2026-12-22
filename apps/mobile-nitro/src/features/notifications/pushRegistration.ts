@@ -307,6 +307,9 @@ async function startTrackedAgentLiveActivity(
     .then((activityId) => {
       if (activityId && expected === generation && !registeredActivityIds.has(activityId)) {
         unregisteredStartedActivityIds.add(activityId);
+        if (currentAppState() === "background") {
+          void cleanupUnregisteredLiveActivitiesInBackground().catch(() => undefined);
+        }
       }
       return activityId;
     })
