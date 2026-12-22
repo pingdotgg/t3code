@@ -2005,8 +2005,11 @@ export interface AcpPromptSteerBoundary {
     readonly hasPendingSteers: boolean;
     readonly hasCompletedPreSteerReply: boolean;
   }) => "release_deferred" | "none";
-  /** Called when the adapter learns another provider reply is pending or resuming. */
-  readonly onReplyResumed?: () => void;
+  /**
+   * Called when the adapter learns another provider reply is pending or resuming, with the
+   * permission request when answering one is what lets the agent go on.
+   */
+  readonly onReplyResumed?: (answeredRequest?: EffectAcpSchema.RequestPermissionRequest) => void;
 }
 
 interface PendingPromptSteer {
@@ -3392,7 +3395,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         };
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
           sessionId: string | null,
-          options?: { readonly excludeHoldExpired?: boolean },
+          options?: { readonly excludeHoldExpired?: boolean; readonly commandsOnly?: boolean },
         ) {
           const detached = yield* Ref.get(detachedUnawaitedTools);
           for (const [toolCallId, owner] of detached) {
@@ -3401,7 +3404,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               continue;
             }
             const tool = owner.tools.get(toolCallId);
-            const status = tool === undefined ? undefined : toolStatus(tool.status);
+            if (tool === undefined) continue;
+            if (options?.commandsOnly) {
+              if (isDetachableOpenPromptCommand(tool)) return true;
+              continue;
+            }
+            const status = toolStatus(tool.status);
             if (status === "pending" || status === "running") return true;
           }
           return false;
@@ -7434,7 +7442,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         const holdingAgentRequest =
-          (generation: number) =>
+          (generation: number, permission?: EffectAcpSchema.RequestPermissionRequest) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() =>
               !followsAgentWorkState &&
@@ -7463,7 +7471,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                               context.replyOpen = true;
                               yield* cancelUnsettledReplyVerification(context);
                             }
-                            context.steerBoundary?.onReplyResumed?.();
+                            context.steerBoundary?.onReplyResumed?.(permission);
                             yield* rearmDeferredFinalize(context);
                           }
                         }),
@@ -9136,7 +9144,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     cause,
                   }),
               ),
-              holdingAgentRequest(handlerGeneration),
+              holdingAgentRequest(handlerGeneration, nativeParams),
             ),
           );
           yield* targetRuntime.handleElicitation((params, requestContext) =>
@@ -12594,6 +12602,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ...(flavor.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: flavor.idleTimeoutMs }),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           hasPendingBackgroundWork: sessionHasPendingBackgroundWork,
+          ...(flavor.postSettleCommandHold === undefined
+            ? {}
+            : {
+                hasRunningDetachedCommand: Effect.gen(function* () {
+                  const sessionId = yield* Ref.get(activeSessionId);
+                  if (sessionId === null) return false;
+                  return yield* hasRunningDetachedOutlivingCommands(sessionId, {
+                    commandsOnly: true,
+                  });
+                }),
+              }),
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),
