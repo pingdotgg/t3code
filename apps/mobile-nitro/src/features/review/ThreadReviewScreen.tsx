@@ -60,8 +60,8 @@ import {
 import { type ReviewDiffHandle, ReviewDiffView } from "./ReviewDiffView.tsx";
 import {
   applyReviewDiffMetadata,
-  buildReviewParsedDiff,
   buildReviewSectionItems,
+  getCachedReviewParsedDiff,
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
   type ReviewGitSectionKind,
@@ -210,7 +210,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const parsed = useMemo(
     () =>
       applyReviewDiffMetadata(
-        buildReviewParsedDiff(diffText, sectionKey, m),
+        getCachedReviewParsedDiff(diffText, sectionKey, m),
         {
           ...(files === undefined ? {} : { files }),
           ...(truncated === undefined ? {} : { truncated }),

@@ -840,6 +840,10 @@
       "types": "./src/pullRequestReviewDrafts.ts",
       "default": "./src/pullRequestReviewDrafts.ts"
     },
+    "./review-diff-reuse": {
+      "types": "./src/reviewDiffReuse.ts",
+      "default": "./src/reviewDiffReuse.ts"
+    },
     "./review-guide-tour": {
       "types": "./src/reviewGuideTour.ts",
       "default": "./src/reviewGuideTour.ts"

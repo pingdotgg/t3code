@@ -1,5 +1,9 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
+import {
+  createReviewDiffCache,
+  createReviewMetadataCache,
+} from "@t3tools/client-runtime/review-diff-reuse";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges, turnHasChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import type { ReviewDiffPreviewSource } from "@t3tools/contracts";
@@ -699,8 +703,7 @@ export function resolveReviewSelectedSectionId(
     : getDefaultReviewSectionId(sections, preferred);
 }
 
-/** Parses every call, for callers that keep the result themselves. */
-export function parseReviewDiff(
+export function buildReviewParsedDiff(
   diff: string | null | undefined,
   cacheScope: string,
   resolve: MessageResolver = m,
@@ -784,112 +787,34 @@ export function parseReviewDiff(
   }
 }
 
-// Totals over every kept diff. Four previews at the server's 120,000 byte cap fit.
-const MAX_KEPT_DIFFS = 4;
-const MAX_KEPT_CHARACTERS = 500_000;
-const MAX_KEPT_ROWS = 20_000;
-
-interface KeptReviewDiff {
-  readonly diff: string;
-  readonly resolve: MessageResolver;
-  readonly parsed: ReviewParsedDiff;
-  readonly rows: number;
-}
-
-// By scope, least recently used first.
-const keptDiffs = new Map<string, KeptReviewDiff>();
+// Four previews at the server's 120,000 byte cap fit.
+const keptDiffs = createReviewDiffCache<ReviewParsedDiff>({
+  empty: { kind: "empty" },
+  maxDiffs: 4,
+  maxCharacters: 500_000,
+});
 clearWhenEnvironmentRemoved(() => keptDiffs.clear());
 
-function keptDiffsExceedBudget(): boolean {
-  let characters = 0;
-  let rows = 0;
-  for (const kept of keptDiffs.values()) {
-    characters += kept.diff.length;
-    rows += kept.rows;
-  }
-  return (
-    keptDiffs.size > MAX_KEPT_DIFFS || characters > MAX_KEPT_CHARACTERS || rows > MAX_KEPT_ROWS
-  );
-}
-
-/**
- * Parses a scope's diff, or returns the same object while its text and language are unchanged.
- * The native adapter keys its rows and word diffs on that object, so they are kept with it.
- */
-export function buildReviewParsedDiff(
+export function getCachedReviewParsedDiff(
   diff: string | null | undefined,
   cacheScope: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReviewParsedDiff {
-  let kept = keptDiffs.get(cacheScope);
-  if (kept?.diff !== diff || kept?.resolve !== resolve) {
-    const parsed = parseReviewDiff(diff, cacheScope, resolve);
-    if (!diff || parsed.kind === "empty") return parsed;
-    const rows =
-      parsed.kind === "files"
-        ? parsed.files.reduce((total, file) => total + file.rows.length, 0)
-        : 0;
-    kept = { diff, resolve, parsed, rows };
-  }
-  keptDiffs.delete(cacheScope);
-  if (kept.diff.length > MAX_KEPT_CHARACTERS || kept.rows > MAX_KEPT_ROWS) return kept.parsed;
-  keptDiffs.set(cacheScope, kept);
-  for (const oldest of keptDiffs.keys()) {
-    if (!keptDiffsExceedBudget()) break;
-    keptDiffs.delete(oldest);
-  }
-  return kept.parsed;
-}
-
-const appliedMetadata = new WeakMap<
-  ReviewParsedDiff,
-  {
-    readonly files: ReviewSectionItem["files"];
-    readonly truncated: boolean | undefined;
-    readonly resolve: MessageResolver;
-    readonly result: ReviewParsedDiff;
-  }
->();
-
-/** Every field `withReviewDiffMetadata` reads. A refetched preview decodes into a new array. */
-function hasSameFileStats(a: ReviewSectionItem["files"], b: ReviewSectionItem["files"]): boolean {
-  if (a === b) return true;
-  if (a === undefined || b === undefined || a.length !== b.length) return false;
-  return a.every((file, index) => {
-    const other = b[index];
-    return (
-      file.path === other?.path &&
-      file.additions === other.additions &&
-      file.deletions === other.deletions
-    );
+  return keptDiffs.getOrParse({
+    key: cacheScope,
+    text: diff,
+    language: resolve,
+    parse: () => buildReviewParsedDiff(diff, cacheScope, resolve),
   });
 }
+
+const reuseReviewDiffMetadata = createReviewMetadataCache<ReviewParsedDiff>();
 
 /** Returns the same object while the diff and its metadata are unchanged. */
 export function applyReviewDiffMetadata(
   previewDiff: ReviewParsedDiff,
   selectedSection: Pick<ReviewSectionItem, "files" | "truncated"> | null,
   resolve: MessageResolver = m,
-): ReviewParsedDiff {
-  const files = selectedSection?.files;
-  const truncated = selectedSection?.truncated;
-  const applied = appliedMetadata.get(previewDiff);
-  if (
-    applied?.resolve === resolve &&
-    applied.truncated === truncated &&
-    hasSameFileStats(applied.files, files)
-  ) {
-    return applied.result;
-  }
-  const result = withReviewDiffMetadata(previewDiff, selectedSection, resolve);
-  appliedMetadata.set(previewDiff, { files, truncated, resolve, result });
-  return result;
-}
-
-function withReviewDiffMetadata(
-  previewDiff: ReviewParsedDiff,
-  selectedSection: Pick<ReviewSectionItem, "files" | "truncated"> | null,
-  resolve: MessageResolver,
 ): ReviewParsedDiff {
   if (previewDiff.kind === "empty") return previewDiff;
   const notice = selectedSection?.truncated
@@ -901,25 +826,36 @@ function withReviewDiffMetadata(
         )
       : resolve(msg("This preview exceeds the size limit. Changes shown are incomplete."))
     : previewDiff.notice;
-  if (previewDiff.kind !== "files" || !selectedSection?.files) return { ...previewDiff, notice };
-  const totals = selectedSection.files.reduce(
+  const files = selectedSection?.files;
+  return reuseReviewDiffMetadata(previewDiff, files, notice, () =>
+    withReviewDiffMetadata(previewDiff, files, notice),
+  );
+}
+
+function withReviewDiffMetadata(
+  previewDiff: Exclude<ReviewParsedDiff, { readonly kind: "empty" }>,
+  files: ReviewSectionItem["files"],
+  notice: string | null,
+): ReviewParsedDiff {
+  if (previewDiff.kind !== "files" || !files) return { ...previewDiff, notice };
+  const totals = files.reduce(
     (total, file) => ({
       additions: total.additions + file.additions,
       deletions: total.deletions + file.deletions,
     }),
     { additions: 0, deletions: 0 },
   );
-  const stats = new Map(selectedSection.files.map((file) => [file.path, file]));
+  const stats = new Map(files.map((file) => [file.path, file]));
   const seenPaths = new Set<string>();
   for (const file of previewDiff.files) {
     if (seenPaths.has(file.path)) stats.delete(file.path);
     seenPaths.add(file.path);
   }
-  const files = previewDiff.files.map((file) => {
+  const shown = previewDiff.files.map((file) => {
     const stat = stats.get(file.path);
     return stat ? { ...file, additions: stat.additions, deletions: stat.deletions } : file;
   });
-  return { ...previewDiff, ...totals, files, fileCount: selectedSection.files.length, notice };
+  return { ...previewDiff, ...totals, files: shown, fileCount: files.length, notice };
 }
 
 /**
