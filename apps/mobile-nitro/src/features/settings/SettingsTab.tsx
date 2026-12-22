@@ -30,6 +30,7 @@ import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
@@ -246,6 +247,16 @@ export function SettingsTab() {
         options={({ route }) => ({
           title: route.params.name === null ? m(msg("Add a tier")) : m(msg("Edit tier")),
         })}
+      />
+      <SettingsStack.Screen
+        name="McpServer"
+        component={McpServerScreen}
+        options={{ title: m(msg("MCP servers")) }}
+      />
+      <SettingsStack.Screen
+        name="McpServerVariable"
+        component={McpServerVariableScreen}
+        options={{ title: m(msg("Environment variable")) }}
       />
       <SettingsStack.Screen
         name="HomeWidgets"

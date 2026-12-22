@@ -357,6 +357,9 @@ export type SettingsRoutes = {
     /** The saved name of the tier to edit, or null for a new one. */
     readonly name: string | null;
   };
+  /** The MCP server form, on the draft `startMcpServerEditor` made. */
+  McpServer: undefined;
+  McpServerVariable: { readonly variableId: number };
   HomeWidgets: undefined;
   ScheduledTask: {
     readonly environmentId: EnvironmentId;
