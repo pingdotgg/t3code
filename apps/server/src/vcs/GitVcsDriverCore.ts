@@ -333,6 +333,9 @@ interface ExecuteGitOptions {
   writesSharedConfig?: boolean | undefined;
   pushes?: boolean | undefined;
   raisesOomScore?: boolean | undefined;
+  // Only for local commands: their output names no remote URLs or credentials. Classified
+  // failures keep their stable detail, so only unrecognized output (such as a hook's) shows.
+  surfacesLocalFailureOutput?: boolean | undefined;
 }
 
 function parseBranchAb(value: string): { ahead: number; behind: number } {
@@ -1045,15 +1048,15 @@ export function classifyGitFailure(stderr: string): GitCommandFailureReason | nu
   return MISE_UNTRUSTED_CONFIG_PATTERN.test(stderr) ? "mise_config_untrusted" : null;
 }
 
-const COMMIT_FAILURE_OUTPUT_MAX_CHARS = 1_000;
+const LOCAL_FAILURE_OUTPUT_MAX_CHARS = 1_000;
 
-// `git commit` is local, so its output carries no remote URLs; it is surfaced
-// because a rejecting hook's own words are the only explanation of why.
-function commitFailureOutput({
+// Local commands such as `git commit` and `git branch` carry no remote URLs; their output is
+// surfaced because a rejecting hook's own words are the only explanation of why.
+function localFailureOutput({
   stdout,
   stderr,
 }: Pick<GitVcsDriver.ExecuteGitResult, "stdout" | "stderr">): string {
-  const output = (stderr.trim() || stdout.trim()).slice(-COMMIT_FAILURE_OUTPUT_MAX_CHARS);
+  const output = (stderr.trim() || stdout.trim()).slice(-LOCAL_FAILURE_OUTPUT_MAX_CHARS);
   return output.length > 0 ? output : "Git command exited with a non-zero status.";
 }
 
@@ -2358,7 +2361,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: detail ?? gitFailureDetail(reason, options.fallbackErrorDetail),
+            detail:
+              detail ??
+              (options.surfacesLocalFailureOutput && reason === null
+                ? localFailureOutput(result)
+                : gitFailureDetail(reason, options.fallbackErrorDetail)),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,
@@ -6297,7 +6304,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (result.exitCode !== 0) {
             return yield* new GitCommandError({
               ...gitCommandContext({ operation: "GitVcsDriver.commit.commit", cwd, args }),
-              detail: commitFailureOutput(result),
+              detail: localFailureOutput(result),
               ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
               stdoutLength: result.stdout.length,
               stderrLength: result.stderr.length,
@@ -9583,7 +9590,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       operation,
       input.cwd,
       ["branch", "--no-track", "--", input.branch, startPoint],
-      { fallbackErrorDetail },
+      { fallbackErrorDetail, surfacesLocalFailureOutput: true },
     );
     const startRef = yield* executeGit(
       `${operation}.resolveStartPoint`,
