@@ -233,6 +233,16 @@ const probeFailure = (
   });
 };
 
+/** Why none of a peer's addresses answered as it: `lead`, then each address's own reason. */
+const noneAnswered = (lead: string, failures: ReadonlyArray<PeerLinkError>) => {
+  const answeredAs = failures.find((failure) => failure.answeredAs !== undefined)?.answeredAs;
+  return new PeerLinkError({
+    reason: "unreachable",
+    message: [lead, ...failures.map((failure) => failure.message)].join(" "),
+    ...(answeredAs === undefined ? {} : { answeredAs }),
+  });
+};
+
 /** Whether a host is this machine's own loopback. Tests serve their peers there, so they narrow it. */
 export const LoopbackHost = Context.Reference<(host: string) => boolean>(
   "t3/peer/PeerLinks/LoopbackHost",
@@ -324,14 +334,6 @@ const make = Effect.gen(function* () {
       });
     }
     return descriptor;
-  });
-
-  /** Whether `url` answers as `environmentId`, counting any failure as no. */
-  const answersAs = Effect.fn("PeerLinks.answersAs")(function* (
-    url: string,
-    environmentId: EnvironmentId,
-  ) {
-    return yield* probeAs(url, environmentId).pipe(Effect.option);
   });
 
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
@@ -503,15 +505,7 @@ const make = Effect.gen(function* () {
               message: `${origin} is this machine, not ${name}.`,
             });
           }
-          const descriptor = yield* probe(origin);
-          if (descriptor.environmentId !== environmentId) {
-            return yield* new PeerLinkError({
-              reason: "unreachable",
-              message: `${origin} answered as another environment, ${descriptor.label}.`,
-              answeredAs: descriptor.label,
-            });
-          }
-          return { origin, descriptor };
+          return { origin, descriptor: yield* probeAs(origin, environmentId) };
         }).pipe(Effect.result),
       { concurrency: "unbounded" },
     );
@@ -523,12 +517,7 @@ const make = Effect.gen(function* () {
       const failures = checked.flatMap((result) =>
         Result.isFailure(result) ? [result.failure] : [],
       );
-      const answeredAs = failures.find((failure) => failure.answeredAs !== undefined)?.answeredAs;
-      return yield* new PeerLinkError({
-        reason: "unreachable",
-        message: `This environment could not reach ${name}: ${failures.map((failure) => failure.message).join(" ")}`,
-        ...(answeredAs === undefined ? {} : { answeredAs }),
-      });
+      return yield* noneAnswered(`This environment could not reach ${name}:`, failures);
     }
     // Each address is kept once, even when two spellings share an origin.
     const origins = [...new Set(matching.map((found) => found.origin))];
@@ -676,9 +665,7 @@ const make = Effect.gen(function* () {
     // A race over no addresses never settles.
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
     const answered = yield* Effect.raceAll(
-      link.urls.map((url) =>
-        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
-      ),
+      link.urls.map((url) => probeAs(url, link.environmentId)),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
@@ -728,8 +715,7 @@ const make = Effect.gen(function* () {
       yield* Effect.raceAll(
         urls.map((url) =>
           // An address can change hands after linking; only the linked peer may see the token.
-          answersAs(url, environmentId).pipe(
-            Effect.flatMap(Effect.fromOption),
+          probeAs(url, environmentId).pipe(
             Effect.andThen(clientFor(url)),
             Effect.flatMap((client) =>
               client.mcpOAuth
@@ -824,36 +810,21 @@ const make = Effect.gen(function* () {
       // The token goes only to an address that still answers as this peer,
       // so one that now answers as another machine never receives it. The
       // addresses race, so a silent one never delays one that answers.
-      if (link.urls.length === 0) {
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
-        });
-      }
-      const raced = yield* Effect.raceAll(
-        link.urls.map((url, index) =>
+      // Flipped, the first answer ends the loop, and the failures keep the link's address order.
+      const { url, peer } = yield* Effect.forEach(
+        link.urls,
+        (url) =>
           probeAs(url, environmentId).pipe(
             Effect.map((peer) => ({ url, peer })),
-            Effect.mapError((error) => ({ index, error })),
+            Effect.flip,
           ),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.flip,
+        Effect.mapError((failures) =>
+          noneAnswered(`${link.label} did not answer at ${link.urls.join(", ")}.`, failures),
         ),
-      ).pipe(Effect.sandbox, Effect.result);
-      if (Result.isFailure(raced)) {
-        const failures = raced.failure.reasons
-          .flatMap((reason) => (Cause.isFailReason(reason) ? [reason.error] : []))
-          .sort((left, right) => left.index - right.index)
-          .map(({ error }) => error);
-        const reasons = failures.map((failure) => failure.message);
-        const answeredAs = failures.find((failure) => failure.answeredAs !== undefined)?.answeredAs;
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: `${link.label} did not answer at ${link.urls.join(", ")}.${
-            reasons.length === 0 ? "" : ` ${reasons.join(" ")}`
-          }`,
-          ...(answeredAs === undefined ? {} : { answeredAs }),
-        });
-      }
-      const { url, peer } = raced.success;
+      );
       // A link made before the peer had to fence linked work, or a peer moved
       // back to such a version, would carry work past those limits.
       if (!linkLimitsHold(peer)) {
