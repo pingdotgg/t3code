@@ -235,6 +235,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+
+  it.effect("saves Auto machine selection on and off, and keeps the newest change", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const fs = yield* FileSystem.FileSystem;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const on = { enabled: true, weights: {}, changedAt: 1 };
+      const off = { enabled: false, weights: {}, changedAt: 3 };
+      const save = Effect.fnUntraced(function* (autoPlacement: typeof on) {
+        yield* settings.updateSettings({ autoPlacement });
+        return (yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath)))
+          .autoPlacement;
+      });
+      assert.deepEqual(yield* save(on), on);
+      assert.deepEqual(yield* save(off), off);
+      assert.deepEqual(yield* save({ ...on, changedAt: 2 }), off);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("removing a custom provider instance drops the preferences that name it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

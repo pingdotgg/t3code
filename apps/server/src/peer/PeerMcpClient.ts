@@ -75,6 +75,9 @@ const decodeFailure = Schema.decodeUnknownOption(
   ),
 );
 
+/** JSON-RPC's parse error, invalid request, unknown method and invalid params. */
+const REFUSED_REQUEST_CODES: ReadonlySet<number> = new Set([-32700, -32600, -32601, -32602]);
+
 const NOTHING_SENT =
   "The call did not run there. Retry once in a moment; if it fails again, tell the user instead of retrying.";
 const OUTCOME_UNKNOWN =
@@ -344,7 +347,13 @@ const make = Effect.gen(function* () {
       );
       if (body.error !== undefined) {
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          new OrchestratorMcpFailure({
+            // Any other code can come from a call that already ran, wholly or in part.
+            code: REFUSED_REQUEST_CODES.has(body.error.code)
+              ? "invalid_request"
+              : "orchestration_error",
+            message: body.error.message,
+          }),
         );
       }
       if (body.result === undefined) {
