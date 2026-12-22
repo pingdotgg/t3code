@@ -453,9 +453,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         path.join(workspaceRoot, "vendor", "big"),
         path.join(workspaceRoot, "alias"),
       );
+      // An ignored link back to the project sorts before docs and must not hide it.
+      yield* fileSystem.symlink(workspaceRoot, path.join(workspaceRoot, "back"));
       yield* fileSystem.writeFileString(
         path.join(workspaceRoot, "t3.json"),
-        JSON.stringify({ ignoreRepositories: ["vendor/big"] }),
+        JSON.stringify({ ignoreRepositories: ["vendor/big", "back"] }),
       );
       // The stored list is only trusted for what someone added.
       const trackedFolders = [
