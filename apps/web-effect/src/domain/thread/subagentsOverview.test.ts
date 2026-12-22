@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   NodeId,
   OrchestrationV2ThreadShell,
   ProviderDriverKind,
@@ -6,11 +7,19 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import { mSource } from "gt-i18n";
 
-import { deriveSubagentsSummary, formatCompactPreview } from "./subagentsOverview.ts";
+import {
+  deriveSubagentsPanel,
+  deriveSubagentsSummary,
+  descendantSubagentShells,
+  hiddenThreadIds,
+  formatCompactPreview,
+} from "./subagentsOverview.ts";
+import { hiddenThreadTags } from "../../model.ts";
 
 const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);
 const shell = (id: string, fields: object = {}) =>
@@ -47,6 +56,56 @@ const shell = (id: string, fields: object = {}) =>
     deletedAt: null,
     ...fields,
   });
+const childOf = (id: string, parent: string, fields: object = {}) =>
+  shell(id, {
+    lineage: { rootThreadId: "parent", parentThreadId: parent, relationshipToParent: "subagent" },
+    ...fields,
+  });
+const waitingOnUser = {
+  pendingBackgroundTasks: [
+    {
+      taskId: "login",
+      kind: "command",
+      awaited: true,
+      needsUserAction: true,
+      needsUserActionAt: "2026-12-07T11:00:00Z",
+    },
+  ],
+};
+
+describe("apps/web ThreadSubagentsPanel's rows and its tab (#49751)", () => {
+  const parent = shell("parent");
+  const child = childOf("child", "parent");
+  const grandchild = childOf("grandchild", "child", waitingOnUser);
+  const projection = {
+    thread: { id: ThreadId.make("parent"), branch: null },
+    runs: [],
+    subagents: [],
+  };
+
+  it("leaves out subagents the tag filter hides with their parent, as apps/web isThreadHidden", () => {
+    const tagged = [shell("parent", { tags: ["private"] }), child, grandchild];
+    const environmentId = EnvironmentId.make("env-1");
+    const panel = (tags: ReadonlyArray<string> | null) =>
+      deriveSubagentsPanel({
+        projection,
+        shell: parent,
+        descendants: descendantSubagentShells(tagged, ThreadId.make("parent")),
+        reopenedRemoteTaskIds: new Set(),
+        read: "settled",
+        hidden: hiddenThreadIds(environmentId, tagged, tags),
+        m: mSource,
+      });
+    assert.strictEqual(
+      hiddenThreadTags({ hideTaggedThreads: true, hiddenThreadTags: [" private", " "] })?.join(),
+      "private",
+    );
+    assert.isNull(hiddenThreadTags({ hideTaggedThreads: false, hiddenThreadTags: ["private"] }));
+    assert.strictEqual(panel(null).rows.length, 2);
+    assert.strictEqual(panel(["private"]).rows.length, 0);
+    assert.strictEqual(panel(["work"]).rows.length, 2);
+  });
+});
 
 it("hides the Subagents tab once a settled family read shows the only settled child archived, as apps/web (#59734)", () => {
   const at = DateTime.makeUnsafe("2026-12-07T10:00:00.000Z");
