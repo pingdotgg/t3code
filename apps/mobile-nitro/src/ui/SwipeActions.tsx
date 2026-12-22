@@ -105,7 +105,9 @@ function toNativeActions(actions: ReadonlyArray<SwipeActionSpec>, theme: Theme):
  */
 export function SwipeActions(
   props: Pick<SharedViewProps, "layout" | "style"> & {
-    readonly actions: ReadonlyArray<SwipeActionSpec> | (() => ReadonlyArray<SwipeActionSpec>);
+    readonly actions:
+      | ReadonlyArray<SwipeActionSpec>
+      | ((includeMenus: boolean) => ReadonlyArray<SwipeActionSpec>);
     readonly hasActions?: boolean;
     readonly compact?: boolean;
     readonly resetKey: string;
@@ -135,9 +137,12 @@ export function SwipeActions(
         );
       });
       if (lazy) {
-        view.setActionProvider(() => {
+        view.setActionProvider((includeMenus) => {
           const { actions, theme: currentTheme } = stateRef.current;
-          return toNativeActions(typeof actions === "function" ? actions() : actions, currentTheme);
+          return toNativeActions(
+            typeof actions === "function" ? actions(includeMenus) : actions,
+            currentTheme,
+          );
         });
       }
       return () => {

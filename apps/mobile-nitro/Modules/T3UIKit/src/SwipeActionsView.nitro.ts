@@ -43,6 +43,6 @@ export declare class SwipeActionsView extends View {
   /** A change snaps the row closed without animation, e.g. a recycled cell showing another item. */
   resetKey: string;
   close(): void;
-  setActionProvider(provider: (() => SwipeAction[]) | undefined): void;
+  setActionProvider(provider: ((includeMenus: boolean) => SwipeAction[]) | undefined): void;
   setOnAction(listener: ((id: string) => void) | undefined): void;
 }

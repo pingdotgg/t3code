@@ -92,7 +92,7 @@ private constructor(
     hostView.closeAnimated()
   }
 
-  override fun setActionProvider(provider: Callback<() -> Array<SwipeAction>>?) {
+  override fun setActionProvider(provider: Callback<(Boolean) -> Array<SwipeAction>>?) {
     hostView.actionProvider = provider
   }
 
@@ -138,7 +138,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   var compact: Boolean = false
   var actionsBackgroundColor: Int? = null
   var labelTextColor: Int = 0xFF71717A.toInt()
-  var actionProvider: Callback<() -> Array<SwipeAction>>? = null
+  var actionProvider: Callback<(Boolean) -> Array<SwipeAction>>? = null
     set(value) {
       field = value
       actionsLoaded = false
@@ -187,7 +187,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private fun ensureActionsLoaded() {
     if (actionsLoaded && resolvedActions.isNotEmpty()) return
     val provider = actionProvider ?: return
-    val provided = runCatching { provider.callSync() }.getOrNull() ?: return
+    val provided = runCatching { provider.callSync(true) }.getOrNull() ?: return
     resolvedActions = provided
     actionsLoaded = true
   }
@@ -599,7 +599,8 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     val actions = if (provider == null) {
       resolvedActions
     } else {
-      runCatching { provider.callSync() }.getOrNull() ?: return@Runnable
+      // Reading TalkBack labels must not replace the presets saved for an open swipe menu.
+      runCatching { provider.callSync(false) }.getOrNull() ?: return@Runnable
     }
     for (action in actions.take(2)) {
       accessibilityIds += ViewCompat.addAccessibilityAction(this, action.accessibilityLabel.ifEmpty { action.title }) { _, _ ->

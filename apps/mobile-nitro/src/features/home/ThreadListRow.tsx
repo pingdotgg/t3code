@@ -1525,7 +1525,7 @@ function ThreadListRowView(props: ThreadRowData) {
       resolvedButtons.primary !== null ||
       resolvedButtons.secondary !== null) &&
     (canOperate || (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().primary)));
-  const swipeActionSpecs = (): SwipeActionSpec[] => {
+  const swipeActionSpecs = (includeMenus: boolean): SwipeActionSpec[] => {
     if (!canSwipe) return [];
     const defaults = resolveSwipeActions();
     const buttons = resolvedButtons ?? defaults;
@@ -1541,7 +1541,7 @@ function ThreadListRowView(props: ThreadRowData) {
         tone,
         swipeRight: id === buttons.secondary,
         fullSwipe: tone === "secondary" ? "none" : id === "snooze" ? "close" : "dismiss",
-        ...(id === "snooze" && tone === "secondary"
+        ...(includeMenus && id === "snooze" && tone === "secondary"
           ? {
               menu: {
                 title: m(msg("Snooze until")),
@@ -1912,7 +1912,7 @@ function ThreadListRowView(props: ThreadRowData) {
       actions={swipeActionSpecs}
       hasActions={canSwipe}
       compact={variant !== "card"}
-      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${resolvedButtons?.primary}:${resolvedButtons?.secondary}`}
+      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${resolvedButtons?.primary}:${resolvedButtons?.secondary}:${Platform.OS === "android" ? thread.title : ""}`}
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }

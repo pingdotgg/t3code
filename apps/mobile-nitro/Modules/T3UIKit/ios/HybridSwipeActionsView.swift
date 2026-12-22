@@ -38,7 +38,7 @@ final class HybridSwipeActionsView: HybridSwipeActionsViewSpec {
     view.close()
   }
 
-  func setActionProvider(provider: (any Callback<(), [SwipeAction]>)?) throws {
+  func setActionProvider(provider: (any Callback<(Bool), [SwipeAction]>)?) throws {
     view.actionProvider = provider
   }
 
@@ -85,7 +85,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       }
     }
   }
-  var actionProvider: (any Callback<(), [SwipeAction]>)? {
+  var actionProvider: (any Callback<(Bool), [SwipeAction]>)? {
     didSet {
       actionsStale = true
       accessibilityActionsDirty = true
@@ -208,7 +208,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     guard let actionProvider, actionsStale else { return }
     actionsStale = false
     resolvedMinute = minute
-    let next = (try? actionProvider.callSync(())) ?? []
+    let next = (try? actionProvider.callSync(true)) ?? []
     if next != actions {
       actions = next
     }
