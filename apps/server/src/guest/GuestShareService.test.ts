@@ -747,24 +747,35 @@ it.effect("never names the owner's other threads behind a launch, stop, answer o
           questions: [],
           answeredBy: secret,
         });
-        return yield* writeItem(`${id}:notice`, {
+        const notice = yield* writeItem(`${id}:notice`, {
           type: "notification",
           status: "completed",
           ...notification,
         });
+        const sent = yield* writeItem(`${id}:sent`, {
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "mcp__t3-code__t3_thread_send",
+          input: { message: "Hi" },
+          output: {
+            messageId: `${id}:delivered`,
+            link: `[${secret.title}](t3-thread://v2/${secret.environmentId}/${secret.threadId})`,
+          },
+        });
+        return [notice, sent] as const;
       });
-    const notice = yield* writeAll("before");
+    const before = yield* writeAll("before");
     const events = yield* guestShares.stream(session);
     yield* writeAll("during");
-    const { item } = yield* guestShares.item(session, notice);
+    const items = yield* Effect.forEach(before, (id) => guestShares.item(session, id));
     yield* orchestrator.dispatch({
       type: "thread.guest-share.close",
       commandId: CommandId.make("close-after-origins"),
       threadId,
     });
-    const received = JSON.stringify([item, Array.from(yield* Stream.runCollect(events))]);
+    const received = JSON.stringify([items, Array.from(yield* Stream.runCollect(events))]);
     for (const id of ["before", "during"])
-      for (const kind of ["message", "stop", "answer", "notice"])
+      for (const kind of ["message", "stop", "answer", "notice", "delivered"])
         assert.include(received, `"${id}:${kind}"`);
     assert.notInclude(received, secret.environmentId);
     assert.notInclude(received, secret.threadId);

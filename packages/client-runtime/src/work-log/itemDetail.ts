@@ -92,6 +92,8 @@ export function threadActionReference(
   const input = isRecord(item.input) ? item.input : undefined;
   const args = isRecord(input?.args) ? input.args : input;
   const named = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+  // An older server returns no link, and a long input is cut down to a summary without the environment.
+  if (!named && output.link === undefined && input?.truncated === true) return null;
   const environmentId = named
     ? EnvironmentId.make(named)
     : (threadLinkEnvironment(output.link, threadId, sourceEnvironmentId) ?? sourceEnvironmentId);

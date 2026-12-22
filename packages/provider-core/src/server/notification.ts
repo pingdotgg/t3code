@@ -210,7 +210,13 @@ function delegatedCompletionNotification(
   ).length;
   const outcome = combinedOutcome(reports.map((report) => report.outcome));
   const verb = outcome === "failed" ? "failed" : outcome === "cancelled" ? "stopped" : "finished";
-  const threads = taskIds.flatMap((taskId): Array<OrchestrationV2ThreadReference> => {
+  const groupOf = ({ outcome }: BackgroundWorkReport) =>
+    outcome === "unknown" ? "completed" : outcome;
+  // In the order the summary names them, so tasks that share a title keep their own.
+  const namedTaskIds = OUTCOME_GROUPS.flatMap((group) =>
+    taskIds.filter((_, index) => groupOf(reports[index]!) === group),
+  );
+  const threads = namedTaskIds.flatMap((taskId): Array<OrchestrationV2ThreadReference> => {
     const task = tasks.find((candidate) => candidate.id === taskId);
     const title = reportLabel(task?.title?.trim() || task?.prompt);
     const named = title === undefined ? {} : { title };
@@ -234,9 +240,7 @@ function delegatedCompletionNotification(
     };
   }
   const groups = OUTCOME_GROUPS.flatMap((group) => {
-    const members = reports.filter(
-      (report) => (report.outcome === "unknown" ? "completed" : report.outcome) === group,
-    );
+    const members = reports.filter((report) => groupOf(report) === group);
     const labels = members.flatMap((report) => reportLabel(report.label) ?? []);
     return members.length === 0 ? [] : [{ group, count: members.length, labels }];
   });

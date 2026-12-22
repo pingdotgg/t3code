@@ -22,7 +22,12 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  compactDynamicToolOutput,
+  htmlRenderFromToolItem,
+  THREAD_ACTION_TOOLS,
+} from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -244,7 +249,8 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
 
 /**
  * A guest sees that a file changed, never the text of the change, whatever its status. Nor does a
- * guest learn which of the owner's other threads stopped a run, answered a question or finished.
+ * guest learn which of the owner's other threads stopped a run, answered a question, finished or
+ * was written to.
  */
 const guestItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
   switch (item.type) {
@@ -259,6 +265,13 @@ const guestItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
     case "user_input_request": {
       const { answeredBy: _answeredBy, ...shown } = item;
       return shown;
+    }
+    case "dynamic_tool": {
+      if (!THREAD_ACTION_TOOLS.has(resolveT3McpToolId(item.toolName) ?? "")) return item;
+      const output = compactDynamicToolOutput(item.output, item.toolName);
+      if (output?.link === undefined) return item;
+      const { link: _link, ...shown } = output;
+      return { ...item, output: shown };
     }
     case "notification": {
       const { threads: _threads, ...shown } = item;

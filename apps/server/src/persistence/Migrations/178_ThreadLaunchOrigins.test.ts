@@ -6,7 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "../Migrations.ts";
 
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("178_ThreadLaunchOrigins", (it) => {
-  it.effect("backfills the launching thread from a launched thread's first message only", () =>
+  it.effect("backfills the launching thread from the message a thread was launched with only", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 177 });
@@ -19,12 +19,10 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("178_ThreadLaunchOrig
           ${id}, 'project', ${id}, 'codex', 'full-access', 'default', ${at(0)}, ${at(0)}, ${payload}
         )
       `;
-      const insertMessage = (threadId: string, minute: number, payload: string) => sql`
+      const insertMessage = (threadId: string, messageId: string, payload: string) => sql`
         INSERT INTO orchestration_v2_projection_messages (
           message_id, thread_id, role, streaming, created_at, updated_at, payload_json
-        ) VALUES (
-          ${`${threadId}:${minute}`}, ${threadId}, 'user', 0, ${at(minute)}, ${at(minute)}, ${payload}
-        )
+        ) VALUES (${messageId}, ${threadId}, 'user', 0, ${at(1)}, ${at(1)}, ${payload})
       `;
       const thread = (overrides: object = {}) =>
         JSON.stringify({
@@ -34,34 +32,29 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("178_ThreadLaunchOrig
           ...overrides,
         });
       const linkedSender = { environmentId: "laptop", threadId: "far", title: "Far" };
-      const sent = (sender: object, creationSource = "mcp") =>
-        JSON.stringify({ creationSource, ...sender });
+      const sent = (sender: object) => JSON.stringify({ creationSource: "mcp", ...sender });
       const local = sent({ senderThreadId: "source" });
+      const insertLaunched = (id: string, message: string, payload = thread()) =>
+        Effect.andThen(insertThread(id, payload), insertMessage(id, id, message));
 
-      yield* insertThread("local", thread());
-      yield* insertMessage("local", 1, local);
-      yield* insertMessage("local", 2, sent({ senderThreadId: "later" }));
-      yield* insertThread("linked", thread());
-      yield* insertMessage("linked", 1, sent({ linkedSender }));
-      // A person started it; an agent only wrote to it later.
-      yield* insertThread("user", thread({ creationSource: "web" }));
-      yield* insertMessage("user", 1, local);
-      yield* insertThread("written-to", thread());
-      yield* insertMessage("written-to", 1, "{}");
-      yield* insertMessage("written-to", 2, local);
-      yield* insertThread("fork", thread({ lineage: { parentThreadId: "parent" } }));
-      yield* insertMessage("fork", 1, local);
-      yield* insertThread("thread:import:moved", thread());
-      yield* insertMessage("thread:import:moved", 1, sent({ linkedSender }));
-      // Launched with no message: its first one came later, from its own move or another thread.
-      yield* insertThread("self", thread());
-      yield* insertMessage("self", 1, sent({ senderThreadId: "self" }, "server"));
-      yield* insertThread("message:mcp:ns:thread-send:key", thread());
-      yield* insertMessage("message:mcp:ns:thread-send:key", 1, local);
-      yield* insertThread("damaged", "");
-      yield* insertMessage("damaged", 1, local);
-      yield* insertThread("damaged-message", thread());
-      yield* insertMessage("damaged-message", 1, "{not json");
+      yield* insertLaunched("mcp:local", local);
+      yield* insertMessage("mcp:local", "mcp:later", sent({ senderThreadId: "later" }));
+      yield* insertLaunched("mcp:linked", sent({ linkedSender }));
+      yield* insertThread("thread:mcp:ns:key:0", thread());
+      yield* insertMessage("thread:mcp:ns:key:0", "message:mcp:ns:key:0", local);
+      // Launched with no message, then written to by another thread.
+      yield* insertThread("mcp:silent", thread());
+      yield* insertMessage("mcp:silent", "message:mcp:attachments:digest", local);
+      yield* insertLaunched("mcp:user", local, thread({ creationSource: "web" }));
+      yield* insertLaunched("mcp:fork", local, thread({ lineage: { parentThreadId: "parent" } }));
+      yield* insertLaunched("mcp:damaged", local, "");
+      yield* insertLaunched("mcp:damaged-message", "{not json");
+      yield* insertLaunched("mcp:empty-link", sent({ linkedSender: {} }));
+      yield* insertLaunched(
+        "mcp:number-title",
+        sent({ linkedSender: { ...linkedSender, title: 1 } }),
+      );
+      yield* insertLaunched("mcp:blank-sender", sent({ senderThreadId: "" }));
 
       yield* runMigrations({ toMigrationInclusive: 178 });
 
@@ -72,8 +65,12 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("178_ThreadLaunchOrig
       assert.deepEqual(
         rows.map((row) => [row.id, JSON.parse(row.payload)]),
         [
-          ["linked", { ...JSON.parse(thread()), launchedFrom: linkedSender }],
-          ["local", { ...JSON.parse(thread()), launchedFrom: { threadId: "source" } }],
+          ["mcp:linked", { ...JSON.parse(thread()), launchedFrom: linkedSender }],
+          ["mcp:local", { ...JSON.parse(thread()), launchedFrom: { threadId: "source" } }],
+          [
+            "thread:mcp:ns:key:0",
+            { ...JSON.parse(thread()), launchedFrom: { threadId: "source" } },
+          ],
         ],
       );
     }),

@@ -3211,6 +3211,8 @@ function replaceStreamingMessageRows(
       plans.set(entry.id, entry.proposedPlan);
       continue;
     }
+    // Made anew with every update; its id names one merge.
+    if (entry.kind === "merged-fork") continue;
     if (entry.kind !== "message" || previousEntry.kind !== "message") return null;
     if (
       entry.projectedItem !== previousEntry.projectedItem &&

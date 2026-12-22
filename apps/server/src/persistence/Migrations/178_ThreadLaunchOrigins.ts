@@ -3,7 +3,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 /**
  * Records which thread scheduled a task, and backfills which thread launched each thread an agent
- * started before launches kept it: the sender of its first message.
+ * started before launches kept it: the sender of the message it was launched with.
  */
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -14,23 +14,25 @@ export default Effect.gen(function* () {
       SELECT thread.thread_id, (
         SELECT CASE
           WHEN NOT json_valid(message.payload_json) THEN NULL
-          -- A thread launched with no message may get its first one from another thread later.
-          WHEN json_extract(message.payload_json, '$.creationSource') IS NOT 'mcp'
-            OR message.message_id LIKE '%:thread-send%' THEN NULL
-          WHEN json_type(message.payload_json, '$.linkedSender') = 'object'
+          -- A thread with a reference that does not decode could not be read at all.
+          WHEN json_extract(message.payload_json, '$.linkedSender.threadId') > ''
+            AND json_extract(message.payload_json, '$.linkedSender.environmentId') > ''
+            AND json_type(message.payload_json, '$.linkedSender.title') = 'text'
             THEN json_extract(message.payload_json, '$.linkedSender')
-          WHEN json_type(message.payload_json, '$.senderThreadId') = 'text'
+          WHEN json_extract(message.payload_json, '$.senderThreadId') > ''
             THEN json_object('threadId', json_extract(message.payload_json, '$.senderThreadId'))
         END
         FROM orchestration_v2_projection_messages AS message
-        WHERE message.thread_id = thread.thread_id AND message.role = 'user'
-        ORDER BY message.created_at ASC, message.message_id ASC
-        LIMIT 1
+        -- A launch derives both ids from one command. A thread launched with no message may get its
+        -- first one from another thread later, under an unrelated id.
+        WHERE message.message_id = CASE
+            WHEN thread.thread_id LIKE 'thread:mcp:%' THEN 'message' || substr(thread.thread_id, 7)
+            ELSE thread.thread_id
+          END
+          AND message.thread_id = thread.thread_id
       ) AS origin
       FROM orchestration_v2_projection_threads AS thread
-      -- A moved thread's first message can name the thread it moved from.
-      WHERE thread.thread_id NOT LIKE 'thread:import:%'
-        AND CASE WHEN json_valid(thread.payload_json) THEN
+      WHERE CASE WHEN json_valid(thread.payload_json) THEN
           json_extract(thread.payload_json, '$.creationSource') = 'mcp'
           AND json_extract(thread.payload_json, '$.lineage.parentThreadId') IS NULL
           AND json_extract(thread.payload_json, '$.delegatedFrom') IS NULL
