@@ -8,7 +8,6 @@ import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { WorkItemMessageAction } from "../work-items/WorkItemMessageAction";
 import { mobileResponseContext } from "../../lib/assistantCitations";
 import { requestThreadMessageJump } from "./threadMessageJump";
-import { threadForkFailure } from "./threadForkFailure";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { msg, part, plural, useGT, useLocale, useMessages } from "gt-react-native";
 
@@ -88,7 +87,7 @@ import {
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationMessageContext,
-  ThreadId,
+  type ThreadId,
   type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
@@ -139,11 +138,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
-import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
+import { markdownImageSizeKey, viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import {
   contextCompactionTokenCounts,
   resolveViewedImageAsset,
-  viewedImageMarkdownSource,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   renderCodexInlineDirectivesAsMarkdown,
@@ -278,7 +276,6 @@ import {
   deriveThreadWorkLogSizing,
   type LayoutVariant,
 } from "../../lib/layout";
-import { uuidv4 } from "../../lib/uuid";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
@@ -334,6 +331,7 @@ import {
   ThreadWorkLog,
   type RenderReasoning,
   type ThreadWorkLogProps,
+  type ViewedImageRenderer,
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
@@ -400,7 +398,7 @@ import {
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
-import { waitForThreadShell } from "./threadForkNavigation";
+import { useForkFromRun } from "./useForkFromRun";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import {
   fileChipClipboardPath,
@@ -427,7 +425,6 @@ import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { openSettings } from "../settings/settings-navigation";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
-import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
@@ -638,10 +635,7 @@ function AssistantForkButton(props: {
     sourceThreadId: props.projectedItem.sourceThreadId,
     sourceItemId: props.projectedItem.sourceItemId,
   });
-  const forkFromRun = useAtomCommand(threadEnvironment.forkFromRun, { reportFailure: false });
-  const forkToWorktree = useAtomCommand(threadEnvironment.forkToWorktree, { reportFailure: false });
-  const selectDetail = useSelectWorkspaceDetail();
-  const [busy, setBusy] = useState(false);
+  const { fork, busy } = useForkFromRun(props.environmentId, props.sourceTitle);
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
@@ -658,64 +652,14 @@ function AssistantForkButton(props: {
       : undefined;
 
   const performFork = (destination: "current" | "worktree") => {
-    const targetThreadId = ThreadId.make(uuidv4());
-    setBusy(true);
-    void Haptics.selectionAsync();
-    const title = t("{title} fork", { title: props.sourceTitle });
-    const command =
-      destination === "worktree" && destinationMenu !== null && props.forkSettings !== undefined
-        ? forkToWorktree({
-            environmentId: props.environmentId,
-            input: {
-              sourceThreadId: props.projectedItem.sourceThreadId,
-              ...(workspaceThreadId === undefined ? {} : { workspaceThreadId }),
-              targetThreadId,
-              runId,
-              projectId: destinationMenu.projectId,
-              modelSelection: props.forkSettings.modelSelection,
-              runtimeMode: props.forkSettings.runtimeMode,
-              interactionMode: props.forkSettings.interactionMode,
-              baseRef: props.forkSettings.branch ?? "HEAD",
-              title,
-              creationSource: "mobile",
-            },
-          })
-        : forkFromRun({
-            environmentId: props.environmentId,
-            input: {
-              sourceThreadId: props.projectedItem.sourceThreadId,
-              ...(workspaceThreadId === undefined ? {} : { workspaceThreadId }),
-              targetThreadId,
-              runId,
-              title,
-              creationSource: "mobile",
-            },
-          });
-    void command
-      .then(async (result) => {
-        if (result._tag !== "Success") {
-          const failure = threadForkFailure(result.cause, t);
-          if (failure) Dialog.alert(failure.title, failure.message);
-          return;
-        }
-        const targetThreadReady = await waitForThreadShell(
-          scopeThreadRef(props.environmentId, targetThreadId),
-        );
-        if (!targetThreadReady) {
-          Dialog.alert(
-            t("Fork created"),
-            t(
-              "Its thread data did not reach this client. Reconnect and try opening it from the thread list.",
-            ),
-          );
-          return;
-        }
-        selectDetail({
-          name: "Thread",
-          params: { environmentId: props.environmentId, threadId: targetThreadId },
-        });
-      })
-      .finally(() => setBusy(false));
+    fork({
+      sourceThreadId: props.projectedItem.sourceThreadId,
+      runId,
+      destination,
+      ...(workspaceThreadId === undefined ? {} : { workspaceThreadId }),
+      ...(props.forkSettings === undefined ? {} : { forkSettings: props.forkSettings }),
+      ...(destinationMenu === null ? {} : { forkDestinationMenu: destinationMenu }),
+    });
   };
 
   const button = (
@@ -2327,7 +2271,7 @@ function renderFeedEntry(
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
-    readonly renderViewedImage: MarkdownImageRenderer;
+    readonly renderViewedImage: ViewedImageRenderer;
     readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
@@ -2502,7 +2446,7 @@ function renderFeedEntry(
     const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
     return (
       <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
-        {entry.images.map(({ path, pending }) => (
+        {entry.images.map(({ path, pending, dimensions }) => (
           <View key={path} style={{ width: thumbnailWidth }}>
             {pending ? (
               // The running Read may not have written the file yet, so hold its frame unrequested.
@@ -2514,7 +2458,7 @@ function renderFeedEntry(
                 onPressPreview={props.onPressPreview}
               />
             ) : (
-              props.renderViewedImage({ href: path, alt: null, title: null })
+              props.renderViewedImage(path, dimensions, thumbnailWidth)
             )}
           </View>
         ))}
@@ -4443,13 +4387,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     );
   };
-  const renderViewedImage: MarkdownImageRenderer = (image) => {
-    const viewedImage = resolveViewedImageAsset(image.href, {
+  const renderViewedImage: ViewedImageRenderer = (
+    path,
+    storedSize,
+    availableWidth = contentWidth,
+  ) => {
+    const viewedImage = resolveViewedImageAsset(path, {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
     });
     const media = viewedImage
-      ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(image.href), {
+      ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(path), {
           environmentId: props.environmentId,
           threadId: props.threadId,
           workspaceRoot: props.workspaceRoot,
@@ -4457,21 +4405,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           imageEmbed: true,
         })
       : null;
-    if (media?.kind === "file") return renderMarkdownImage(image);
+    if (media?.kind === "file") return renderMarkdownImage({ href: path, alt: null, title: null });
     const actionsSource = media?.source.actionsSource;
     return viewedImage ? (
-      <ThreadMarkdownImage
-        environmentId={props.environmentId}
-        resource={viewedImage.resource}
-        alt={viewedImage.alt}
-        srcFragment={viewedImage.srcFragment}
-        actionsSource={
-          actionsSource && "resource" in actionsSource
-            ? { ...actionsSource, resource: viewedImage.resource }
-            : undefined
-        }
-        onPressPreview={onPressPreview}
-      />
+      <MarkdownImageAvailableWidthContext value={availableWidth}>
+        <ThreadMarkdownImage
+          environmentId={props.environmentId}
+          resource={viewedImage.resource}
+          alt={viewedImage.alt}
+          storedSize={storedSize}
+          srcFragment={viewedImage.srcFragment}
+          actionsSource={
+            actionsSource && "resource" in actionsSource
+              ? { ...actionsSource, resource: viewedImage.resource }
+              : undefined
+          }
+          onPressPreview={onPressPreview}
+        />
+      </MarkdownImageAvailableWidthContext>
     ) : null;
   };
   const markdownStyles = useMarkdownStyles();

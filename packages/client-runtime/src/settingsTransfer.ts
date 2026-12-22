@@ -134,6 +134,8 @@ const applicationServerSettingsTransferPolicy = {
   promptSuggestionPreference: "portable",
   backgroundCompactionEnabled: "portable",
   mcpGatewayEnabled: "local",
+  eagerMcpServers: "local",
+  setMcpServerEager: "local",
   dismissedMcpSignIns: "local",
   disabledAgentMcpServers: "local",
   setAgentMcpServerOff: "local",

@@ -233,8 +233,28 @@ delete env.AGENT_DEVICE_DAEMON_BASE_URL;
 delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
 delete env.AGENT_DEVICE_CONFIG;
 const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
-child.on("error", error => { console.error(error.message); process.exitCode = 1; });
-child.on("exit", code => { process.exitCode = code ?? 1; });
+// Stopping the launcher must stop agent-device too, or the child outlives it and keeps the device.
+const forwardedSignals = ["SIGTERM", "SIGINT"];
+const forwardSignal = (signal) => {
+  if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+};
+const clearSignalListeners = () => {
+  for (const signal of forwardedSignals) process.off(signal, forwardSignal);
+};
+for (const signal of forwardedSignals) process.on(signal, forwardSignal);
+child.on("error", error => {
+  clearSignalListeners();
+  console.error(error.message);
+  process.exitCode = 1;
+});
+child.on("exit", (code, signal) => {
+  clearSignalListeners();
+  if (signal) {
+    process.kill(process.pid, signal);
+    return;
+  }
+  process.exitCode = code ?? 1;
+});
 `;
 
 /** Writes a launcher into `dir` and returns the executable agents run. */

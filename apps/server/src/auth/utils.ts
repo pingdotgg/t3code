@@ -9,7 +9,7 @@ import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import {
-  isLocalLoopbackHost,
+  isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
   normalizeHostname,
@@ -187,23 +187,29 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
   return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
 }
 
-/**
- * Whether the client is on this machine or reaches it over Tailscale, with no tunnel between.
- * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.
- */
+function isForwarded(request: HttpServerRequest.HttpServerRequest): boolean {
+  return (
+    request.headers[SSH_BRIDGE_MARKER_HEADER] !== undefined ||
+    request.headers["x-forwarded-for"] !== undefined ||
+    request.headers["forwarded"] !== undefined
+  );
+}
+
 export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  // Cloudflare tunnels and SSH bridges can look like loopback even with no forwarded address.
   if (
     request.headers["cf-ray"] !== undefined ||
-    request.headers[SSH_BRIDGE_MARKER_HEADER] !== undefined ||
-    request.headers["forwarded"] !== undefined
+    request.headers[SSH_BRIDGE_MARKER_HEADER] !== undefined
   ) {
     return false;
   }
   const address = resolveClientIpAddress(request);
-  return (
-    address !== undefined &&
-    (isLocalLoopbackHost(address) || isTailnetHost(address) || isSharedAddressSpaceHost(address))
-  );
+  if (address === undefined || NodeNet.isIP(address) === 0) return false;
+  // A proxy can carry public traffic even on loopback. Tailscale Serve forwards a tailnet IP.
+  if (isForwarded(request)) {
+    return isTailnetHost(address) || isSharedAddressSpaceHost(address);
+  }
+  return isPrivateNetworkHost(address);
 }
 
 /**
@@ -215,9 +221,7 @@ export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequ
   return (
     peer !== undefined &&
     (isTailnetHost(peer) || isSharedAddressSpaceHost(peer)) &&
-    request.headers[SSH_BRIDGE_MARKER_HEADER] === undefined &&
-    request.headers["x-forwarded-for"] === undefined &&
-    request.headers["forwarded"] === undefined
+    !isForwarded(request)
   );
 }
 

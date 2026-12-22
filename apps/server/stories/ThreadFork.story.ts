@@ -145,6 +145,7 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       const unused = Thread.ref("side-chat-unused");
       const used = Thread.ref("side-chat-used");
       const orphan = Thread.ref("side-chat-orphan");
+      const fork = Thread.ref("side-chat-fork");
       return story(
         Story.runningTurn(parent, "parent work"),
         Story.emit(Provider.turnCompleted(parent)),
@@ -155,7 +156,13 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.call(Provider.forkThread, { threadId: used }),
         Story.succeed(Provider.forkThread),
         Story.turnStarts(used, /quick side question/),
+        Story.emit(Provider.assistantMessage(used, "Side answer")),
         Story.emit(Provider.turnCompleted(used)),
+        Story.when(Thread.fork(used, fork)),
+        Story.projection(fork, (p) => {
+          assert.deepInclude(p.thread.forkedFrom, { type: "run", threadId: used });
+          assert.isTrue(p.visibleTurnItems.some((item) => item.sourceThreadId === used));
+        }),
 
         // onlyIfUnused deletes the unused side chat and keeps the used one.
         Story.when(Thread.delete(unused, { onlyIfUnused: true })),
@@ -170,6 +177,7 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.call(Provider.unloadThread, { threadId: used }),
         Story.succeed(Provider.unloadThread),
         Story.projection(used, (p) => assert.isNotNull(p.thread.deletedAt)),
+        Story.projection(fork, (p) => assert.isNull(p.thread.deletedAt)),
         Story.when(Thread.fork(parent, orphan, { sideChat: true })),
         Story.rejected("OrchestratorDispatchError", /was deleted/),
       );

@@ -1,7 +1,6 @@
 import {
   type ChatAttachment,
   isCompactionCommandMessage,
-  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
@@ -159,12 +158,12 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
 
   // Detaching a stopped session removes it from the projection. The server still
   // hands off from saved app history, which needs the source provider thread but
-  // not its native ref.
+  // not its native ref. The saved selection may already name another provider
+  // (a pending handoff), which must stay switchable before its first turn.
   return projection.providerThreads.some(
     (thread) =>
       thread.id === projection.thread.activeProviderThreadId &&
-      thread.appThreadId === projection.thread.id &&
-      thread.providerInstanceId === projection.thread.modelSelection.instanceId,
+      thread.appThreadId === projection.thread.id,
   );
 }
 
@@ -261,7 +260,7 @@ export function queuedRunMoves(
 }
 
 export function canForkProjectedAssistantItem(input: {
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: Projection["visibleTurnItems"][number];
   readonly capabilities?: OrchestrationV2ProviderCapabilities | undefined;
 }): boolean {
   const item = input.projectedItem.item;

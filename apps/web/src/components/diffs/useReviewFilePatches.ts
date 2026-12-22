@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import { reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
+import { reviewFileGroupSize, reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
 import type {
   EnvironmentId,
   ReviewDiffPreviewInput,
@@ -12,6 +12,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useContext, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getRenderablePatch, resolveFileDiffPath, type RenderablePatch } from "~/lib/diffRendering";
+import { useEnvironmentSupportsReviewFileGroups } from "~/state/entities";
 import { reviewEnvironment } from "~/state/review";
 
 const filePathCollator = new Intl.Collator(undefined, {
@@ -55,7 +56,14 @@ export function useReviewFilePatches({
   const [cache] = useState(createReviewPatchCache);
   const rows = cache.rows(source, scope);
   const files = rows.files;
-  const automaticPaths = files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path);
+  // One read of many files costs the server about what one file does. An older server reads each
+  // file alone.
+  const readsGroups = useEnvironmentSupportsReviewFileGroups(environmentId ?? null);
+  const batchEnd = (start: number) =>
+    start + Math.max(INITIAL_FILE_COUNT, readsGroups ? reviewFileGroupSize(files.slice(start)) : 0);
+  const automaticPaths = files
+    .slice(0, readsGroups ? batchEnd(0) : INITIAL_FILE_COUNT)
+    .map((file) => file.path);
   const [requested, setRequested] = useState(() => ({ scope, paths: automaticPaths }));
   const previousPaths = requested.scope === scope ? requested.paths : [];
   const paths = [...new Set([...previousPaths, ...automaticPaths])];
@@ -112,17 +120,18 @@ export function useReviewFilePatches({
     const query = index === undefined ? null : queryAt(index);
     if (query) registry.refresh(query);
   });
-  const requestFiles = (indices: number[]) =>
+  const requestFiles = (added: ReadonlyArray<string>) =>
     setRequested((current) => {
       const previous = current.scope === scope ? current.paths : [];
-      const added = indices.flatMap((index) => {
-        const path = files[index]?.path;
-        return path !== undefined && !previous.includes(path) ? [path] : [];
-      });
-      return added.length === 0 ? current : { scope, paths: [...previous, ...added] };
+      // The read that has the first of them also has those that belong with it.
+      if (added.length === 0 || previous.includes(added[0]!)) return current;
+      return { scope, paths: [...new Set([...previous, ...added])] };
     });
   const requestFile = useStableCallback((path: string) => {
-    requestFiles([files.findIndex((file) => file.path === path)]);
+    const start = files.findIndex((file) => file.path === path);
+    if (start < 0) return;
+    const end = readsGroups ? batchEnd(start) : start + 1;
+    requestFiles(files.slice(start, end).map((file) => file.path));
   });
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {

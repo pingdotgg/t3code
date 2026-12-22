@@ -43,6 +43,7 @@ import { ProjectLabel } from "../../components/ProjectLabel";
 import { formatProjectDisplayName } from "@t3tools/shared/projectPresentation";
 import { useProjectPresentation } from "../../lib/useProjectPresentation";
 import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { uuidv4 } from "../../lib/uuid";
@@ -390,7 +391,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(project);
+    void selectProject(lockedEnvironmentId !== null ? project : readNewThreadProject(project));
   }
 
   async function applyProjectSelection(

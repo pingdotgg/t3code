@@ -8,6 +8,7 @@ import {
   type AgentMcpServerSource,
   McpServerTransport,
 } from "@t3tools/contracts";
+import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,11 +43,25 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
-/** Written values stay behind for the user to enter again; a plain reference comes along. */
-function variables(record: unknown, valuesToEnter: Array<string>, label = (name: string) => name) {
+const headerKey = (name: string) => name.toLowerCase();
+
+/**
+ * Written values stay behind for the user to enter again; a plain reference comes along.
+ * A blank name would fail the whole server's decode, so it is skipped, and only the first entry
+ * per `key` is kept so a discarded duplicate never asks for a value.
+ */
+function variables(
+  record: unknown,
+  valuesToEnter: Array<string>,
+  label = (name: string) => name,
+  key = (name: string) => name,
+) {
   if (!isRecord(record)) return [];
-  return Object.entries(record).flatMap(([name, value]) => {
-    if (typeof value !== "string") return [];
+  const seen = new Set<string>();
+  return Object.entries(record).flatMap(([rawName, value]) => {
+    const name = rawName.trim();
+    if (name === "" || typeof value !== "string" || seen.has(key(name))) return [];
+    seen.add(key(name));
     if (REFERENCE.test(value)) return [{ name, value, sensitive: false }];
     valuesToEnter.push(label(name));
     return [{ name, value: "", sensitive: true }];
@@ -102,7 +117,12 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
   const url = stringOf(entry.url) ?? stringOf(entry.serverUrl) ?? stringOf(entry.httpUrl);
   if (url === undefined) return undefined;
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
-  const headers = variables(entry.headers, valuesToEnter, (header) => `${header} header`);
+  const headers = variables(
+    entry.headers,
+    valuesToEnter,
+    (header) => `${header} header`,
+    headerKey,
+  );
   return found(name, { type: "http", url, headers }, common);
 }
 
@@ -170,10 +190,10 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     };
     // Names Codex passes through from its own environment, skipping unset ones: an empty default
     // keeps T3 from leaving the whole server out over one.
-    const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap(
-      (variable) =>
-        typeof variable === "string" ? [{ name: variable, value: `\${${variable}:-}` }] : [],
-    );
+    const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap((item) => {
+      const variable = typeof item === "string" ? item.trim() : "";
+      return variable ? [{ name: variable, value: `\${${variable}:-}` }] : [];
+    });
     const command = stringOf(entry.command);
     if (command !== undefined) {
       const args = Array.isArray(entry.args)
@@ -184,18 +204,20 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     }
     const url = stringOf(entry.url);
     if (url === undefined) return [];
-    const bearer = stringOf(entry.bearer_token_env_var);
+    const bearer = stringOf(entry.bearer_token_env_var)?.trim();
     const headers = firstByName(
       [
-        ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`),
-        ...(bearer === undefined ? [] : [{ name: "Authorization", value: `Bearer \${${bearer}}` }]),
+        ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`, headerKey),
+        ...(bearer ? [{ name: "Authorization", value: `Bearer \${${bearer}}` }] : []),
         ...(isRecord(entry.env_http_headers)
-          ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) =>
-              typeof variable === "string" ? [{ name: header, value: `\${${variable}:-}` }] : [],
-            )
+          ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) => {
+              const name = header.trim();
+              const reference = stringOf(variable)?.trim();
+              return name && reference ? [{ name, value: `\${${reference}:-}` }] : [];
+            })
           : []),
       ],
-      (header) => header.toLowerCase(),
+      headerKey,
     );
     return found(name, { type: "http", url, headers }, common) ?? [];
   });
@@ -214,7 +236,9 @@ const configFiles = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const dir = (variable: string, fallback: string) => {
     const value = env[variable]?.trim();
-    return value === undefined || value.length === 0 ? path.join(home, fallback) : value;
+    return value === undefined || value.length === 0
+      ? path.join(home, fallback)
+      : expandHomeVariable(variable, value, home);
   };
   return [
     {

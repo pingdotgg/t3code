@@ -57,12 +57,16 @@ import {
   useProjects,
   useQuietThreadShell,
 } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadCanChangeProject,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadEnvironment } from "../../state/threads";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -457,18 +461,20 @@ export function CommandPalette(props: {
         kind: "action",
         title: gt`New thread in ${{ project: activeProject.title }}`,
         searchTerms: ["new task", "chat", "create"],
-        run: () =>
+        run: () => {
+          const project = readNewThreadProject(activeProject);
           selectDetail({
             name: "Thread",
             params: {
               draft: {
                 requestId: uuidv4(),
-                environmentId: activeProject.environmentId,
-                projectId: activeProject.id,
-                title: activeProject.title,
+                environmentId: project.environmentId,
+                projectId: project.id,
+                title: project.title,
               },
             },
-          }),
+          });
+        },
       });
     }
     if (activeThreadRef) {
@@ -501,8 +507,7 @@ export function CommandPalette(props: {
         canMoveWorkspace &&
         activeThread != null &&
         activeThread.workspace === undefined &&
-        activeThread.lineage.relationshipToParent !== "subagent" &&
-        threadCanStartHandoff(activeThread.handoff) &&
+        threadCanChangeProject(activeThread) &&
         threadRuntimeCanArchive(activeThread.runtime)
       ) {
         actions.push({

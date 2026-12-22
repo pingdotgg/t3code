@@ -340,9 +340,10 @@ describe("IssueFiltersMenu keyboard focus", () => {
     filtersButton.element().focus();
     await userEvent.keyboard("{Enter}");
 
+    const stateTrigger = page.getByRole("menuitem", { name: /State/ });
     const labelsTrigger = page.getByRole("menuitem", { name: /Labels/ });
     const assigneeTrigger = page.getByRole("menuitem", { name: /Assignee/ });
-    await expect.element(labelsTrigger).toBeVisible();
+    await expect.element(stateTrigger).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     await expect.element(labelsTrigger).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
@@ -412,8 +413,9 @@ describe("IssueFiltersMenu keyboard focus", () => {
     filtersButton.element().focus();
     await userEvent.keyboard("{Enter}");
 
+    const stateTrigger = page.getByRole("menuitem", { name: /State/ });
     const projectsTrigger = page.getByRole("menuitem", { name: /Projects/ });
-    await expect.element(projectsTrigger).toBeVisible();
+    await expect.element(stateTrigger).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     await expect.element(projectsTrigger).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
@@ -427,9 +429,11 @@ describe("IssueFiltersMenu keyboard focus", () => {
       .element(page.getByRole("menuitemcheckbox", { name: /proj-1/ }))
       .not.toBeInTheDocument();
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
-    expect(onHiddenProjects).toHaveBeenLastCalledWith([
-      [environmentId, ProjectId.make("project-9")],
-    ]);
+    await vi.waitFor(() => {
+      expect(onHiddenProjects).toHaveBeenLastCalledWith([
+        [environmentId, ProjectId.make("project-9")],
+      ]);
+    });
 
     await userEvent.keyboard("{Escape}");
     await expect.element(projectsTrigger).toHaveFocus();

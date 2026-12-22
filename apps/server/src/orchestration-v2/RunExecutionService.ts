@@ -53,7 +53,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
-import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
 import { ThreadViewers } from "./ThreadViewers.ts";
 import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
@@ -800,8 +800,14 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
-    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
-      readMessageMediaSizes(markdown, workspaceRoot).pipe(
+    const readWithinDeadline = <A, E>(
+      read: Effect.Effect<
+        A,
+        E,
+        Path.Path | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+      >,
+    ) =>
+      read.pipe(
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -817,6 +823,8 @@ export const layer: Layer.Layer<
         ),
         Effect.map(Option.getOrUndefined),
       );
+    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
+      readWithinDeadline(readMessageMediaSizes(markdown, workspaceRoot));
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
     const viewers = yield* ThreadViewers;
     const eventSink = yield* EventSink.EventSinkV2;
@@ -1932,6 +1940,20 @@ export const layer: Layer.Layer<
             return mediaSizes === undefined
               ? event
               : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.status === "completed" &&
+            event.turnItem.viewedImagePath !== undefined &&
+            event.turnItem.viewedImageDimensions === undefined
+          ) {
+            const viewedImageDimensions = yield* readWithinDeadline(
+              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
+            );
+            return viewedImageDimensions
+              ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
+              : event;
           }
           return event;
         });

@@ -73,7 +73,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
-  environmentFileAttachmentBytes,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
@@ -144,10 +144,7 @@ async function submitQueuedRunEdit(input: {
           environmentId,
           attachmentUploadsCapabilityKnown: config !== null,
           supportsAttachmentUploads: config !== null,
-          maxFileAttachmentBytes: environmentFileAttachmentBytes(
-            config,
-            readPreparedConnection(environmentId),
-          ),
+          ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
         },
         m,
       );

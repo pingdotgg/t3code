@@ -16,7 +16,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
+import {
+  hostAccountsFor,
+  readSourceControlHostSettings,
+} from "@t3tools/source-control-core/shared/definition";
 import {
   normalizeGithubIssueHost,
   requireSettingsSecretLiteral,
@@ -47,6 +50,8 @@ export interface GitHubCredential {
   /** The gh login the token belongs to, when gh named it. */
   readonly account?: string;
   readonly fingerprint: string;
+  /** An owner or repository rule in Settings picked this login, not the host's own choice. */
+  readonly ruled?: boolean;
 }
 
 const SETTINGS = "Settings → Source control & issues";
@@ -141,11 +146,21 @@ export type GitHubCredentialUnavailableError =
   | GitHubCliTimeoutError
   | SettingsSecretUnresolvedError;
 
+export interface GitHubCredentialGetOptions {
+  readonly repository?: string | null;
+  readonly skipSaved?: boolean;
+}
+
 export class GitHubCredentials extends Context.Service<
   GitHubCredentials,
   {
+    /**
+     * The token for a repository on `host`, given as `owner/name` or just its owner. Without one,
+     * or for one Settings have no rule for, it is the host's account.
+     */
     readonly get: (
       host: string,
+      repositoryOrOptions?: string | null | GitHubCredentialGetOptions,
       options?: { readonly skipSaved?: boolean },
     ) => Effect.Effect<GitHubCredential, GitHubCredentialUnavailableError>;
     /** The token saved in Settings for `host`, which outranks every other source. */
@@ -324,21 +339,22 @@ export const make = Effect.gen(function* () {
       Effect.map((token) => token.trim() || null),
     );
 
-  const cacheKey = (host: string, account: string | undefined) =>
-    account === undefined ? host : `${host}\u0000${account}`;
+  const cacheKey = (host: string, accounts: ReadonlyArray<string>) =>
+    [host, ...accounts].join("\u0000");
 
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
-    const [host = key, choice] = key.split("\u0000");
+    const [host = key, ...accounts] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
-    const { token, account } =
-      fromEnv !== null
-        ? { token: fromEnv, account: undefined }
-        : choice === undefined
-          ? yield* fromActive(host)
-          : yield* fromGh(host, choice).pipe(
-              Effect.map((token) => ({ token, account: choice as string | undefined })),
-              Effect.catchTags({ GitHubNotSignedInError: () => fromActive(host) }),
-            );
+    let selected: { readonly token: string; readonly account: string | undefined } | null =
+      fromEnv === null ? null : { token: fromEnv, account: undefined };
+    for (const choice of accounts) {
+      if (selected !== null) break;
+      selected = yield* fromGh(host, choice).pipe(
+        Effect.map((token) => ({ token, account: choice as string | undefined })),
+        Effect.catchTags({ GitHubNotSignedInError: () => Effect.succeed(null) }),
+      );
+    }
+    const { token, account } = selected ?? (yield* fromActive(host));
     return {
       host,
       token: Redacted.make(token),
@@ -383,25 +399,59 @@ export const make = Effect.gen(function* () {
   return GitHubCredentials.of({
     get: Effect.fn("GitHubCredentials.get", { attributes: routineSpan })(function* (
       rawHost,
+      repositoryOrOptions?: string | null | GitHubCredentialGetOptions,
       options?: { readonly skipSaved?: boolean },
     ) {
+      const repository =
+        typeof repositoryOrOptions === "object" && repositoryOrOptions !== null
+          ? repositoryOrOptions.repository
+          : repositoryOrOptions;
+      const skipSaved =
+        typeof repositoryOrOptions === "object" && repositoryOrOptions !== null
+          ? repositoryOrOptions.skipSaved
+          : options?.skipSaved;
       const host = normalizeGitHubHost(rawHost);
-      if (options?.skipSaved === true) {
+      if (skipSaved === true) {
         if (!isGitHubHost(host)) return yield* new GitHubNotSignedInError({ host });
         const choice = yield* hostChoice(host);
         if (choice?.enabled === false) return yield* new GitHubHostDisabledError({ host });
-        return yield* Cache.get(cache, cacheKey(host, choice?.account));
+        const credential = yield* Cache.get(
+          cache,
+          cacheKey(host, hostAccountsFor(choice, repository)),
+        );
+        const { account: _hostAccount, ...rules } = choice ?? {};
+        return credential.source === "gh" &&
+          credential.account !== undefined &&
+          hostAccountsFor({ enabled: true, ...rules }, repository).includes(credential.account)
+          ? { ...credential, ruled: true }
+          : credential;
       }
       const fromSettings = yield* saved(host);
       if (Option.isSome(fromSettings)) return fromSettings.value;
-      return yield* Cache.get(cache, cacheKey(host, (yield* hostChoice(host))?.account));
+      const choice = yield* hostChoice(host);
+      const credential = yield* Cache.get(
+        cache,
+        cacheKey(host, hostAccountsFor(choice, repository)),
+      );
+      const { account: _hostAccount, ...rules } = choice ?? {};
+      return credential.source === "gh" &&
+        credential.account !== undefined &&
+        hostAccountsFor({ enabled: true, ...rules }, repository).includes(credential.account)
+        ? { ...credential, ruled: true }
+        : credential;
     }),
     saved,
     fingerprint: fingerprintOf,
     invalidate: Effect.fn("GitHubCredentials.invalidate")(function (rawHost) {
       const host = normalizeGitHubHost(rawHost);
-      return hostChoice(host).pipe(
-        Effect.flatMap((choice) => Cache.invalidate(cache, cacheKey(host, choice?.account))),
+      return Cache.keys(cache).pipe(
+        Effect.flatMap((keys) =>
+          Effect.forEach(
+            [...keys].filter((key) => key === host || key.startsWith(`${host}\u0000`)),
+            (key) => Cache.invalidate(cache, key),
+            { discard: true },
+          ),
+        ),
       );
     }),
   });

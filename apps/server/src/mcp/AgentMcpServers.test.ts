@@ -149,3 +149,70 @@ it.effect("lists a server several agents share once, with each file", () =>
     Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   ),
 );
+
+it.effect("expands ~/ in CLAUDE_CONFIG_DIR during agent MCP discovery", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(path.join(home, "custom-claude"));
+    yield* fs.writeFileString(
+      path.join(home, "custom-claude", ".claude.json"),
+      JSON.stringify({ mcpServers: { "custom-home": { command: "echo" } } }),
+    );
+    const agentServers = yield* AgentMcpServers.AgentMcpServers;
+    const { servers } = yield* agentServers.list.pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Environment, { CLAUDE_CONFIG_DIR: "~/custom-claude" }),
+    );
+    assert.deepStrictEqual(
+      servers.map(({ name }) => name),
+      ["custom-home"],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+  ),
+);
+it("keeps a Codex server with blank names, asking only for the header it keeps", () => {
+  const servers = parseCodexToml(`
+[mcp_servers.notes]
+command = "notes-mcp"
+env_vars = ["   ", " NOTES_HOME "]
+
+[mcp_servers.api]
+url = "https://api.example/mcp"
+
+[mcp_servers.api.http_headers]
+"   " = "sk-blank"
+" X-Api-Key " = "sk-one"
+"x-api-key" = "sk-two"
+
+[mcp_servers.api.env_http_headers]
+"" = "TENANT_ID"
+`);
+  assert.deepStrictEqual(
+    servers.map(({ name, transport, valuesToEnter }) => ({ name, transport, valuesToEnter })),
+    [
+      {
+        name: "notes",
+        transport: {
+          type: "stdio",
+          command: "notes-mcp",
+          args: [],
+          env: [{ name: "NOTES_HOME", value: "${NOTES_HOME:-}", sensitive: false }],
+        },
+        valuesToEnter: [],
+      },
+      {
+        name: "api",
+        transport: {
+          type: "http",
+          url: "https://api.example/mcp",
+          headers: [{ name: "X-Api-Key", value: "", sensitive: true }],
+        },
+        valuesToEnter: ["X-Api-Key header"],
+      },
+    ],
+  );
+});

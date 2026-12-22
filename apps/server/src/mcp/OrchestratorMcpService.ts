@@ -3636,7 +3636,7 @@ const make = Effect.gen(function* () {
           workspaceStrategy = {
             type: "worktree",
             baseRef: "HEAD",
-            ...(repositories === undefined ? {} : { repositories }),
+            ...(repositories === undefined ? {} : { repositories, discoveredOptional: true }),
           };
         } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
           const project = targetProject!;
@@ -3701,10 +3701,16 @@ const make = Effect.gen(function* () {
           );
         // A plain project folder has no commit of its own: each repository starts from the
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
+        // At the project root these are every repository, picked because the agent cannot name
+        // them; a parent's task folder holds ones someone chose.
         workspaceStrategy = {
           type: "worktree",
           baseRef: parent.thread.branch ?? "HEAD",
-          ...(repositories === undefined ? {} : { repositories }),
+          ...(repositories === undefined
+            ? {}
+            : parent.thread.worktreePath === null
+              ? { repositories, discoveredOptional: true }
+              : { repositories }),
         };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
@@ -4611,6 +4617,22 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
+      // The key alone names the send, so a replay under it would drop a different message unseen.
+      // Compare with what the first send stored, not the message a user may since have edited;
+      // with its events pruned, the replay stands.
+      const sent = result.dispatch.storedEvents.find(
+        ({ event }) => event.type === "message.updated" && event.payload.id === messageId,
+      )?.event;
+      if (
+        result.dispatch.replayed === true &&
+        sent?.type === "message.updated" &&
+        sent.payload.text !== input.message
+      ) {
+        return yield* failure(
+          "invalid_request",
+          `clientRequestId ${input.clientRequestId} was already used for a different message, so this message was not sent. Use a new clientRequestId.`,
+        );
+      }
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),

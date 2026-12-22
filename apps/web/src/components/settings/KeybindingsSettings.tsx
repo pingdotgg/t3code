@@ -1559,7 +1559,11 @@ export function KeybindingsSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const { environment: primaryEnvironment, connectedEnvironments } = useSettingsScope();
+  const {
+    environment: primaryEnvironment,
+    connectedEnvironments,
+    configPending,
+  } = useSettingsScope();
   const canOpenKeybindingsFile = useEnvironmentScope(
     primaryEnvironment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -1803,9 +1807,11 @@ export function KeybindingsSettingsPanel() {
 
       {!canWriteSettings ? (
         <p className="text-xs text-muted-foreground">
-          {connectedEnvironments.length === 0
-            ? t("Connect an environment to change keybindings.")
-            : t("This connection can view keybindings but cannot change them.")}
+          {configPending
+            ? gt`Loading…`
+            : connectedEnvironments.length === 0
+              ? t("Connect an environment to change keybindings.")
+              : t("This connection can view keybindings but cannot change them.")}
         </p>
       ) : null}
       <div inert={!canWriteSettings} className="flex flex-col gap-8">

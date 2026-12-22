@@ -65,6 +65,16 @@ describe("filterSettingsSections", () => {
   it("finds thread groups and background compaction on the Threads page", () => {
     expect(visible("Thread groups")).toEqual([["Threads", ["Threads"]]]);
     expect(visible("Background compaction")).toEqual([["Threads", ["Threads"]]]);
+    expect(visible("suggest next prompt")).toEqual([
+      ["Interface", ["Chat"]],
+      ["Threads", ["Threads"]],
+    ]);
+    expect(visible("tab complete")).toEqual([["Threads", ["Threads"]]]);
+  });
+
+  it("finds Tools by mcp gateway keyword", () => {
+    const sections = [{ rows: [{ id: "SettingsTools", label: "Tools" }] }];
+    expect(filterSettingsSections(sections, "mcp gateway")).toEqual(sections);
   });
 
   it("drops sections that start empty", () => {

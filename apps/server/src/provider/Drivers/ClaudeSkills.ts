@@ -113,6 +113,16 @@ const claudeManagedDirectory = Effect.gen(function* () {
     : "/etc/claude-code";
 });
 
+export function claudeManagedSettingsPaths(
+  path: Path.Path,
+  platform: NodeJS.Platform,
+  _environment: NodeJS.ProcessEnv,
+): ReadonlyArray<string> {
+  const managedDirectory =
+    platform === "darwin" ? "/Library/Application Support/ClaudeCode" : "/etc/claude-code";
+  return [path.join(managedDirectory, "managed-settings.json")];
+}
+
 /** Claude Code settings files, lowest precedence first. */
 function claudeSettingsPaths(
   path: Path.Path,

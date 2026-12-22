@@ -708,7 +708,8 @@ const cleanupFixture = (
                     : outboxStatus !== null &&
                         strings.join("").includes("orchestration_v2_effect_outbox")
                       ? [{ status: outboxStatus }]
-                      : strings.join("").includes("deleted_at IS NOT NULL AS deleted")
+                      : strings.join("").includes("deleted_at IS NOT NULL AS deleted") ||
+                          strings.join("").includes('AS "threadId", 0 AS deleted')
                         ? [
                             ...threads.map((thread) => ({ threadId: thread.id, deleted: 0 })),
                             ...deletedThreads.map((thread) => ({

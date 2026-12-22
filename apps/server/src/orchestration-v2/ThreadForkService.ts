@@ -10,6 +10,7 @@ import {
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  sideChatContextThreadId,
   ProviderInteractionMode,
   RuntimeMode,
   ThreadGroup,
@@ -143,6 +144,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         group: _group,
         ...inherited
       } = workspaceThread;
+      const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
       const modelSelection = input.modelSelection ?? inherited.modelSelection;
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
@@ -168,9 +170,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           parentThreadId: workspaceThread.id,
           relationshipToParent: "fork",
           rootThreadId: workspaceLineage.rootThreadId,
-          ...(input.sideChat || (workspaceLineage.sideChat && !input.isolateWorkspace)
-            ? { sideChat: true }
-            : {}),
+          ...(input.sideChat ? { sideChat: true } : {}),
+          ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
           ...(workspaceLineage.readOnlyWorkspace && !input.isolateWorkspace
             ? { readOnlyWorkspace: true }
             : {}),

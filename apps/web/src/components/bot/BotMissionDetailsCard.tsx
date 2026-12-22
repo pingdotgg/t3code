@@ -202,7 +202,7 @@ function BotMissionDetailsBody({
         />
       </div>
       {onOpenCustomizeMenu !== undefined ? (
-        <div className="border-t border-border/65 p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">
+        <div className="border-t border-border/65 p-2 group-has-[[data-thread-details-block]>*]/details-items:hidden">
           <ThreadDetailsControl
             size="xs"
             variant="ghost"

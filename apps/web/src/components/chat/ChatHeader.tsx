@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -16,7 +17,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
@@ -99,6 +100,7 @@ export const ChatHeader = memo(function ChatHeader({
 }: ChatHeaderProps) {
   const t = useUiTranslation();
   const gt = useGT();
+  const m = useMessages();
   const capitalizeProjectNames = useClientSettings((settings) => settings.capitalizeProjectNames);
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -222,7 +224,7 @@ export const ChatHeader = memo(function ChatHeader({
         toastManager.add({
           type: "error",
           title: t("Failed to rename thread"),
-          description: error instanceof Error ? error.message : t("An error occurred."),
+          description: thrownErrorMessage(error, m) ?? t("An error occurred."),
         });
       }
     });

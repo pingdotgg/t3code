@@ -115,7 +115,10 @@ vi.mock(import("./GroupedBranchIssuesPanel"), () => ({ GroupedBranchIssuesPanel:
 vi.mock(import("./WorkspaceRecoveryControl"), () => ({ WorkspaceRecoveryControl: () => <></> }));
 vi.mock(import("./ThreadAutomationsPanel"), () => ({ ThreadAutomationsPanel: () => null }));
 vi.mock(import("./ThreadRelationshipsControl"), () => ({ ThreadRelationshipsPanel: () => null }));
-vi.mock(import("./ThreadServersPanel"), () => ({ ThreadServersPanel: () => <></> }));
+vi.mock(import("./ThreadServersPanel"), async () => {
+  const { memo } = await import("react");
+  return { ThreadServersPanel: memo(() => <></>) };
+});
 
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";

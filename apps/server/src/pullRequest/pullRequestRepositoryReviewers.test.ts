@@ -91,6 +91,7 @@ function makeProject(overrides?: {
     remote: `https://${host}/${repository}.git`,
     repositoryKey: repository,
     repository,
+    credentialScope: "",
     api,
   };
 }

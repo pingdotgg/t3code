@@ -1,3 +1,4 @@
+import { branchNameFromTitle, formatGeneratedBranchName } from "@t3tools/shared/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -35,6 +36,26 @@ export const generateWorktreeBranchName = Effect.fn("branchRename.generateWorktr
       yield* input.serverSettings.getSettings,
       input.projectId,
     ).settings;
+    // The agent waits for this name, so a title that somebody chose for the work gives it
+    // without a model. One that only repeats the start of the prompt was not chosen.
+    if (settings.branchNamingMode === "static") {
+      const { thread } = yield* input.threads.getThreadRecords(input.threadId, []);
+      const name =
+        (thread.titleRenamed === true || thread.lineage.relationshipToParent === "subagent") &&
+        !input.message.trimStart().startsWith(thread.title.replace(/\.{3}$/, ""))
+          ? branchNameFromTitle(thread.title)
+          : null;
+      if (name !== null) {
+        return {
+          branch: formatGeneratedBranchName(name, {
+            mode: "static",
+            prefix: settings.branchNamePrefix,
+            instructions: "",
+          }),
+          exactName: false,
+        };
+      }
+    }
     const providers =
       input.providerRegistry === undefined ? [] : yield* input.providerRegistry.getProviders;
     const modelSelection =

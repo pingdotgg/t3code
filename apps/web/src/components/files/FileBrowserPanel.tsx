@@ -250,13 +250,13 @@ export default function FileBrowserPanel({
         isDirectory: item.kind === "directory",
         includeCopyPath: true,
       };
+      const isFile = entryKindsRef.current.get(relativePath) === "file";
       const canOpenPreview =
-        onOpenFilePreview !== undefined &&
-        entryKindsRef.current.get(relativePath) === "file" &&
-        isMarkdownPreviewFile(relativePath);
+        onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       const items = [
+        ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
         ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
         ...fileContextMenu.buildItems(fileTarget),
         ...(downloadFile && item.kind !== "directory"
@@ -266,7 +266,8 @@ export default function FileBrowserPanel({
       void api.contextMenu
         .show(items, position, pointerIsFresh ? pointer.source : undefined)
         .then((clicked) => {
-          if (clicked === "open-preview" && canOpenPreview)
+          if (clicked === "open-in-new-tab") onOpenFile(panelPath(relativePath), "kept");
+          else if (clicked === "open-preview" && canOpenPreview)
             onOpenFilePreview(panelPath(relativePath));
           else if (clicked === "download") downloadFile?.(cwd, relativePath);
           else if (clicked !== null)

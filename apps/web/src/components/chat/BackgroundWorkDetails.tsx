@@ -332,17 +332,16 @@ function BackgroundWorkDetailsContent(
                   index,
                 ) => {
                   const isLast = index === other.length - 1 && watches.length === 0;
+                  const waiting =
+                    item?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
                   const status = (
                     <BackgroundWorkStatus
-                      label={t(
-                        (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task]))
-                          ? "Waiting"
-                          : "Running",
-                      )}
+                      label={t(waiting ? "Waiting" : "Running")}
                       timing={
                         item?.startedAt
                           ? {
-                              status: item.status,
+                              status:
+                                waiting && item.status === "running" ? "waiting" : item.status,
                               startedAt: DateTime.formatIso(item.startedAt),
                               completedAt: null,
                             }
