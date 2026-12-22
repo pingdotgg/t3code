@@ -410,14 +410,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           SubscriptionRef.update(metadata, (state) => {
             const { cliEmail, ...probed } = result;
             const { draft } = state;
-            const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
+            const hasIdentity = "cliEmail" in result;
+            const cliRead = hasIdentity && draft.auth.status !== "unauthenticated";
+            // A tokenless read can replace the windows without confirming their owner.
+            const clearEmail = !hasIdentity && probed.windows.length > 0;
             return {
               ...state,
               // An older health check or session must not relabel these windows.
               authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
               draft: {
                 ...draft,
-                auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
+                auth: cliRead || clearEmail ? { ...draft.auth, email: cliEmail } : draft.auth,
                 usageLimits: cliRead
                   ? probed
                   : resolveUsageLimitsAfterProbe({

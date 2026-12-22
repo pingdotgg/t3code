@@ -923,6 +923,55 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect.each(["success", "failure"] as const)(
+    "updates the email on tokenless probe %s without invalidating a health check",
+    (outcome) =>
+      Effect.gen(function* () {
+        const success = outcome === "success";
+        let email: string | undefined = "first@example.com";
+        const harness = yield* makeHarness({
+          readAccountEmail: Effect.sync(() => email),
+          probeUsage: Effect.sync(() => ({
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            ...(email || success
+              ? {
+                  ...(email ? { cliEmail: email } : {}),
+                  windows: [
+                    { id: "5h", kind: "session", label: "Session", usedPercent: email ? 75 : 20 },
+                  ],
+                }
+              : { windows: [], unavailable: { reason: "unsupported", message: "No limits" } }),
+          })),
+        });
+        const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+        yield* harness.initialize;
+        expect((yield* initial)?.auth.email).toBe(email);
+
+        // Hold the check so it cannot repair or mask a stale address.
+        const check = yield* Deferred.make<EffectAcpSchema.InitializeResponse>();
+        yield* Ref.set(harness.probe, Deferred.await(check));
+        const pending = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
+        yield* TestClock.adjust(0);
+        email = undefined;
+        yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+        yield* TestClock.adjust(0);
+        const snapshot = yield* harness.provider.snapshot.getSnapshot;
+        if (success) {
+          expect(snapshot.usageLimits?.windows[0]?.usedPercent).toBe(20);
+          expect(snapshot.auth.email).toBeUndefined();
+        } else {
+          expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
+          expect(snapshot.auth.email).toBe("first@example.com");
+        }
+
+        yield* Deferred.succeed(check, {
+          ...initializeResult,
+          agentInfo: { ...initializeResult.agentInfo, version: "1.5.13" },
+        });
+        expect((yield* Fiber.join(pending)).version).toBe("1.5.13");
+      }),
+  );
+
   it.effect("keeps the CLI sign-in message and allows a manual refresh after signing back in", () =>
     Effect.gen(function* () {
       let email: string | undefined = "first@example.com";
