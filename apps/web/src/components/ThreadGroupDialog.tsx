@@ -112,7 +112,15 @@ export function useSetThreadGroups() {
   };
 }
 
-const EMPTY_THREAD_GROUPS_ATOM = Atom.make<ReadonlyArray<ThreadGroup>>(Object.freeze([]));
+// Folded here so typing in the dialog does not fold every name again.
+const searchableGroupsAtom = Atom.make((get) =>
+  get(environmentThreadShells.listedThreadGroupsAtom).map((group) => ({
+    group,
+    lowercaseName: group.name.toLowerCase(),
+    foldedName: foldSearchText(group.name),
+  })),
+);
+const EMPTY_SEARCHABLE_GROUPS_ATOM = Atom.make<Atom.Type<typeof searchableGroupsAtom>>([]);
 const ZERO_MEMBER_COUNT_ATOM = Atom.make(0);
 
 const visibleThreadsAtom = Atom.make((get) =>
@@ -130,9 +138,7 @@ const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
   const listedGroups = useAtomValue(
-    request.kind === "add"
-      ? environmentThreadShells.listedThreadGroupsAtom
-      : EMPTY_THREAD_GROUPS_ATOM,
+    request.kind === "add" ? searchableGroupsAtom : EMPTY_SEARCHABLE_GROUPS_ATOM,
   );
   const memberCount = useAtomValue(
     request.kind === "rename"
@@ -164,8 +170,10 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   // Match only offered groups so typing a name cannot silently reopen a settled group.
   const namedGroup =
     request.kind === "add"
-      ? groups.find((g) => g.name.toLowerCase() === groupName?.toLowerCase())
+      ? groups.find((g) => g.lowercaseName === groupName?.toLowerCase())?.group
       : undefined;
+  const lowercaseQuery = (groupName ?? "").toLowerCase();
+  const foldedQuery = foldSearchText(lowercaseQuery);
 
   const apply = async (target: ThreadGroup | null) => {
     setBusy(true);
@@ -253,11 +261,12 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
               <div className="mt-3 flex flex-col">
                 {groups
                   .filter(
-                    (g) =>
-                      request.threads.some((t) => t.group?.id !== g.id) &&
-                      foldSearchText(g.name).includes(foldSearchText(groupName ?? "")),
+                    ({ group, lowercaseName, foldedName }) =>
+                      request.threads.some((t) => t.group?.id !== group.id) &&
+                      // Folding composes か + U+3099 into が, which alone would hide it from か.
+                      (lowercaseName.includes(lowercaseQuery) || foldedName.includes(foldedQuery)),
                   )
-                  .map((g) => (
+                  .map(({ group: g }) => (
                     <button
                       key={g.id}
                       type="button"
