@@ -1160,18 +1160,6 @@ export function createLocalDispatchSnapshot(
   };
 }
 
-/** Projection messages can precede visible turn items by one event; evict optimistic rows only when
- * visible. */
-export function deriveCommittedServerUserMessageIds(
-  visibleTurnItems: ReadonlyArray<ThreadStructureRow>,
-): ReadonlySet<ChatMessage["id"]> {
-  return new Set(
-    visibleTurnItems.flatMap((row) =>
-      row.item.type === "user_message" ? [row.item.messageId] : [],
-    ),
-  );
-}
-
 /**
  * The server checks the full history, but the first page of an
  * agent-started thread or a long turn can hold no user message.
