@@ -76,7 +76,7 @@ public final class T3WebSocketModule: Module {
       self.connections[connection.id] = connection
       return connection
     }
-    if let task = T3EarlySockets.shared.claim(url: url, headers: headers) {
+    if protocols.isEmpty, let task = T3EarlySockets.shared.claim(url: url, headers: headers) {
       self.withLock { connection.task = task }
       T3SocketSession.shared.replay(task)
       self.receive(on: connection, task: task)

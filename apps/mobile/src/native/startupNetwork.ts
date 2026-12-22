@@ -1,14 +1,9 @@
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { requireOptionalNativeModule } from "expo";
 
-interface PrefetchedResponse {
-  readonly status: number;
-  readonly body: string;
-  readonly contentType: string;
-}
-
 interface NativeModule {
-  takePrefetchedGetSync(url: string): PrefetchedResponse | null;
-  takePrefetchedGet(url: string): Promise<PrefetchedResponse | null>;
+  takePrefetchedGetSync(url: string): string | null;
+  takePrefetchedGet(url: string): Promise<string | null>;
 }
 
 // A dev client built before this module shipped has none, and fetches as before.
@@ -16,11 +11,17 @@ const native = requireOptionalNativeModule<NativeModule>("T3StartupNetwork");
 
 const DESCRIPTOR_PATH = "/.well-known/t3/environment";
 
-const toResponse = (prefetched: PrefetchedResponse) =>
-  new Response(prefetched.body, {
-    status: prefetched.status,
-    headers: { "content-type": prefetched.contentType },
-  });
+const toResponse = (body: string) =>
+  new Response(body, { headers: { "content-type": "application/json" } });
+
+/**
+ * Any other plain HTTP address can belong to another machine after a network change, and this
+ * answer decides whether a token is sent there, so it is read live.
+ */
+function keepsItsHost(url: string): boolean {
+  const { protocol, hostname } = new URL(url);
+  return protocol === "https:" || isLocalLoopbackHost(hostname);
+}
 
 /** Waits for `pending` the way `fetch` waits for a response: an aborted `signal` rejects first. */
 function untilAborted<A>(pending: Promise<A>, signal: AbortSignal | null | undefined): Promise<A> {
@@ -58,7 +59,9 @@ export const startupFetch: typeof fetch = (input, init) => {
   if (native === null) return fetch(input, init);
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-  if (method.toUpperCase() !== "GET" || !url.includes(DESCRIPTOR_PATH)) return fetch(input, init);
+  if (method.toUpperCase() !== "GET" || !url.includes(DESCRIPTOR_PATH) || !keepsItsHost(url)) {
+    return fetch(input, init);
+  }
   const ready = native.takePrefetchedGetSync(url);
   if (ready !== null) return Promise.resolve(toResponse(ready));
   // The caller's timeout still applies while the launch request is in flight.
