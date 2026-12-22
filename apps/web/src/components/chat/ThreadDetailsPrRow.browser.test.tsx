@@ -405,4 +405,7 @@ it("keeps the row above reachable while a pull request's hover card is open", as
   const box = above.getBoundingClientRect();
   const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
   expect(above.contains(hit), `the pointer would land on "${hit?.textContent}"`).toBe(true);
+
+  await userEvent.hover(page.getByText("main ← feature"), { force: true });
+  await expect.element(page.getByText("main ← feature")).not.toBeInTheDocument();
 });

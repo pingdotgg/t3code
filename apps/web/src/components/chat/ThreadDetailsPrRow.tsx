@@ -342,9 +342,8 @@ export function ThreadDetailsPrRow({
           align: "start",
           sideOffset: 4,
           variant: "glass",
-          // Without room on the left, the card falls back over other rows; the pointer must still reach them.
-          className:
-            "max-w-80 text-left whitespace-normal not-data-[side=left]:pointer-events-none",
+          // Nothing in the card is clickable, so it must not hold itself open or block rows it covers.
+          className: "pointer-events-none max-w-80 text-left whitespace-normal",
           label: (
             <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
               <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
