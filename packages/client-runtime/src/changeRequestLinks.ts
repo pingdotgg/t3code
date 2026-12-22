@@ -95,11 +95,7 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
       ? (findProjectOnChangeRequestHost(candidates, link) ??
         // A folder of several repositories has no remote of its own; the server reads its
         // pull requests through its tracked folders.
-        candidates.find(
-          (candidate) =>
-            (projectId === undefined || candidate.id === projectId) &&
-            !candidate.repositoryIdentity,
-        ))
+        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
       : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {
@@ -134,16 +130,8 @@ export function resolvePullRequestPreviewTarget({
   const ownProject = findProjectForChangeRequest(candidates, parsed);
   const project =
     ownProject ??
-    (lendHostProject
-      ? (findProjectOnChangeRequestHost(candidates, parsed) ??
-        candidates.find(
-          (candidate) =>
-            (projectId === undefined || candidate.id === projectId) &&
-            !candidate.repositoryIdentity,
-        ))
-      : candidates.find(
-          (candidate) => candidate.id === projectId && !candidate.repositoryIdentity,
-        ));
+    (lendHostProject ? findProjectOnChangeRequestHost(candidates, parsed) : undefined) ??
+    candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity);
   if (project === undefined) return null;
   return {
     environmentId,
