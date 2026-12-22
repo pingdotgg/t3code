@@ -76,14 +76,18 @@ enum VoiceDraft {
     let minimum = costs.min() ?? 0
     // On a tie, prefer replacing a mistaken word to inserting its correction beside it.
     let boundary = columnStart + (costs.lastIndex(of: minimum) ?? 0)
-    if boundary > 0, let lastCorrected = correctedWords.last,
-      corrected[lastCorrected.range.upperBound...].allSatisfy(\.isWhitespace)
-    {
-      let aligned = provisionalWords[boundary - 1]
-      if aligned.value.count > lastCorrected.value.count,
-        aligned.value.hasPrefix(lastCorrected.value)
-      {
-        return String(corrected[..<lastCorrected.range.lowerBound]) + provisional[aligned.range.lowerBound...]
+    return join(corrected, correctedWords, provisional, provisionalWords, at: boundary)
+  }
+
+  private static func join(
+    _ corrected: String, _ correctedWords: [Word], _ provisional: String, _ provisionalWords: [Word], at boundary: Int
+  ) -> String {
+    // A correction can stop inside the word still being spoken; fast dictation has more of it.
+    if boundary > 0, let last = correctedWords.last {
+      let spoken = provisionalWords[boundary - 1]
+      let endsText = corrected[last.range.upperBound...].allSatisfy(\.isWhitespace)
+      if endsText, spoken.value.count > last.value.count, spoken.value.hasPrefix(last.value) {
+        return corrected[..<last.range.lowerBound] + String(provisional[spoken.range.lowerBound...])
       }
     }
     guard boundary < provisionalWords.count else { return corrected }
