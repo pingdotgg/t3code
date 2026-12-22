@@ -66,6 +66,11 @@ describe("extractFenceTitle", () => {
     [".gitignore", ".gitignore"],
     ["./.npmrc {2}", "./.npmrc"],
     [".NET app.cs", "app.cs"],
+    ["(auth)/[slug]/page.tsx", "(auth)/[slug]/page.tsx"],
+    ["[[...slug]].tsx", "[[...slug]].tsx"],
+    ["+page.svelte", "+page.svelte"],
+    ["$postId.tsx", "$postId.tsx"],
+    ["(Next.js 15) [Node.js 22] +1.5 $1.5M app/page.tsx", "app/page.tsx"],
     ["... metadata", null],
   ])("labels %j as %j", (meta, title) => {
     expect(extractFenceTitle(meta)).toBe(title);
