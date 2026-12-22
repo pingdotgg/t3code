@@ -1860,17 +1860,11 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       const followUp = resumeSource ?? run;
-      const opensConversation =
-        (followUp.ordinal === 1 || followUp.freshContext === true) &&
-        !projection.attempts.some(
-          (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
-        );
-      const promptMessage = withMessageReferences(
-        providerMessage,
-        session,
-        opensConversation,
-        resolvedRuntimePolicy.runtimeMode,
+      const steeringRestarted = projection.attempts.some(
+        (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
       );
+      const opensThread = followUp.ordinal === 1 && !steeringRestarted;
+      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
         promptMessage.text === providerMessage.text
@@ -1880,14 +1874,15 @@ export const layer: Layer.Layer<
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
-      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
-        attempt,
-        attempts: projection.attempts,
-        providerMessage: promptMessage,
-        manualResume,
-        session,
-        runtimeMode: resolvedRuntimePolicy.runtimeMode,
-      }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      const { promptText, promptAttachments, references, carriedSteerMessageIds } =
+        yield* restartSteerPrompt({
+          attempt,
+          attempts: projection.attempts,
+          providerMessage: promptMessage,
+          manualResume,
+          session,
+          opensConversation: opensThread || (followUp.freshContext === true && !steeringRestarted),
+        }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
@@ -3629,6 +3624,7 @@ export const layer: Layer.Layer<
           messageId: message.id,
           text: userText,
           attachments: promptAttachments,
+          ...(references.length === 0 ? {} : { references }),
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
           createdBy: message.createdBy,
           creationSource: message.creationSource,

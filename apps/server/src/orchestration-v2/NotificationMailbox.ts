@@ -4,11 +4,13 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  type RuntimeMode,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type {
+  ProviderAdapterMessageReference,
+  ProviderAdapterSessionRuntime,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
@@ -36,30 +38,16 @@ function threadMessageReference(message: PromptMessage): string {
 }
 
 /**
- * Another thread's message or a scheduled prompt, unless it opens the conversation: that one is the
- * conversation's task. Commands and skill mentions get no sender note and must reach the provider as
- * sent.
+ * Another thread's message, unless it opens this thread: that one is the thread's task. Commands
+ * and skill mentions get no sender note and must reach the provider as sent.
  */
-function isReferenceable(
-  message: PromptMessage,
-  opensConversation: boolean,
-  runtimeMode: RuntimeMode | undefined,
-) {
-  const fromThread =
-    message.createdBy === "agent" &&
-    (message.senderThreadId !== undefined || message.linkedSender !== undefined);
-  // Below Full access the read waits for an approval, and a schedule may run with nobody there.
-  // Codex loads a skill only when user input names it, and t3_thread_read withholds webhook tokens.
-  const scheduled = () =>
-    message.scheduledTaskId !== undefined &&
-    runtimeMode === "full-access" &&
-    message.text.search(SKILL_MENTION_PATTERN) === -1 &&
-    withoutWebhookUrlToken(message.text) === message.text;
+function isThreadMessage(message: PromptMessage, opensThread: boolean) {
   return (
-    !opensConversation &&
+    !opensThread &&
     // t3_thread_read returns the stored text without attached composer records.
     !message.context?.records.length &&
-    (fromThread || scheduled()) &&
+    message.createdBy === "agent" &&
+    (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
     withMessageSenderNote(message, message.text) !== message.text
   );
 }
@@ -67,18 +55,42 @@ function isReferenceable(
 export function withMessageReferences<Message extends PromptMessage>(
   message: Message,
   session: ProviderAdapterSessionRuntime,
-  opensConversation: boolean,
-  runtimeMode: RuntimeMode | undefined,
+  opensThread: boolean,
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
     return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
   }
+  if (!isThreadMessage(message, opensThread)) return message;
   const text = threadMessageReference(message);
-  return text.length < message.text.length &&
-    isReferenceable(message, opensConversation, runtimeMode)
-    ? { ...message, text }
-    : message;
+  return text.length < message.text.length ? { ...message, text } : message;
+}
+
+/**
+ * A reference the adapter may send in place of a scheduled prompt. Nobody may be there to approve
+ * the read, and the schedule's author never needed T3's tools, so only the adapter can tell.
+ */
+export function scheduledPromptReferences(
+  message: PromptMessage,
+  session: ProviderAdapterSessionRuntime,
+  opensConversation: boolean,
+): ReadonlyArray<ProviderAdapterMessageReference> {
+  if (
+    session.prefersMessageReferences !== true ||
+    message.scheduledTaskId === undefined ||
+    opensConversation ||
+    message.context?.records.length
+  ) {
+    return [];
+  }
+  const reference = threadMessageReference(message);
+  return reference.length < message.text.length &&
+    withMessageSenderNote(message, message.text) !== message.text &&
+    // Codex loads a skill only when user input names it, and t3_thread_read withholds webhook tokens.
+    message.text.search(SKILL_MENTION_PATTERN) === -1 &&
+    withoutWebhookUrlToken(message.text) === message.text
+    ? [{ text: message.text, reference }]
+    : [];
 }
 
 export function isLaunchCompletion(

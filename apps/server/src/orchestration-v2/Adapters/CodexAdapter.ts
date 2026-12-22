@@ -1823,6 +1823,7 @@ const CODEX_LATE_BACKGROUND_COMPACTION_CONFIG = {
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
 const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 const CODEX_T3_MCP_SERVER = "t3-code";
+const T3_MCP_READY_TIMEOUT = "2 seconds";
 // Holds T3 tools Codex must call directly, never from Code Mode. Calls arrive as
 // `t3-code-direct.<tool>`; t3McpToolPresentation.ts must keep resolving that form.
 const CODEX_T3_DIRECT_MCP_SERVER = "t3-code-direct";
@@ -2816,6 +2817,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
         >();
+        /** Whether T3's own MCP server came up in a loaded native thread; pending until Codex says. */
+        const t3McpReady = new Map<string, Deferred.Deferred<boolean>>();
+        const t3McpReadiness = (nativeThreadId: string) => {
+          const known = t3McpReady.get(nativeThreadId) ?? Deferred.makeUnsafe<boolean>();
+          t3McpReady.set(nativeThreadId, known);
+          return known;
+        };
+        const forgetLoad = (nativeThreadId: string) => {
+          loadedConfig.delete(nativeThreadId);
+          t3McpReady.delete(nativeThreadId);
+        };
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
         const recordLoad = (
@@ -4770,6 +4782,45 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+        const isToolRemembered = (approval: CodexMcpToolApproval) => {
+          const key = codexMcpToolApprovalKey(approval);
+          return serverSettings.getSettings.pipe(
+            Effect.map((settings) =>
+              settings.codexMcpToolApprovals.some(
+                (candidate) => codexMcpToolApprovalKey(candidate) === key,
+              ),
+            ),
+            Effect.orElseSucceed(() => false),
+          );
+        };
+
+        const withReadableReferences = Effect.fn("CodexAdapter.withReadableReferences")(function* (
+          message: ProviderAdapter.ProviderAdapterTurnMessage,
+          nativeThreadId: string | null | undefined,
+          turn: ProviderAdapter.ProviderAdapterTurnInput,
+          inlineContextLength?: number,
+        ) {
+          if (message.references === undefined || nativeThreadId == null) return message;
+          const readsUnasked =
+            turn.runtimePolicy.runtimeMode === "full-access" ||
+            (loadedConfig.get(nativeThreadId)?.hasT3Mcp === true &&
+              (yield* isToolRemembered({
+                projectId: turn.appThread.projectId,
+                instanceId: adapterOptions.instanceId,
+                server: CODEX_T3_MCP_SERVER,
+                tool: "t3_thread_read",
+              })));
+          if (!readsUnasked) return message;
+          // A thread loaded for this turn may still be connecting. Without an answer the prompt goes
+          // in full: the turn runs without T3's server, and the task would be nowhere in it.
+          const ready = yield* Deferred.await(t3McpReadiness(nativeThreadId)).pipe(
+            Effect.timeoutOption(T3_MCP_READY_TIMEOUT),
+          );
+          return Option.getOrElse(ready, () => false)
+            ? ProviderAdapter.applyMessageReferences(message, inlineContextLength)
+            : message;
+        });
+
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
@@ -6258,6 +6309,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.gen(function* () {
             if (payload.threadId == null) return;
             if ((yield* Ref.get(subagentThreads)).has(payload.threadId)) return;
+            if (payload.name === CODEX_T3_MCP_SERVER) {
+              if (Deferred.isDoneUnsafe(t3McpReadiness(payload.threadId))) {
+                t3McpReady.delete(payload.threadId);
+              }
+              if (payload.status !== "starting") {
+                yield* Deferred.succeed(
+                  t3McpReadiness(payload.threadId),
+                  payload.status === "ready",
+                );
+              }
+            }
             const starting = startingMcpServers.get(payload.threadId) ?? new Set<string>();
             if (payload.status === "starting") starting.add(payload.name);
             else starting.delete(payload.name);
@@ -6606,7 +6668,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.gen(function* () {
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
-            loadedConfig.delete(payload.threadId);
+            forgetLoad(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -7487,16 +7549,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   }
                 : undefined;
             if (projectApproval !== undefined) {
-              const key = codexMcpToolApprovalKey(projectApproval);
-              const remembered = yield* serverSettings.getSettings.pipe(
-                Effect.map((settings) =>
-                  settings.codexMcpToolApprovals.some(
-                    (approval) => codexMcpToolApprovalKey(approval) === key,
-                  ),
-                ),
-                Effect.orElseSucceed(() => false),
-              );
-              if (remembered) return acceptance;
+              if (yield* isToolRemembered(projectApproval)) return acceptance;
             }
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -9194,7 +9247,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (threadClosings.get(nativeThreadId) === closing) {
                 threadClosings.delete(nativeThreadId);
               }
-              loadedConfig.delete(nativeThreadId);
+              forgetLoad(nativeThreadId);
               yield* Deferred.succeed(closing, undefined);
             }
             return closing;
@@ -9254,7 +9307,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Only a fresh load drops the removed server's override or changes async compaction.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
-              loadedConfig.delete(threadId);
+              forgetLoad(threadId);
               yield* resumeNativeThread(threadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
@@ -10153,14 +10206,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
           prefersMessageReferences: true,
-          turnRuntimeMode: (providerTurnId) =>
-            Ref.get(activeTurns).pipe(
-              Effect.map(
-                (turns) =>
-                  Array.from(turns.values()).find((turn) => turn.providerTurnId === providerTurnId)
-                    ?.input.runtimePolicy.runtimeMode,
-              ),
-            ),
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           reportsSteerAcceptance: true,
           startTurn: (turnInput) => {
@@ -10190,6 +10235,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   projectedGoal,
                 );
               }
+              const message = yield* withReadableReferences(
+                turnInput.message,
+                nativeThreadId,
+                turnInput,
+                turnInput.inlineContextLength,
+              );
+              const promptInput = { ...turnInput, message };
               if (
                 !continuation &&
                 nativeThreadId != null &&
@@ -10197,9 +10249,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 goalsByNativeThread.get(nativeThreadId)?.status === "paused"
               ) {
                 return yield* activateGoal(
-                  turnInput,
+                  promptInput,
                   nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                  toCodexInput(message, turnInput.modelSelection.model),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10207,9 +10259,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* applyThreadName(nativeThreadId, turnInput.appThread.title);
               }
               yield* startNativeTurn(
-                turnInput,
+                promptInput,
                 turnInput.resume !== true
-                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  ? yield* toCodexInput(message, turnInput.modelSelection.model)
                   : [],
                 continuesRestartGoal,
               );
@@ -10257,9 +10309,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 );
               }
 
+              const message = yield* withReadableReferences(
+                turnInput.message,
+                threadId,
+                activeTurn.input,
+              );
               yield* applyServiceTier(threadId, turnInput.modelSelection);
               const codexInput = yield* toCodexInput(
-                turnInput.message,
+                message,
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
               );
@@ -10282,7 +10339,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               } satisfies CodexSteerUpdate;
               pendingSteers.set(clientUserMessageId, {
                 update: pendingSteer,
-                message: turnInput.message,
+                message,
               });
               yield* emitProviderEvent(pendingSteer);
               yield* client
@@ -10388,7 +10445,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   );
                   archivedThreads.add(nativeThreadId);
                 }
-                loadedConfig.delete(nativeThreadId);
+                forgetLoad(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);

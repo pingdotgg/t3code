@@ -1102,6 +1102,70 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { mode: "full-access", startup: ["starting", "ready"], granted: false, sent: "reference" },
+    { mode: "full-access", startup: ["starting", "failed"], granted: false, sent: "body" },
+    { mode: "full-access", startup: ["ready", "failed"], granted: false, sent: "body" },
+    { mode: "full-access", startup: ["starting"], granted: false, sent: "body" },
+    { mode: "auto", startup: ["ready"], granted: true, sent: "reference" },
+    { mode: "auto", startup: ["ready"], granted: false, sent: "body" },
+    { mode: "approval-required", startup: ["ready"], granted: false, sent: "body" },
+  ] as const)(
+    "sends a scheduled prompt's $sent in $mode after T3's server reports $startup (granted: $granted)",
+    ({ mode, startup, granted, sent }) =>
+      Effect.gen(function* () {
+        const scenario = "scheduled-reference";
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+        const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario,
+          runtimePolicy: { runtimeMode: mode },
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "completed" }),
+          },
+        });
+        if (granted) {
+          yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+            rememberCodexMcpToolApproval: {
+              projectId: thread.appThread.projectId,
+              instanceId: CODEX_DEFAULT_INSTANCE_ID,
+              server: "t3-code",
+              tool: "t3_thread_read",
+            },
+          });
+        }
+        for (const status of startup) {
+          yield* controller.emitNotification("mcpServer/startupStatus/updated", {
+            threadId: nativeThreadId(),
+            name: "t3-code",
+            status,
+            error: null,
+            failureReason: null,
+          });
+        }
+        const turn = yield* thread
+          .turn("body in context\n\nnote\n\nbody", {
+            inlineContextLength: "body in context\n\n".length,
+            references: [{ text: "body", reference: "reference" }],
+          })
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(turn);
+        const start = controller.requests().find((request) => request.method === "turn/start");
+        assert.deepInclude(start?.params, {
+          input: [{ type: "text", text: `body in context\n\nnote\n\n${sent}` }],
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("remembers a built-in tool across Codex sessions and asks again after revocation", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettings.ServerSettingsService;

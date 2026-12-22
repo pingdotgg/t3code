@@ -1,7 +1,6 @@
 import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RunAttempt,
-  type RuntimeMode,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -9,7 +8,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import * as Effect from "effect/Effect";
 
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { scheduledPromptReferences, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
@@ -20,7 +19,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
-    readonly runtimeMode: RuntimeMode;
+    readonly opensConversation: boolean;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -50,7 +49,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               !item.textOmitted &&
               !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [withMessageReferences(item, input.session, false, input.runtimeMode)]
+                ? [withMessageReferences(item, input.session, false)]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
@@ -74,6 +73,13 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     return {
       promptText,
       promptAttachments,
+      references: promptMessages.flatMap((part) =>
+        scheduledPromptReferences(
+          part,
+          input.session,
+          part === providerMessage && input.opensConversation,
+        ),
+      ),
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };
   },

@@ -110,6 +110,12 @@ export function runtimePolicyEnvironmentKey(
   );
 }
 
+export const ProviderAdapterMessageReference = Schema.Struct({
+  text: Schema.String,
+  reference: Schema.String,
+});
+export type ProviderAdapterMessageReference = typeof ProviderAdapterMessageReference.Type;
+
 export const ProviderAdapterTurnMessage = Schema.Struct({
   messageId: MessageId,
   text: Schema.String,
@@ -118,10 +124,31 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  /**
+   * Parts of `text`, in order, that an adapter may replace with a reference when it knows the
+   * agent can read it without asking anyone.
+   */
+  references: Schema.optional(Schema.Array(ProviderAdapterMessageReference)),
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });
 export type ProviderAdapterTurnMessage = typeof ProviderAdapterTurnMessage.Type;
+
+export function applyMessageReferences(
+  message: ProviderAdapterTurnMessage,
+  inlineContextLength = 0,
+): ProviderAdapterTurnMessage {
+  const { references = [], ...rest } = message;
+  let text = message.text;
+  let from = inlineContextLength;
+  for (const part of references) {
+    const at = text.indexOf(part.text, from);
+    if (at === -1) continue;
+    text = text.slice(0, at) + part.reference + text.slice(at + part.text.length);
+    from = at + part.reference.length;
+  }
+  return { ...rest, text };
+}
 
 export const ProviderAdapterSessionStatus = Schema.Literals([
   "starting",
@@ -984,14 +1011,11 @@ export interface ProviderAdapterSessionRuntime {
     prepared: ProviderAdapterPreparedCompaction,
   ) => Effect.Effect<void>;
   /**
-   * Compaction retains user input verbatim, so delegated results, other threads' messages and
-   * scheduled prompts arrive as references the agent reads with a tool.
+   * Compaction retains user input verbatim, so delegated results and other threads' messages
+   * arrive as references the agent reads with a tool. Scheduled prompts arrive in full with
+   * `references`, which the adapter applies when it knows the read will go through.
    */
   readonly prefersMessageReferences?: boolean;
-  /** The mode an open turn started in, which a later change to the thread's mode leaves alone. */
-  readonly turnRuntimeMode?: (
-    providerTurnId: ProviderTurnId,
-  ) => Effect.Effect<RuntimeMode | undefined>;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */

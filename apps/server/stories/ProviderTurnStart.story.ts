@@ -528,31 +528,23 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
-  it.effect("a scheduled prompt is a reference only where Codex may read it unasked", () => {
-    const thread = Thread.ref("scheduled-runtime-mode");
-    const body = `${"Check CI now. ".repeat(40)}END`;
-    const steer = (expected: RegExp) => [
-      Story.when(
-        Thread.steer(thread, body, { scheduledTaskId: ScheduledTaskId.make("scheduled-task:ci") }),
-      ),
-      Story.call(Provider.steerTurn, { threadId: thread, text: expected }),
-      Story.succeed(Provider.steerTurn),
-    ];
+  it.effect("another thread's message stays a reference when it starts a fresh session", () => {
+    const thread = Thread.ref("fresh-inter-thread");
     return Story.make({
-      name: "scheduled-runtime-mode",
+      name: "fresh-inter-thread",
       providers: { codex: { prefersMessageReferences: true } },
     })(
       Story.runningTurn(thread, "Baseline"),
-      ...steer(/t3_thread_read [^\n]*$/),
       Story.emit(Provider.turnCompleted(thread)),
-      Story.when(Thread.setRuntimeMode(thread, "auto-accept-edits")),
       Story.when(
-        Thread.send(thread, body, { scheduledTaskId: ScheduledTaskId.make("scheduled-task:ci") }),
+        Thread.send(thread, "status report ".repeat(80), {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+          freshContext: true,
+        }),
       ),
-      Story.turnStarts(thread, /Check CI now[\s\S]*END$/),
-      // The open turn keeps asking even though the thread no longer would.
-      Story.when(Thread.setRuntimeMode(thread, "full-access")),
-      ...steer(/Check CI now[\s\S]*END$/),
+      Story.turnStarts(thread, /t3_thread_read [^\n]*$/),
     );
   });
 });

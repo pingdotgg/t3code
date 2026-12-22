@@ -9,10 +9,9 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   type RunId,
-  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -148,7 +147,11 @@ export const make = (input: {
         updatedAt: at,
       });
 
-      const turnRuntimeModes = new Map<ProviderTurnId, RuntimeMode>();
+      const sentText = (message: ProviderAdapter.ProviderAdapterTurnMessage) =>
+        (input.config.prefersMessageReferences === true
+          ? ProviderAdapter.applyMessageReferences(message)
+          : message
+        ).text;
       const rememberTurn = (
         turn:
           | ProviderAdapter.ProviderAdapterTurnInput
@@ -156,10 +159,6 @@ export const make = (input: {
         startedAt: DateTime.Utc,
       ) => {
         const replaced = turns.get(turn.threadId);
-        turnRuntimeModes.set(
-          ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-          turn.runtimePolicy.runtimeMode,
-        );
         turns.set(turn.threadId, {
           threadId: turn.threadId,
           instanceId,
@@ -197,7 +196,6 @@ export const make = (input: {
           lastError: null,
         },
         prefersMessageReferences: input.config.prefersMessageReferences === true,
-        turnRuntimeMode: (turnId) => Effect.sync(() => turnRuntimeModes.get(turnId)),
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true
@@ -255,7 +253,7 @@ export const make = (input: {
             threadId: turn.threadId,
             runId: turn.runId,
             messageId: turn.message.messageId,
-            text: turn.message.text,
+            text: sentText(turn.message),
             attachments: turn.message.attachments.map((attachment) => attachment.name),
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
@@ -283,7 +281,7 @@ export const make = (input: {
               providerThreadId: steer.providerThread.id,
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
-              text: steer.message.text,
+              text: sentText(steer.message),
               requeuedIfUnread: steer.requeuedIfUnread === true,
               raw: steer,
             })

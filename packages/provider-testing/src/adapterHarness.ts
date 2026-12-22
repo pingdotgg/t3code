@@ -103,6 +103,7 @@ export const turnMessage = (
     ? {}
     : { scheduledTaskId: overrides.scheduledTaskId }),
   ...(overrides.senderThreadId === undefined ? {} : { senderThreadId: overrides.senderThreadId }),
+  ...(overrides.references === undefined ? {} : { references: overrides.references }),
   ...(overrides.carriedSteerMessageIds === undefined
     ? {}
     : { carriedSteerMessageIds: overrides.carriedSteerMessageIds }),
@@ -207,6 +208,7 @@ export interface StartTurnOptions {
   readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
   readonly scheduledTaskId?: ProviderAdapter.ProviderAdapterTurnMessage["scheduledTaskId"];
   readonly senderThreadId?: ProviderAdapter.ProviderAdapterTurnMessage["senderThreadId"];
+  readonly references?: ProviderAdapter.ProviderAdapterTurnMessage["references"];
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
@@ -753,6 +755,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             ...(turnOptions.senderThreadId === undefined
               ? {}
               : { senderThreadId: turnOptions.senderThreadId }),
+            ...(turnOptions.references === undefined ? {} : { references: turnOptions.references }),
             ...(turnOptions.carriedSteerMessageIds === undefined
               ? {}
               : { carriedSteerMessageIds: turnOptions.carriedSteerMessageIds }),
