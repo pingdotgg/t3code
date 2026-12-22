@@ -108,9 +108,9 @@ final class T3StartupPrefetch {
       finish(entry, nil)
       return
     }
-    session.dataTask(with: requestUrl) { [weak self] data, response, _ in
+    session.dataTask(with: requestUrl) { [weak self] data, response, error in
       // JS asks again after any failure.
-      guard (response as? HTTPURLResponse)?.statusCode == 200, let data else {
+      guard error == nil, (response as? HTTPURLResponse)?.statusCode == 200, let data else {
         self?.finish(entry, nil)
         return
       }
