@@ -1,4 +1,5 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { savedSecretKeepsDraftFrom } from "@t3tools/client-runtime/secret-request";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
@@ -2235,14 +2236,22 @@ export function retargetNewTaskDraft(
   });
 }
 
-/** Retargets a saved draft after loading. Returns false if absent or cancelled before the write. */
+/**
+ * Retargets a saved draft after loading. Returns false if it is absent, was cancelled before the
+ * write, or holds a secret saved on another machine.
+ */
 export async function retargetSavedNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
   signal?: AbortSignal,
 ): Promise<boolean> {
   await waitForComposerDraftsLoaded();
-  if (signal?.aborted || appAtomRegistry.get(composerDraftsAtom)[draftKey] === undefined)
+  const draft = appAtomRegistry.get(composerDraftsAtom)[draftKey];
+  if (
+    signal?.aborted ||
+    draft === undefined ||
+    savedSecretKeepsDraftFrom(draft, project.environmentId)
+  )
     return false;
   retargetNewTaskDraft(draftKey, project);
   return true;

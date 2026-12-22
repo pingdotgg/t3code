@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
   SecretReference,
   secretRequestPageUrl,
+  type EnvironmentId,
   type OrchestrationV2TurnItem,
   type SecretProviderId,
   type SecretRequestAnswerInput,
@@ -529,6 +530,21 @@ export function pastedSecretReferenceFiles(text: string) {
     start: match.index,
     end: match.index + match[0].length,
   }));
+}
+
+/** A saved secret is a file on the draft's machine, so a draft that names one cannot leave it. */
+export function savedSecretKeepsDraftFrom(
+  draft: {
+    readonly text: string;
+    readonly project?: { readonly environmentId: EnvironmentId } | undefined;
+  },
+  environmentId: EnvironmentId,
+): boolean {
+  return (
+    draft.project !== undefined &&
+    draft.project.environmentId !== environmentId &&
+    pastedSecretReferenceFiles(draft.text).length > 0
+  );
 }
 
 /**

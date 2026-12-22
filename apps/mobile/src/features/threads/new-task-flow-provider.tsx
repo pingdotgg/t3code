@@ -1,6 +1,7 @@
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { savedSecretKeepsDraftFrom } from "@t3tools/client-runtime/secret-request";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
@@ -146,6 +147,23 @@ export function branchBadgeLabel(
     return resolve(msg({ context: "branch badge, the repository default branch" })`default`);
   }
   return null;
+}
+
+/** Tells the user, and returns true, when a saved secret keeps the draft off `environmentId`. */
+export function refuseMoveFromSavedSecret(
+  draftKey: string | null | undefined,
+  environmentId: EnvironmentId,
+  resolve: MessageResolver,
+): boolean {
+  if (!draftKey || !savedSecretKeepsDraftFrom(getComposerDraftSnapshot(draftKey), environmentId))
+    return false;
+  Dialog.alert(
+    resolve(msg("Could not switch machine")),
+    resolve(
+      msg("This draft has a secret saved on its current machine. Remove the secret to switch."),
+    ),
+  );
+  return true;
 }
 
 type NewTaskFlowContextValue = {
@@ -688,6 +706,7 @@ export function NewTaskFlowProvider(
       setSwitchingToEnvironmentId(null);
       return true;
     }
+    if (refuseMoveFromSavedSecret(readFlow().draftKey, environmentId, messages)) return false;
     if (!isScratchDraft) {
       selectEnvironment(environmentId);
       return true;
@@ -710,6 +729,8 @@ export function NewTaskFlowProvider(
     // A project picked while this waited stands.
     if (readFlow().projectKey !== projectKey) return false;
     if (result._tag === "Success") {
+      // A secret can be added while the machine prepares its folder.
+      if (refuseMoveFromSavedSecret(readFlow().draftKey, environmentId, messages)) return false;
       if (triage?._tag === "Success" && draftKey !== null && readFlow().draftKey === draftKey) {
         // Read now, so text typed while the machine prepared the session is kept.
         const text = getComposerDraftSnapshot(draftKey).text;

@@ -44,7 +44,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { useWorkspaceState } from "../../state/workspace";
 
 import { useIncomingShare } from "../sharing/IncomingShareProvider";
-import { useNewTaskFlow } from "./new-task-flow-provider";
+import { refuseMoveFromSavedSecret, useNewTaskFlow } from "./new-task-flow-provider";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
@@ -175,7 +175,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { draftKey, projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -273,10 +273,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     const rootState = root?.getState();
     const threadRoute = rootState?.routes[rootState.index - 1];
     if (routeDraftId === undefined && isDraftThreadRoute(threadRoute)) {
+      if (refuseMoveFromSavedSecret(draftKey, project.environmentId, m)) return;
       setProject(project);
       root?.goBack();
       return;
     }
+    if (refuseMoveFromSavedSecret(routeDraftId, project.environmentId, m)) return;
     // Restamp only on choice, so backing out leaves the draft as it was.
     const retargeted =
       routeDraftId === undefined

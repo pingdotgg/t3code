@@ -6879,6 +6879,7 @@
   "d8a3d4a23e206230": [["count", "plural", { "one": [["count"], " arquivo compartilhado foi ignorado porque este rascunho atingiu o limite de anexos."], "other": [["count"], " arquivos compartilhados foram ignorados porque este rascunho atingiu o limite de anexos."] }]],
   "3156e97be5954f86": "Worktree atual",
   "f7f2709e6c390635": "Não foi possível trocar de máquina",
+  "e647d0f1a10fe192": "Este rascunho tem um segredo salvo na máquina atual. Remova o segredo para trocar.",
   "432b9348e3be0d06": "O servidor não conseguiu preparar a triagem.",
   "d709f5b9ca38b7d9": "Enviando…",
   "55122b5dbc32e6d1": "A descoberta de provedores falhou.",

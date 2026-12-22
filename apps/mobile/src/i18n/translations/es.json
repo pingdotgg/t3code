@@ -6913,6 +6913,7 @@
   "d8a3d4a23e206230": [["count", "plural", { "one": ["Se omitió ", ["count"], " archivo compartido porque este borrador alcanzó el límite de adjuntos."], "other": ["Se omitieron ", ["count"], " archivos compartidos porque este borrador alcanzó el límite de adjuntos."] }]],
   "3156e97be5954f86": "Worktree actual",
   "f7f2709e6c390635": "No se pudo cambiar de máquina",
+  "e647d0f1a10fe192": "Este borrador tiene un secreto guardado en su máquina actual. Elimina el secreto para cambiar.",
   "432b9348e3be0d06": "El servidor no pudo preparar el triaje.",
   "d709f5b9ca38b7d9": "Enviando…",
   "55122b5dbc32e6d1": "Falló la detección de proveedores.",

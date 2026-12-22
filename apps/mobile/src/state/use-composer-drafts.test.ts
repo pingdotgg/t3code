@@ -1,3 +1,4 @@
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
@@ -212,6 +213,7 @@ import {
   resetComposerDraftsLoadState,
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
+  retargetSavedNewTaskDraft,
   setComposerDraftText,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
@@ -1654,6 +1656,23 @@ describe("mobile composer drafts", () => {
       },
       uploadedOnTarget,
     ]);
+  });
+
+  it("keeps a draft with a saved secret on the machine that holds its file", async () => {
+    const one = EnvironmentId.make("environment-1");
+    const projectId = ProjectId.make("project-1");
+    const key = createNewTaskDraft({ environmentId: one, projectId });
+    setComposerDraftText(
+      key,
+      pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`),
+    );
+    const elsewhere = { environmentId: EnvironmentId.make("environment-2"), projectId };
+    const sameMachine = { environmentId: one, projectId: ProjectId.make("project-2") };
+
+    expect(await retargetSavedNewTaskDraft(key, elsewhere)).toBe(false);
+    expect(getComposerDraftSnapshot(key).project).toMatchObject({ environmentId: one, projectId });
+    expect(await retargetSavedNewTaskDraft(key, sameMachine)).toBe(true);
+    expect(getComposerDraftSnapshot(key).project).toMatchObject(sameMachine);
   });
 
   it("merges shared content into a project draft without duplicating retries", () => {

@@ -6941,6 +6941,7 @@
   "d8a3d4a23e206230": [["count", "plural", { "one": [["count"], " fichier partagé a été ignoré car ce brouillon a atteint la limite de pièces jointes."], "other": [["count"], " fichiers partagés ont été ignorés car ce brouillon a atteint la limite de pièces jointes."] }]],
   "3156e97be5954f86": "Worktree actuel",
   "f7f2709e6c390635": "Impossible de changer de machine",
+  "e647d0f1a10fe192": "Ce brouillon contient un secret enregistré sur sa machine actuelle. Retirez le secret pour changer.",
   "432b9348e3be0d06": "Le serveur n’a pas pu préparer le tri.",
   "d709f5b9ca38b7d9": "Envoi…",
   "55122b5dbc32e6d1": "La découverte des fournisseurs a échoué.",

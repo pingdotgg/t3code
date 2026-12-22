@@ -7405,6 +7405,7 @@
   ],
   "3156e97be5954f86": "Bieżący worktree",
   "f7f2709e6c390635": "Nie udało się przełączyć maszyny",
+  "e647d0f1a10fe192": "Ten szkic zawiera sekret zapisany na jego obecnej maszynie. Usuń sekret, aby przełączyć.",
   "432b9348e3be0d06": "Serwer nie mógł przygotować triage.",
   "d709f5b9ca38b7d9": "Wysyłanie…",
   "55122b5dbc32e6d1": "Wykrywanie dostawców nie powiodło się.",

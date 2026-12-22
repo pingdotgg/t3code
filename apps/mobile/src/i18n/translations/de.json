@@ -7073,6 +7073,7 @@
   "d8a3d4a23e206230": [["count", "plural", { "one": [["count"], " geteilte Datei wurde übersprungen, weil dieser Entwurf das Anhanglimit erreicht hat."], "other": [["count"], " geteilte Dateien wurden übersprungen, weil dieser Entwurf das Anhanglimit erreicht hat."] }]],
   "3156e97be5954f86": "Aktueller Worktree",
   "f7f2709e6c390635": "Rechner konnte nicht gewechselt werden",
+  "e647d0f1a10fe192": "Dieser Entwurf enthält ein Secret, das auf seinem aktuellen Rechner gespeichert ist. Entferne das Secret, um zu wechseln.",
   "432b9348e3be0d06": "Der Server konnte die Triage nicht vorbereiten.",
   "d709f5b9ca38b7d9": "Wird gesendet…",
   "55122b5dbc32e6d1": "Anbietererkennung fehlgeschlagen.",
