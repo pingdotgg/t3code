@@ -1,6 +1,5 @@
 import type { ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
@@ -8,8 +7,6 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { buildBoundedThreadProjection } from "./threadHistoryPaging.ts";
 import { boundedSnapshotResponseFields } from "./ThreadStream.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
-
-const MAX_THREAD_FIRST_LOOKS = 12;
 
 const FIRST_LOOKS_BUILD_MS = 1_500;
 
@@ -61,9 +58,6 @@ const buildThreadFirstLook = Effect.fn("ThreadFirstLook.build")(function* (threa
   const { projection } = bounded;
   const items = projection.visibleTurnItems.map((row) => row.item);
   const runIds = new Set(items.map((item) => item.runId));
-  const messageIds = new Set(
-    items.flatMap((item) => ("messageId" in item ? [item.messageId] : [])),
-  );
   const checkpointIds = new Set(
     items.flatMap((item) => (item.type === "checkpoint" ? [item.checkpointId] : [])),
   );
@@ -75,9 +69,9 @@ const buildThreadFirstLook = Effect.fn("ThreadFirstLook.build")(function* (threa
         projection: {
           ...projection,
           runs: projection.runs.filter(
-            (run, index) => index === projection.runs.length - 1 || runIds.has(run.id),
+            (run, index) =>
+              index === projection.runs.length - 1 || run.status === "queued" || runIds.has(run.id),
           ),
-          messages: projection.messages.filter((message) => messageIds.has(message.id)),
           checkpoints: projection.checkpoints.filter((entry) => checkpointIds.has(entry.id)),
         },
       },
@@ -94,19 +88,14 @@ const buildThreadFirstLook = Effect.fn("ThreadFirstLook.build")(function* (threa
  * server answers with the ones it built in time: the client's full pages wait for this answer.
  */
 export const loadThreadFirstLooks = Effect.fn("ThreadFirstLook.load")(function* (
-  updatedAfter: DateTime.Utc,
+  threadIds: ReadonlyArray<ThreadId>,
 ) {
-  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const looks: Array<Effect.Success<ReturnType<typeof buildThreadFirstLook>>> = [];
   let bytes = 0;
   const startedAt = yield* Clock.currentTimeMillis;
-  const threadIds = yield* threadManagement.listFinishedThreadIds({
-    updatedAfter,
-    limit: MAX_THREAD_FIRST_LOOKS,
-  });
   for (const threadId of threadIds) {
     if ((yield* Clock.currentTimeMillis) - startedAt > FIRST_LOOKS_BUILD_MS) break;
-    // A thread deleted or unreadable since the query costs its own look only.
+    // A missing or unreadable thread costs its own look only.
     const look = yield* buildThreadFirstLook(threadId).pipe(
       Effect.catch((cause) =>
         Effect.logDebug("Left out a thread's first look.").pipe(

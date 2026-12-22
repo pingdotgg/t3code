@@ -667,9 +667,6 @@ export interface OrchestratorV2Shape {
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, OrchestratorV2Error>;
-  readonly listFinishedThreadIds: (
-    query: Parameters<ProjectionStoreV2["Service"]["listFinishedThreadIds"]>[0],
-  ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
   readonly readShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<
@@ -20920,11 +20917,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     listOlderSettledThreads: Effect.fn("OrchestratorV2.listOlderSettledThreads")(function (query) {
       return projectionStore
         .listOlderSettledThreads(query)
-        .pipe(Effect.mapError(shellProjectionError));
-    }),
-    listFinishedThreadIds: Effect.fn("OrchestratorV2.listFinishedThreadIds")(function (query) {
-      return projectionStore
-        .listFinishedThreadIds(query)
         .pipe(Effect.mapError(shellProjectionError));
     }),
     readShellSnapshot: Effect.fn("OrchestratorV2.readShellSnapshot")(function (options) {

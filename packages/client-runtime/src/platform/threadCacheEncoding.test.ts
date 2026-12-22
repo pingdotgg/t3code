@@ -237,7 +237,7 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
-  it.effect("writes versions that clients without deferred-turn folds discard", () =>
+  it.effect("writes versions that older clients discard", () =>
     Effect.gen(function* () {
       // Clients before deferred-turn folds read only 5 (full) and 6 (compact). They would open
       // a `deferredTurn` anchor as a work-only fold and hide its replies.
@@ -255,6 +255,17 @@ describe("cooperative thread cache encoding", () => {
           schemaVersion: format === "full" ? 5 : 6,
         });
         expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
+
+        // Clients before first looks read these. They would drop the mark and resume from it.
+        const { snapshot, ...ids } = stored(projection);
+        const firstLook = Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format })({
+            ...ids,
+            snapshot: { ...snapshot, firstLook: true },
+          }),
+        );
+        expect([5, 6, 7, 8]).toContain(record.schemaVersion);
+        expect([5, 6, 7, 8]).not.toContain(JSON.parse(firstLook).schemaVersion);
       }
     }),
   );
