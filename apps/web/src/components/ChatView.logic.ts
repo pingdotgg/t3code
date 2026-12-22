@@ -429,33 +429,40 @@ export function resolveDraftHeroState(input: {
 }
 
 /** Remounting or initially emptying LegendList flashes the chat pane, even for cached threads. */
-export type HeldThreadTimeline<T extends readonly unknown[]> = {
-  threadKey: string | null;
-  entries: T;
+type RememberedThreadTimeline = {
+  readonly anchor: WeakRef<object>;
+  readonly entries: WeakMap<object, readonly unknown[]>;
 };
 
-// Retain recent destinations for instant switches, but cap total rows when readers page back.
-const rememberedThreadTimelines = new LRUCache<readonly unknown[]>(
+// The snapshot owns its rows. Let eviction or expiry release their rendered timeline too.
+const rememberedThreadTimelines = new LRUCache<RememberedThreadTimeline>(
   MAX_IDLE_THREAD_SNAPSHOTS,
   8_000,
 );
 
-export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
-  held: HeldThreadTimeline<T>,
-): void {
+export function rememberReadyThreadTimeline(held: {
+  threadKey: string | null;
+  entries: readonly unknown[];
+  anchor: object;
+}): void {
   if (held.threadKey === null || held.entries.length === 0) {
     return;
   }
-  rememberedThreadTimelines.set(held.threadKey, held.entries, held.entries.length);
+  rememberedThreadTimelines.set(
+    held.threadKey,
+    { anchor: new WeakRef(held.anchor), entries: new WeakMap([[held.anchor, held.entries]]) },
+    held.entries.length,
+  );
 }
 
 export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   threadKey: string | null,
 ): T | null {
-  if (threadKey === null) {
-    return null;
-  }
-  return rememberedThreadTimelines.peek(threadKey) as T | null;
+  if (threadKey === null) return null;
+  const held = rememberedThreadTimelines.peek(threadKey);
+  if (!held) return null;
+  const anchor = held.anchor.deref();
+  return anchor ? (held.entries.get(anchor) as T) : null;
 }
 
 export function resetHeldThreadTimeline(): void {

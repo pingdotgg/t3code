@@ -257,11 +257,15 @@ describe("resolveThreadSwitchTimeline", () => {
     resetHeldThreadTimeline();
   });
 
-  const held = { threadKey: "env-1:thread-a", entries: ["a1", "a2"] };
+  const held = { threadKey: "env-1:thread-a", entries: ["a1", "a2"], anchor: {} };
 
   it("paints a remembered destination instead of the last-viewed thread", () => {
     rememberReadyThreadTimeline(held);
-    rememberReadyThreadTimeline({ threadKey: "env-1:thread-b", entries: ["b1", "b2"] });
+    rememberReadyThreadTimeline({
+      threadKey: "env-1:thread-b",
+      entries: ["b1", "b2"],
+      anchor: held.anchor,
+    });
     expect(peekRememberedThreadTimeline<string[]>("env-1:thread-a")).toEqual(["a1", "a2"]);
     expect(
       resolveThreadSwitchTimeline({

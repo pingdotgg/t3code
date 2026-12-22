@@ -57,8 +57,12 @@ export function ThreadTimeline({
     if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
       return;
     }
-    rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
-  }, [activeThreadKey, detailLoading, entries]);
+    rememberReadyThreadTimeline({
+      threadKey: activeThreadKey,
+      entries,
+      anchor: visibleTurnItems.length > 0 ? visibleTurnItems : entries,
+    });
+  }, [activeThreadKey, detailLoading, entries, visibleTurnItems]);
   return (
     <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
   );
