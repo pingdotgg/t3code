@@ -51,6 +51,14 @@ Shortcuts while a turn is running:
 
 Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception.
 
+## Send a message later
+
+On web and desktop, write a follow-up in an existing thread, right-click the send button, and pick a time. The environment sends the message, so the app can be closed, but the environment must be running. If the agent is busy at that time, the message waits for the current turn to finish.
+
+The message is saved as a one-time [scheduled task](./project-settings.md#scheduled-tasks-and-webhooks). Until it is sent, edit, pause, or run it from **Automations** in the thread details, or delete it in **Settings → Scheduled tasks**. It runs with the thread's model and permission mode at that time.
+
+Only text can be sent later, not attachments or other context. The suggested times are your [snooze](./thread-sidebar.md) options.
+
 ## Queue messages offline on mobile
 
 Mobile keeps local copies of draft attachments so you can preview them and queue messages offline. Uploads resume on reconnect, and drafts/queued messages survive app restarts and T3 Connect sign-out (restored when signing back into the same account).

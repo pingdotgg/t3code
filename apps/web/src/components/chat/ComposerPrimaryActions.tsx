@@ -23,6 +23,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
+import { openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
@@ -68,6 +69,8 @@ interface ComposerPrimaryActionsProps {
   preserveComposerFocusOnPointerDown?: boolean;
   isEditingQueuedMessage?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
+  /** Opens the Send button's context menu, which picks a time to send the message. */
+  onSendLater?: MouseEventHandler<HTMLButtonElement> | undefined;
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
@@ -292,6 +295,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   preserveComposerFocusOnPointerDown = false,
   isEditingQueuedMessage = false,
   onSubmitMessage,
+  onSendLater,
   onResume,
   onPreviousPendingQuestion,
   onInterrupt,
@@ -528,6 +532,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}
+      onContextMenu={showResume ? undefined : onSendLater}
+      onKeyDown={onSendLater && !showResume ? openContextMenuFromKeyboard : undefined}
       disabled={
         isBusyOrHeld ||
         isSendDisabled ||
@@ -569,7 +575,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const submit = (
     <Tooltip key="submit">
       <TooltipTrigger render={<span className="inline-flex" />}>{sendButton}</TooltipTrigger>
-      <TooltipPopup>{submitTooltip}</TooltipPopup>
+      <TooltipPopup>
+        <div>{submitTooltip}</div>
+        {onSendLater && !showResume && submitStatus === null ? (
+          <div>{gt`Right-click to send later`}</div>
+        ) : null}
+      </TooltipPopup>
     </Tooltip>
   );
   if (compactTokens === null || hideCompactToggle) {

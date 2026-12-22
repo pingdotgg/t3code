@@ -228,6 +228,10 @@
       "types": "./src/scheduledTaskModel.ts",
       "default": "./src/scheduledTaskModel.ts"
     },
+    "./send-later": {
+      "types": "./src/sendLater.ts",
+      "default": "./src/sendLater.ts"
+    },
     "./scheduled-task-worktree": {
       "types": "./src/scheduledTaskWorktree.ts",
       "default": "./src/scheduledTaskWorktree.ts"

@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
-import { finishCustomSnooze } from "./customSnoozeDialogStore";
+import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import {
   localSnoozeDate,
   localSnoozeTime,
@@ -47,6 +47,7 @@ export function CustomSnoozeDialog() {
   const locale = useFormattingLocale();
   const id = useId();
   const navigate = useNavigate();
+  const sends = useCustomSnoozeRequest((state) => state.request?.purpose === "send");
   const [initial] = useState(() => new Date(Date.now() + 3_600_000));
   const nowMinute = useNowMinute();
   // Follows the clock so a dialog left open past midnight stops offering yesterday.
@@ -91,11 +92,13 @@ export function CustomSnoozeDialog() {
           }}
         >
           <DialogHeader>
-            <DialogTitle>
-              <T>Custom snooze</T>
-            </DialogTitle>
+            <DialogTitle>{sends ? <T>Send later</T> : <T>Custom snooze</T>}</DialogTitle>
             <DialogDescription>
-              <T>Choose when snoozed threads return to your inbox.</T>
+              {sends ? (
+                <T>Choose when to send this message.</T>
+              ) : (
+                <T>Choose when snoozed threads return to your inbox.</T>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -142,7 +145,10 @@ export function CustomSnoozeDialog() {
                           })}
                           <CalendarIcon className="size-4 text-muted-foreground" />
                         </PopoverTrigger>
-                        <PopoverPopup align="start" aria-label={gt`Choose snooze date`}>
+                        <PopoverPopup
+                          align="start"
+                          aria-label={sends ? gt`Choose send date` : gt`Choose snooze date`}
+                        >
                           <Calendar
                             mode="single"
                             required
@@ -191,7 +197,7 @@ export function CustomSnoozeDialog() {
                       }}
                     >
                       <Label htmlFor={`${id}-amount`}>
-                        <T>Snooze for</T>
+                        {sends ? <T>Send in</T> : <T>Snooze for</T>}
                       </Label>
                       <NumberFieldGroup>
                         <NumberFieldDecrement aria-label={gt`Decrease duration`} />
@@ -243,27 +249,29 @@ export function CustomSnoozeDialog() {
             )}
           </DialogPanel>
           <DialogFooter>
-            <Button
-              type="button"
-              size="multiline"
-              variant="ghost-muted"
-              className="sm:mr-auto"
-              onClick={() => {
-                finishCustomSnooze(null);
-                void navigate({
-                  to: "/settings/threads",
-                  hash: "snooze-options",
-                });
-              }}
-            >
-              <Settings2Icon />
-              <T>Edit snooze options</T>
-            </Button>
+            {sends ? null : (
+              <Button
+                type="button"
+                size="multiline"
+                variant="ghost-muted"
+                className="sm:mr-auto"
+                onClick={() => {
+                  finishCustomSnooze(null);
+                  void navigate({
+                    to: "/settings/threads",
+                    hash: "snooze-options",
+                  });
+                }}
+              >
+                <Settings2Icon />
+                <T>Edit snooze options</T>
+              </Button>
+            )}
             <Button type="button" variant="outline" onClick={() => finishCustomSnooze(null)}>
               <T>Cancel</T>
             </Button>
             <Button type="submit">
-              <T context="verb">Snooze</T>
+              {sends ? <T context="verb">Schedule</T> : <T context="verb">Snooze</T>}
             </Button>
           </DialogFooter>
         </form>

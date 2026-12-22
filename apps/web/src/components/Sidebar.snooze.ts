@@ -13,6 +13,7 @@ import { getFormattingLocale } from "../i18n/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { formatShortTimestamp } from "../timestampFormat";
+import type { SnoozePurpose } from "./customSnoozeDialogStore";
 import { toastManager } from "./ui/toast";
 
 export { snoozeWakeLabel, type SnoozePreset };
@@ -34,6 +35,7 @@ export function pickSnoozePreset(
   timestampFormat: TimestampFormat,
   environmentId: EnvironmentId,
   resolve: MessageResolver = mSource,
+  purpose: SnoozePurpose = "snooze",
 ): SnoozePreset | undefined {
   const picked = pickSharedSnoozePreset({
     shown,
@@ -45,8 +47,14 @@ export function pickSnoozePreset(
   if (!picked) {
     toastManager.add({
       type: "warning",
-      title: resolve(msg("Could not snooze thread")),
-      description: resolve(msg("That snooze time has passed. Choose another time.")),
+      title: resolve(
+        purpose === "send" ? msg("Could not schedule the message") : msg("Could not snooze thread"),
+      ),
+      description: resolve(
+        purpose === "send"
+          ? msg("That time has passed. Choose another time.")
+          : msg("That snooze time has passed. Choose another time."),
+      ),
     });
   }
   return picked;
