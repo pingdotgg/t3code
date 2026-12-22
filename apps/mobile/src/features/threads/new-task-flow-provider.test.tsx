@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { createEnvironmentSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -507,4 +508,24 @@ it("saves the effort chosen in the picker over the previously remembered effort"
     ...selection,
     options,
   });
+});
+
+it("does not carry a saved secret reference to another machine", async () => {
+  using screen = setup();
+  await screen.render(true, screen.projects[1]);
+  const reference = pastedSecretReference(
+    "API_KEY",
+    "/machine-one/secrets/files/0123456789abcdef0123456789abcdef",
+  );
+  await act(async () => screen.current.setPrompt(`Use ${reference}`));
+
+  await act(async () => {
+    await screen.current.switchEnvironment(EnvironmentId.make("two"));
+  });
+
+  const draft = screen.snapshot(screen.current.draftKey);
+  expect({
+    environmentId: draft.project?.environmentId,
+    carriesReference: draft.text.includes(reference),
+  }).not.toEqual({ environmentId: "two", carriesReference: true });
 });
