@@ -14,6 +14,7 @@ import {
   type EnvironmentId,
   ServerConfig,
   ServerProviders,
+  ThreadId,
   VcsListRefsResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -346,6 +347,12 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       database
         .clearCacheKind(environmentId, "vcs-refs")
         .pipe(Effect.mapError(mapDatabaseError("clear-vcs-refs"))),
+    ),
+    listThreadIds: Effect.fn("MobileEnvironmentCache.listThreadIds")((environmentId) =>
+      database.listCacheKeys(environmentId, "thread").pipe(
+        Effect.map((keys) => keys.map((key) => ThreadId.make(key))),
+        Effect.mapError(mapDatabaseError("load-thread")),
+      ),
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);

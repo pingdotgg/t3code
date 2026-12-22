@@ -127,6 +127,9 @@ export declare class T3Platform extends HybridObject {
   /** The total size in bytes of the cache file or directory at `path`; 0 when absent. */
   cacheFilesSize(path: string): Promise<number>;
 
+  /** The names of the files in the cache directory at `path`; empty when absent. */
+  listCacheFileNames(path: string): Promise<string[]>;
+
   /** The installed binary's version and build, e.g. `1.0 (4)`. */
   appVersion(): string;
 

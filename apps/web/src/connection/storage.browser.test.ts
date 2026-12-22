@@ -40,7 +40,13 @@ describe("IndexedDB thread cache", () => {
       yield* cache.saveThread(environmentId, { snapshotSequence: 12, projection });
       expect(yield* sequenceAfter(11)).toEqual(Option.some(12));
       expect(yield* sequenceAfter(13)).toEqual(Option.some(13));
+      yield* cache.saveThread(EnvironmentId.make("thread-background-save-2"), {
+        snapshotSequence: 1,
+        projection,
+      });
+      expect(yield* cache.listThreadIds(environmentId)).toEqual([projection.thread.id]);
       yield* cache.clear(environmentId);
+      expect(yield* cache.listThreadIds(environmentId)).toEqual([]);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );
 });

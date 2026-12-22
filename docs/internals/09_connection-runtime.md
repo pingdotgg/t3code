@@ -89,6 +89,11 @@ active connections stay manageable without extending the credential's lifetime.
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
   store refused could be written over a newer copy. The store replaces only an absent or older
   copy, checked at the write, because another tab can save in between.
+- Saved copies are limited per environment by
+  [`savedThreadLimit.ts`](../../packages/client-runtime/src/state/savedThreadLimit.ts). It removes
+  copies only while that environment's shell is live: on a machine that is off, a saved copy can
+  be the only way to read a thread. Opening a thread and saving a counted one must stay free of
+  storage work, so the order comes from the shell rows in memory and no store keeps a save time.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.
