@@ -1976,6 +1976,17 @@ const make = Effect.gen(function* () {
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
+  // Made before `resumes`, whose release uses it, so that it closes after them.
+  const useSavedThread = yield* makeSavedThreadLimit((environmentId) =>
+    SubscriptionRef.getUnsafe(registry.entries).has(environmentId)
+      ? new Set(
+          Array.from(
+            activeResumes.get(environmentId)?.keys() ?? [],
+            (key) => parseThreadKey(key).threadId,
+          ),
+        )
+      : null,
+  );
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
@@ -2004,16 +2015,6 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.tap(() => useSavedThread(parseThreadKey(key), "open"))),
     idleTimeToLive: THREAD_SNAPSHOT_IDLE_TTL_MS,
   });
-  const useSavedThread = yield* makeSavedThreadLimit((environmentId) =>
-    SubscriptionRef.getUnsafe(registry.entries).has(environmentId)
-      ? new Set(
-          Array.from(
-            activeResumes.get(environmentId)?.keys() ?? [],
-            (key) => parseThreadKey(key).threadId,
-          ),
-        )
-      : null,
-  );
   // Clear idle resume snapshots on explicit removal when no live thread sync owns them;
   // mounted thread syncs clear their own resume after stopping inside `onRemoved`.
   yield* removedEnvironmentIds(registry).pipe(
