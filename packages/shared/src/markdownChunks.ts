@@ -27,6 +27,8 @@ const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 const BRACKET_MATH_OPEN = /^ {0,3}\\\[[ \t]*\r?$/;
+// A bare quoted `$$` that closes display math leaves no paragraph for the next line to continue.
+const QUOTED_MATH_FENCE = /^ {0,3}\$\$[ \t]*\r?$/;
 // `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
 const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
 // Text after the closing `$$` makes the preview render the lines since `$$` as a paragraph, not display math.
@@ -1145,6 +1147,9 @@ function splitMarkdownBlocks(
   let quotedFence: { marker: string; depth: number } | undefined;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
+  // Whether a bare quoted `$$` opened display math that a later bare one closes.
+  let quotedMathOpen = false;
+  let openedDollarMath = false;
   let definitionChars = 0;
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
@@ -1350,6 +1355,7 @@ function splitMarkdownBlocks(
     let closedBlock = false;
     let plainProse = false;
     let closedQuoteLeaf = false;
+    let closesQuotedMath = false;
     let quotedTextDepth = 0;
     let quotedList = false;
     let quotedDefinition = false;
@@ -1376,6 +1382,8 @@ function splitMarkdownBlocks(
       // After a blank line the lines are separate blocks (code, lists), not one paragraph.
       if (blank) displayMathStart = -1;
       if (closes(continued)) {
+        // Text after the closing `$$` turns the whole block into a paragraph, even past blank lines.
+        if (openedDollarMath && INLINE_MATH_CLOSE.test(continued)) openedStandaloneBlock = false;
         if (displayMathStart >= 0 && isBodyLine !== null && INLINE_MATH_CLOSE.test(continued)) {
           for (let i = displayMathStart; i <= lineIndex; i++) {
             const candidate = sourceLines[i]!;
@@ -1697,8 +1705,13 @@ function splitMarkdownBlocks(
               ? (next: string) => listCloser(next.slice(fenceIndent))
               : blockCloser(line, math);
           // An undefined closer means this line holds no fence or spanning opener.
+          // Mobile's renderer reads `$$` lines as paragraph text, and a one-line `$$x$$` is inline math.
+          const opensDisplayMath: boolean = Boolean(closer) && math && mathHtmlBlocks;
+          openedDollarMath = opensDisplayMath && DISPLAY_MATH_OPEN.test(line);
           openedStandaloneBlock =
             Boolean(listCloser) ||
+            openedDollarMath ||
+            (opensDisplayMath && BRACKET_MATH_OPEN.test(line)) ||
             (closer !== undefined &&
               ((FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
                 TEXT_SPANNING_BLOCKS.some(([open]) => open.test(line))));
@@ -1834,10 +1847,15 @@ function splitMarkdownBlocks(
           } else if (quoted === undefined) {
             quotedFence = undefined;
             quotedMath = false;
+            quotedMathOpen = false;
           } else {
             const marker = FENCE_OPEN.exec(quotedContent)?.[1];
             quotedFence = marker === undefined ? undefined : { marker, depth };
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
+            if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
+              closesQuotedMath = quotedMathOpen;
+              quotedMathOpen = !quotedMathOpen;
+            }
           }
           const quotedProse =
             quoted !== undefined &&
@@ -1853,6 +1871,7 @@ function splitMarkdownBlocks(
               (quotedProse &&
                 depth === afterQuotedTextDepth &&
                 SETEXT_UNDERLINE.test(quotedContent)));
+          if (mathHtmlBlocks && closesQuotedMath) closedQuoteLeaf = true;
           const lazyQuoteLine =
             quoted === undefined &&
             afterQuote &&
@@ -1927,6 +1946,7 @@ function splitMarkdownBlocks(
       ambiguousHtml = false;
       quotedFence = undefined;
       quotedMath = false;
+      quotedMathOpen = false;
       resetFlow(lineIndex + 1, false);
     }
     afterClosedQuoteLeaf = closedQuoteLeaf;

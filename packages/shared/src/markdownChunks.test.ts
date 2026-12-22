@@ -136,6 +136,22 @@ describe("splitMarkdown", () => {
     expect(splitMarkdown(text, 1).definitions).toBe("[label]:\n\\[");
   });
 
+  it("collects a definition right after display math only where web math ends the block", () => {
+    const text = [
+      "$$\nx\n$$\n[dollar]: /a",
+      "\\[\nx\n\\]\n[bracket]: /b",
+      "> $$\n> x\n> $$\n[quoted]: /c",
+      "$$x$$ tail\n[prose]: /d",
+      "$$x$$\n[inline]: /e",
+      "> prose\n> $$\n[lazy]: /f",
+      "$$\nx\n\ny\n$$ tail\n[paragraph]: /g",
+    ].join("\n\n");
+    const definitions = (mathHtmlBlocks: boolean) =>
+      splitMarkdown(text, 1, { mathHtmlBlocks }).definitions;
+    expect(definitions(true)).toBe("[dollar]: /a\n[bracket]: /b\n[quoted]: /c");
+    expect(definitions(false)).toBe("");
+  });
+
   it("keeps HTML blocks and display math open across blank lines", () => {
     const text = [
       "<!--",
