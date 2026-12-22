@@ -674,6 +674,14 @@ function UsageRows(props: {
           cost && unpriced
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
+        const breakdown = model
+          ? undefined
+          : entry.instances
+              ?.map(
+                (instance) =>
+                  `${instance.label} · ${cost ? (instance.costUsd === null ? m(msg({ context: "model with no known price" })`Unpriced`) : formatUsd(instance.costUsd, locale)) : formatTokens(instance.totalTokens, locale)}`,
+              )
+              .join("\n");
         return (
           <View
             key={model ? `${provider}:${entry.model}` : provider}
@@ -684,6 +692,11 @@ function UsageRows(props: {
               <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
                 {model ? entry.model : PROVIDER_LABEL[provider]}
               </Text>
+              {breakdown ? (
+                <Text fontSize={12} color={theme.foreground}>
+                  {breakdown}
+                </Text>
+              ) : null}
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 {model ? null : <ColorKey color={colors[provider]} />}
                 <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>

@@ -679,12 +679,21 @@ function UsageRows({
           formatCount(entry.totalTokens, locale),
           m,
         );
+        const breakdown = model
+          ? undefined
+          : entry.instances
+              ?.map(
+                (instance) =>
+                  `${instance.label} · ${cost ? (instance.costUsd === null ? gt({ context: "model with no known price" })`Unpriced` : formatUsd(instance.costUsd, locale)) : formatTokens(instance.totalTokens, locale)}`,
+              )
+              .join("\n");
         return (
           <View
             key={model ? `${provider}:${entry.model}` : provider}
             accessible
             accessibilityLabel={[
               name,
+              breakdown,
               detail,
               cost ? amount : spokenTokens,
               share && (cost ? gt`${{ share }} of cost` : gt`${{ share }} of tokens`),
@@ -702,6 +711,9 @@ function UsageRows({
               <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
                 {name}
               </Text>
+              {breakdown ? (
+                <Text className="text-sm text-foreground-muted">{breakdown}</Text>
+              ) : null}
               <View className="flex-row items-center gap-1.5">
                 {model ? null : (
                   <View

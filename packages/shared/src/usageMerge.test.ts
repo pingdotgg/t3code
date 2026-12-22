@@ -82,6 +82,34 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("separates matching ACP IDs on independent databases and preserves unknown costs", () => {
+    const provider = "acpRegistry";
+    const result = mergeUsage(
+      ["one", "two"].map((id, index) =>
+        environment(
+          id,
+          summary(
+            [
+              bucket({
+                provider,
+                sourcePath: "agent",
+                costUsd: 0,
+                unpricedRecords: index * 5,
+                costSource: index ? "unpriced" : "modelPriced",
+              }),
+            ],
+            [{ provider, hostId: "same", homePath: "agent", volumeId: id }],
+          ),
+        ),
+      ),
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(result.providers[0]?.instances).toMatchObject([
+      { label: "one · agent", costUsd: 0 },
+      { label: "two · agent", costUsd: null },
+    ]);
+    expect(result.totalTokens).toBe(2320);
+  });
   it("keeps ACP instances separate when they share a model", () => {
     const provider = "acpRegistry";
     const ids = ["alpha", "beta"];
@@ -98,7 +126,12 @@ describe("mergeUsage", () => {
       USAGE_CONTRACT_VERSION,
     );
     expect(result.providers[0]?.instances).toEqual(
-      ids.map((id) => ({ id, totalTokens: 1160, costUsd: 10 })),
+      ids.map((id) => ({
+        key: JSON.stringify(["local", id]),
+        label: id,
+        totalTokens: 1160,
+        costUsd: 10,
+      })),
     );
     expect(result.models).toHaveLength(1);
   });

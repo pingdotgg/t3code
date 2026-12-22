@@ -15,8 +15,15 @@ export interface EnvironmentUsage {
   readonly summary: UsageSummary;
 }
 
+interface InstanceTotals {
+  key: string;
+  label: string;
+  costUsd: number | null;
+  totalTokens: number;
+}
+
 export interface ProviderTotals {
-  readonly instances?: readonly { id: string; costUsd: number; totalTokens: number }[];
+  readonly instances?: readonly InstanceTotals[];
   readonly provider: UsageProviderKind;
   readonly costUsd: number;
   readonly totalTokens: number;
@@ -422,7 +429,7 @@ export function mergeUsage(
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   const speedCost = { fast: 0, ultrafast: 0, premium: 0 };
 
-  const acpInstances = new Map<string, { id: string; costUsd: number; totalTokens: number }>();
+  const acpInstances = new Map<string, InstanceTotals>();
   const providerAccumulator = new Map<
     UsageProviderKind,
     { costUsd: number; totalTokens: number; records: number; sessions: number }
@@ -517,10 +524,13 @@ export function mergeUsage(
       providerAccumulator.set(bucket.provider, provider);
       if (bucket.provider === "acpRegistry" && bucket.sourcePath) {
         const id = bucket.sourcePath;
-        const instance = acpInstances.get(id) ?? { id, costUsd: 0, totalTokens: 0 };
-        instance.costUsd += bucket.costUsd;
+        const key = JSON.stringify([environment.environmentId, id]);
+        const label = current.length > 1 ? `${environment.label} · ${id}` : id;
+        const instance = acpInstances.get(key) ?? { key, label, costUsd: null, totalTokens: 0 };
+        if (bucket.unpricedRecords < bucket.records)
+          instance.costUsd = (instance.costUsd ?? 0) + bucket.costUsd;
         instance.totalTokens += tokens;
-        acpInstances.set(id, instance);
+        acpInstances.set(key, instance);
       }
 
       const modelKey = `${bucket.provider} ${bucket.model}`;

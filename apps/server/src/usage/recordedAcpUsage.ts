@@ -19,11 +19,20 @@ interface RecordedTurn {
 export const recordedAcpUsage = {
   kind: "scan",
   provider: "acpRegistry",
-  scan: ({ instances, windowStartMs, retentionCutoffMs, fromMemory }) =>
+  scan: ({ instances, windowStartMs, retentionCutoffMs, fromMemory, stateDir }) =>
     Effect.forEach(instances, ({ instanceId }) =>
       Effect.gen(function* () {
         const dir = instanceId;
-        const source = { dir, volumeId: dir };
+        const source = {
+          dir,
+          volumeId: Buffer.from(
+            new Uint8Array(
+              yield* Effect.promise(() =>
+                crypto.subtle.digest("SHA-256", new TextEncoder().encode(stateDir ?? dir)),
+              ),
+            ),
+          ).toString("hex"),
+        };
         if (fromMemory) return { ...source, files: [], refreshing: true as const };
         const sql = yield* SqlClient.SqlClient;
         const since = DateTime.formatIso(
