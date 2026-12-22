@@ -148,15 +148,19 @@ export function modelCooldownWindow(
 ) {
   const windows = provider.usageLimits?.windows;
   if (provider.driver === "antigravity") {
-    // agy gives the third-party reset but doesn't say whether it's the session
-    // or weekly limit. The matching refill can't lift the other window's limit.
     if (
       antigravityModelPool(provider, model) !== "3p" ||
       exhaustedUsageWindow(provider, now, model)
     )
       return;
-    return windows?.find(
-      ({ id, resetsAt }) => id.startsWith("3p-") && Date.parse(resetsAt ?? "") === reset,
+    const thirdParty = windows?.filter(({ id }) => id.startsWith("3p-")) ?? [];
+    // "Resets in" is timed locally, while agy usage reports whole seconds.
+    // If both allowances have room, we don't need to identify which one ran out.
+    const bothAvailable =
+      thirdParty.some(({ kind }) => kind === "session") &&
+      thirdParty.some(({ kind }) => kind === "weekly");
+    return thirdParty.find(
+      ({ resetsAt }) => bothAvailable || Math.abs(Date.parse(resetsAt ?? "") - reset) < 1_000,
     );
   }
   return windows?.find(

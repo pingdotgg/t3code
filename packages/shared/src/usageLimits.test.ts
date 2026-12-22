@@ -55,7 +55,7 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
   };
 }
 
-it("only releases an Antigravity model after the matching third-party window refills", () => {
+it("recognizes a third-party refill when Antigravity reports a relative reset", () => {
   const weekly = {
     id: "3p-weekly",
     kind: "weekly",
@@ -64,6 +64,8 @@ it("only releases an Antigravity model after the matching third-party window ref
     resetsAt: window.resetsAt,
   } as const;
   const session = { ...window, id: "3p-5h", resetsAt: "2026-09-03T13:00:00.000Z" };
+  // The relative delay is observed partway through the second reported by agy usage.
+  const reset = Date.parse("2026-09-03T14:00:00.743Z");
   const refill = (windows: readonly ServerProviderUsageWindow[], model = "claude-opus-5-5") =>
     modelCooldownWindow(
       provider({
@@ -72,13 +74,17 @@ it("only releases an Antigravity model after the matching third-party window ref
       }),
       now,
       model,
-      Date.parse(weekly.resetsAt),
+      reset,
     );
 
   expect(refill([{ ...weekly, id: "gemini-weekly" }, session])).toBeUndefined();
   expect(refill([weekly, session], "gemini-4-carbon")).toBeUndefined();
   expect(refill([weekly, { ...session, usedPercent: 100 }])).toBeUndefined();
-  expect(refill([weekly, session])).toEqual(weekly);
+  expect(refill([weekly])).toEqual(weekly);
+
+  const shifted = { ...weekly, resetsAt: "2026-09-03T14:03:00.000Z" };
+  expect(refill([shifted])).toBeUndefined();
+  expect(refill([session, shifted])).toBeDefined();
 });
 
 describe("new thread model fallback", () => {
