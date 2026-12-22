@@ -138,24 +138,27 @@ const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
 );
 
 /**
- * An agent can start a turn on its own and call a tool before T3 commits the run that shows the
- * turn, so read the caller again after that commit. The commit takes the thread's lock: never
- * wait for it under one.
+ * An agent can start a turn on its own and call a tool before the run that shows the turn is
+ * active, so wait for that run. It needs the thread's lock to start: never wait under one.
  */
 const liveCaller = Effect.fn("McpToolAccess.liveCaller")(function* <E, R>(
   load: Effect.Effect<Caller, E, R>,
 ) {
-  const first = yield* load;
-  const { caller, scope } = first;
   const wakes = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-  const committed =
-    caller?.activeRunId === null && scope.thread !== undefined
-      ? wakes.settled?.(scope.thread.threadId)
-      : undefined;
-  const current =
-    committed === undefined
-      ? first
-      : yield* committed.pipe(Effect.timeoutOption("60 seconds"), Effect.andThen(load));
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  const loadActive = Effect.gen(function* () {
+    while (true) {
+      // Taken before the read, so a run that starts during it is not missed.
+      const nextRun = thread === undefined ? undefined : wakes.settled?.(thread.threadId);
+      const current = yield* load;
+      if (nextRun === undefined || current.caller?.activeRunId !== null) return current;
+      yield* nextRun;
+    }
+  });
+  const current = yield* loadActive.pipe(
+    Effect.timeoutOption("60 seconds"),
+    Effect.flatMap(Option.match({ onNone: () => load, onSome: Effect.succeed })),
+  );
   yield* assertLiveCaller(current);
   return current;
 });

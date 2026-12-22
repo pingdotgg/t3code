@@ -1,12 +1,14 @@
 import {
   CommandId,
   type MessageId,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -76,53 +78,63 @@ export const layer = Layer.effectDiscard(
         request.clearIfCurrent?.() ?? request.dispatchIfCurrent?.(Effect.void) ?? Effect.void,
       );
 
-    // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
-    const releaseIfNeverStarted = Effect.fn("ProviderContinuationService.releaseIfNeverStarted")(
-      function* (
-        request: ProviderContinuationRequests.ProviderContinuationRequest,
-        messageId: MessageId,
-        dispatched: Orchestrator.OrchestratorV2DispatchResult,
-      ) {
-        const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
-        if (onRunEndedWithoutStarting === undefined) return;
-        const runId = dispatched.storedEvents.flatMap(({ event }) =>
-          event.type === "run.created" && event.payload.userMessageId === messageId
-            ? [event.payload.id]
-            : [],
-        )[0];
-        if (runId === undefined) return;
-        yield* threads
+    const followRun = Effect.fn("ProviderContinuationService.followRun")(function* (
+      request: ProviderContinuationRequests.ProviderContinuationRequest,
+      messageId: MessageId,
+      dispatched: Orchestrator.OrchestratorV2DispatchResult,
+    ) {
+      const created = dispatched.storedEvents.flatMap(({ event }) =>
+        event.type === "run.created" && event.payload.userMessageId === messageId
+          ? [event.payload]
+          : [],
+      )[0];
+      if (created === undefined) return;
+      const nextUpdate = (reached: (run: OrchestrationV2Run) => boolean) =>
+        threads
           .streamStoredEventsFrom({
             threadId: request.threadId,
             afterSequence: dispatched.sequence,
             eventType: "run.updated",
           })
           .pipe(
-            Stream.filter(
-              ({ event }) =>
-                event.type === "run.updated" &&
-                event.payload.id === runId &&
-                ThreadManagementService.isTerminalRunStatus(event.payload.status),
+            Stream.filterMap(({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.id === created.id &&
+              reached(event.payload)
+                ? Result.succeed(event.payload)
+                : Result.failVoid,
             ),
             Stream.runHead,
-            Effect.flatMap((ended) =>
-              Option.isSome(ended) &&
-              ended.value.event.type === "run.updated" &&
-              ended.value.event.payload.startedAt === null
-                ? onRunEndedWithoutStarting()
-                : Effect.void,
-            ),
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.provider-continuation.run-watch-failed", {
                 threadId: request.threadId,
                 providerThreadId: request.providerThreadId,
                 cause,
-              }),
+              }).pipe(Effect.as(Option.none<OrchestrationV2Run>())),
             ),
-            Effect.forkScoped,
           );
-      },
-    );
+      // It queues when the run before it has not closed yet. A held run waits for the user.
+      const isOnItsWay = (run: OrchestrationV2Run) =>
+        run.status === "queued" && run.queueHeld !== true;
+      if (isOnItsWay(created)) {
+        const settle = requests.track?.(request.threadId) ?? (() => {});
+        yield* nextUpdate((run) => !isOnItsWay(run)).pipe(
+          Effect.ensuring(Effect.sync(settle)),
+          Effect.forkScoped,
+        );
+      }
+      // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
+      const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
+      if (onRunEndedWithoutStarting === undefined) return;
+      yield* nextUpdate((run) => ThreadManagementService.isTerminalRunStatus(run.status)).pipe(
+        Effect.flatMap((ended) =>
+          Option.isSome(ended) && ended.value.startedAt === null
+            ? onRunEndedWithoutStarting()
+            : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+    });
 
     const readContinuation = Effect.fn("ProviderContinuationService.readContinuation")(function* (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
@@ -264,7 +276,7 @@ export const layer = Layer.effectDiscard(
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
-          .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
+          .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
         yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
           Effect.catchTags({

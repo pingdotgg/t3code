@@ -80,7 +80,7 @@ const seedThread = (
 const seedRun = (
   projections: ProjectionStore.ProjectionStoreV2["Service"],
   threadId: ThreadId,
-  status: "running" | "completed",
+  status: "queued" | "running" | "completed",
 ) => {
   const runId = RunId.make(`run:${threadId}`);
   return projections.apply({
@@ -712,8 +712,13 @@ it.effect("waits for the run of a turn that the agent started on its own", () =>
     );
     const { release, settle } = yield* wakes.takeTracked!;
     release();
-    yield* seedRun(projections, endedThreadId, "running");
+    const started = wakes.track!(endedThreadId);
+    yield* seedRun(projections, endedThreadId, "queued");
     settle();
+    yield* call("reads", ended);
+    expect(acting.pollUnsafe()).toBeUndefined();
+    yield* seedRun(projections, endedThreadId, "running");
+    started();
     expect(yield* Fiber.join(acting)).toBe("ran");
     // The probe server's own queue is a stub.
   }).pipe(

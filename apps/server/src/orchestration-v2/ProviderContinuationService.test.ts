@@ -563,4 +563,51 @@ describe("ProviderContinuationService", () => {
       );
     }),
   );
+
+  it.effect("holds a waking agent's tools until a wake queued behind a closing run starts", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("dispatch:closing"),
+        threadId,
+        messageId: MessageId.make("message:closing"),
+        text: "Start the build",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const closing = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const wakeQueued = yield* awaitEvent(
+        (event) => event.type === "run.created" && event.payload.id !== closing.id,
+      );
+      yield* requests.offer({ threadId, providerThreadId, driver, detail: null });
+      yield* Fiber.join(wakeQueued);
+
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:closing-run"),
+            type: "run.updated",
+            threadId,
+            runId: closing.id,
+            occurredAt: now,
+            payload: { ...closing, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      while (true) {
+        const nextRun = requests.settled!(threadId);
+        if (nextRun === undefined) break;
+        yield* nextRun;
+      }
+      const wake = (yield* orchestrator.getThreadProjection(threadId)).runs[1];
+      assert.equal(wake?.status, "starting");
+    }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
+  );
 });
