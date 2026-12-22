@@ -3,6 +3,7 @@ import {
   Persistence,
   decodeOrDiscardOrchestrationCache,
   decodeStoredThreadSnapshot,
+  makeStoredServerConfigMemo,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -198,20 +199,16 @@ function tryFastDecodeStoredShell(
  * object through Schema (so newly added defaults apply after app updates) and reuses the already
  * validated provider catalog directly. Falls back to full Schema decoding on any mismatch.
  */
-function tryFastDecodeStoredServerConfig(
-  raw: string,
-  expectedEnvironmentId: EnvironmentId,
-): Option.Option<ServerConfig> | null {
+function tryFastDecodeStoredServerConfig(raw: string) {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || parsed.schemaVersion !== 1) return null;
     if (typeof parsed.environmentId !== "string") return null;
-    if (parsed.environmentId !== expectedEnvironmentId) return Option.none();
     const config = parsed.config;
     if (
       !isRecord(config) ||
       !isRecord(config.environment) ||
-      config.environment.environmentId !== expectedEnvironmentId ||
+      config.environment.environmentId !== parsed.environmentId ||
       typeof config.cwd !== "string" ||
       !Array.isArray(config.providers) ||
       !Array.isArray(config.keybindings) ||
@@ -222,11 +219,17 @@ function tryFastDecodeStoredServerConfig(
       return null;
     }
     config.settings = decodeServerSettings(config.settings);
-    return Option.some(config as unknown as ServerConfig);
+    return { environmentId: parsed.environmentId, config: config as unknown as ServerConfig };
   } catch {
     return null;
   }
 }
+
+const decodeServerConfigRecord = (raw: string) => {
+  const fast = tryFastDecodeStoredServerConfig(raw);
+  return fast === null ? decodeStoredServerConfig(raw) : Effect.succeed(fast);
+};
+
 const encodeProvider = Schema.encodeEffect(ServerProviders);
 type EncodedProviders = typeof ServerProviders.Encoded;
 const encodeServerConfigEnvelope = Schema.encodeEffect(
@@ -342,6 +345,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     yieldToHost: yieldToScrollIdle,
   });
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
+  const serverConfigMemo = makeStoredServerConfigMemo();
   const encodeThread = makeStoredThreadSnapshotEncoder({
     format: "compact",
     yieldToHost: yieldToScrollIdle,
@@ -437,21 +441,12 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       return remove(paths.thread(environmentId, threadId), "remove-thread");
     }),
     loadServerConfig: Effect.fn("NitroCache.loadServerConfig")((environmentId) =>
-      read(paths.serverConfig(environmentId), "load-server-config").pipe(
-        Effect.flatMap((raw) => {
-          if (raw === undefined) return Effect.succeedNone;
-          const fast = tryFastDecodeStoredServerConfig(raw, environmentId);
-          if (fast !== null) return Effect.succeed(fast);
-          return decodeOrDiscardOrchestrationCache(
-            decodeStoredServerConfig(raw).pipe(
-              Effect.map((stored) =>
-                stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
-              ),
-            ),
-            remove(paths.serverConfig(environmentId), "load-server-config"),
-          );
-        }),
-      ),
+      loadRecord({
+        path: paths.serverConfig(environmentId),
+        operation: "load-server-config",
+        decode: (raw) => serverConfigMemo.decode(environmentId, raw, decodeServerConfigRecord),
+        select: (config) => config,
+      }),
     ),
     saveServerConfig: Effect.fn("NitroCache.saveServerConfig")(function* (environmentId, config) {
       yield* waitForLaunchSettled;
@@ -462,6 +457,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         config,
       }).pipe(Effect.mapError(persistenceError("save-server-config")));
       yield* write(paths.serverConfig(environmentId), encoded, "save-server-config");
+      serverConfigMemo.remember(environmentId, encoded, config);
     }),
     // The trial has no git UI, so refs are never cached.
     loadVcsRefs: Effect.fn("NitroCache.loadVcsRefs")(() => Effect.succeedNone),
@@ -470,6 +466,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
     clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
       threadWriteOrder.clearEnvironment(environmentId);
+      serverConfigMemo.forget(environmentId);
       sharedQueryStore.clearEnvironment(environmentId);
       yield* Effect.promise(() => imageStore.clearEnvironment(environmentId));
       yield* remove(paths.environment(environmentId), "clear-environment");
