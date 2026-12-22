@@ -68,7 +68,7 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
     providerSessionId,
     awaitBackgroundTasks: (input: { readonly taskIds: ReadonlyArray<string> }) =>
       Effect.succeed({ matched: [...new Set(input.taskIds)].filter((id) => running.includes(id)) }),
-  } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
   const real = yield* Layer.build(
     ThreadManagementService.layer.pipe(
       Layer.provide(

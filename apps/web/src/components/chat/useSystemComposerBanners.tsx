@@ -1,6 +1,7 @@
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type EnvironmentId } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
@@ -73,6 +74,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const messages = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
+  const onRoute = useOwnerWindow() === window;
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
@@ -100,8 +102,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg("Could not reconnect environment")),
-          description: thrownErrorMessage(error, m) ?? m(msg("Failed to reconnect.")),
+          title: messages(msg("Could not reconnect environment")),
+          description: thrownErrorMessage(error, messages) ?? messages(msg("Failed to reconnect.")),
         }),
       );
     }
@@ -129,15 +131,17 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: m(msg("Could not disconnect server")),
-            description: thrownErrorMessage(error, m) ?? m(msg("Failed to disconnect.")),
+            title: messages(msg("Could not disconnect server")),
+            description:
+              thrownErrorMessage(error, messages) ?? messages(msg("Failed to disconnect.")),
           }),
         );
       }
       return;
     }
     // The disconnect can outlast the user's stay on this thread; leave wherever they went since.
-    if (router.latestLocation.pathname !== pathname) return;
+    // A thread pop-out is off the route, which shows another thread in the main window.
+    if (!onRoute || router.latestLocation.pathname !== pathname) return;
     void navigate({ to: "/", replace: true });
   };
   const handleDisconnectActiveEnvironmentStable = useStableCallback(

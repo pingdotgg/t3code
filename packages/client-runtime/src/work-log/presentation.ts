@@ -1,6 +1,7 @@
 import {
   isOrchestrationV2WorkActive,
   isToolLifecycleItemType,
+  type AssetImageDimensions,
   type AssetResource,
   type RuntimeItemStatus,
   type ToolActivitySource,
@@ -17,13 +18,16 @@ import {
   type T3McpToolSummaryAction,
 } from "@t3tools/shared/t3McpToolPresentation";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
   collectToolFilePaths,
+  fileChangeOperation,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
@@ -34,7 +38,7 @@ import {
   t3ToolResultIndicatesFailure,
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -66,6 +70,7 @@ type CompactionLabelItem = Pick<
 
 export function contextCompactionTokenCounts(
   item: CompactionLabelItem,
+  locale?: string,
 ): { readonly before: string; readonly after: string } | null {
   if (
     item.status === "running" ||
@@ -74,20 +79,94 @@ export function contextCompactionTokenCounts(
   ) {
     return null;
   }
-  return { before: formatTokens(item.beforeTokenCount), after: formatTokens(item.afterTokenCount) };
+  return {
+    before: formatTokens(item.beforeTokenCount, locale),
+    after: formatTokens(item.afterTokenCount, locale),
+  };
 }
 
-export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = mFallback): string {
+export function contextCompactionLabel(
+  item: CompactionLabelItem,
+  resolve: M = mSource,
+  locale?: string,
+): string {
   if (item.status === "failed") return resolve(msg("Context compaction failed"));
   if (item.status === "cancelled" || item.status === "interrupted")
     return resolve(msg("Context compaction stopped"));
   if (isOrchestrationV2WorkActive(item.status)) return resolve(msg("Compacting context"));
-  const tokens = contextCompactionTokenCounts(item);
+  const tokens = contextCompactionTokenCounts(item, locale);
   return tokens
     ? resolve(
         msg`Context compacted ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`,
       )
     : resolve(msg("Context compacted"));
+}
+
+export function providerErrorPresentation(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
+  resolve: M = mSource,
+  locale?: string,
+): { readonly label: string; readonly detail: string } {
+  if (item.retry === undefined) {
+    return {
+      label:
+        item.failure.class === "usage_limit"
+          ? resolve(msg("Usage limit reached"))
+          : item.title?.trim() || resolve(msg("Provider error")),
+      detail: item.failure.message,
+    };
+  }
+  const progress =
+    item.retry.maxAttempts === null
+      ? `${item.retry.attempt}`
+      : `${item.retry.attempt}/${item.retry.maxAttempts}`;
+  const counts = { progress, attempt: item.retry.attempt };
+  const label =
+    item.status === "running"
+      ? resolve(msg`Retrying provider (${{ progress }})`)
+      : item.status === "completed"
+        ? resolve(
+            msg`${plural(
+              { attempt: counts.attempt },
+              {
+                one: part`Provider recovered (${{ progress: counts.progress }} retry)`,
+                other: part`Provider recovered (${{ progress: counts.progress }} retries)`,
+              },
+            )}`,
+          )
+        : item.status === "failed"
+          ? item.failure.class === "usage_limit"
+            ? resolve(
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Usage limit reached after ${{ progress: counts.progress }} retry`,
+                    other: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
+              )
+            : resolve(
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Provider error after ${{ progress: counts.progress }} retry`,
+                    other: part`Provider error after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
+              )
+          : resolve(msg`Provider retry stopped (${{ progress }})`);
+  const retryDelay =
+    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
+      ? item.retry.retryDelayMs < 1_000
+        ? ` ${resolve(msg`Retrying in ${{ delay: item.retry.retryDelayMs }}ms.`)}`
+        : ` ${resolve(
+            msg`Retrying in ${{ delay: new Intl.NumberFormat(locale ?? "en-US", { maximumFractionDigits: 1, useGrouping: false }).format(item.retry.retryDelayMs / 1_000) }}s.`,
+          )}`
+      : "";
+  return {
+    label,
+    detail: `${item.failure.message}${retryDelay}`,
+  };
 }
 
 export interface WorkLogPresentationEntry {
@@ -255,16 +334,35 @@ function resolveT3McpToolPresentation(
 }
 
 export function liveActivityToolStatus(status: string | undefined, presentTense: boolean) {
-  if (status === "failed" || status === "declined" || status === "stopped" || status === "idle") {
+  if (
+    status === "completed" ||
+    status === "failed" ||
+    status === "declined" ||
+    status === "stopped" ||
+    status === "idle"
+  ) {
     return status;
   }
   if (presentTense || status === "inProgress") return "inProgress";
   return "completed";
 }
 
+export function workEntryCommandDescription(entry: WorkLogPresentationEntry, resolve: M) {
+  const item = entry.structuredPayload;
+  if (item?.type !== "command_execution") return undefined;
+  const label = item.description?.trim();
+  if (!label) return undefined;
+  const status = entry.toolLifecycleStatus;
+  if (status === "declined") return resolve(msg`Declined · ${{ label }}`);
+  if (status === "stopped") return resolve(msg`Stopped · ${{ label }}`);
+  if (status === "inProgress") return resolve(msg`Running · ${{ label }}`);
+  if (workEntryDisplayIndicatesToolFailure(entry)) return resolve(msg`Failed · ${{ label }}`);
+  return label;
+}
+
 export function genericCommandStatusLabel(
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   return resolve(
     status === "inProgress"
@@ -287,7 +385,7 @@ export function commandlessCommandLabel(
     "itemType" | "command" | "toolTitle" | "label" | "structuredPayload"
   >,
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (entry.itemType !== "command_execution" || entry.command?.trim()) return null;
   // The provider's own title, before a client substitutes its translated fallback.
@@ -305,7 +403,7 @@ export function resolveWorkEntryToolPresentation(
     "label" | "toolTitle" | "toolData" | "toolLifecycleStatus" | "structuredPayload"
   >,
   fallbackStatus?: "inProgress" | "completed",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const definition = resolveT3McpToolDefinition(
     workEntryToolName(entry),
@@ -407,6 +505,12 @@ export function workEntryDisplayIndicatesToolFailure(entry: WorkLogPresentationE
   ));
 }
 
+export function isCommandCompletion(item: OrchestrationV2TurnItem | undefined): boolean {
+  return (
+    item?.type === "notification" && item.source.kind === "command" && item.outcome === "completed"
+  );
+}
+
 export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEntry): boolean {
   return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
 }
@@ -434,6 +538,38 @@ function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean
     (entry.itemType === "web_search" &&
       /\bgrep\b/i.test(normalizeCompactToolLabel(entry.toolTitle ?? entry.label)))
   );
+}
+
+export function workEntryFileAction(entry: WorkLogPresentationEntry) {
+  const item = entry.structuredPayload;
+  if (item?.type !== "file_change") return undefined;
+  const action = fileChangeOperation(item);
+  return action === "create" || action === "edit" ? action : undefined;
+}
+
+export function workEntryFileLabel(
+  entry: WorkLogPresentationEntry,
+  resolve: M,
+  label = entry.changedFiles?.[0],
+): string | undefined {
+  const action = workEntryFileAction(entry);
+  if (!action || !label) return undefined;
+  const status = entry.toolLifecycleStatus;
+  if (status === "declined") return resolve(msg`Declined · ${{ path: label }}`);
+  if (status === "stopped") return resolve(msg`Stopped · ${{ path: label }}`);
+  if (status === "failed")
+    return action === "create"
+      ? resolve(msg`Failed to create ${{ label }}`)
+      : resolve(msg`Failed to edit ${{ label }}`);
+  if (status === "inProgress")
+    return action === "create"
+      ? resolve(msg`Creating ${{ label }}`)
+      : resolve(msg`Editing ${{ label }}`);
+  if (status === "completed")
+    return action === "create"
+      ? resolve(msg`Created ${{ label }}`)
+      : resolve(msg`Edited ${{ label }}`);
+  return undefined;
 }
 
 export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
@@ -503,6 +639,14 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
     : viewedImagePathOf(entry);
 }
 
+/** The size the image's tool call recorded, used until the asset URL brings the file's own. */
+export function workEntryViewedImageDimensions(
+  entry: WorkLogPresentationEntry,
+): AssetImageDimensions | undefined {
+  const item = entry.structuredPayload;
+  return item?.type === "dynamic_tool" ? item.viewedImageDimensions : undefined;
+}
+
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??
@@ -522,35 +666,34 @@ export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
+  readonly dimensions?: AssetImageDimensions;
 }
 
 /** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
-  const pendingByPath = new Map<string, boolean>();
+  const imagesByPath = new Map<string, ViewedImage>();
   for (const entry of entries) {
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";
-    pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
+    const earlier = imagesByPath.get(path);
+    const dimensions = workEntryViewedImageDimensions(entry) ?? earlier?.dimensions;
+    imagesByPath.set(path, {
+      path,
+      pending: (earlier?.pending ?? true) && pending,
+      ...(dimensions ? { dimensions } : {}),
+    });
   }
-  return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
+  return [...imagesByPath.values()];
 }
 
 export interface ViewedImageAsset {
   readonly resource: Extract<AssetResource, { readonly _tag: "media-file" }>;
   readonly alt: string;
   readonly srcFragment: string;
-}
-
-/**
- * A tool reports the literal path it read, not a markdown destination. Escape what markdown
- * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
- */
-export function viewedImageMarkdownSource(path: string): string {
-  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
 export function resolveViewedImageAsset(
@@ -763,12 +906,11 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
   }
 }
 
-function joinClauses(items: ReadonlyArray<string>, resolve: M): string {
-  if (items.length < 2) return items[0] ?? "";
+function joinClauses(items: ReadonlyArray<string>, resolve: M, locale = "en"): string {
   if (items.length === 2) {
     return resolve(msg`${{ first: items[0]! }} and ${{ second: items[1]! }}`);
   }
-  return resolve(msg`${{ items: items.slice(0, -1).join(", ") }}, and ${{ last: items.at(-1)! }}`);
+  return formatConjunctionList(items, locale, resolve);
 }
 
 function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
@@ -818,6 +960,8 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "project-clone":
     case "environment-update":
     case "theme-set":
+    case "widget-set":
+    case "widget-delete":
     case "mcp-server-update":
     case "mcp-server-remove":
     case "attachment-prepare":
@@ -826,23 +970,26 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
       return 0;
     case "other":
     case "update":
+    case "tool-search":
       return 2;
     default:
       return 1;
   }
 }
 
-// An approval answers another step in the group; counting it would add a phantom "used 1 tool".
+// Approvals and completion notices report on other steps, so counting them inflates the total.
 function summarizedSteps(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ReadonlyArray<WorkLogPresentationEntry> {
-  const steps = entries.filter((entry) => entry.itemType !== "approval_request");
+  const steps = entries.filter(
+    (entry) => entry.itemType !== "approval_request" && entry.itemType !== "notification",
+  );
   return steps.length > 0 ? steps : entries;
 }
 
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale?: string,
 ): {
   summary: string;
@@ -906,7 +1053,7 @@ export function summarizeToolGroup(
   if (sources.size > 0) {
     const sourceValues = [...sources.values()];
     const sourceNames = [...new Set(sourceValues.map((source) => source.name))];
-    const names = joinClauses(sourceNames, resolve);
+    const names = joinClauses(sourceNames, resolve, locale);
     const allIntegrations = sourceValues.every((source) => source.kind === "integration");
     labels.unshift(
       allIntegrations
@@ -952,7 +1099,7 @@ export function summarizeToolGroup(
       ? label
       : label.charAt(0).toLowerCase() + label.slice(1),
   );
-  const summary = joinClauses(sentenceLabels, resolve);
+  const summary = joinClauses(sentenceLabels, resolve, locale);
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
 }
 
@@ -986,6 +1133,7 @@ export function toolGroupSummaryKind(
 const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
+const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
@@ -993,9 +1141,10 @@ const isPathSeparator = (char: string) => char === "/" || char === "\\";
 // `**/*.ts, **/foo/** and dist/**` is three globs.
 function stripBoldMarkers(text: string): string {
   if (!text.includes("**")) return text;
-  const codeSpans = [...text.matchAll(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g)].map(
+  const codeSpans = [...text.matchAll(codeSpanPattern)].map(
     (match) => [match.index, match.index + match[0].length] as const,
   );
+  let codeSpan = 0;
   const removed = new Set<number>();
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
@@ -1020,7 +1169,8 @@ function stripBoldMarkers(text: string): string {
   for (const match of text.matchAll(/(?<!\*)\*{2,3}(?!\*)/g)) {
     const index = match.index;
     const end = index + match[0].length;
-    if (codeSpans.some(([start, stop]) => index > start && index < stop)) continue;
+    while (codeSpan < codeSpans.length && codeSpans[codeSpan]![1] <= index) codeSpan++;
+    if (codeSpan < codeSpans.length && index > codeSpans[codeSpan]![0]) continue;
     if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
     scanned = end;
     const prev = text[index - 1] ?? "";
@@ -1064,20 +1214,93 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
-export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  const text = stripBoldMarkers(
-    (heading ?? markdown)
-      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
-      .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
-  )
+// Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:
+// retrying from each one is quadratic.
+const unlinkedText = (markdown: string) =>
+  markdown
+    .replace(
+      /!?\[([^\]]*)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
+      (match, label: string, destination?: string) => (destination === undefined ? match : label),
+    )
+    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
+
+const plainText = (unlinked: string) =>
+  stripBoldMarkers(unlinked)
     .replace(/`+|~~/g, "")
     .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (heading !== undefined) return text;
+    .replace(/\s+/g, " ");
+
+const maxThoughtPrefix = 1024;
+
+function firstSentence(text: string): string | undefined {
   // CJK sentences end in full-width marks with no space after them.
   const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
-  return end ? text.slice(0, end.index + end[0].length) : text;
+  return end ? text.slice(0, end.index + end[0].length) : undefined;
+}
+
+const leadingHeadingPattern = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
+const headingLinePattern = /^ {0,3}\*\*([^*\r\n]+)\*\*[ \t]*\r?$/;
+const fenceLinePattern = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})+)? {0,3}(`{3,}|~{3,})/;
+
+// Some providers concatenate every `**Heading**` section of a thought into one reasoning item;
+// track the newest completed heading outside fenced code blocks.
+function latestThoughtHeading(markdown: string): string | undefined {
+  let heading = leadingHeadingPattern.exec(markdown)?.[1];
+  if (heading === undefined) return undefined;
+  let fence: { marker: string; indent: number } | undefined;
+  let lineStart = 0;
+  let lineEnd = markdown.indexOf("\n");
+  // Skip the final unterminated line: it may still be streaming (`**Note:**` before ` more text`).
+  while (lineEnd !== -1) {
+    const line = markdown.slice(lineStart, lineEnd);
+    // A list item's fence ends when a nonblank line leaves the item.
+    if (fence?.indent && line.slice(0, fence.indent).trim()) fence = undefined;
+    const content = line.slice(fence?.indent ?? 0);
+    const match = fenceLinePattern.exec(content);
+    if (match) {
+      const marker = match[2]!;
+      const indent = match[1]?.length ?? 0;
+      const info = content.slice(match[0].length);
+      if (!fence) {
+        if (marker[0] === "~" || !info.includes("`")) fence = { marker, indent };
+      } else if (!indent && marker.startsWith(fence.marker) && info.trim() === "") {
+        fence = undefined;
+      }
+    } else if (!fence) {
+      heading = headingLinePattern.exec(line)?.[1] ?? heading;
+    }
+    lineStart = lineEnd + 1;
+    lineEnd = markdown.indexOf("\n", lineStart);
+  }
+  return heading;
+}
+
+export function liveThoughtLine(detail: string, sliceSource?: (text: string) => string): string {
+  const heading = latestThoughtHeading(detail);
+  const source = heading ?? detail;
+  const markdown = sliceSource ? sliceSource(source) : source;
+  if (heading !== undefined) return plainText(unlinkedText(markdown)).trim();
+  // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
+  // length, until one shows the first sentence. Only links and code spans reach across a blank
+  // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix
+  // that fails this costs a full parse on top, so prefixes stay short enough for that to be cheap.
+  const blankLine = /\n[ \t]*\n/g;
+  while (
+    blankLine.exec(markdown) &&
+    blankLine.lastIndex <= maxThoughtPrefix &&
+    blankLine.lastIndex * 2 < markdown.length
+  ) {
+    const prefix = markdown.slice(0, blankLine.lastIndex);
+    blankLine.lastIndex *= 2;
+    if (!/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
+    const unlinked = unlinkedText(prefix);
+    if (unlinked.includes("[")) continue;
+    // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
+    if (unlinked.includes("**") && unlinked.replace(codeSpanPattern, "").includes("`")) continue;
+    const sentence = firstSentence(plainText(unlinked).trimStart());
+    if (sentence !== undefined) return sentence;
+  }
+  const text = plainText(unlinkedText(markdown)).trim();
+  return firstSentence(text) ?? text;
 }

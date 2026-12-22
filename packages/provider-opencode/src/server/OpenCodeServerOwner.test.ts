@@ -50,7 +50,7 @@ const makeRuntime = Effect.gen(function* () {
       }),
     connectToOpenCodeServer: unusedRuntimeMethod,
     runOpenCodeCommand: unusedRuntimeMethod,
-    createOpenCodeSdkClient: () => ({}) as never,
+    createOpenCodeSdkClient: () => Effect.succeed({} as never),
     loadOpenCodeInventory: unusedRuntimeMethod,
     loadOpenCodeSkills: unusedRuntimeMethod,
   };
@@ -159,7 +159,7 @@ it.effect("replaces a dead cached process before its exit watcher runs", () =>
         }),
       connectToOpenCodeServer: unusedRuntimeMethod,
       runOpenCodeCommand: unusedRuntimeMethod,
-      createOpenCodeSdkClient: () => ({}) as never,
+      createOpenCodeSdkClient: () => Effect.succeed({} as never),
       loadOpenCodeInventory: unusedRuntimeMethod,
       loadOpenCodeSkills: unusedRuntimeMethod,
     };
@@ -212,7 +212,7 @@ it.effect("cleans up an interrupted startup and allows a retry", () =>
         }),
       connectToOpenCodeServer: unusedRuntimeMethod,
       runOpenCodeCommand: unusedRuntimeMethod,
-      createOpenCodeSdkClient: () => ({}) as never,
+      createOpenCodeSdkClient: () => Effect.succeed({} as never),
       loadOpenCodeInventory: unusedRuntimeMethod,
       loadOpenCodeSkills: unusedRuntimeMethod,
     };

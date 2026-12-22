@@ -2,7 +2,8 @@ import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { isMacPlatform } from "~/lib/utils";
 import "~/index.css";
 
 // Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
@@ -81,10 +82,12 @@ import LargeTextViewer from "./LargeTextViewer";
 import { MermaidFilePreview } from "./MermaidFilePreview";
 import JSZip from "jszip";
 import BinaryViewer from "./BinaryViewer";
+import demoDmgUrl from "../../../test/fixtures/disk-images/demo.dmg?url";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import { ToastProvider } from "~/components/ui/toast";
+import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
@@ -152,6 +155,229 @@ describe("bounded binary previews", () => {
       expect(rows()).toEqual(["a"]);
     } finally {
       URL.revokeObjectURL(src);
+    }
+  });
+
+  it("lays out right-to-left archive entry names right to left", async () => {
+    const src = URL.createObjectURL(
+      await new JSZip()
+        .file("דוח שנתי מפורט לשנה הקודמת.txt", "שלום")
+        .file("readme.txt", "hello")
+        .generateAsync({ type: "blob" }),
+    );
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="docs.zip" kind="archive" />);
+      const names = () => [
+        ...screen.container.querySelectorAll<HTMLSpanElement>("tbody button > span"),
+      ];
+      await vi.waitFor(() => expect(names()).toHaveLength(2), 10_000);
+      const hebrew = names().find((name) => name.textContent?.startsWith("דוח"))!;
+      expect(hebrew.getAttribute("dir")).toBe("rtl");
+      await act(() => hebrew.closest("button")!.click());
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector("pre")?.textContent).toBe("שלום"),
+      );
+      const heading = [...screen.container.querySelectorAll("span")].find(
+        (span) => span.textContent === "דוח שנתי מפורט לשנה הקודמת.txt",
+      );
+      expect(heading?.getAttribute("dir")).toBe("rtl");
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("opens archive folders at the top of their list", async () => {
+    const zip = new JSZip();
+    for (let i = 0; i < 60; i++) {
+      zip.file(`root-${String(i).padStart(2, "0")}.txt`, "root");
+      zip.file(`z/inner-${String(i).padStart(2, "0")}.txt`, "inner");
+    }
+    const src = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
+    try {
+      await using screen = await render(
+        <div className="flex h-[300px] flex-col">
+          <BinaryViewer src={src} name="deep.zip" kind="archive" />
+        </div>,
+      );
+      const list = () => screen.container.querySelector("tbody")!.closest<HTMLElement>("div")!;
+      const button = (name: string) =>
+        [...screen.container.querySelectorAll<HTMLButtonElement>("tbody button")].find(
+          (candidate) => candidate.textContent === name,
+        )!;
+      await vi.waitFor(() => expect(button("z")).toBeDefined(), 10_000);
+      list().scrollTop = list().scrollHeight;
+      expect(list().scrollTop).toBeGreaterThan(0);
+      await act(() => button("z").click());
+      await vi.waitFor(() => expect(button("inner-00.txt")).toBeDefined());
+      expect(list().scrollTop).toBe(0);
+      list().scrollTop = list().scrollHeight;
+      expect(list().scrollTop).toBeGreaterThan(0);
+      await act(() =>
+        screen.container.querySelector<HTMLButtonElement>('[aria-label="Parent folder"]')!.click(),
+      );
+      expect(button("z")).toBeDefined();
+      expect(list().scrollTop).toBe(0);
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("cancels an in-flight disk image member read when leaving it", async () => {
+    const transform = async (bytes: Uint8Array<ArrayBuffer>, stream: GenericTransformStream) =>
+      new Uint8Array(
+        await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer(),
+      );
+    const toBase64 = (bytes: Uint8Array) =>
+      btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+    const demo = new Uint8Array(await (await fetch(demoDmgUrl)).arrayBuffer());
+    const rawFiles = await transform(
+      demo.slice(5774, 5774 + 235),
+      new DecompressionStream("deflate"),
+    );
+    // Split demo.dmg's shared data chunk so Info.plist and Demo occupy separate uncached ranges.
+    const fileChunks = await Promise.all(
+      [0, 1, 2, 3].map((index) =>
+        transform(
+          rawFiles.slice(index * 4096, (index + 1) * 4096),
+          new CompressionStream("deflate"),
+        ),
+      ),
+    );
+    const parts = [demo.subarray(6402, 6402 + 5511), ...fileChunks];
+    const offsets: number[] = [];
+    let offset = 0;
+    for (const part of parts) {
+      offsets.push(offset);
+      offset += part.length;
+    }
+    const chunks = [
+      [0x80000005, 0, 2010, offsets[0]!, parts[0]!.length],
+      [0, 2010, 1686, 0, 0],
+      ...fileChunks.map(
+        (chunk, index) =>
+          [0x80000005, 3696 + index * 8, 8, offsets[index + 1]!, chunk.length] as const,
+      ),
+      [0xffffffff, 3728, 0, 0, 0],
+    ] as const;
+    const table = new Uint8Array(204 + chunks.length * 40);
+    const tableView = new DataView(table.buffer);
+    table.set(new TextEncoder().encode("mish"));
+    tableView.setUint32(4, 1);
+    tableView.setBigUint64(16, 3728n);
+    tableView.setUint32(200, chunks.length);
+    chunks.forEach(([type, start, count, chunkOffset, length], index) => {
+      const at = 204 + index * 40;
+      tableView.setUint32(at, type);
+      tableView.setBigUint64(at + 8, BigInt(start));
+      tableView.setBigUint64(at + 16, BigInt(count));
+      tableView.setBigUint64(at + 24, BigInt(chunkOffset));
+      tableView.setBigUint64(at + 32, BigInt(length));
+    });
+    const plist = new TextEncoder().encode(
+      `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>resource-fork</key><dict><key>blkx</key><array><dict><key>CFName</key><string>disk image (Apple_HFS : 0)</string><key>Data</key><data>${toBase64(table)}</data></dict></array></dict></dict></plist>`,
+    );
+    const trailer = new Uint8Array(512);
+    const trailerView = new DataView(trailer.buffer);
+    trailer.set(new TextEncoder().encode("koly"));
+    trailerView.setUint32(4, 4);
+    trailerView.setUint32(8, 512);
+    trailerView.setBigUint64(32, BigInt(offset));
+    trailerView.setBigUint64(216, BigInt(offset));
+    trailerView.setBigUint64(224, BigInt(plist.length));
+    trailerView.setBigUint64(492, 3728n);
+    const image = new Uint8Array(offset + plist.length + trailer.length);
+    let cursor = 0;
+    for (const part of [...parts, plist, trailer]) {
+      image.set(part, cursor);
+      cursor += part.length;
+    }
+    const infoRange = `bytes=${offsets[2]!}-${offsets[2]! + fileChunks[1]!.length - 1}`;
+
+    const session = cdp();
+    let heldNetworkId: string | undefined;
+    const failed = vi.fn();
+    const onAttached = (event: { sessionId: string }) => {
+      void session
+        .send("Target.sendMessageToTarget", {
+          sessionId: event.sessionId,
+          message: JSON.stringify({ id: 1, method: "Network.enable" }),
+        })
+        .catch(() => undefined);
+    };
+    const onTargetMessage = (event: { message: string }) => {
+      const parsed = JSON.parse(event.message) as { method?: string; params?: unknown };
+      if (parsed.method === "Network.loadingFailed") failed(parsed.params);
+    };
+    const onPaused = (event: {
+      requestId: string;
+      networkId?: string;
+      request: { headers: Record<string, string> };
+    }) => {
+      const range = event.request.headers.Range ?? event.request.headers.range ?? "";
+      if (range === infoRange) {
+        heldNetworkId = event.networkId;
+        return;
+      }
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (!match) return;
+      const start = match[1] ? Number(match[1]) : image.length - Number(match[2]);
+      const end = match[1] && match[2] ? Number(match[2]) : image.length - 1;
+      const slice = image.subarray(start, end + 1);
+      void session
+        .send("Fetch.fulfillRequest", {
+          requestId: event.requestId,
+          responseCode: 206,
+          responseHeaders: [
+            { name: "Content-Range", value: `bytes ${start}-${end}/${image.length}` },
+            { name: "Content-Length", value: String(slice.length) },
+          ],
+          body: toBase64(slice),
+        })
+        .catch(() => undefined);
+    };
+    session.on("Target.attachedToTarget", onAttached);
+    session.on("Target.receivedMessageFromTarget", onTargetMessage);
+    session.on("Fetch.requestPaused", onPaused);
+    try {
+      await session.send("Target.setAutoAttach", {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: false,
+      });
+      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/split-demo.dmg" }] });
+      await using screen = await render(
+        <BinaryViewer src="/split-demo.dmg" name="split-demo.dmg" kind="archive" />,
+      );
+      await vi.waitFor(
+        () => expect(screen.getByRole("button", { name: "Demo.app" }).query()).not.toBeNull(),
+        10_000,
+      );
+      await screen.getByRole("button", { name: "Demo.app" }).click();
+      await screen.getByRole("button", { name: "Contents" }).click();
+      await screen.getByRole("button", { name: "Info.plist" }).click();
+      await vi.waitFor(() => expect(heldNetworkId).toBeDefined());
+      await screen.getByRole("button", { name: "Back to archive" }).click();
+      await vi.waitFor(() =>
+        expect(failed).toHaveBeenCalledWith(
+          expect.objectContaining({ requestId: heldNetworkId, canceled: true }),
+        ),
+      );
+      await screen.getByRole("button", { name: "MacOS" }).click();
+      await screen.getByRole("button", { name: "Demo" }).click();
+      await vi.waitFor(
+        () => expect(screen.container.querySelector("pre")?.textContent).toContain("#!/bin/sh"),
+        10_000,
+      );
+    } finally {
+      session.off("Target.attachedToTarget", onAttached);
+      session.off("Target.receivedMessageFromTarget", onTargetMessage);
+      session.off("Fetch.requestPaused", onPaused);
+      await session.send("Fetch.disable");
+      await session.send("Target.setAutoAttach", {
+        autoAttach: false,
+        waitForDebuggerOnStart: false,
+        flatten: false,
+      });
     }
   });
 
@@ -371,6 +597,122 @@ describe("large text preview recovery", () => {
       URL.revokeObjectURL(changed);
     }
   });
+
+  it("reloads page 1 after the first worker meta reports fewer than a full page", async () => {
+    const src = "https://example.test/gb18030-chunked.txt";
+    const encoder = new TextEncoder();
+    const gbWord = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]);
+    const encodeLine = (index: number) => {
+      const prefix = encoder.encode(`row-${String(index).padStart(3, "0")} `);
+      const line = new Uint8Array(prefix.length + gbWord.length * 12 + 1);
+      line.set(prefix);
+      for (let i = 0; i < 12; i++) line.set(gbWord, prefix.length + i * gbWord.length);
+      line[line.length - 1] = 0x0a;
+      return line;
+    };
+    const concat = (parts: Uint8Array[]) => {
+      const total = parts.reduce((sum, part) => sum + part.length, 0);
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const part of parts) {
+        out.set(part, offset);
+        offset += part.length;
+      }
+      return out;
+    };
+    const firstChunk = concat(Array.from({ length: 10 }, (_, i) => encodeLine(i)));
+    const secondChunk = concat(Array.from({ length: 110 }, (_, i) => encodeLine(i + 10)));
+    const full = concat([firstChunk, secondChunk]);
+    const realFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== src) return realFetch(input, init);
+        return new Response(full, {
+          status: 206,
+          headers: {
+            "content-length": String(full.length),
+            "content-range": `bytes 0-${full.length - 1}/${full.length}`,
+          },
+        });
+      }),
+    );
+    const workerUrls: string[] = [];
+    const NativeWorker = Worker;
+    let firstMetaSeen = false;
+    let indexed = false;
+    using _worker = stubGlobal(
+      "Worker",
+      class extends NativeWorker {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          const target = String(url);
+          const wrapperUrl = URL.createObjectURL(
+            new Blob(
+              [
+                `const queued = [];
+const forward = (event) => queued.push(event);
+self.addEventListener("message", forward);
+const realFetch = self.fetch.bind(self);
+const firstChunk = new Uint8Array(${JSON.stringify([...firstChunk])});
+const secondChunk = new Uint8Array(${JSON.stringify([...secondChunk])});
+self.fetch = async (input, init) => {
+  if (String(input) !== ${JSON.stringify(src)}) return realFetch(input, init);
+  let sent = 0;
+  return new Response(
+    new ReadableStream({
+      pull(controller) {
+        if (sent === 0) controller.enqueue(firstChunk);
+        else if (sent === 1) controller.enqueue(secondChunk);
+        else controller.close();
+        sent++;
+      },
+    }),
+    {
+      status: 200,
+      headers: { "content-length": String(firstChunk.length + secondChunk.length) },
+    },
+  );
+};
+await import(${JSON.stringify(target)});
+self.removeEventListener("message", forward);
+for (const event of queued) self.dispatchEvent(new MessageEvent("message", { data: event.data }));`,
+              ],
+              { type: "text/javascript" },
+            ),
+          );
+          workerUrls.push(wrapperUrl);
+          super(wrapperUrl, options);
+          this.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
+            if (event.data.type !== "meta") return;
+            if (!firstMetaSeen && event.data.count <= 32) firstMetaSeen = true;
+            if (event.data.complete) indexed = true;
+          });
+        }
+      },
+    );
+    try {
+      await using screen = await render(
+        <div style={{ display: "flex", flexDirection: "column", height: 400, width: 600 }}>
+          <LargeTextViewer name="gb18030-chunked.txt" src={src} delimiter={null} />
+        </div>,
+      );
+      await vi.waitFor(() => expect(firstMetaSeen && indexed).toBe(true), { timeout: 10_000 });
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("120 lines"));
+      const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+      await act(() => {
+        viewport.scrollTop = 32 * 29;
+        viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
+      });
+      await vi.waitFor(() => {
+        const row = screen.container.querySelector('[data-preview-row="32"]')?.textContent ?? "";
+        expect(row).toContain("row-032 ");
+        expect(row).toContain("中文");
+        expect(row).not.toContain("\uFFFD");
+      });
+    } finally {
+      for (const workerUrl of workerUrls) URL.revokeObjectURL(workerUrl);
+    }
+  });
 });
 describe("standalone Mermaid previews", () => {
   it.each([
@@ -415,6 +757,24 @@ describe("document output sanitization", () => {
   });
 });
 
+it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async () => {
+  await using screen = await render(
+    <DocumentPages
+      html={`<ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Outer</p><ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>Inner</p></li></ol></li></ol>`}
+      name="Lists"
+      output
+    />,
+  );
+  const frame = screen.container.querySelector("iframe")!;
+  const item = (format: string) =>
+    frame.contentDocument?.querySelector(`li[data-odf-format="${format}"]`);
+  await vi.waitFor(() => expect(item("1")).toBeTruthy());
+  const counter = (format: string) =>
+    frame.contentWindow!.getComputedStyle(item(format)!).getPropertyValue("--odf-counter");
+  expect(counter("i")).toBe("lower-roman");
+  expect(counter("1")).toBe("decimal");
+});
+
 it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
   const cells = "<td>wide column</td>".repeat(60);
   await using screen = await render(
@@ -436,6 +796,39 @@ it("grows a wide output by the horizontal scrollbar its frame paints", async () 
   // Wider than the body's 860px cap, so only the root element resizes.
   frame.parentElement!.style.width = "1000px";
   await vi.waitFor(() => expect(frame.style.height).toBe(height(10)));
+});
+
+it("cancels a sent video's pending download when its preview closes", async () => {
+  const session = cdp();
+  const paused = vi.fn<(event: { networkId?: string }) => void>();
+  const failed = vi.fn();
+  session.on("Fetch.requestPaused", paused);
+  session.on("Network.loadingFailed", failed);
+  await session.send("Network.enable");
+  refresh.mockReset().mockResolvedValue("/pending-attachment.mp4");
+  try {
+    await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-attachment.mp4" }] });
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="clip.mp4"
+        mimeType="video/mp4"
+        sizeBytes={1_000_000}
+        asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "clip" }}
+      />,
+    );
+    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+    const requestId = paused.mock.calls[0]![0].networkId;
+    expect(requestId).toBeDefined();
+    await screen.unmount();
+    await vi.waitFor(() =>
+      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true })),
+    );
+  } finally {
+    session.off("Fetch.requestPaused", paused);
+    session.off("Network.loadingFailed", failed);
+    await session.send("Fetch.disable");
+    await session.send("Network.disable");
+  }
 });
 
 it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {
@@ -460,6 +853,38 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
   }
 });
 
+it("stays in HTML source mode when the file cannot be decoded", async () => {
+  const file = new File(["<p>hello</p>\0"], "page.html", { type: "text/html" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name={file.name}
+      mimeType={file.type}
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  await screen.getByRole("button", { name: "Show HTML source" }).click();
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.container.querySelector("iframe")).toBeNull();
+  await screen.getByRole("button", { name: "Show rendered page" }).click();
+  await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
+});
+
+it.each([
+  ["NOTICE.doc", "application/octet-stream"],
+  ["report.xls", "application/vnd.ms-excel"],
+] as const)("keeps binary %s out of the text viewer", async (name, mimeType) => {
+  // Word and Excel both use the OLE compound file header.
+  const header = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
+  const file = new File([header], name, { type: mimeType });
+  await using screen = await render(
+    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+  );
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy contents" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" }).query()).toBeNull();
+});
+
 it.each(["draft", "thread"] as const)(
   "reads an unknown-size %s workspace file instead of treating it as empty",
   async (source) => {
@@ -481,16 +906,27 @@ it.each(["draft", "thread"] as const)(
               : { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/binary.txt" },
         }}
       />,
+      { locale: "de" },
     );
-    await vi.waitFor(() =>
-      expect(screen.container.textContent).toContain(
-        "This file contains binary data and cannot be shown as text.",
-      ),
-    );
+    await expect.element(screen.getByText("Diese Datei enthält Binärdaten.")).toBeVisible();
     expect(fetch).toHaveBeenCalled();
-    expect(screen.container.textContent).not.toContain("This file is empty.");
   },
 );
+
+it("lays a long right-to-left attachment name out right to left in the header", async () => {
+  const name = "تقرير المبيعات للربع الأول من السنة المالية الحالية مع ملاحظات الفريق.txt";
+  const file = new Blob(["hello\n"], { type: "text/plain" });
+  await using screen = await render(
+    <div style={{ display: "flex", width: 360 }}>
+      <AttachmentFilePreview name={name} mimeType="text/plain" sizeBytes={file.size} file={file} />
+    </div>,
+  );
+  const title = screen.container.querySelector<HTMLElement>('[aria-current="page"]')!;
+  expect(title.textContent).toBe(name);
+  // The name is cut, so its direction decides which end stays visible.
+  expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+  expect(getComputedStyle(title).direction).toBe("rtl");
+});
 
 it("refreshes authorization and retries a failed streamed attachment", async () => {
   const bad = URL.createObjectURL(new Blob(["invalid\0text"]));
@@ -547,6 +983,7 @@ it("reports a denied clipboard write when copying an attached file's contents", 
   using write = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
+  using _execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
   await screen.getByRole("button", { name: "Copy contents" }).click();
   await expect.element(page.getByText("Could not copy file")).toBeVisible();
   expect(write).toHaveBeenCalledWith("attached notes\n");
@@ -571,19 +1008,38 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it.each([["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 columns ·"]] as const)(
-  "labels the counts of %s in the status line",
-  async (name, mimeType, text, label) => {
-    const file = new Blob([text], { type: mimeType });
-    await using screen = await render(
-      <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
-    );
-    const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-    // A cold large-text worker can take longer than waitFor's default to boot on CI.
-    await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
-    expect(status()).toContain(label);
-  },
-);
+it("copies offscreen CSV rows with Select All on a non-Latin layout", async () => {
+  const text = "name,count\n" + Array.from({ length: 500 }, (_, i) => `item,${i}`).join("\n");
+  await using screen = await render(<LargeTextViewer name="items.csv" text={text} delimiter="," />);
+  const table = await vi.waitFor(() => {
+    const node = screen.container.querySelector('[role="table"]');
+    expect(node).not.toBeNull();
+    return node!;
+  });
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const init = { bubbles: true, cancelable: true, code: "KeyA", ...mod };
+  // On AZERTY this physical key types Q and must not select the file.
+  expect(table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "q" }))).toBe(true);
+  table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "ф" }));
+  const clipboardData = new DataTransfer();
+  const copy = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData });
+  expect(table.dispatchEvent(copy)).toBe(false);
+  expect(clipboardData.getData("text/plain")).toBe(text);
+});
+
+it.each([
+  ["two.csv", "text/csv"],
+  ["report.CSV", "application/vnd.ms-excel"],
+] as const)("labels the counts of %s in the status line", async (name, mimeType) => {
+  const file = new Blob(["name,count\nAda,1\nGrace,2\n"], { type: mimeType });
+  await using screen = await render(
+    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+  );
+  const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+  // A cold large-text worker can take longer than waitFor's default to boot on CI.
+  await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
+  expect(status()).toContain("2 rows · 2 columns ·");
+});
 
 it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment", async (kind) => {
   const bad = URL.createObjectURL(new Blob(["invalid"]));
@@ -648,8 +1104,10 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
       file={file}
     />,
   );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
+  // The first laid-out diagram loads Mermaid's layout chunks, which can take over a second on a slow runner.
+  await vi.waitFor(
+    () => expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
+    { timeout: 10_000 },
   );
   await screen.getByRole("button", { name: "Expand diagram" }).click();
   await vi.waitFor(() => {
@@ -705,6 +1163,52 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await expect.element(find).not.toBeInTheDocument();
   expect(marked()).toBeNull();
   await expect.element(screen.getByRole("button", { name: "Show markdown source" })).toHaveFocus();
+});
+
+it("pages a rendered Markdown attachment with Space and Shift+Space instead of typing into the composer", async () => {
+  const file = new Blob(
+    [Array.from({ length: 40 }, (_, i) => `## Section ${i + 1}\n\nText.\n`).join("\n")],
+    { type: "text/markdown" },
+  );
+  const typed: string[] = [];
+  const redirect = (event: KeyboardEvent) => {
+    if (!shouldTypeToFocusComposer(event)) return;
+    event.preventDefault();
+    typed.push(event.key);
+  };
+  await using screen = await render(
+    <div data-preview-panel-mode="inline" className="flex h-[400px]">
+      <AttachmentFilePreview
+        name="long.md"
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  window.addEventListener("keydown", redirect, true);
+  using _redirect = {
+    [Symbol.dispose]: () => window.removeEventListener("keydown", redirect, true),
+  };
+  await expect.element(screen.getByText("Section 1", { exact: true })).toBeVisible();
+  const scroller = screen.container
+    .querySelector<HTMLElement>("[data-markdown-find-row]")!
+    .closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  await userEvent.click(screen.getByText("Section 1", { exact: true }));
+  // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
+  const settled = new Promise((resolve) =>
+    scroller.addEventListener("scrollend", resolve, { once: true }),
+  );
+  await userEvent.keyboard(" ");
+  expect(typed).toEqual([]);
+  await settled;
+  const paged = scroller.scrollTop;
+  expect(paged).toBeGreaterThan(0);
+  await userEvent.keyboard("{Shift>} {/Shift}");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(paged));
+  // Only the paging keys stay with the preview; other text still goes to the composer.
+  await userEvent.keyboard("a");
+  expect(typed).toEqual(["a"]);
 });
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {

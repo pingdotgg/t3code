@@ -60,7 +60,9 @@ export const discovery = {
   kind: SourceControlProviderKind.make("azure-devops"),
   label: "Azure DevOps",
   executable: "az",
-  versionArgs: ["--version"],
+  // `az --version` asks the network whether a newer CLI exists (~2 s); `az version` stays local
+  // (~0.25 s), and its YAML starts with the `azure-cli: <version>` line discovery shows.
+  versionArgs: ["version", "--output", "yaml"],
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
   // `az account show` cannot see PAT sign-ins (`az devops login`). Discovery runs in the server's
   // directory, whose organization may not be the project's, so this may only add a sign-in.

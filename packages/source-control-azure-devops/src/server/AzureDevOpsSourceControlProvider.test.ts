@@ -69,12 +69,13 @@ it.effect("finds a PAT sign-in without letting one organization revoke an Azure 
       [processOutput("aad@acme.dev\n"), rejected, "aad@acme.dev"],
     ] as const) {
       const item = yield* probeSourceControlProvider({
-        spec: AzureDevOpsSourceControlProvider.discovery,
+        // Discovery checks PATH before calling the fake process.
+        spec: { ...AzureDevOpsSourceControlProvider.discovery, executable: "node" },
         cwd: "/repo",
         process: {
           run: ({ args }) =>
             Effect.succeed(
-              args[0] === "--version"
+              args[0] === "version"
                 ? processOutput("azure-cli 2.86.0\n")
                 : args[0] === "account"
                   ? account

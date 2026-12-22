@@ -3,8 +3,12 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "
 
 import {
   chooseSetupSpeechModel,
+  m4aRecordingName,
+  type SelectableAudioModel,
+  voiceMessageDuration,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
+  encodeSpeechPcm16,
   encodeSpeechPcmRequest,
   resolveSpeechVocabulary,
 } from "./speech.ts";
@@ -17,6 +21,11 @@ describe("speech PCM request framing", () => {
     const pool = new Uint8Array(body.length + 3);
     pool.set(body, 3);
     expect(decodeSpeechPcmRequest(pool.subarray(3))).toEqual({ pcm, options });
+  });
+
+  it("rounds and clamps Float32 to the PCM16 the live stream sends", () => {
+    const pcm16 = encodeSpeechPcm16(new Float32Array([0.5, -1, 2]));
+    expect([...new Int16Array(pcm16.buffer)]).toEqual([16384, -32768, 32767]);
   });
 
   it("accepts recordings from clients that predate silence filtering", () => {
@@ -190,4 +199,57 @@ describe("recommendSpeechModels", () => {
       ["fast", "recommended"],
     ]);
   });
+
+  it("weighs the worst language, small waits and streaming like the catalog methodology", () => {
+    const pick = (
+      candidates: (ReturnType<typeof model> & { supportsStreaming?: boolean })[],
+      languages = ["en"],
+    ) =>
+      [...recommendSpeechModels(candidates, languages, "accelerated")].find(
+        ([, role]) => role === "recommended",
+      )?.[0];
+    expect(
+      pick(
+        [model("uneven", { en: 2, de: 18 }, 1, 1), model("even", { en: 7, de: 7 }, 1, 1)],
+        ["en", "de"],
+      ),
+    ).toBe("even");
+    expect(pick([model("slower", { en: 4 }, 3, 3), model("quicker", { en: 4.4 }, 1, 1)])).toBe(
+      "quicker",
+    );
+    expect(
+      pick([
+        model("batch", { en: 4.9 }, 1, 1),
+        { ...model("streaming", { en: 5 }, 1, 1), supportsStreaming: true },
+      ]),
+    ).toBe("streaming");
+    expect(pick([model("within", { en: 3 }, 9, 9), model("beyond", { en: 1 }, 11, 11)])).toBe(
+      "within",
+    );
+  });
+});
+
+it("keeps a voice draft playable when switching from Codex to a WAV-only agent", () => {
+  const name = (mode: string, models: SelectableAudioModel[]) =>
+    m4aRecordingName("clip.m4a", "codex", 51408, 1734300000000, { voiceM4a: mode }, models);
+  const codex = { driver: "codex", supportsAudioInput: true };
+  // An ACP registry agent that has not started yet has not reported audio support.
+  const unstartedAcp = { driver: "acpRegistry" };
+  expect(name("passthrough", [codex, unstartedAcp])).toBeNull();
+  expect(
+    name("passthrough", [codex, { driver: "antigravity" }, { driver: "claudeAgent" }]),
+  ).toMatch(/\.m4a$/);
+  const recording = name("decode", [codex, unstartedAcp]);
+  expect(voiceMessageDuration({ name: recording!, mimeType: "audio/mp4", sizeBytes: 436537 })).toBe(
+    51.408,
+  );
+});
+
+it("marks compressed dictation separately from both PCM encodings", () => {
+  const bytes = new Uint8Array([3, 2, 1]);
+  const body = encodeSpeechPcmRequest({ m4a: bytes }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+  const metadataBytes = body.byteLength - 4 - bytes.byteLength;
+  expect(new DataView(body.buffer).getUint32(0, true)).toBe(0x4000_0000 + metadataBytes);
+  expect(body.subarray(4 + metadataBytes)).toEqual(bytes);
+  expect(() => decodeSpeechPcmRequest(body)).toThrow();
 });
