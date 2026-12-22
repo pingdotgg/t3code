@@ -134,6 +134,7 @@ export const layerObserver = Layer.effect(
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     const pullRequestLookups = yield* FiberMap.make<string>();
     const repositoryRefreshes = yield* FiberSet.make<void>();
+    const queuedRepositories = new Set<string>();
     const identityRefreshes = yield* FiberMap.make<ProjectId>();
     // A turn can add the first remote (`git remote add`, `gh repo create --push`), which the
     // enrichment and resolver caches would otherwise keep reporting as missing for a minute.
@@ -160,15 +161,19 @@ export const layerObserver = Layer.effect(
     return {
       refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
-      // Never replaced by a newer one: VcsStatusBroadcaster coalesces queued reads per repo.
+      // Never replaced by a newer one, which may cover other repositories. A read that has not
+      // started yet will also see this turn's changes, so it is not queued twice.
       refreshRepositories: Effect.fn("RunFinalizationService.refreshRepositories")(function* ({
         threadId,
         cwds,
       }) {
+        const unqueued = cwds.filter((cwd) => !queuedRepositories.has(cwd));
+        for (const cwd of unqueued) queuedRepositories.add(cwd);
         yield* Effect.forEach(
-          cwds,
+          unqueued,
           (cwd) =>
-            vcsStatus.refreshLocalStatus(cwd).pipe(
+            Effect.sync(() => queuedRepositories.delete(cwd)).pipe(
+              Effect.andThen(vcsStatus.refreshLocalStatus(cwd)),
               Effect.catch((error) =>
                 Effect.logWarning("failed to refresh repository status after run completion", {
                   threadId,
