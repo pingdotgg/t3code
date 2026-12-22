@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument, ManagedPolicyRemote } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
@@ -410,11 +410,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
         required = false,
         asServer = true,
         save = true,
+        publicKeys: ManagedPolicyRemote["publicKeys"] = [admin.publicKey, next.publicKey],
       ) => {
         const pointer: ManagedPolicyDocument = {
           schemaVersion: 1,
           organization: "Example Corp",
-          remote: { url, publicKeys: [admin.publicKey, next.publicKey], required },
+          remote: { url, publicKeys, required },
         };
         return resolveRemotePolicy(
           { source: "profile", document: pointer },
@@ -478,6 +479,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       }
       assert.equal(yield* resolve(undefined), "unrestricted");
       assert.equal(yield* resolve(undefined, true), "refused");
+
+      // A mistyped key in the pointer must not stop startup either.
+      const signed = yield* sign(admin);
+      const mistyped = [admin.publicKey, "not a key"] as const;
+      assert.equal(yield* resolve(signed, false, true, true, mistyped), "unrestricted");
+      assert.equal(yield* resolve(signed, true, true, true, mistyped), "refused");
     }).pipe(Effect.scoped),
   );
 });

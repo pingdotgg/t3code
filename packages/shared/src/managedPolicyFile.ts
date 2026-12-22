@@ -227,7 +227,7 @@ export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
 ) {
   const { remote } = found.document;
   if (remote === undefined) return found;
-  const keys = yield* Effect.forEach(remote.publicKeys, (pem) => Jwk.importSpki(pem, "EdDSA")).pipe(
+  const resolved = Effect.forEach(remote.publicKeys, (pem) => Jwk.importSpki(pem, "EdDSA")).pipe(
     Effect.mapError(
       (cause) =>
         new ManagedPolicyFileError({
@@ -236,8 +236,7 @@ export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
           cause,
         }),
     ),
-  );
-  const resolved = readRemotePolicy(remote, keys, check, save).pipe(
+    Effect.flatMap((keys) => readRemotePolicy(remote, keys, check, save)),
     Effect.map((document) => ({ source: redactConfiguredUrl(remote.url), document })),
   );
   if (remote.required === true) return yield* resolved;
