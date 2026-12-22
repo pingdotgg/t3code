@@ -322,6 +322,10 @@
       "types": "./src/fileContentRevision.ts",
       "import": "./src/fileContentRevision.ts"
     },
+    "./telemetryScrub": {
+      "types": "./src/telemetryScrub.ts",
+      "import": "./src/telemetryScrub.ts"
+    },
     "./relayAuth": {
       "types": "./src/relayAuth.ts",
       "import": "./src/relayAuth.ts"
