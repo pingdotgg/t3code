@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import { graphemePrefix, graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
   IsoDateTime,
@@ -97,22 +97,17 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
 // Token lists bind as JSON arrays, so any number of them is one parameter.
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
 const encodeTokenList = Schema.encodeSync(TokenList);
-const SearchRequest = Schema.Struct({
-  /** The trigram index's FTS5 query, or null when it cannot serve the query. */
-  match: Schema.NullOr(Schema.String),
-  /** The CJK pair index's FTS5 query, or null. With both null, search scans messages instead. */
-  cjkMatch: Schema.NullOr(Schema.String),
+const SubstringFilter = Schema.Struct({
+  token: Schema.String,
+  asciiToken: Schema.optional(Schema.String),
+  accentInsensitive: Schema.String,
+  needsGlob: Schema.Boolean,
+});
+const SubstringList = Schema.fromJsonString(Schema.Array(SubstringFilter));
+const encodeSubstringList = Schema.encodeSync(SubstringList);
+const SearchScopeFields = {
   /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
-  substrings: Schema.fromJsonString(
-    Schema.Array(
-      Schema.Struct({
-        token: Schema.String,
-        asciiToken: Schema.optional(Schema.String),
-        accentInsensitive: Schema.String,
-        needsGlob: Schema.Boolean,
-      }),
-    ),
-  ),
+  substrings: SubstringList,
   /** For each short word outside ASCII and folded Latin letters, the spellings a hit must contain one of. */
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
   /** How many of the newest hits to read. */
@@ -125,6 +120,13 @@ const SearchRequest = Schema.Struct({
   archived: Schema.optionalKey(Schema.Boolean),
   /** Reads subagents' messages, each for the listed thread above it, instead of the threads' own. */
   subagents: Schema.optionalKey(Schema.Boolean),
+};
+const SearchRequest = Schema.Struct({
+  /** The trigram index's FTS5 query, or null when it cannot serve the query. */
+  match: Schema.NullOr(Schema.String),
+  /** The CJK pair index's FTS5 query, or null. With both null, search scans messages instead. */
+  cjkMatch: Schema.NullOr(Schema.String),
+  ...SearchScopeFields,
   /** Reads only messages older than this row, where the page before it stopped. */
   beforeRowid: Schema.optionalKey(Schema.Number),
 });
@@ -141,18 +143,9 @@ const SearchedWord = Schema.Struct({
   own: WordInIndex,
   titledThreadIds: TokenList,
   subagents: Schema.NullOr(WordInIndex),
-  includeSearchTextLinks: Schema.Boolean,
+  linkWordFilter: Schema.NullOr(SubstringList),
 });
-const SearchTextHttpLinkRequest = Schema.Struct({
-  substrings: SearchRequest.fields.substrings,
-  shortSpellings: SearchRequest.fields.shortSpellings,
-  hitLimit: Schema.Number,
-  projectIds: Schema.NullOr(TokenList),
-  excludedThreadIds: TokenList,
-  onlyThreadIds: Schema.optionalKey(TokenList),
-  archived: Schema.optionalKey(Schema.Boolean),
-  subagents: Schema.optionalKey(Schema.Boolean),
-});
+const SearchTextHttpLinkRequest = Schema.Struct(SearchScopeFields);
 const WordsApartRequest = Schema.Struct({
   words: Schema.Array(SearchedWord),
   projectIds: Schema.NullOr(TokenList),
@@ -169,7 +162,7 @@ const SearchRow = Schema.Struct({
   projectId: ProjectId,
   source: OrchestrationThreadSearchSource,
   text: Schema.String,
-  hasSearchText: Schema.Number,
+  textIsPlain: Schema.Number,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
 });
 
@@ -261,6 +254,23 @@ function accentInsensitiveGlob(token: string): string {
   return `*${pattern.join("")}*`;
 }
 
+function substringFilterOf(token: string): typeof SubstringFilter.Type {
+  return {
+    token,
+    // The only ASCII spelling admitted by each Latin GLOB class, ignoring case.
+    asciiToken:
+      NON_ASCII.test(token) && !token.includes("\0") && isLatinSubstringToken(token)
+        ? Array.from(token, (char) =>
+            ACCENTED_LATIN.has(char) ? foldSearchQuery(char) : char,
+          ).join("")
+        : undefined,
+    accentInsensitive: accentInsensitiveGlob(token),
+    needsGlob: Array.from(token).some(
+      (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
+    ),
+  };
+}
+
 /**
  * The SQL inputs for a message search, or null when the query has no token
  * long enough to search. Tokens of three or more characters go to the
@@ -301,20 +311,7 @@ function buildMessageSearch(
     substrings: (indexed
       ? narrowing
       : [...long.filter((token) => token.length > 2 || !cjkWords.includes(token)), ...narrowing]
-    ).map((token) => ({
-      token,
-      // The only ASCII spelling admitted by each Latin GLOB class, ignoring case.
-      asciiToken:
-        NON_ASCII.test(token) && !token.includes("\0") && isLatinSubstringToken(token)
-          ? Array.from(token, (char) =>
-              ACCENTED_LATIN.has(char) ? foldSearchQuery(char) : char,
-            ).join("")
-          : undefined,
-      accentInsensitive: accentInsensitiveGlob(token),
-      needsGlob: Array.from(token).some(
-        (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
-      ),
-    })),
+    ).map(substringFilterOf),
     shortSpellings: short.filter((token) => !isLatinSubstringToken(token)).map(shortTokenSpellings),
   };
 }
@@ -556,48 +553,59 @@ const subagentParents = (
   )
 `;
 
+const searchTextHttpLinkCondition = (sql: SqlClient.SqlClient) => sql`
+  messages.search_text IS NOT NULL
+  AND (messages.payload_json LIKE '%](http%' OR messages.payload_json LIKE '%]( http%')
+`;
+
+const combinedSearchAndPayloadText = (sql: SqlClient.SqlClient) =>
+  unaccentedSearchTextSql(
+    sql,
+    "messages.search_text || ' ' || COALESCE(json_extract(messages.payload_json, '$.text'), '')",
+  );
+
 /** Whether the thread `threadId` names has a message that holds the word. */
 const hasMessageWithWord = (
   sql: SqlClient.SqlClient,
   threadId: "threads.thread_id" | "subagent_parents.thread_id",
   { table, match, hits }: typeof WordInIndex.Encoded,
-  { word, includeSearchTextLinks }: typeof SearchedWord.Encoded,
+  { linkWordFilter }: typeof SearchedWord.Encoded,
+  scope: { readonly archived: boolean; readonly subagents: boolean },
 ) => {
   const index = sql.literal(table);
-  const linkHoldsWord = sql`
-    messages.search_text IS NOT NULL
-    AND messages.payload_json LIKE '%](http%'
-    AND instr(lower(json_extract(messages.payload_json, '$.text')), ${word}) > 0
-  `;
+  // Keep link checks in a separate EXISTS so SQLite can still use the partial search_text index
+  // and enforce scope and reachability without correlating the FTS IN subquery.
+  const linkExists =
+    linkWordFilter === null
+      ? sql``
+      : sql`OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = ${sql.literal(threadId)}
+            AND ${searchTextHttpLinkCondition(sql)}
+            AND ${indexedConditionForScope(sql, scope.subagents, scope.archived)}
+            ${reachableMessageCondition(sql)}
+            ${messageTextFilterConditions(sql, {
+              substrings: linkWordFilter,
+              shortSpellings: "[]",
+              normalizedText: combinedSearchAndPayloadText(sql),
+            })}
+        )`;
   // A rare word's few messages name its threads. For a common one, the thread's own
   // index is checked instead: reading a row per hit is slow when they are not cached.
   // The + keeps SQLite on that index rather than looking up each hit's row.
   return hits <= HIT_THREAD_PROBE_LIMIT
-    ? sql`${sql.literal(threadId)} IN (
+    ? sql`(${sql.literal(threadId)} IN (
         SELECT messages.thread_id
         FROM ${index}
         CROSS JOIN orchestration_v2_projection_messages AS messages
           ON messages.rowid = ${index}.rowid
         WHERE ${index} MATCH ${match}
-        ${
-          includeSearchTextLinks
-            ? sql`
-                UNION
-                SELECT messages.thread_id
-                FROM orchestration_v2_projection_messages AS messages
-                WHERE ${linkHoldsWord}
-              `
-            : sql``
-        }
-      )`
-    : sql`EXISTS (
+      ) ${linkExists})`
+    : sql`(EXISTS (
         SELECT 1 FROM orchestration_v2_projection_messages AS messages
         WHERE messages.thread_id = ${sql.literal(threadId)}
-          AND (
-            +messages.rowid IN (SELECT rowid FROM ${index} WHERE ${index} MATCH ${match})
-            ${includeSearchTextLinks ? sql`OR (${linkHoldsWord})` : sql``}
-          )
-      )`;
+          AND +messages.rowid IN (SELECT rowid FROM ${index} WHERE ${index} MATCH ${match})
+      ) ${linkExists})`;
 };
 
 /** The threads that hold every word, wherever each one is, latest first. */
@@ -614,14 +622,26 @@ const wordsApartThreadsQuery = (
     AND ${sql.and(
       input.words.map(
         (word) => sql`(
-          ${hasMessageWithWord(sql, "threads.thread_id", word.own, word)}
+          ${hasMessageWithWord(sql, "threads.thread_id", word.own, word, {
+            archived: input.archived,
+            subagents: false,
+          })}
           OR threads.thread_id IN (SELECT value FROM json_each(${word.titledThreadIds}))
           ${
             word.subagents === null
               ? sql``
               : sql`OR threads.thread_id IN (
                   SELECT subagent_parents.parent_id FROM subagent_parents
-                  WHERE ${hasMessageWithWord(sql, "subagent_parents.thread_id", word.subagents, word)}
+                  WHERE ${hasMessageWithWord(
+                    sql,
+                    "subagent_parents.thread_id",
+                    word.subagents,
+                    word,
+                    {
+                      archived: false,
+                      subagents: true,
+                    },
+                  )}
                 )`
           }
         )`,
@@ -779,21 +799,17 @@ export const searchTextHttpLinkRowsQuery = (
       eligible.project_id AS "projectId",
       messages.role AS source,
       json_extract(messages.payload_json, '$.text') AS text,
-      0 AS "hasSearchText",
+      0 AS "textIsPlain",
       messages.created_at AS "messageCreatedAt"
     FROM orchestration_v2_projection_messages AS messages
     CROSS JOIN eligible ON eligible.thread_id = messages.thread_id
-    WHERE messages.search_text IS NOT NULL
-      AND messages.payload_json LIKE '%](http%'
+    WHERE ${searchTextHttpLinkCondition(sql)}
       AND ${indexedConditionForScope(sql, isSubagents, isArchived)}
       ${reachableMessageCondition(sql)}
       ${messageTextFilterConditions(sql, {
         substrings,
         shortSpellings,
-        normalizedText: unaccentedSearchTextSql(
-          sql,
-          "json_extract(messages.payload_json, '$.text')",
-        ),
+        normalizedText: combinedSearchAndPayloadText(sql),
       })}
     -- Unary + stops SQLite from preferring a full rowid scan over the partial search_text index.
     ORDER BY +messages.rowid DESC
@@ -892,7 +908,7 @@ export const messageHitsQuery = (
             eligible.project_id AS "projectId",
             messages.role AS source,
             COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
-            messages.search_text IS NOT NULL AS "hasSearchText",
+            messages.search_text IS NOT NULL AS "textIsPlain",
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
@@ -927,7 +943,7 @@ export const messageHitsQuery = (
             eligible.project_id AS "projectId",
             messages.role AS source,
             COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
-            messages.search_text IS NOT NULL AS "hasSearchText",
+            messages.search_text IS NOT NULL AS "textIsPlain",
             messages.created_at AS "messageCreatedAt"
           FROM fts_hits
           CROSS JOIN orchestration_v2_projection_messages AS messages
@@ -973,10 +989,17 @@ interface MessageHit {
 }
 
 const cleanFindLabel = (label: string) =>
-  label
-    .replace(/`+|\*\*/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  graphemePrefix(
+    withoutWebhookUrlToken(label)
+      .replace(/`+([^`]+)`+/g, "$1")
+      .replace(/\*\*(\S(?:[\s\S]*?\S)?)\*\*/g, "$1")
+      .replace(/~~(\S(?:[\s\S]*?\S)?)~~/g, "$1")
+      .replace(/(?<!\*)\*(?!\*)(\S(?:[\s\S]*?\S)?)(?<!\*)\*(?!\*)/g, "$1")
+      .replace(/(?<![\p{L}\p{N}_])_(?!_)(\S(?:[\s\S]*?\S)?)(?<!_)_(?![\p{L}\p{N}_])/gu, "$1")
+      .replace(/\s+/g, " ")
+      .trim(),
+    SNIPPET_LENGTH,
+  );
 
 const resolveLinkFindQuery = (
   withLinks: PlainSearchTextWithHttpLinks,
@@ -990,10 +1013,18 @@ const resolveLinkFindQuery = (
       : undefined;
   const target =
     direct ??
-    withLinks.httpLinks.find((link) => {
-      const span = withoutWebhookUrlToken(withLinks.text.slice(link.start, link.end));
-      return webUrlMatchers.some((matches) => matches(span) !== null);
-    });
+    withLinks.httpLinks
+      .filter((link) => {
+        const span = withoutWebhookUrlToken(withLinks.text.slice(link.start, link.end));
+        return webUrlMatchers.some((matches) => matches(span) !== null);
+      })
+      .reduce<(typeof withLinks.httpLinks)[number] | undefined>(
+        (closest, link) =>
+          closest === undefined || Math.abs(link.start - offset) < Math.abs(closest.start - offset)
+            ? link
+            : closest,
+        undefined,
+      );
   if (!target) return undefined;
   const cleaned = cleanFindLabel(target.label);
   return cleaned.length > 0 ? cleaned : undefined;
@@ -1490,14 +1521,14 @@ export const make = Effect.gen(function* () {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
       // search_text is already the readable text; streaming rows have none yet.
-      const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
+      const readable = row.textIsPlain === 1 ? row.text : plainSearchText(row.text);
       const text = withoutWebhookUrlToken(readable);
       const match = matchMessage(text);
       if (match !== null) {
         recordHit(row, text, match, undefined);
         return;
       }
-      if (!allowHttpLinkDestinations || row.hasSearchText !== 0 || !row.text.includes("](")) {
+      if (!allowHttpLinkDestinations || row.textIsPlain !== 0 || !row.text.includes("](")) {
         return;
       }
       const withLinks = plainSearchTextWithHttpLinks(row.text);
@@ -1615,22 +1646,38 @@ export const make = Effect.gen(function* () {
           const titledThreadIds = titles.flatMap(({ threadId, title }) =>
             matchTitle(title) === null ? [] : [threadId],
           );
-          const includeSearchTextLinks = webUrlTokens.has(word);
+          const linkFilter = webUrlTokens.has(word) ? [substringFilterOf(word)] : null;
           let hits = own.hits + (subagents?.hits ?? 0) + titledThreadIds.length;
-          if (includeSearchTextLinks) {
+          if (linkFilter !== null) {
+            const encodedLinkFilter = encodeSubstringList(linkFilter);
             const [linkCounted] = yield* sql<{ readonly hits: number }>`
               SELECT count(*) AS hits FROM (
                 SELECT 1 FROM orchestration_v2_projection_messages AS messages
-                WHERE messages.search_text IS NOT NULL
-                  AND messages.payload_json LIKE '%](http%'
-                  AND instr(lower(json_extract(messages.payload_json, '$.text')), ${word}) > 0
+                WHERE ${searchTextHttpLinkCondition(sql)}
+                  AND (
+                    ${indexedConditionForScope(sql, false, input.archived)}
+                    ${input.includeSubagents ? sql`OR ${indexedConditionForScope(sql, true, false)}` : sql``}
+                  )
+                  ${reachableMessageCondition(sql)}
+                  ${messageTextFilterConditions(sql, {
+                    substrings: encodedLinkFilter,
+                    shortSpellings: "[]",
+                    normalizedText: combinedSearchAndPayloadText(sql),
+                  })}
                 LIMIT ${MESSAGE_CANDIDATE_LIMIT}
               )
             `;
             hits += linkCounted?.hits ?? 0;
           }
           if (hits === 0) return null;
-          words.push({ word, own, subagents, titledThreadIds, includeSearchTextLinks, hits });
+          words.push({
+            word,
+            own,
+            subagents,
+            titledThreadIds,
+            linkWordFilter: linkFilter,
+            hits,
+          });
         }
         words.sort((left, right) => left.hits - right.hits);
         // A title with every word has no hit here, as its title match lists the thread. Many of
@@ -1657,7 +1704,7 @@ export const make = Effect.gen(function* () {
     const best = new Map<ThreadId, MessageHit>();
     // The index also holds a word inside another one, or in a message no one can reach, so each
     // word is matched as a search for it alone would be.
-    for (const { word, titledThreadIds, subagents, includeSearchTextLinks } of candidates.words) {
+    for (const { word, titledThreadIds, subagents, linkWordFilter } of candidates.words) {
       const titled = new Set<string>(titledThreadIds);
       let missing = threadIds.filter((threadId) => !titled.has(threadId));
       for (const inSubagents of subagents === null ? [false] : [false, true]) {
@@ -1668,7 +1715,7 @@ export const make = Effect.gen(function* () {
           onlyThreadIds: missing,
           subagents: inSubagents,
           expanded: true,
-          allowHttpLinkDestinations: includeSearchTextLinks,
+          allowHttpLinkDestinations: linkWordFilter !== null,
         });
         for (const [threadId, hit] of found.best) {
           if (!best.has(threadId)) best.set(threadId, { ...hit, quality: WORDS_APART_QUALITY });
@@ -1957,20 +2004,27 @@ export const make = Effect.gen(function* () {
       includeSubagents: true,
       includeCommands: true,
     });
-    const messageHits = matches
-      .filter((match) => titleById.has(match.threadId))
-      .map(
-        ({
-          quality: _quality,
-          hits: _hits,
-          messageId: _messageId,
-          findQuery: _findQuery,
-          ...match
-        }) => ({
-          ...match,
-          title: titleById.get(match.threadId)!,
-        }),
-      );
+    const toMessageThreadHits = (
+      items: OrchestrationSearchThreadsResult["matches"],
+      titles: ReadonlyMap<ThreadId, string>,
+      archived?: true,
+    ): ThreadSearchHit[] =>
+      items
+        .filter((match) => titles.has(match.threadId))
+        .map(
+          ({
+            quality: _quality,
+            hits: _hits,
+            messageId: _messageId,
+            findQuery: _findQuery,
+            ...match
+          }) => ({
+            ...match,
+            title: titles.get(match.threadId)!,
+            ...(archived === true ? { archived: true } : {}),
+          }),
+        );
+    const messageHits = toMessageThreadHits(matches, titleById);
     // Titles come first, but a fifth of the slots stay for message matches,
     // as the palette keeps its "In messages" section.
     const messageSlots = Math.min(messageHits.length, Math.floor(limit / 5));
@@ -2007,21 +2061,11 @@ export const make = Effect.gen(function* () {
         includeSubagents: true,
         includeCommands: true,
       });
-    const archivedMessageHits: ThreadSearchHit[] = archivedMessageMatches
-      .filter((match) => archivedTitleById.has(match.threadId))
-      .map(
-        ({
-          quality: _quality,
-          hits: _hits,
-          messageId: _messageId,
-          findQuery: _findQuery,
-          ...match
-        }) => ({
-          ...match,
-          title: archivedTitleById.get(match.threadId)!,
-          archived: true,
-        }),
-      );
+    const archivedMessageHits = toMessageThreadHits(
+      archivedMessageMatches,
+      archivedTitleById,
+      true,
+    );
     const archivedTitleHits: ThreadSearchHit[] = archivedTitleRanked
       .slice(0, limit)
       .map(({ item }) => ({

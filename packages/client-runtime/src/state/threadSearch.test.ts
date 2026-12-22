@@ -23,6 +23,7 @@ import {
   nextShownOrder,
   threadSearchMatchKey,
   threadTitleMatchesQuery,
+  visibleThreadSearch,
 } from "./threadSearch.ts";
 
 const envA = EnvironmentId.make("env-a");
@@ -656,4 +657,31 @@ it("rebuilds only the opened thread's subject after a local open", () => {
   expect(ledger.subject(a, "App")).toBe(subjectA);
   expect(ledger.subject(b, "App")).not.toBe(subjectB);
   expect(ledger.recency(b)).not.toEqual(ledger.recency(a));
+});
+
+it("clears previous search results when scopeKey changes even for the same query", () => {
+  const previous = {
+    scopeKey: makeThreadSearchKey([envA], "", {
+      projectIdsByEnvironment: { [envA]: [ProjectId.make("proj-a")] },
+    }),
+    query: "brilho",
+    matches: [
+      {
+        environmentId: envA,
+        threadId: ThreadId.make("thread-a"),
+        projectId: ProjectId.make("proj-a"),
+        source: "assistant" as const,
+        snippet: "menos brilho na face",
+        messageCreatedAt: "2026-10-04T00:00:00.000Z",
+      },
+    ],
+  };
+  expect(visibleThreadSearch("brilho ", null, previous, previous.scopeKey)).toBe(previous);
+  const nextScopeKey = makeThreadSearchKey([envA], "", {
+    projectIdsByEnvironment: { [envA]: [ProjectId.make("proj-b")] },
+  });
+  expect(visibleThreadSearch("brilho", null, previous, nextScopeKey)).toMatchObject({
+    query: "",
+    matches: [],
+  });
 });

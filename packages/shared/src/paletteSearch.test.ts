@@ -983,6 +983,7 @@ describe("scoreMessageMatch", () => {
     for (const url of [
       "https://somemcena.mvneves.dev/agacezao",
       "somemcena.mvneves.dev/agacezao",
+      "localhost:3000/test",
     ]) {
       expect(hasWebUrlQueryToken(url), url).toBe(true);
     }
@@ -998,8 +999,14 @@ describe("scoreMessageMatch", () => {
     ]);
 
     const titled = [thread("Aceite da rota mvneves.dev/somemcena")];
-    expect(rankTitles("https://mvneves.dev/somemcena", titled)).toEqual([
-      "Aceite da rota mvneves.dev/somemcena",
-    ]);
+    for (const titleQuery of [
+      "https://mvneves.dev/somemcena",
+      "Aceite https://mvneves.dev/somemcena/",
+      "mvneves.dev/somemcena/",
+    ]) {
+      expect(rankTitles(titleQuery, titled), titleQuery).toEqual([
+        "Aceite da rota mvneves.dev/somemcena",
+      ]);
+    }
   });
 });

@@ -1303,7 +1303,7 @@ function matchSearchFields(
 const MESSAGE_TOKEN_MIN_LENGTH = 3;
 const HTTP_URL_PREFIX = /^https?:\/\//i;
 const DOMAIN_PATH_TOKEN =
-  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?:\.[a-z]{2,})(?::\d+)?\/\S+$/;
+  /^(?:localhost(?::\d+)?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?:\.[a-z]{2,})(?::\d+)?)\/\S+$/;
 
 /** Strips `http(s)://` and trailing slashes when the remaining host/path is long enough to search. */
 function stripHttpUrlScheme(token: string): string | null {
@@ -1337,19 +1337,20 @@ function normalizeMessageQueryToken(token: string): string {
   return DOMAIN_PATH_TOKEN.test(token) ? token.replace(/\/+$/, "") : token;
 }
 
+function urlNormalizableTokens(query: string): ReadonlyArray<string> {
+  const rawTokens = rawMessageQueryTokens(query);
+  return isExactQuery(query) && rawTokens.length > 1 ? [] : rawTokens;
+}
+
 /** Whether any token in `query` is a web URL eligible to match Markdown link destinations. */
 export function hasWebUrlQueryToken(query: string): boolean {
-  const rawTokens = rawMessageQueryTokens(query);
-  if (isExactQuery(query) && rawTokens.length > 1) return false;
-  return rawTokens.some(isWebUrlQueryToken);
+  return urlNormalizableTokens(query).some(isWebUrlQueryToken);
 }
 
 /** Normalized tokens in `query` that originated from a web URL token. */
 export function queryWebUrlTokens(query: string): ReadonlySet<string> {
-  const rawTokens = rawMessageQueryTokens(query);
   const webTokens = new Set<string>();
-  if (isExactQuery(query) && rawTokens.length > 1) return webTokens;
-  for (const token of rawTokens) {
+  for (const token of urlNormalizableTokens(query)) {
     if (isWebUrlQueryToken(token)) webTokens.add(normalizeMessageQueryToken(token));
   }
   return webTokens;
@@ -2505,9 +2506,10 @@ function prepareThreadQuery(normalizedQuery: string): PreparedThreadQuery {
     .replace(/^#\s*/, "")
     .replace(WORKTREE_BRANCH_PREFIX_PATTERN, "")
     .replace(FLAT_BRANCH_QUERY_PREFIX_PATTERN, "$1");
-  const stripped = rawStripped.includes(" ")
-    ? rawStripped
-    : (stripHttpUrlScheme(rawStripped) ?? rawStripped);
+  const stripped =
+    phrase !== null && /\s/.test(rawStripped)
+      ? rawStripped
+      : rawStripped.replace(/\S+/g, normalizeMessageQueryToken);
   const fieldQuery = phrase === null || stripped.length === 0 ? stripped : `"${stripped}"`;
   const referenceQuery = phrase ?? normalizedQuery;
   const canMatchReference = referenceQuery.length >= REFERENCE_PREFIX_MIN;

@@ -2,6 +2,13 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.85] - 2026-12-22
+
+- **Webhook redaction in search:** webhook URLs with uppercase `/HOOKS/` paths and secrets inside Markdown link labels now withhold their token consistently across messages, snippets, commands, and in-thread Find.
+- **Broader URL and link matching:** search now matches `localhost:PORT/path`, bare URLs with trailing slashes, multi-word title queries containing URLs, space-padded Markdown links (`[label]( https://...)`), multi-token queries combining decoded link labels with URLs, and accented URLs across separate messages while keeping `words-apart` lookups scoped to reachable messages.
+- **Command search fairness:** newer threads filled with rolled-back commands no longer exhaust the read limit before older threads with matching commands are checked.
+- **In-thread Find and scope switching:** clicking a link search result passes `findQuery` with preceding snippet context (`near.before`), strips paired inline Markdown marks without altering literals like `2**10`, `foo_bar_baz`, or `__space__`, and caps `findQuery` at 240 characters. Switching project, environment, or archive filters clears stale search results immediately across web, mobile, and mobile-nitro.
+
 ## [0.1.17-pr.16076.84] - 2026-12-22
 
 - **OpenConnect:** Apple sign-in accepts valid ES256 identity tokens whose signature begins with 0x30. The relay now checks the JWT signature format separately from passkey assertions.

@@ -194,7 +194,11 @@ describe("findForMessageMatch", () => {
       ),
     ).toEqual({
       query: "Agácezão",
-      start: { entryId: messageId, occurrence: 0 },
+      start: {
+        entryId: messageId,
+        occurrence: 0,
+        near: { before: "Os endereços ", after: "" },
+      },
     });
   });
 });
