@@ -14,6 +14,7 @@ import {
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import {
   DEFAULT_SOCKET_ACK_WINDOW,
@@ -46,7 +47,12 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
-import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
+import {
+  LOCAL_PING_TIMEOUT,
+  makeWsRpcProtocolClient,
+  PING_TIMEOUT,
+  type WsRpcProtocolClient,
+} from "./protocol.ts";
 import {
   createOpenConnectE2eeWebSocketConstructor,
   supportsOpenConnectE2eeRuntime,
@@ -410,8 +416,13 @@ function serverConfigReplayEvents(
 }
 
 const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
-const PING_TIMEOUT_DURATION = Duration.fromInputUnsafe(PING_TIMEOUT);
-const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
+
+function pingTimeoutFor(connection: PreparedConnection): Duration.Duration {
+  const local =
+    connection.target._tag === "PrimaryConnectionTarget" &&
+    isLocalLoopbackHost(new URL(connection.socketUrl).hostname);
+  return Duration.fromInputUnsafe(local ? LOCAL_PING_TIMEOUT : PING_TIMEOUT);
+}
 
 function mapSessionRpcError(
   error: InitialConfigError | ProbeError | ServerConfigSubscriptionError | ConnectionAttemptError,
@@ -542,6 +553,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
 
     const connected = yield* Deferred.make<void>();
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
+    const pingTimeout = pingTimeoutFor(connection);
     let pingTimedOut = false;
     const socketFailure = () =>
       new ConnectionTransientErrorClass({
@@ -556,7 +568,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             )
           : pingTimedOut
             ? translatableDetail(
-                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(PING_TIMEOUT_SECONDS) }}s.`,
+                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(Duration.toSeconds(pingTimeout)) }}s.`,
                 UNRESPONSIVE_HOST_HINT,
               )
             : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
@@ -607,7 +619,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
-          pingTimeout: PING_TIMEOUT_DURATION,
+          pingTimeout,
           onPingTimeout: () => {
             pingTimedOut = true;
           },

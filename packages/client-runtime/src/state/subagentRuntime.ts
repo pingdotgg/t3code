@@ -121,15 +121,47 @@ export function countLiveSubagentTurnItems(items: Iterable<OrchestrationV2TurnIt
   return count;
 }
 
+export function isSameRunDelegatedTaskNotification(
+  item: OrchestrationV2TurnItem | undefined,
+  childrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>,
+  childThreadsByRun?: ReadonlyMap<RunId, ReadonlySet<ThreadId>>,
+): boolean {
+  if (
+    item?.type !== "notification" ||
+    item.runId === null ||
+    item.outcome === "updated" ||
+    item.outcome === "unknown"
+  ) {
+    return false;
+  }
+  const { source } = item;
+  if (source.kind === "delegated_task") {
+    const children = childrenByRun.get(item.runId);
+    return (
+      children !== undefined &&
+      source.taskIds.length > 0 &&
+      source.taskIds.every((id) => children.has(id))
+    );
+  }
+  return (
+    source.kind === "subagent" &&
+    source.childThreadId !== undefined &&
+    childThreadsByRun?.get(item.runId)?.has(source.childThreadId) === true
+  );
+}
+
 /** A child can finish after another prompt. Only join a wake to a known launching turn. */
 export function createSubagentWakeMatcher() {
-  const tasks = new Map<NodeId, RunId>();
-  const threads = new Map<ThreadId, RunId>();
+  const tasks = new Map<NodeId, { readonly runId: RunId; readonly entryId: string | undefined }>();
+  const threads = new Map<
+    ThreadId,
+    { readonly runId: RunId; readonly entryId: string | undefined }
+  >();
   return {
-    record(item: OrchestrationV2TurnItem, runId: RunId) {
+    record(item: OrchestrationV2TurnItem, runId: RunId, entryId?: string) {
       if (item.type !== "subagent") return;
-      tasks.set(item.subagentId, runId);
-      if (item.childThreadId != null) threads.set(item.childThreadId, runId);
+      tasks.set(item.subagentId, { runId, entryId });
+      if (item.childThreadId != null) threads.set(item.childThreadId, { runId, entryId });
     },
     matches(item: OrchestrationV2TurnItem | undefined, runId: RunId) {
       if (
@@ -141,12 +173,46 @@ export function createSubagentWakeMatcher() {
       }
       const { source } = item;
       if (source.kind === "delegated_task") {
-        return source.taskIds.length > 0 && source.taskIds.every((id) => tasks.get(id) === runId);
+        return (
+          source.taskIds.length > 0 && source.taskIds.every((id) => tasks.get(id)?.runId === runId)
+        );
       }
       return (
         source.kind === "subagent" &&
-        (item.sourceRunId ?? (source.childThreadId && threads.get(source.childThreadId))) === runId
+        (item.sourceRunId ?? (source.childThreadId && threads.get(source.childThreadId)?.runId)) ===
+          runId
       );
+    },
+    matchedCardEntryIds(item: OrchestrationV2TurnItem | undefined, runId: RunId) {
+      if (
+        item?.type !== "notification" ||
+        item.outcome === "updated" ||
+        item.outcome === "unknown"
+      ) {
+        return null;
+      }
+      const { source } = item;
+      if (source.kind === "delegated_task") {
+        if (source.taskIds.length === 0) return null;
+        const entryIds: string[] = [];
+        for (const id of source.taskIds) {
+          const recorded = tasks.get(id);
+          if (recorded?.runId !== runId || recorded.entryId === undefined) return null;
+          entryIds.push(recorded.entryId);
+        }
+        return entryIds;
+      }
+      if (
+        source.kind !== "subagent" ||
+        source.childThreadId === undefined ||
+        (item.sourceRunId !== undefined && item.sourceRunId !== runId)
+      ) {
+        return null;
+      }
+      const recorded = threads.get(source.childThreadId);
+      return recorded?.runId === runId && recorded.entryId !== undefined
+        ? [recorded.entryId]
+        : null;
     },
   };
 }

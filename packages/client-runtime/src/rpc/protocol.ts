@@ -11,3 +11,7 @@ export type WsRpcProtocolClient =
 // A server busy for a few seconds stops answering pings. Allow 15 seconds
 // without any frame before dropping the socket.
 export const PING_TIMEOUT = "15 seconds";
+
+// A local server that exits closes its socket at once, so silence there means a busy machine.
+// Dropping it only adds a full reload to the load.
+export const LOCAL_PING_TIMEOUT = "60 seconds";
