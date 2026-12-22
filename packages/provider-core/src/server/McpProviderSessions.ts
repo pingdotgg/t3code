@@ -81,6 +81,12 @@ type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanc
 type StartupStatus = Pick<McpStartupFailure, "canDisable" | "signIn">;
 type StartupFailureScope = Omit<StartupFailure, keyof StartupStatus>;
 
+interface WaitingThreads {
+  readonly threads: Map<ThreadId, StartupStatus>;
+  /** Whose report the row shows. */
+  shownBy?: ThreadId;
+}
+
 const sameStatus = (left: StartupStatus | undefined, right: StartupStatus) =>
   left !== undefined &&
   left.canDisable === right.canDisable &&
@@ -297,26 +303,32 @@ const make = Effect.gen(function* () {
   const failures = yield* SubscriptionRef.make<ReadonlyArray<StartupFailure>>([]);
   // Settings shows one row per server; each thread still waiting on it keeps its own report here,
   // so one thread recovering or signing in leaves the row to the others.
-  const waitingThreads = new WeakMap<StartupFailure, Map<ThreadId, StartupStatus>>();
-  const rowScope = ({ instanceId, name, definedBy, projectId }: StartupFailureScope) => ({
-    instanceId,
-    name,
-    definedBy,
-    projectId,
-  });
-  /** The row for `waiting`: `row` itself when what it shows still holds, none when nobody waits. */
+  const waitingThreads = new WeakMap<StartupFailure, WaitingThreads>();
+  /**
+   * The row for the threads still waiting: `row` itself when what it shows still holds, none when
+   * nobody waits. A thread with no session on the instance starts a new process and reports again,
+   * so only `reporter`, whose report this is, may wait without one.
+   */
   const shownFailure = (
     row: StartupFailureScope | StartupFailure,
-    waiting: Map<ThreadId, StartupStatus>,
+    waiting: WaitingThreads,
+    sessions: ThreadStoreState["sessions"],
+    reporter?: ThreadId,
   ): StartupFailure | undefined => {
     // The row offers the latest sign-in, since a thread's plain failure can't use another's.
     let shown: StartupStatus | undefined;
-    for (const status of waiting.values()) {
-      if (status.signIn !== undefined || shown?.signIn === undefined) shown = status;
+    for (const [threadId, status] of waiting.threads) {
+      if (threadId !== reporter && sessions.get(threadId)?.providerInstanceId !== row.instanceId) {
+        waiting.threads.delete(threadId);
+      } else if (status.signIn !== undefined || shown?.signIn === undefined) {
+        shown = status;
+        waiting.shownBy = threadId;
+      }
     }
     if (shown === undefined) return undefined;
     if ("canDisable" in row && sameStatus(row, shown)) return row;
-    const next: StartupFailure = { ...rowScope(row), ...shown };
+    const { instanceId, name, definedBy, projectId } = row;
+    const next: StartupFailure = { instanceId, name, definedBy, projectId, ...shown };
     waitingThreads.set(next, waiting);
     return next;
   };
@@ -370,43 +382,61 @@ const make = Effect.gen(function* () {
               entry.projectId === projectId,
           );
           const row = current[index];
-          const waiting = (row && waitingThreads.get(row)) ?? new Map<ThreadId, StartupStatus>();
-          if (status === null ? row === undefined : sameStatus(waiting.get(threadId), status)) {
-            return Option.none();
-          }
+          if (row === undefined && status === null) return Option.none();
+          const waiting: WaitingThreads = (row && waitingThreads.get(row)) ?? {
+            threads: new Map(),
+          };
           // Another thread's report says nothing about a process that is still running without
-          // the server. A thread with no session here starts a new process, so it reports again.
-          for (const waitingThreadId of waiting.keys()) {
-            if (
-              waitingThreadId === threadId ||
-              sessions.get(waitingThreadId)?.providerInstanceId !== instanceId
-            ) {
-              waiting.delete(waitingThreadId);
-            }
+          // the server, so the row changes hands only when the thread it shows has gone.
+          const shownStays =
+            waiting.shownBy !== threadId &&
+            waiting.shownBy !== undefined &&
+            sessions.get(waiting.shownBy)?.providerInstanceId === instanceId;
+          if (status === null) {
+            waiting.threads.delete(threadId);
+            if (shownStays) return Option.none();
+          } else if (sameStatus(waiting.threads.get(threadId), status)) {
+            if (shownStays || waiting.shownBy === threadId) return Option.none();
+          } else {
+            waiting.threads.delete(threadId);
+            waiting.threads.set(threadId, status);
           }
-          if (status !== null) waiting.set(threadId, status);
-          const next = shownFailure(row ?? { instanceId, name, definedBy, projectId }, waiting);
+          const next = shownFailure(
+            row ?? { instanceId, name, definedBy, projectId },
+            waiting,
+            sessions,
+            threadId,
+          );
           if (next === row) return Option.none();
           if (next === undefined) return Option.some(current.toSpliced(index, 1));
           return Option.some(row === undefined ? [...current, next] : current.with(index, next));
         });
       },
     ),
-    clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
-      return SubscriptionRef.updateSome(failures, (current) => {
-        const next = current.flatMap((row) => {
-          const waiting = waitingThreads.get(row);
-          if (waiting === undefined) return matches(row) ? [] : [row];
-          for (const [waitingThreadId, status] of waiting) {
-            if (matches({ ...rowScope(row), ...status })) waiting.delete(waitingThreadId);
-          }
-          return shownFailure(row, waiting) ?? [];
+    clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(
+      function* (matches) {
+        const { sessions } = yield* Ref.get(store);
+        yield* SubscriptionRef.updateSome(failures, (current) => {
+          const next = current.flatMap((row) => {
+            const waiting = waitingThreads.get(row);
+            if (waiting === undefined) return matches(row) ? [] : [row];
+            let matched = false;
+            for (const [waitingThreadId, status] of waiting.threads) {
+              const { instanceId, name, definedBy, projectId } = row;
+              if (matches({ instanceId, name, definedBy, projectId, ...status })) {
+                waiting.threads.delete(waitingThreadId);
+                matched = true;
+              }
+            }
+            return matched ? (shownFailure(row, waiting, sessions) ?? []) : [row];
+          });
+          return next.length === current.length &&
+            next.every((row, index) => row === current[index])
+            ? Option.none()
+            : Option.some(next);
         });
-        return next.length === current.length && next.every((row, index) => row === current[index])
-          ? Option.none()
-          : Option.some(next);
-      });
-    }),
+      },
+    ),
     set: Effect.fn("McpProviderSessions.set")(function (config) {
       return Ref.update(store, (current) => {
         const replaced =

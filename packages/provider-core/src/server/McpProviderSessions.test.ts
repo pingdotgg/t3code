@@ -94,6 +94,19 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
     assert.deepEqual(yield* signInThreads, []);
     yield* sessions.reportStartup(a, instance, name, signIn(a));
 
+    // The row is never left with a thread that has gone.
+    yield* sessions.reportStartup(b, instance, name, signIn(b));
+    yield* sessions.clear(b);
+    yield* sessions.reportStartup(a, instance, name, signIn(a));
+    assert.deepEqual(yield* signInThreads, [a]);
+    yield* open(b);
+    yield* sessions.reportStartup(b, instance, name, signIn(b));
+    yield* sessions.clear(a);
+    yield* signedIn(b);
+    assert.deepEqual(yield* signInThreads, []);
+    yield* open(a);
+    yield* sessions.reportStartup(a, instance, name, signIn(a));
+
     // Reopening is not recovery, and an unloaded thread starts over with the next process.
     yield* sessions.clear(a);
     yield* open(a);
