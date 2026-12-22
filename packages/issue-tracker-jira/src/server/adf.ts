@@ -54,32 +54,92 @@ function codeSpan(code: string): string {
 const ATTACHMENT = "_(attachment, open in Jira to view)_";
 
 /** A link destination markdown reads back whole: parentheses escaped, spaces in angle brackets. */
-function linked(text: string, marks: NonNullable<AdfNode["marks"]>): string {
-  const href = marks.find((mark) => mark.type === "link")?.attrs?.["href"];
-  if (typeof href !== "string") return text;
+function linked(text: string, href: string): string {
   const escaped = href.replace(/[\\()]/g, "\\$&");
   return `[${text}](${/\s/u.test(href) ? `<${href.replace(/[\\<>]/g, "\\$&")}>` : escaped})`;
 }
 
+const DELIMITERS = new Map([
+  ["strong", "**"],
+  ["em", "*"],
+  ["strike", "~~"],
+]);
+const LINK = "link ";
+
+const isCode = (node: AdfNode) => (node.marks ?? []).some((mark) => mark.type === "code");
+
+/** The spans markdown can put around a text node, a link last; code takes nothing but a link. */
+function spans(node: AdfNode): string[] {
+  const marks = node.marks ?? [];
+  const href = marks.find((mark) => mark.type === "link")?.attrs?.["href"];
+  return [
+    ...(isCode(node) ? [] : marks.map((mark) => mark.type).filter((type) => DELIMITERS.has(type))),
+    ...(typeof href === "string" ? [LINK + href] : []),
+  ];
+}
+
+const reference = (char: string) => `&#${char.codePointAt(0)};`;
+
+/**
+ * Text nodes in a row, each span kept open for as long as the nodes share it: closing and
+ * reopening it between them gives `**a****b**`, which shows its inner asterisks.
+ */
+function formatted(nodes: ReadonlyArray<AdfNode>, open: ReadonlyArray<string> = []): string {
+  const unopened = (node: AdfNode) => spans(node).filter((span) => !open.includes(span));
+  let out = "";
+  let needsReference = false;
+  for (let at = 0; at < nodes.length;) {
+    const first = nodes[at]!;
+    const endOf = (shares: (node: AdfNode) => boolean) => {
+      let end = at + 1;
+      while (end < nodes.length && shares(nodes[end]!)) end++;
+      return end;
+    };
+    const [longest] = unopened(first)
+      .map((span) => ({ span, end: endOf((node) => spans(node).includes(span)) }))
+      .reverse()
+      .sort((a, b) => b.end - a.end);
+    let text: string;
+    let closes = false;
+    if (longest === undefined) {
+      const end = endOf((node) => unopened(node).length === 0 && isCode(node) === isCode(first));
+      const raw = nodes
+        .slice(at, end)
+        .map((node) => node.text ?? "")
+        .join("");
+      text = isCode(first) ? codeSpan(raw) : escape(raw);
+      at = end;
+    } else {
+      const inner = formatted(nodes.slice(at, longest.end), [...open, longest.span]);
+      at = longest.end;
+      // A delimiter beside whitespace does not close, so edge spaces stay outside the marks.
+      const [, before = "", core = "", after = ""] = /^(\s*)(.*?)(\s*)$/su.exec(inner) ?? [];
+      const delimiter = DELIMITERS.get(longest.span);
+      if (core.length === 0) text = inner;
+      else if (delimiter === undefined) {
+        text = `${before}${linked(core, longest.span.slice(LINK.length))}${after}`;
+      } else {
+        // `**a***b*` and `***a*b*c***` are ambiguous runs of asterisks; `_` keeps the span apart.
+        const apart = (before === "" && out.endsWith("*")) || /^\*+[^*]+\*+[^*]/.test(core);
+        const mark = apart ? delimiter.replaceAll("*", "_") : delimiter;
+        text = `${before}${mark}${core}${mark}${after}`;
+        // Nor does one between a word and punctuation, unless the word's edge is a reference.
+        if (before === "" && (apart || /^[^\p{L}\p{N}]/u.test(core))) {
+          out = out.replace(/[\p{L}\p{N}]$/u, reference);
+        }
+        closes = after === "" && (apart || /[^\p{L}\p{N}]$/u.test(core));
+      }
+    }
+    out += needsReference ? text.replace(/^[\p{L}\p{N}]/u, reference) : text;
+    needsReference = closes;
+  }
+  return out;
+}
+
 function inline(node: AdfNode): string {
   switch (node.type) {
-    case "text": {
-      const marks = node.marks ?? [];
-      const raw = node.text ?? "";
-      if (marks.some((mark) => mark.type === "code")) {
-        return linked(codeSpan(raw), marks);
-      }
-      // A delimiter beside whitespace does not close, so edge spaces stay outside the marks.
-      const [, before = "", core = "", after = ""] = /^(\s*)(.*?)(\s*)$/su.exec(raw) ?? [];
-      if (core.length === 0) return raw;
-      let text = escape(core);
-      for (const mark of marks) {
-        if (mark.type === "strong") text = `**${text}**`;
-        else if (mark.type === "em") text = `*${text}*`;
-        else if (mark.type === "strike") text = `~~${text}~~`;
-      }
-      return `${before}${linked(text, marks)}${after}`;
-    }
+    case "text":
+      return formatted([node]);
     case "hardBreak":
       return "\\\n";
     case "mention":
@@ -100,31 +160,27 @@ function inline(node: AdfNode): string {
     case "mediaInline":
       return ATTACHMENT;
     default:
-      return children(node).map(inline).join("");
+      return inlines(node);
   }
 }
 
-/** What markdown shows of a text node's marks: Jira's others are dropped, and code hides all but a link. */
-function formatting(node: AdfNode): string {
-  const marks = (node.marks ?? []).filter((mark) => WRITABLE_MARKS.has(mark.type));
-  const code = marks.some((mark) => mark.type === "code");
-  return marks
-    .filter((mark) => !code || mark.type === "code" || mark.type === "link")
-    .map((mark) => (mark.type === "link" ? `link ${String(mark.attrs?.["href"])}` : mark.type))
-    .sort()
-    .join("\n");
-}
-
-/** Text runs that read the same are joined first: `**a****b**` would show its inner asterisks. */
 function inlines(node: AdfNode): string {
-  const runs: AdfNode[] = [];
+  let out = "";
+  let texts: AdfNode[] = [];
   for (const child of children(node)) {
-    const last = runs.at(-1);
-    if (last?.type === "text" && child.type === "text" && formatting(last) === formatting(child)) {
-      runs[runs.length - 1] = { ...last, text: `${last.text ?? ""}${child.text ?? ""}` };
-    } else runs.push(child);
+    if (child.type === "text") {
+      texts.push(child);
+      continue;
+    }
+    // Both read as words, which a delimiter beside them has to allow for.
+    if (child.type === "status" || child.type === "date") {
+      texts.push({ type: "text", text: inline(child) });
+      continue;
+    }
+    out += formatted(texts) + inline(child);
+    texts = [];
   }
-  return runs.map(inline).join("");
+  return out + formatted(texts);
 }
 
 const indent = (text: string, prefix: string) =>

@@ -33,6 +33,23 @@ describe("adf", () => {
     ]);
   });
 
+  it("keeps the formatting of text that touches when it is read and written back", () => {
+    const run = (text: string, ...marks: string[]) => ({
+      type: "text",
+      text,
+      ...(marks.length === 0 ? {} : { marks: marks.map((type) => ({ type })) }),
+    });
+    const content = [
+      run("foo", "strong"),
+      run("bar", "strong", "strike"),
+      run("baz", "em"),
+      run("Note:", "strong"),
+      run("done"),
+    ];
+    const markdown = adfToMarkdown({ type: "doc", content: [{ type: "decisionItem", content }] });
+    expect(markdownToAdf(markdown).content).toEqual([{ type: "paragraph", content }]);
+  });
+
   it("reads what markdown cannot say as text and reports it as unwritable", () => {
     const text = (value: string) => ({ type: "text", text: value });
     const paragraph = (value: string) => ({ type: "paragraph", content: [text(value)] });
