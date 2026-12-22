@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the fake CLI and its leftover child are real processes.
 import type * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -403,6 +404,166 @@ it.effect.each([
     const exit = yield* Effect.exit(session.listPermissionRules);
     if (testCase.readable) assert.deepEqual(exit, Exit.succeed(rules));
     else assert.isTrue(Exit.isFailure(exit));
+  }),
+);
+
+it.effect("starts the next CLI of a session once the closed one has exited", () =>
+  Effect.gen(function* () {
+    const clis: Array<NodeEvents.EventEmitter & { pid: number | undefined }> = [];
+    const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+      Effect.provide(
+        makeTestQueryRunner({
+          query: ({ options }) => {
+            const { signal } = new AbortController();
+            options!.spawnClaudeCodeProcess!({ command: "claude", args: [], env: {}, signal });
+            const init = { type: "system", subtype: "init", session_id: "cleared" };
+            const answer = Promise.withResolvers<void>();
+            answer.promise.catch(() => {});
+            if (clis.length === 1) answer.reject(new Error("The first CLI rejects a Stop."));
+            return {
+              next: async () => ({ done: false, value: init }),
+              interrupt: () => answer.promise,
+              // The SDK rejects the interrupts that wait, and every later one.
+              close: () => answer.reject(new Error("Query closed before response received")),
+            } as unknown as ClaudeSdk.Query;
+          },
+        }),
+      ),
+    );
+    const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+    const spawnClaudeCodeProcess = () => {
+      const pid: number | undefined = Number.MAX_SAFE_INTEGER;
+      const cli = Object.assign(new NodeEvents.EventEmitter(), { exitCode: null, pid });
+      clis.push(cli);
+      return cli as unknown as ClaudeSdk.SpawnedProcess;
+    };
+    const open = (resume: string) =>
+      runner.open({
+        ...resumedMcpQueryInput,
+        options: { ...options, resume, spawnClaudeCodeProcess },
+      });
+
+    const closed = yield* open(FORK_SESSION_ID);
+    // After `/clear` it writes the transcript of another session.
+    yield* closed.messages.pipe(Stream.take(1), Stream.runDrain);
+    // It goes on after a Stop that it rejects, so that Stop does not count.
+    yield* Effect.flip(closed.interrupt);
+    yield* closed.close;
+    const next = yield* Effect.forkChild(open("cleared"));
+    clis[0]!.emit("error", new Error("An aborted CLI still runs."));
+    yield* TestClock.adjust("9 seconds");
+    assert.lengthOf(clis, 1);
+    clis[0]!.emit("exit", 0, null);
+    const stopped = yield* Fiber.join(next);
+
+    // From here on no CLI answers or exits. After a forced Stop the next one starts at once,
+    // both while the Stop still waits and after a second Stop.
+    const stop = yield* Effect.forkChild(Effect.flip(stopped.interrupt), {
+      startImmediately: true,
+    });
+    yield* stopped.close;
+    yield* Fiber.join(stop);
+    yield* stopped.close;
+    const stoppedTwice = yield* open("cleared");
+    const firstStop = yield* stoppedTwice.interrupt.pipe(
+      Effect.timeoutOption("10 seconds"),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("10 seconds");
+    yield* Fiber.join(firstStop);
+    yield* stoppedTwice.close;
+    yield* Effect.flip(stoppedTwice.interrupt);
+    yield* stoppedTwice.close;
+    const hanging = yield* open("cleared");
+
+    yield* hanging.close;
+    const late = yield* Effect.forkChild(open("cleared"));
+    yield* TestClock.adjust("10 seconds");
+    yield* Fiber.join(late);
+    // One wait is enough, for example when the open is retried or it is closed again.
+    yield* hanging.close;
+    const failed = yield* open("cleared");
+
+    clis[5]!.pid = undefined;
+    clis[5]!.emit("error", new Error("A CLI that never started emits no exit."));
+    yield* failed.close;
+    yield* open("cleared");
+    assert.lengthOf(clis, 7);
+  }),
+);
+
+it.effect("still waits for exit when a CLI kept past a Stop is closed later", () =>
+  Effect.gen(function* () {
+    const clis: Array<NodeEvents.EventEmitter & { pid: number | undefined }> = [];
+    const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+      Effect.provide(
+        makeTestQueryRunner({
+          query: ({ options }) => {
+            const { signal } = new AbortController();
+            options!.spawnClaudeCodeProcess!({ command: "claude", args: [], env: {}, signal });
+            const messages = [
+              { type: "system", subtype: "init", session_id: FORK_SESSION_ID },
+              {
+                type: "result",
+                subtype: "error_during_execution",
+                is_error: true,
+                errors: [],
+                session_id: FORK_SESSION_ID,
+              },
+            ];
+            return {
+              next: async () => {
+                const value = messages.shift();
+                return value ? { done: false, value } : { done: true, value: undefined };
+              },
+              interrupt: async () => {},
+              close: () => {},
+            } as unknown as ClaudeSdk.Query;
+          },
+        }),
+      ),
+    );
+    const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+    const spawnClaudeCodeProcess = () => {
+      const cli = Object.assign(new NodeEvents.EventEmitter(), {
+        exitCode: null,
+        pid: Number.MAX_SAFE_INTEGER,
+      });
+      clis.push(cli);
+      return cli as unknown as ClaudeSdk.SpawnedProcess;
+    };
+    const open = () =>
+      runner.open({
+        ...resumedMcpQueryInput,
+        options: { ...options, resume: FORK_SESSION_ID, spawnClaudeCodeProcess },
+      });
+
+    // Settling after a Stop clears the stopped flag, so a later close still waits for exit.
+    const settled = yield* open();
+    yield* settled.interrupt;
+    yield* settled.messages.pipe(Stream.take(2), Stream.runDrain);
+    yield* settled.close;
+    const afterSettled = yield* Effect.forkChild(open());
+    yield* TestClock.adjust("9 seconds");
+    assert.lengthOf(clis, 1);
+    clis[0]!.emit("exit", 0, null);
+    const reused = yield* Fiber.join(afterSettled);
+
+    // Offering a new turn also clears the stopped flag if result raced ahead of interrupt.
+    yield* reused.interrupt;
+    yield* reused.offer({
+      type: "user",
+      message: { role: "user", content: "next turn" },
+      parent_tool_use_id: null,
+      session_id: FORK_SESSION_ID,
+    });
+    yield* reused.close;
+    const afterOffer = yield* Effect.forkChild(open());
+    yield* TestClock.adjust("9 seconds");
+    assert.lengthOf(clis, 2);
+    clis[1]!.emit("exit", 0, null);
+    yield* Fiber.join(afterOffer);
+    assert.lengthOf(clis, 3);
   }),
 );
 

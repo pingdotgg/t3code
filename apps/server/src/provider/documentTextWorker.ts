@@ -11,7 +11,20 @@ import {
   notebookStripEscStrings,
   notebookStreamText,
 } from "@t3tools/shared/notebookOutput";
+import {
+  RTF_CHARACTERS,
+  RTF_LIST_BULLETS,
+  RTF_TAB,
+  rtfCodePageDecoder,
+  rtfFontDecoder,
+  rtfStyleFlag,
+  symbolGlyph,
+  symbolText,
+  type RtfCharacterStyle,
+  type RtfDecoder,
+} from "@t3tools/shared/rtf";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
@@ -310,6 +323,8 @@ interface XmlNode {
   odfSpanHidden?: boolean;
   odfScript?: OdfScript;
   odfSymbol?: boolean;
+  /** A list item's ☐, ☑ or ☒ until its first paragraph takes it. */
+  odfTaskBullet?: string | undefined;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
   odfControl?: boolean;
@@ -1109,32 +1124,10 @@ function formatMathmlFence(node: XmlNode) {
   node.mathmlFenced = Boolean(open && close);
 }
 
-// Unicode equivalents of the printable Adobe Symbol encoding, indexed by byte.
-// Serif and sans ®©™ become the plain signs; other glyph pieces stay blank.
-// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
-const WORD_SYMBOL_ROWS = [
-  " !∀#∃%&∋()∗+,−./",
-  "0123456789:;<=>?",
-  "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ",
-  "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
-  " αβχδεφγηιϕκλμνο",
-  "πθρστυϖωξψζ{|}∼",
-  "",
-  "",
-  "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
-  "°±″≥×∝∂•÷≠≡≈…  ↵",
-  "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
-  "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
-  "◊〈®©™∑",
-  " 〉∫⌠ ⌡",
-];
-
 function wordSymbolText(font: string | undefined, char: string | undefined) {
   // Word stores either the font byte itself or its F000-offset private-use form.
   if (font?.toLowerCase() !== "symbol" || !char || !/^(?:00|f0)[\da-f]{2}$/i.test(char)) return;
-  const byte = Number.parseInt(char.slice(2), 16);
-  const glyph = WORD_SYMBOL_ROWS[(byte >> 4) - 2]?.[byte & 15];
-  return glyph === " " && byte !== 0x20 ? undefined : glyph;
+  return symbolGlyph(0xf000 + Number.parseInt(char.slice(2), 16));
 }
 
 function isSpreadsheetElement(node: XmlNode) {
@@ -1169,7 +1162,11 @@ interface OdfStyleFamily {
   automatic: Map<string, OdfTextStyle>;
 }
 // fonts maps a style:font-face name such as "Symbol1" to its svg:font-family.
-type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & { fonts: Map<string, string> };
+// taskBullets maps a list style's name to its ☐, ☑ and ☒ bullets by level.
+type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & {
+  fonts: Map<string, string>;
+  taskBullets: Map<string, Map<string, string>>;
+};
 
 function odfTextProperty<K extends "hidden" | "script" | "symbol">(
   styles: OdfStyleFamily,
@@ -1519,6 +1516,16 @@ function xml(
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
+      if (node.name === "list-item" && odfTextStyles.taskBullets.size > 0) {
+        // List levels restart in text boxes, table cells and notes.
+        const start = stack.findLastIndex(({ name }) => !/^list(?:-item|-header)?$/.test(name)) + 1;
+        const lists = stack.slice(start).filter(({ name }) => name === "list");
+        const style =
+          node.attrs["style-override"] ??
+          lists.findLast((list) => list.attrs["style-name"])?.attrs["style-name"];
+        const bullet = odfTextStyles.taskBullets.get(style ?? "")?.get(String(lists.length));
+        if (bullet) node.odfTaskBullet = bullet;
+      }
     }
     if (
       odfHiddenLayers &&
@@ -1678,6 +1685,22 @@ function xml(
         }
       }
     }
+    // Automatic styles in styles.xml serve only headers and footers, never the body.
+    if (
+      odfTextStyles &&
+      extension === ".odt" &&
+      node.name === "list-style" &&
+      node.attrs.name &&
+      (parent.name === "styles" || !rootTagName?.endsWith("document-styles"))
+    ) {
+      // Writer keeps a Word task list's ☐ or ☒ in the list style's bullet, outside the item text.
+      const bullets = new Map<string, string>();
+      for (const { attrs } of children(node)) {
+        const bullet = attrs["bullet-char"];
+        if (attrs.level && bullet && /^[☐☑☒]$/u.test(bullet)) bullets.set(attrs.level, bullet);
+      }
+      odfTextStyles.taskBullets.set(node.attrs.name, bullets);
+    }
     const isOdfHiddenText =
       extension === ".odt" &&
       node.name === "hidden-text" &&
@@ -1715,11 +1738,7 @@ function xml(
       node.name === "t" &&
       WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
     ) {
-      const value = node.children.join("");
-      const number = value.trim();
-      // A sign can follow the digits, as in Ca²⁺.
-      if (/^[\d+−\s-]+$/u.test(number))
-        node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
+      scriptRun(node, parent.wordScript);
     }
     if (extension === ".pptx" && parent.name === "r") {
       // Symbol-font runs store their glyphs as F000-offset private-use characters.
@@ -1749,24 +1768,15 @@ function xml(
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       )
         node.children = node.children.map((text) =>
-          typeof text === "string"
-            ? text.replace(
-                /[\uf020-\uf0ff]/gu,
-                (char) => wordSymbolText("Symbol", char.codePointAt(0)!.toString(16)) ?? char,
-              )
-            : text,
+          typeof text === "string" ? symbolText(text) : text,
         );
       if (
         parent.pptxScript &&
         node.name === "t" &&
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
-        const value = node.children.join("");
-        const number = value.trim();
         // Preserve the printed digits without guessing whether this is a power or a note.
-        // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
-        if (/^[\d+−\s-]+$/u.test(number))
-          node.children = [value.replace(number, scriptNumber(number, parent.pptxScript))];
+        scriptRun(node, parent.pptxScript);
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {
@@ -1871,7 +1881,12 @@ function xml(
       const namespace = namespaceOf(tag.name, [...stack, node]);
       node.odfSlideNameField = namespace === ODF_TEXT_NS || namespace === ODF_LOEXT_NS;
     }
-    if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
+    let taskBullet: string | undefined;
+    if (odf && (node.name === "p" || node.name === "h")) {
+      collapseOdfWhitespace(node);
+      taskBullet = parent.odfTaskBullet;
+      if (taskBullet) parent.odfTaskBullet = undefined;
+    }
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.officeHiddenContent = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
@@ -1938,6 +1953,7 @@ function xml(
       }
       return;
     }
+    if (taskBullet && hasVisibleText(node)) node.children.unshift(`${taskBullet} `);
     // Legacy form fields keep their shown value only in ffData. Word also caches a drop-down's choice
     // as result text, which then replaces the added one; a space typed after a check box replaces the
     // mark's own. A run can hold a whole field, so its parts are read in order.
@@ -2275,16 +2291,9 @@ function xml(
     if (node.odfSpanHidden) return;
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
-    if (node.odfScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value.trim()))
-      value = scriptNumber(value, node.odfScript);
-    // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
-    if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
-      value = scriptNumber(value, node.epubScript);
-    if (node.odfSymbol)
-      value = value.replace(
-        /[\uf020-\uf0ff]/g,
-        (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
-      );
+    const script = node.odfScript || node.epubScript;
+    if (script) value = scriptText(value, script);
+    if (node.odfSymbol) value = symbolText(value);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -2353,14 +2362,14 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
   return slide.attrs["r:id"] ?? slide.attrs.id;
 }
 
-function scriptNumber(value: string, script: "superscript" | "subscript" = "superscript") {
-  const sub = script === "subscript";
-  const digits = sub ? "₀₁₂₃₄₅₆₇₈₉" : "⁰¹²³⁴⁵⁶⁷⁸⁹";
-  return value
-    .slice(0, MAX_OUTPUT)
-    .replaceAll(/\d/g, (digit) => digits[Number(digit)]!)
-    .replaceAll(/[−-]/g, sub ? "₋" : "⁻")
-    .replaceAll("+", sub ? "₊" : "⁺");
+function scriptText(value: string, script: "superscript" | "subscript") {
+  return scriptNumber(script === "subscript" ? "sub" : "sup", value) ?? value;
+}
+
+function scriptRun(run: XmlNode, script: "superscript" | "subscript") {
+  const value = run.children.join("");
+  const scripted = scriptText(value, script);
+  if (scripted !== value) run.children = [scripted];
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
@@ -2538,16 +2547,9 @@ function* xstringText(node: XmlNode): Generator<string, void> {
   const shifted = script === "superscript" || script === "subscript";
   if (symbol || shifted) {
     let value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
-    if (symbol)
-      value = value.replace(
-        /[\uf020-\uf0ff]/gu,
-        (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
-      );
+    if (symbol) value = symbolText(value);
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
-    const number = value.trim();
-    yield shifted && /^[\d+−\s-]+$/u.test(number)
-      ? value.replace(number, scriptNumber(number, script))
-      : value;
+    yield shifted ? scriptText(value, script) : value;
     return;
   }
   if (node.name !== "t" && node.name !== "v") {
@@ -2709,10 +2711,7 @@ function applyWordRunStyleScripts(
   const script = style && !childNamed(properties, "vertAlign") ? style : undefined;
   for (const child of children(node)) {
     if (script && child.name === "t") {
-      const value = child.children.join("");
-      const number = value.trim();
-      if (/^[\d+−\s-]+$/u.test(number))
-        child.children = [value.replace(number, scriptNumber(number, script))];
+      scriptRun(child, script);
     } else {
       // Text boxes sit inside a drawing run, so keep descending past runs.
       applyWordRunStyleScripts(child, scripts);
@@ -3325,110 +3324,6 @@ function* notebook(source: string): Generator<TextPart, void> {
   }
 }
 
-const MAC_CYRILLIC = "x-mac-cyrillic";
-
-const FONT_CODE_PAGES = new Map([
-  [0, "windows-1252"],
-  [77, "macintosh"],
-  [89, MAC_CYRILLIC],
-  [128, "shift_jis"],
-  [129, "euc-kr"],
-  [134, "gbk"],
-  [136, "big5"],
-  [161, "windows-1253"],
-  [162, "windows-1254"],
-  [163, "windows-1258"],
-  [177, "windows-1255"],
-  [178, "windows-1256"],
-  [186, "windows-1257"],
-  [204, "windows-1251"],
-  [222, "windows-874"],
-  [238, "windows-1250"],
-  [255, "ibm866"],
-]);
-
-const RTF_CODE_PAGES = new Map([
-  [0, "windows-1252"],
-  [866, "ibm866"],
-  [874, "windows-874"],
-  [932, "shift_jis"],
-  [936, "gbk"],
-  [949, "euc-kr"],
-  [950, "big5"],
-  [10000, "macintosh"],
-  [10007, MAC_CYRILLIC],
-  [20866, "koi8-r"],
-  [21866, "koi8-u"],
-  [28591, "iso-8859-1"],
-  [28592, "iso-8859-2"],
-  [28593, "iso-8859-3"],
-  [28594, "iso-8859-4"],
-  [28595, "iso-8859-5"],
-  [28596, "iso-8859-6"],
-  [28597, "iso-8859-7"],
-  [28598, "iso-8859-8"],
-  [28599, "iso-8859-9"],
-  [28603, "iso-8859-13"],
-  [28605, "iso-8859-15"],
-  [54936, "gb18030"],
-  [65001, "utf-8"],
-]);
-
-type RtfDecoder = { readonly decode: (bytes: Uint8Array) => string };
-
-// TextDecoder has no IBM437 or IBM850 label. Bytes below 0x80 are ASCII in both;
-// the upper halves come from unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/.
-const DOS_US =
-  "ÇüéâäàåçêëèïîìÄÅ" +
-  "ÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
-  "áíóúñÑªº¿⌐¬½¼¡«»" +
-  "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
-  "└┴┬├─┼╞╟╚╔╩╦╠═╬╧" +
-  "╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
-  "αßΓπΣσµτΦΘΩδ∞φε∩" +
-  "≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
-const DOS_MULTILINGUAL =
-  "ÇüéâäàåçêëèïîìÄÅ" +
-  "ÉæÆôöòûùÿÖÜø£Ø×ƒ" +
-  "áíóúñÑªº¿®¬½¼¡«»" +
-  "░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐" +
-  "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤" +
-  "ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀" +
-  "ÓßÔÒõÕµþÞÚÛÙýÝ¯´" +
-  "\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0";
-
-function dosRtfDecoder(high: string): RtfDecoder {
-  return {
-    decode: (bytes) => {
-      let text = "";
-      for (const byte of bytes)
-        text += byte < 0x80 ? String.fromCharCode(byte) : high.charAt(byte - 0x80);
-      return text;
-    },
-  };
-}
-const dosUsDecoder = dosRtfDecoder(DOS_US);
-const dosMultilingualDecoder = dosRtfDecoder(DOS_MULTILINGUAL);
-
-function rtfDecoder(label: string): RtfDecoder {
-  // Each decode reads a text fragment that can begin with a literal U+FEFF.
-  const decoder = new TextDecoder(label, { ignoreBOM: true });
-  if (label !== MAC_CYRILLIC) return decoder;
-  // Microsoft CP10007 uses these three characters where the WHATWG decoder uses Mac OS 9 mappings.
-  return {
-    decode: (bytes) =>
-      decoder.decode(bytes).replaceAll("Ґ", "¢").replaceAll("ґ", "∂").replaceAll("€", "¤"),
-  };
-}
-
-function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
-  if (value === 437) return dosUsDecoder;
-  if (value === 850) return dosMultilingualDecoder;
-  const label =
-    RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
-  return label ? rtfDecoder(label) : undefined;
-}
-
 const MAX_RTF_DEPTH = 128;
 
 function rtfGroupEnd(source: string, start: number, outerDepth: number) {
@@ -3472,40 +3367,11 @@ function rtfUnicodeDestination(
 
 const RTF_NESTED_CELL_END = Symbol("rtf-nested-cell-end");
 const RTF_NON_WHITESPACE = /[\S\uFEFF]/u;
-const RTF_SYMBOLS = new Map([
-  ["endash", "–"],
-  ["emdash", characterEntities.mdash],
-  ["enspace", "\u2002"],
-  ["emspace", "\u2003"],
-  ["qmspace", "\u2005"],
-  ["lquote", "‘"],
-  ["rquote", "’"],
-  ["ldblquote", "“"],
-  ["rdblquote", "”"],
-  ["bullet", "•"],
-  ["zwbo", "\u200b"],
-  ["zwnbo", "\u2060"],
-  ["zwj", "\u200d"],
-  ["zwnj", "\u200c"],
-  ["ltrmark", "\u200e"],
-  ["rtlmark", "\u200f"],
-  ["~", "\u00a0"],
-  ["_", "\u2011"],
-  ["-", ""],
-]);
-// Word's Symbol and Wingdings list bullets, decoded as the web preview does.
-const RTF_LIST_BULLETS = new Map([
-  [0xf0b7, "\u2022"],
-  [0xf0a7, "\u25aa"],
-]);
 // A raised or lowered run that holds only a number, e.g. LibreOffice's `{\cs22\super\r\n2+}` or
 // Word's `{\super\u8722\'2d3}`. Fallback text after \u is skipped by the \uc count in effect.
 const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
 const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
-// \pmartabq* and \pindtabq* are Word's margin- and indent-relative position tabs.
-const RTF_TAB = /^(?:tab|p(?:mar|ind)tabq[lcr])$/;
 const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
-const RTF_SCRIPT_TEXT = /^[\d+\u2212\s-]+$/u;
 
 function isRtfScriptNumber(run: string, uc: number) {
   let text = "";
@@ -3525,13 +3391,13 @@ function isRtfScriptNumber(run: string, uc: number) {
       fallback = uc;
     } else if (control === "uc") uc = Number(value);
     else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
-      return RTF_SCRIPT_TEXT.test(text.trim());
+      return scriptNumber("sup", text) !== null;
     else if (control) {
       // Font and formatting controls print nothing, so only text-producing ones split the number.
-      if (text && (RTF_TEXT_CONTROL.test(control) || RTF_SYMBOLS.has(control))) return false;
+      if (text && (RTF_TEXT_CONTROL.test(control) || RTF_CHARACTERS.has(control))) return false;
     } else text += hex ? String.fromCharCode(Number.parseInt(hex, 16)) : raw;
   }
-  return run[i] === "}" && RTF_SCRIPT_TEXT.test(text.trim());
+  return run[i] === "}" && scriptNumber("sup", text) !== null;
 }
 
 function* rtf(source: string): Generator<TextPart, void> {
@@ -3558,30 +3424,6 @@ function* rtf(source: string): Generator<TextPart, void> {
   }
 }
 
-interface RtfCharacterStyle {
-  basedOn?: number;
-  // null caches a chain with no setting. An explicit false overrides the enclosing style.
-  hiddenText?: boolean | null;
-  deleted?: boolean | null;
-}
-
-function rtfStyleFlag(
-  styles: Map<number, RtfCharacterStyle>,
-  id: number,
-  flag: "hiddenText" | "deleted",
-): boolean | null {
-  let style = styles.get(id);
-  if (!style || style[flag] !== undefined) return style?.[flag] ?? null;
-  const visited = new Set<RtfCharacterStyle>();
-  while (style && style[flag] === undefined && !visited.has(style)) {
-    visited.add(style);
-    style = style.basedOn === undefined ? undefined : styles.get(style.basedOn);
-  }
-  const value = style?.[flag] ?? null;
-  for (const entry of visited) entry[flag] = value;
-  return value;
-}
-
 function* rtfParts(
   source: string,
 ): Generator<
@@ -3599,6 +3441,8 @@ function* rtfParts(
     inheritedHidden: false,
     inheritedDeleted: false,
     inTable: false,
+    // A note or text box in a cell stays in that cell after its own \pard.
+    storyInTable: false,
     uc: 1,
     font: 0,
     fontTable: false,
@@ -3641,7 +3485,7 @@ function* rtfParts(
   const textCharacter = (code: number) => {
     const char =
       state.inTable && (code === 9 || code === 10 || code === 13) ? " " : String.fromCharCode(code);
-    return state.script ? scriptNumber(char, state.script) : char;
+    return state.script ? scriptText(char, state.script) : char;
   };
   function* emitByte(byte: number): Generator<string, void> {
     const bullet =
@@ -3687,6 +3531,7 @@ function* rtfParts(
         if (hidden() || footnoteDepth !== undefined) state.skip = true;
         else {
           footnoteDepth = stack.length;
+          state.storyInTable = state.inTable;
           yield RTF_NOTE_START;
         }
       }
@@ -3739,6 +3584,7 @@ function* rtfParts(
             // Shape properties, and the drawing that repeats a shape for older readers.
             "sp",
             "shprslt",
+            "nonesttables",
             "header",
             "headerf",
             "headerl",
@@ -3794,9 +3640,9 @@ function* rtfParts(
             else symbolFonts.delete(value);
           }
         } else if (control === "fcharset" && state.fontTable) {
-          const codePage = FONT_CODE_PAGES.get(value);
+          const fontDecoder = rtfFontDecoder(value);
           if (value === 1) fontCharsets.delete(state.font);
-          else if (codePage) fontCharsets.set(state.font, rtfDecoder(codePage));
+          else if (fontDecoder) fontCharsets.set(state.font, fontDecoder);
           if (!state.fontFile && value === 2) symbolCharsetFonts.add(state.font);
           else if (!state.fontFile) symbolCharsetFonts.delete(state.font);
         } else if (control === "cpg" && state.fontTable && !state.fontFile) {
@@ -3806,7 +3652,8 @@ function* rtfParts(
         if (control === "listtext" || control === "pntext") state.listText = true;
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl") state.inTable = true;
-        else if (control === "pard") state.inTable = false;
+        else if (control === "pard") state.inTable = state.storyInTable;
+        else if (control === "shptxt") state.storyInTable = state.inTable;
         // Like Word and ODF runs, a raised or lowered run keeps its position only when it is a number.
         if (["super", "sub", "up", "dn"].includes(control))
           state.script =
@@ -3831,8 +3678,8 @@ function* rtfParts(
           state.script = false;
         }
         if (control === "mac") state.decoder = new TextDecoder("macintosh");
-        else if (control === "pc") state.decoder = dosUsDecoder;
-        else if (control === "pca") state.decoder = dosMultilingualDecoder;
+        else if (control === "pc") state.decoder = rtfCodePageDecoder(437)!;
+        else if (control === "pca") state.decoder = rtfCodePageDecoder(850)!;
         else if (control === "ansicpg") {
           const documentDecoder = rtfCodePageDecoder(value);
           if (!documentDecoder) throw new Error("Unsupported RTF code page");
@@ -3845,7 +3692,7 @@ function* rtfParts(
           const code = value < 0 ? value + 65536 : value;
           const glyph =
             (state.listText && RTF_LIST_BULLETS.get(code)) ||
-            (symbolFonts.has(state.font) && wordSymbolText("Symbol", code.toString(16)));
+            (symbolFonts.has(state.font) && symbolGlyph(code));
           if (!hidden()) yield glyph || textCharacter(code);
           fallback = state.uc;
         } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
@@ -3856,7 +3703,7 @@ function* rtfParts(
         else if (!state.skip && control === "row") yield "\n";
         else if (!state.skip && control === "cell") yield { columnGap: 1 };
         else if (!state.skip && control === "nestcell") yield RTF_NESTED_CELL_END;
-        else if (!hidden() && RTF_SYMBOLS.has(control)) yield RTF_SYMBOLS.get(control)!;
+        else if (!hidden() && RTF_CHARACTERS.has(control)) yield RTF_CHARACTERS.get(control)!;
       } else {
         i++;
         if (fallback) fallback--;
@@ -3872,7 +3719,7 @@ function* rtfParts(
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
             yield state.inTable ? " " : "\n";
-          else if (!hidden() && RTF_SYMBOLS.has(rest[0]!)) yield RTF_SYMBOLS.get(rest[0]!)!;
+          else if (!hidden() && RTF_CHARACTERS.has(rest[0]!)) yield RTF_CHARACTERS.get(rest[0]!)!;
         }
       }
     } else if (char !== "\n" && char !== "\r") {
@@ -4068,6 +3915,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         text: odfFamily(),
         paragraph: odfFamily(),
         fonts: new Map(),
+        taskBullets: new Map(),
       };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
@@ -4080,6 +3928,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfTextStyles.text = odfFamily();
           odfTextStyles.paragraph = odfFamily();
           odfTextStyles.fonts.clear();
+          odfTextStyles.taskBullets.clear();
           odfHiddenLayers?.clear();
         }
       }
@@ -4229,7 +4078,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           let nextColumn = 0;
           let columnsTruncated = false;
           for (const cell of children(row).filter((node) => node.name === "c")) {
-            const letters = cell.attrs.r?.match(/^[A-Za-z]+/)?.[0]?.toUpperCase();
+            // Even AAA (703) exceeds the 512-column limit. Longer prefixes cannot change that.
+            const letters = cell.attrs.r?.match(/^[A-Za-z]{1,3}/)?.[0]?.toUpperCase();
             const column = letters
               ? [...letters].reduce((n, char) => n * 26 + char.charCodeAt(0) - 64, 0) - 1
               : nextColumn;

@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -15,7 +16,6 @@ import { ComposerBanner } from "./ComposerBanner";
 
 const SNIPPET_MAX_CHARS = 90;
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
-const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // The drawer portals out of its composer, so DOM ancestry cannot name the form it serves.
 const drawerForms = new WeakMap<Element, RefObject<HTMLFormElement | null>>();
@@ -76,8 +76,7 @@ export function stashEntrySnippet(
     if (trimmed.length <= SNIPPET_MAX_CHARS) {
       return { text: trimmed, direction: markdownProseDirection(lines, { flatten: true }) };
     }
-    const end =
-      snippetGraphemes.segment(trimmed).containing(SNIPPET_MAX_CHARS)?.index ?? SNIPPET_MAX_CHARS;
+    const end = graphemePrefix(trimmed, SNIPPET_MAX_CHARS).length;
     return {
       text: `${trimmed.slice(0, end).trimEnd()}…`,
       direction: markdownProseDirection(lines.slice(0, end), { flatten: true }),
