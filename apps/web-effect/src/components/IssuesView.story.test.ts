@@ -4,8 +4,7 @@ import * as Effect from "effect/Effect";
 import { HtmlCommand } from "effect/ui/html";
 import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 
-import * as SourceControlApi from "../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../services/SourceControlApi.test-fixtures.ts";
+import { issueListAnswer } from "../../testkit/fixtures/SourceControl.ts";
 import { entryRef, issueFilterChoices, selectedOf } from "./issue/issueList.ts";
 import { issueRefKey } from "./issue/issueRef.ts";
 import { IssuesEvents, IssuesMessage, IssuesView } from "./IssuesView.ts";
@@ -25,9 +24,8 @@ it("find focuses the search once per ask and answers it", () => {
 });
 
 it.effect("each arrow-key move asks the list to scroll to the new pick", () =>
-  Effect.gen(function* () {
-    const api = yield* SourceControlApi.SourceControlApi;
-    const answer = yield* api.listIssues({ state: "open" });
+  Effect.sync(() => {
+    const answer = issueListAnswer("open");
     const s = Story.start(IssuesView, { theme: "dark" });
     s.loaded("list", [
       {
@@ -52,13 +50,12 @@ it.effect("each arrow-key move asks the list to scroll to the new pick", () =>
     // Keys that don't move the pick ask for nothing.
     s.send(IssuesMessage.PressedListKey({ key: "x" }));
     assert.deepStrictEqual(picked(), { key: "98", scroll: 2 });
-  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+  }),
 );
 
 it.effect("each issue opened gets a panel tab, and closing the shown one shows its neighbour", () =>
-  Effect.gen(function* () {
-    const api = yield* SourceControlApi.SourceControlApi;
-    const answer = yield* api.listIssues({ state: "open" });
+  Effect.sync(() => {
+    const answer = issueListAnswer("open");
     const [first] = answer.entries;
     const ref = (key: string) => ({ ...entryRef(first!), key });
     const s = Story.start(IssuesView, { theme: "dark" });
@@ -71,7 +68,7 @@ it.effect("each issue opened gets a panel tab, and closing the shown one shows i
     s.send(IssuesMessage.ClosedIssueTab({ key: issueRefKey(ref("1")) }));
     assert.deepStrictEqual(keys(), ["2"]);
     assert.strictEqual(selectedOf(s.model.localRoute.search)?.key, "2");
-  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+  }),
 );
 
 it("the assignee search asks the trackers that search people, and lists who they found", () => {

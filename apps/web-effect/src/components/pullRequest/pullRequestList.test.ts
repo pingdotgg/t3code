@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 
 import { mergedListAnswer } from "../../services/SourceControlAcrossEnvironments.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import { pullRequestListAnswer } from "../../../testkit/fixtures/SourceControl.ts";
 import {
   activeFilterCount,
   EMPTY_LIST,
@@ -29,9 +29,8 @@ const search = (patch: Partial<PullRequestsSearch>): PullRequestsSearch => ({
 });
 
 it.effect("the list's search and checks filter keep the rows apps/web keeps", () =>
-  Effect.gen(function* () {
-    const api = yield* SourceControlApi.SourceControlApi;
-    const { entries } = yield* api.listPullRequests({ state: "open" });
+  Effect.sync(() => {
+    const { entries } = pullRequestListAnswer({ state: "open" });
     const unchecked = entries.flatMap(({ checksState: _, ...entry }) =>
       entry.number === 138 ? [{ ...entry, number: 7 }] : [],
     );
@@ -45,15 +44,14 @@ it.effect("the list's search and checks filter keep the rows apps/web keeps", ()
     assert.deepStrictEqual(shown({ q: "Handshakes RETRY" }), [7, 138]);
     // A row whose checks the host never reported stays under a checks filter.
     assert.deepStrictEqual(shown({ checks: "passing" }), [7, 142]);
-  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+  }),
 );
 
 it.effect(
   "a search ranks its matches, then adds loaded rows a host's whole-word search missed",
   () =>
-    Effect.gen(function* () {
-      const api = yield* SourceControlApi.SourceControlApi;
-      const { entries } = yield* api.listPullRequests({ state: "open" });
+    Effect.sync(() => {
+      const { entries } = pullRequestListAnswer({ state: "open" });
       // Both in one group, so the order is the ranking's alone.
       const plain = (number: number) => ({
         ...entries.find((entry) => entry.number === number)!,
@@ -83,15 +81,14 @@ it.effect(
         ),
         [138, 142],
       );
-    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+    }),
 );
 
 it.effect(
   "a row is grouped by its own machine's viewer on its host, as apps/web keys viewers",
   () =>
-    Effect.gen(function* () {
-      const api = yield* SourceControlApi.SourceControlApi;
-      const listed = yield* api.listPullRequests({ state: "open" });
+    Effect.sync(() => {
+      const listed = pullRequestListAnswer({ state: "open" });
       const [row] = listed.entries;
       if (row === undefined) return assert.fail("a listed row");
       const primary = row.environmentId;
@@ -124,7 +121,7 @@ it.effect(
         groups.map((group) => [group.key, group.entries.map((entry) => entry.environmentId)]),
         [["authored", [box]]],
       );
-    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+    }),
 );
 
 it("the Filters menu shows a typed qualifier, and picking another value takes it out of the query", () => {

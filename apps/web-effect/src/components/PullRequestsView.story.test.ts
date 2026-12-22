@@ -6,8 +6,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { PersistStoredValue } from "../lib/storage.ts";
-import * as SourceControlApi from "../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../services/SourceControlApi.test-fixtures.ts";
+import { pullRequestListAnswer } from "../../testkit/fixtures/SourceControl.ts";
 import { selectedOf } from "./pullRequest/pullRequestList.ts";
 import { entryRef } from "./pullRequest/pullRequestListQueries.ts";
 import {
@@ -52,9 +51,8 @@ it("the list reads again when an environment's server refreshed its pull request
 });
 
 it.effect("the open pull request's link goes up for the palette's copy row, none once hidden", () =>
-  Effect.gen(function* () {
-    const api = yield* SourceControlApi.SourceControlApi;
-    const answer = yield* api.listPullRequests({ state: "open" });
+  Effect.sync(() => {
+    const answer = pullRequestListAnswer({ state: "open" });
     const s = Story.start(PullRequestsView, { theme: "dark" });
     s.resolve(HtmlCommand.Focus, { found: true })
       .loaded("restored", { page: null, partitions: null })
@@ -83,13 +81,12 @@ it.effect("the open pull request's link goes up for the palette's copy row, none
     );
     s.send(PullRequestsMessage.ToggledRightPanel());
     assert.deepStrictEqual(copies(), ["panel-copy::null"]);
-  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+  }),
 );
 
 it.effect("each arrow-key move asks the list to scroll to the new pick", () =>
-  Effect.gen(function* () {
-    const api = yield* SourceControlApi.SourceControlApi;
-    const answer = yield* api.listPullRequests({ state: "open" });
+  Effect.sync(() => {
+    const answer = pullRequestListAnswer({ state: "open" });
     const s = Story.start(PullRequestsView, { theme: "dark" });
     s.resolve(HtmlCommand.Focus, { found: true })
       .loaded("restored", { page: null, partitions: null })
@@ -122,7 +119,7 @@ it.effect("each arrow-key move asks the list to scroll to the new pick", () =>
     assert.isDefined(clicked);
     s.send(PullRequestsMessage.SelectedPullRequest({ reference: entryRef(clicked) }));
     assert.deepStrictEqual(picked(), { number: 138, scroll: 3 });
-  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+  }),
 );
 
 it("a changed filter is saved for the next visit in apps/web's shape", () => {
@@ -138,9 +135,8 @@ it("a changed filter is saved for the next visit in apps/web's shape", () => {
 });
 
 it.effect("a Close dragged across rows closes each open row it crossed, in one batch", () =>
-  Effect.gen(function* () {
-    const api = yield* SourceControlApi.SourceControlApi;
-    const answer = yield* api.listPullRequests({ state: "open" });
+  Effect.sync(() => {
+    const answer = pullRequestListAnswer({ state: "open" });
     const s = Story.start(PullRequestsView, { theme: "dark" });
     s.resolve(HtmlCommand.Focus, { found: true })
       .loaded("restored", { page: null, partitions: null })
@@ -194,7 +190,7 @@ it.effect("a Close dragged across rows closes each open row it crossed, in one b
     assert.deepStrictEqual(s.model.overrides[keyOf(142)]?.state, "closed");
     assert.strictEqual(s.model.overrides[keyOf(138)], undefined);
     assert.deepStrictEqual(s.model.rowActions, {});
-  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+  }),
 );
 
 it("saved views keep apps/web's shape, show as modified, and update or rename in place", () => {
@@ -286,9 +282,8 @@ it("a pasted pull request URL opens it instead of searching its text, as apps/we
 it.effect(
   "a detail read's merge conflict shows on its list row without a second refresh, as apps/web (#54666)",
   () =>
-    Effect.gen(function* () {
-      const api = yield* SourceControlApi.SourceControlApi;
-      const answer = yield* api.listPullRequests({ state: "open" });
+    Effect.sync(() => {
+      const answer = pullRequestListAnswer({ state: "open" });
       const listed = answer.entries.find((entry) => entry.state === "open");
       assert.isDefined(listed);
       if (listed === undefined) return;
@@ -306,5 +301,5 @@ it.effect(
       assert.strictEqual(patch(observed).mergeability, "conflicting");
       // A verdict read for another head branch is not this row's.
       assert.strictEqual(patch({ ...observed, headBranch: "other" }).mergeability, "unknown");
-    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+    }),
 );

@@ -4,8 +4,7 @@ import { Locator } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import * as SourceControlApi from "../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../services/SourceControlApi.test-fixtures.ts";
+import { pullRequestListAnswer } from "../../testkit/fixtures/SourceControl.ts";
 import { TrackResizeDrag } from "./panel/resize.ts";
 import { ObserveInView, PullRequestsView } from "./PullRequestsView.ts";
 
@@ -14,8 +13,7 @@ const row = (number: number) => HtmlLocator.role("button", { name: new RegExp(`^
 
 it.effect("j and k move the picked row through the list", () =>
   Effect.gen(function* () {
-    const api = yield* SourceControlApi.SourceControlApi;
-    const answer = yield* api.listPullRequests({ state: "open" });
+    const answer = pullRequestListAnswer({ state: "open" });
     const s = yield* HtmlScene.make(PullRequestsView, { theme: "dark" });
     s.resolve(HtmlCommand.Focus, { found: true })
       .loaded("restored", { page: null, partitions: null })
@@ -55,15 +53,14 @@ it.effect("j and k move the picked row through the list", () =>
       .keydown(list, "k")
       .expect(row(142))
       .toHaveAttribute("aria-current", "true");
-  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+  }),
 );
 
 it.effect(
   "a row reads its title before its number and what it waits on, and a rule separates the rows, as apps/web (#53225, #53307)",
   () =>
     Effect.gen(function* () {
-      const api = yield* SourceControlApi.SourceControlApi;
-      const answer = yield* api.listPullRequests({ state: "open" });
+      const answer = pullRequestListAnswer({ state: "open" });
       const first = answer.entries[0];
       if (first === undefined) return;
       const s = yield* HtmlScene.make(PullRequestsView, { theme: "dark" });
@@ -93,5 +90,5 @@ it.effect(
         .toExist()
         .expect(Locator.inside(row(142), Locator.attr("data-pull-request-row-status")))
         .toExist();
-    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+    }),
 );

@@ -4,8 +4,7 @@ import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 
 import { rememberPullRequestListAnswer } from "../../services/pullRequestListCache.ts";
-import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import { pullRequestListAnswer } from "../../../testkit/fixtures/SourceControl.ts";
 import { type ListArgs, restoredList } from "./pullRequestListQueries.ts";
 
 const args: ListArgs = {
@@ -45,8 +44,7 @@ const withStorage = (entries: ReadonlyArray<readonly [string, string]>) => {
 describe("apps/web's pull request list snapshots", () => {
   it.effect("a list apps/web kept shows at once, merged across machines, partitions too", () =>
     Effect.gen(function* () {
-      const api = yield* SourceControlApi.SourceControlApi;
-      const listed = yield* api.listPullRequests({ state: "open", involvement: "all" });
+      const listed = pullRequestListAnswer({ state: "open", involvement: "all" });
       const entries = listed.entries.map(({ environmentId: _environmentId, ...entry }) => entry);
       const answer = (rows: typeof entries) => ({
         entries: rows,
@@ -78,13 +76,12 @@ describe("apps/web's pull request list snapshots", () => {
       assert.lengthOf(restored?.partitions?.reviewing ?? [], 0);
       // A search is never kept.
       assert.isNull(restoredList({ ...args, query: "fix" }, machines("laptop", "box")));
-    }).pipe(Effect.scoped, Effect.provide(SourceControlApiFixtures.layerMemory)),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("a cold load shows only the machines the list reads now, merged as apps/web's", () =>
     Effect.gen(function* () {
-      const api = yield* SourceControlApi.SourceControlApi;
-      const listed = yield* api.listPullRequests({ state: "open", involvement: "all" });
+      const listed = pullRequestListAnswer({ state: "open", involvement: "all" });
       const entries = listed.entries.map(({ environmentId: _environmentId, ...entry }) => entry);
       const provider = (projectCount: number) => ({
         host: "github.com",
@@ -135,7 +132,7 @@ describe("apps/web's pull request list snapshots", () => {
       // Only the machine no longer read kept partitions, so none show.
       assert.isNull(restored?.partitions);
       assert.isNull(restoredList(args, machines("other")));
-    }).pipe(Effect.scoped, Effect.provide(SourceControlApiFixtures.layerMemory)),
+    }).pipe(Effect.scoped),
   );
 
   it("saves an answer in apps/web's scope key, its field order, dropping legacy snapshots", () => {

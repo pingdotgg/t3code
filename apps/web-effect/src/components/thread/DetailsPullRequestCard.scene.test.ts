@@ -6,8 +6,7 @@ import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { loadLocale } from "../../i18n/messages.ts";
-import { SourceControlApi } from "../../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import { hostedPullRequest } from "../../../testkit/fixtures/SourceControl.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { DetailsPullRequestCard } from "./DetailsPullRequestCard.ts";
 
@@ -17,10 +16,7 @@ const reference = {
   number: 142,
 };
 
-const memoryDetail = Effect.gen(function* () {
-  const api = yield* SourceControlApi;
-  return yield* api.pullRequestDetail({ environmentId: LOCAL_ENVIRONMENT_ID, ...reference });
-}).pipe(Effect.provide(SourceControlApiFixtures.layerMemory));
+const memoryDetail = Effect.sync(() => hostedPullRequest(reference.number).detail);
 
 it.effect(
   "the thread details pull request card shows its state, branches, checks, files and split by kind, as apps/web",

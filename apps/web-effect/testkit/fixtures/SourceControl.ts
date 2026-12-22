@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   IssueTrackerKind,
   ProviderInstanceId,
   type PullRequestReviewGuide,
@@ -462,3 +463,92 @@ export const memoryReviewGuide = (
     },
   ],
 });
+
+const LOCAL = EnvironmentId.make("local");
+const onLocal = <A>(rows: ReadonlyArray<A>) =>
+  rows.map((row) => ({ ...row, environmentId: LOCAL }));
+
+/** The page's pull request list as its machine answers it, for a test of what the list does with it. */
+export const pullRequestListAnswer = (
+  input: { readonly state: "open" | "closed" | "merged" | "all"; readonly involvement?: string } = {
+    state: "open",
+  },
+) => {
+  const entries = initialMemoryPullRequests()
+    .map((pr) => pr.entry)
+    .filter((entry) => input.state === "all" || entry.state === input.state)
+    .filter((entry) =>
+      input.involvement === "authored"
+        ? entry.author?.login === "julius"
+        : input.involvement === "reviewing"
+          ? entry.viewerReviewRequested
+          : true,
+    );
+  return {
+    viewers: { "github.com": "julius" },
+    providers: [
+      {
+        host: "github.com",
+        kind: GITHUB,
+        searchesOnHost: false,
+        projectCount: 1,
+        configured: true,
+        detail: null,
+      },
+    ],
+    entries: onLocal(entries),
+    errors: [],
+    truncated: false,
+    nextCursors: {},
+  };
+};
+
+/** The page's issue list as its machine answers it. */
+export const issueListAnswer = (state: "open" | "closed" | "all" = "open") => {
+  const issues = initialMemoryIssues();
+  const entries = issues
+    .map(({ detail }) => {
+      const {
+        writable: _writable,
+        capabilities: _capabilities,
+        viewerPermissions: _viewerPermissions,
+        states: _states,
+        viewer: _viewer,
+        body: _body,
+        reactions: _reactions,
+        comments: _comments,
+        commentsCursor: _commentsCursor,
+        events: _events,
+        linkedPullRequests: _linkedPullRequests,
+        ...entry
+      } = detail;
+      return entry;
+    })
+    .filter((entry) => state === "all" || entry.state.category === state);
+  return {
+    viewers: { "github.com": "julius" },
+    trackers: [
+      {
+        tracker: GITHUB_TRACKER,
+        host: "github.com",
+        projectCount: 1,
+        capabilities: issues[0]?.detail.capabilities ?? null,
+        configured: true,
+        detail: null,
+      },
+    ],
+    entries: onLocal(entries),
+    errors: [],
+    nextCursors: {},
+    scopes: onLocal([
+      { projectId: PROJECT_ID, tracker: GITHUB_TRACKER, host: "github.com", scope: REPOSITORY },
+    ]),
+  };
+};
+
+/** A hosted pull request by number, as `initialMemoryPullRequests` holds it. */
+export const hostedPullRequest = (number: number) => {
+  const pr = initialMemoryPullRequests().find((entry) => entry.entry.number === number);
+  if (pr === undefined) throw new Error(`no hosted pull request #${number}`);
+  return pr;
+};

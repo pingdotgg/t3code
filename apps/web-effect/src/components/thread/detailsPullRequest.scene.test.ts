@@ -5,8 +5,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { SourceControlApi } from "../../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import { hostedPullRequest } from "../../../testkit/fixtures/SourceControl.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover.ts";
 import { CHECKS_ROW } from "./detailsStyles.ts";
@@ -16,13 +15,7 @@ it.effect(
   "a linked pull request reads #number and title on one line above its checks summary, as apps/web (#53571)",
   () =>
     Effect.gen(function* () {
-      const api = yield* SourceControlApi;
-      const detail = yield* api.pullRequestDetail({
-        environmentId: LOCAL_ENVIRONMENT_ID,
-        projectId: ProjectId.make("proj-1"),
-        repository: "pingdotgg/t3code",
-        number: 142,
-      });
+      const detail = hostedPullRequest(142).detail;
       const s = yield* HtmlScene.make(DetailsPullRequest, {
         threadId: ThreadId.make("thread-1"),
         environmentId: LOCAL_ENVIRONMENT_ID,
@@ -57,5 +50,5 @@ it.effect(
           },
         ],
       );
-    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+    }),
 );

@@ -49,6 +49,8 @@ import { analyticsDevice, PageLocation } from "../src/services/connection/platfo
 import * as DesktopPreviewHost from "../src/services/desktop/DesktopPreviewHost.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
+import * as SourceControlApi from "../src/services/SourceControlApi.ts";
+import { initialMemoryIssues, initialMemoryPullRequests } from "./fixtures/SourceControl.ts";
 import {
   layerMediaReader,
   layerSystemSpeech,
@@ -405,5 +407,23 @@ const layerPageStorage = (entries: Readonly<Record<string, string>>) =>
             else localStorage.setItem(key, value);
           }
         }),
+    ),
+  );
+
+/**
+ * The page's own machine's SourceControlApi over `makePlayApp`, for a test of a command that reads
+ * it; the hosted pull requests and issues are `fixtures/SourceControl.ts`'s.
+ */
+export const sourceControlPlayApp = (options: PlayAppOptions = {}) =>
+  SourceControlApi.layer.pipe(
+    Layer.provideMerge(
+      makePlayApp({
+        ...options,
+        primary: {
+          pullRequests: { hosted: initialMemoryPullRequests() },
+          issues: { hosted: initialMemoryIssues() },
+          ...options.primary,
+        },
+      }),
     ),
   );

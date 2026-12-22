@@ -7,7 +7,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { Component, Query } from "effect/ui";
 
 import { SourceControlApi } from "../../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import { PlayServers, sourceControlPlayApp } from "../../../testkit/PlayApp.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { CheckPullRequestHead, PrefetchPullRequest, trimCommentBody } from "./pullRequestWrites.ts";
 
@@ -24,7 +24,7 @@ const headOf = (message: Checked) =>
 
 layer(
   CheckPullRequestHead.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(SourceControlApiFixtures.layerMemory, Query.layer())),
+    Layer.provideMerge(Layer.mergeAll(sourceControlPlayApp(), Query.layer())),
   ),
 )("CheckPullRequestHead", (it) => {
   // A background refresh never swaps the head under a reader: a moved head is only reported.
@@ -60,6 +60,9 @@ layer(
         ),
         "noop",
       );
+      assert.deepStrictEqual((yield* PlayServers).primary.misses.splice(0), [
+        "local: pull request #9999, which the host does not hold",
+      ]);
     }),
   );
 });
@@ -80,7 +83,7 @@ it.effect("a row the pointer rests on reads its detail but not its activity", ()
         return api.pullRequestActivity(ref);
       },
     })),
-  ).pipe(Layer.provide(SourceControlApiFixtures.layerMemory));
+  ).pipe(Layer.provideMerge(sourceControlPlayApp()));
   return Effect.gen(function* () {
     const fiber = yield* Effect.forkChild(PrefetchPullRequest.make({ reference }).effect);
     yield* TestClock.adjust("150 millis");

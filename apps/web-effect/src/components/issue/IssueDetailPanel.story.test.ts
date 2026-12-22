@@ -5,8 +5,7 @@ import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
-import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import { initialMemoryIssues } from "../../../testkit/fixtures/SourceControl.ts";
 import {
   IssueDetailPanel,
   IssueDetailPanelEvents,
@@ -18,7 +17,6 @@ import {
   SaveIssueCommentDraft,
   WriteIssue,
 } from "./IssueDetailPanel.ts";
-import { toIssueRef } from "./issueRef.ts";
 
 const reference = {
   environmentId: EnvironmentId.make("memory"),
@@ -29,10 +27,12 @@ const reference = {
   key: "98",
 };
 
+const issueDetail98 = () =>
+  initialMemoryIssues().find((issue) => issue.detail.key === "98")!.detail;
+
 it.effect("unassigning removes the person by login, whatever id the tracker gives them", () =>
   Effect.gen(function* () {
-    const api = yield* SourceControlApi.SourceControlApi;
-    const detail = yield* api.issueDetail(toIssueRef(reference));
+    const detail = issueDetail98();
     assert.deepStrictEqual(
       detail.assignees.map((actor) => actor.login),
       ["julius"],
@@ -57,15 +57,14 @@ it.effect("unassigning removes the person by login, whatever id the tracker give
     assert.deepStrictEqual(unassign?.command.args, { reference, write });
     s.resolve(WriteIssue, IssueDetailPanelMessage.SucceededWriteIssue({ write }));
     s.resolve(ReloadIssue, Component.noop);
-  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+  }),
 );
 
 it.effect(
   "an issue's unsent comment comes back with the panel, and posts to the audience picked",
   () =>
     Effect.gen(function* () {
-      const api = yield* SourceControlApi.SourceControlApi;
-      const detail = { ...(yield* api.issueDetail(toIssueRef(reference))), commentAudiences: true };
+      const detail = { ...issueDetail98(), commentAudiences: true };
       const s = yield* Story.make(IssueDetailPanel, { reference, theme: "dark" });
       s.resolve(ReadIssueCommentDraft, { body: "Fixed in 2.0.1", audience: "public" })
         .keepPending("linkedThreads")
@@ -97,7 +96,7 @@ it.effect(
         .resolve(ReloadIssue, Component.noop)
         .resolve(SaveIssueCommentDraft, Component.noop);
       assert.strictEqual(s.model.commentDraft, "");
-    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+    }),
 );
 
 it("the assignee picker finds people typed without their accents, by login or name, as apps/web (#51688)", () => {
