@@ -180,6 +180,8 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
           resetZoom()
         } else {
           zoomScale = 2.5f
+          panX = (width / 2f - e.x) * zoomScale
+          panY = (height / 2f - e.y) * zoomScale
           applyTransform()
         }
         return true
