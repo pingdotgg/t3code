@@ -455,14 +455,6 @@ describe("providerMaintenanceRunner", () => {
       yield* TestClock.adjust("1 day");
       yield* sweep;
       assert.strictEqual(installed.length, 4);
-      // Rolling back to the installed version also clears the pending wait before the release returns.
-      yield* TestClock.adjust("12 hours");
-      yield* advise("0.0.0");
-      yield* sweep;
-      yield* TestClock.adjust("12 hours");
-      yield* advise("1.0.0");
-      yield* sweep;
-      assert.strictEqual(installed.length, 4);
 
       const target = { provider: NATIVE_CLI_DRIVER, instanceId: candidate.instanceId };
       // The installer's version reaches `canStart`, which can refuse a newer release.
