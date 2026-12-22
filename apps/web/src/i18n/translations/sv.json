@@ -23647,6 +23647,14 @@
     ]
   ],
   "a1a771c26098257d": ["Flyttar Auto-trådar från ", ["machine"]],
+  "c23239ac7f077205": [
+    "Det gick inte att klona ",
+    ["project"],
+    " till ",
+    ["target"],
+    ": ",
+    ["reason"]
+  ],
   "d78f8a5899b5fa86": ["Flyttar ", ["thread"], " till ", ["target"]],
   "b7fd613d4c8484e4": [["thread"], " stannar på ", ["machine"]],
   "867c76cfbe1c4f99": "Ingen annan dator som är tillgänglig för Auto kan ta över den.",

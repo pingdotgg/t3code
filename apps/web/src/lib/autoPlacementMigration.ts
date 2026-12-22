@@ -1,4 +1,8 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   executeAtomQuery,
   isAtomCommandInterrupted,
@@ -7,6 +11,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  type ProjectId,
+  repositoryGroupingKeyOf,
   resolveProjectProviderInstanceEnabled,
   ScopedThreadRef,
   ThreadHandoffError,
@@ -28,15 +34,17 @@ import {
 import { sampleHostForAuto } from "../hooks/useLoadBalancedEnvironment";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { appAtomRegistry, subscribeAtomChanges } from "../rpc/atomRegistry";
-import { readThreadShell, readThreadShells } from "../state/entities";
+import { readProject, readThreadShell, readThreadShells } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { threadHandoffEnvironment } from "../state/threadHandoff";
 import { environmentThreadShells } from "../state/threads";
+import { cloneProjectOverSsh } from "./addProjectToMachine";
 import {
   eligibleMigrationTargets,
   isAvailableForAuto,
   machineCanRunThread,
+  optionLacksProject,
 } from "./autoPlacementMigration.logic";
 import {
   type OverloadWatch,
@@ -48,6 +56,7 @@ import {
   createAutoPlacementMigration,
   type DrainState,
   type MigrationSummary,
+  type MoveOutcome,
 } from "./autoPlacementMigration.queue";
 
 /** The Auto moves this browser started, so a reload resumes them and only them. */
@@ -201,6 +210,79 @@ function machineCanTakeThread(thread: EnvironmentThreadShell, option: ThreadHand
   );
 }
 
+/** A clone that failed once would likely fail again, so Auto leaves that machine out for a while. */
+const CLONE_RETRY_AFTER_MS = 60 * 60_000;
+const failedClones = new Map<string, number>();
+const runningClones = new Map<string, Promise<ProjectId>>();
+
+/** The thread's project with the key its clones share, or null when it has no remote to clone. */
+function cloneableProject(thread: EnvironmentThreadShell) {
+  const project = readProject(scopeProjectRef(thread.environmentId, thread.projectId));
+  const identity = project?.repositoryIdentity;
+  return project && identity?.locator.remoteUrl
+    ? { project, key: repositoryGroupingKeyOf(identity) }
+    : null;
+}
+
+function machineCanCloneProject(thread: EnvironmentThreadShell, option: ThreadHandoffOption) {
+  const source = cloneableProject(thread);
+  if (source === null) return false;
+  const failedAt = failedClones.get(`${option.environmentId}\n${source.key}`);
+  return failedAt === undefined || Date.now() - failedAt >= CLONE_RETRY_AFTER_MS;
+}
+
+/** Clones the thread's repository into the folder that machine keeps projects in. */
+async function cloneThreadProject(
+  thread: EnvironmentThreadShell,
+  option: ThreadHandoffOption,
+): Promise<ThreadHandoffOption> {
+  const source = cloneableProject(thread);
+  if (source === null) throw new Error("The thread's project has no repository to clone.");
+  const key = `${option.environmentId}\n${source.key}`;
+  // Threads of one project that leave together share its clone.
+  let clone = runningClones.get(key);
+  if (clone === undefined) {
+    clone = cloneProjectOverSsh(source.project, option, { waitUntilReady: true }).finally(() =>
+      runningClones.delete(key),
+    );
+    runningClones.set(key, clone);
+  }
+  try {
+    const projectId = await clone;
+    failedClones.delete(key);
+    const { projectSelectionRequired: _missing, ...ready } = option;
+    return { ...ready, projectId, reason: null };
+  } catch (error) {
+    failedClones.set(key, Date.now());
+    const m = await getMessages().catch(() => mSource);
+    throw new Error(
+      m(
+        msg`Could not clone ${{ project: source.project.title }} to ${{ target: option.label }}: ${{ reason: failureMessage(error) ?? "" }}`,
+      ),
+      { cause: error },
+    );
+  }
+}
+
+async function reportStays(
+  ref: ScopedThreadRef,
+  outcome: Extract<MoveOutcome, { kind: "no-target" | "failed" }>,
+) {
+  const m = await getMessages().catch(() => mSource);
+  toastManager.add(
+    stackedThreadToast({
+      type: outcome.kind === "no-target" ? "warning" : "error",
+      title: m(
+        msg`${{ thread: threadLabel(ref) }} stays on ${{ machine: machineLabel(ref.environmentId) }}`,
+      ),
+      description:
+        outcome.kind === "no-target"
+          ? m(msg("No other machine available for Auto can take it."))
+          : (outcome.message ?? undefined),
+    }),
+  );
+}
+
 async function reportMoving(ref: ScopedThreadRef, target: ThreadHandoffOption) {
   const m = await getMessages().catch(() => mSource);
   toastManager.add({
@@ -227,6 +309,8 @@ const migration = createAutoPlacementMigration({
   isConnected,
   listTargets: listMoveTargets,
   canRunThread: machineCanTakeThread,
+  canCloneProject: machineCanCloneProject,
+  cloneProject: cloneThreadProject,
   readResources: readHostResources,
   startMove: async (ref, target) => {
     const started = await runAtomCommand(
@@ -235,7 +319,12 @@ const migration = createAutoPlacementMigration({
       {
         environmentId: ref.environmentId,
         // The server carries the thread's Auto mark to the thread the move creates there.
-        input: { threadId: ref.threadId, environmentId: target.environmentId, autoPlaced: true },
+        input: {
+          threadId: ref.threadId,
+          environmentId: target.environmentId,
+          ...(target.projectId === null ? {} : { projectId: target.projectId }),
+          autoPlaced: true,
+        },
       },
       { reportFailure: false },
     );
@@ -254,21 +343,7 @@ const migration = createAutoPlacementMigration({
     );
   },
   reportMoving,
-  reportStays: async (ref, outcome) => {
-    const m = await getMessages().catch(() => mSource);
-    toastManager.add(
-      stackedThreadToast({
-        type: outcome.kind === "no-target" ? "warning" : "error",
-        title: m(
-          msg`${{ thread: threadLabel(ref) }} stays on ${{ machine: machineLabel(ref.environmentId) }}`,
-        ),
-        description:
-          outcome.kind === "no-target"
-            ? m(msg("No other machine available for Auto can take it."))
-            : (outcome.message ?? undefined),
-      }),
-    );
-  },
+  reportStays,
   reportSummary,
   now: Date.now,
   setTimer: (run, delayMs) => {
@@ -327,6 +402,8 @@ export function startAutoPlacementRebalance(): () => void {
   let watch: OverloadWatch | null = null;
   const lastTryFrom = new Map<EnvironmentId, number>();
   let checking = false;
+  /** The agent works on while its project is cloned; the check after that decides anew. */
+  let cloning = false;
 
   const check = async () => {
     const settings = getClientSettings();
@@ -357,7 +434,7 @@ export function startAutoPlacementRebalance(): () => void {
       lastTryFrom,
       now,
     });
-    if (move === null) return;
+    if (move === null || cloning) return;
     // Set before trying: a move that cannot start is not worth asking for again every minute.
     lastTryFrom.set(move.threads[0]!.environmentId, now);
     for (const thread of move.threads) {
@@ -369,6 +446,7 @@ export function startAutoPlacementRebalance(): () => void {
         weights: getClientSettings().loadBalancingWeights,
         isConnected,
         canRunThread: (option) => machineCanTakeThread(thread, option),
+        canCloneProject: (option) => machineCanCloneProject(thread, option),
       });
       const target = move.targets
         .map((environmentId) => eligible.find((option) => option.environmentId === environmentId))
@@ -384,6 +462,19 @@ export function startAutoPlacementRebalance(): () => void {
         !isAvailableForAuto(now.loadBalancingWeights, ref.environmentId) ||
         !isAvailableForAuto(now.loadBalancingWeights, target.environmentId)
       ) {
+        return;
+      }
+      if (optionLacksProject(target)) {
+        cloning = true;
+        void cloneThreadProject(thread, target)
+          .then(
+            () => lastTryFrom.delete(ref.environmentId),
+            (error: unknown) =>
+              reportStays(ref, { kind: "failed", message: failureMessage(error) }),
+          )
+          .finally(() => {
+            cloning = false;
+          });
         return;
       }
       const started = await runAtomCommand(

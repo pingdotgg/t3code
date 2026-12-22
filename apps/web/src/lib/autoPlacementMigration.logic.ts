@@ -132,11 +132,17 @@ interface MigrationTargetFilter {
   readonly isConnected: (environmentId: EnvironmentId) => boolean;
   /** The machine has the provider the thread runs on; see {@link machineCanRunThread}. */
   readonly canRunThread: (option: ThreadHandoffOption) => boolean;
+  /** Only the thread's repository is missing there, and this client can clone it first. */
+  readonly canCloneProject: (option: ThreadHandoffOption) => boolean;
 }
+
+/** The machine takes the thread once its project is there: none matches, so none is to pick. */
+export const optionLacksProject = (option: ThreadHandoffOption): boolean =>
+  option.projectSelectionRequired === true && option.projectChoices === undefined;
 
 /**
  * Linked machines a thread can move to: the source machine's handoff options that can take
- * it without a project choice, minus machines that are offline, set to Manual only, or lack
+ * it without a project choice, or once its repository is cloned there, minus machines that are offline, set to Manual only, or lack
  * the thread's provider.
  */
 export function eligibleMigrationTargets(
@@ -145,8 +151,9 @@ export function eligibleMigrationTargets(
 ): ThreadHandoffOption[] {
   return options.filter(
     (option) =>
-      option.reason === null &&
-      option.projectSelectionRequired !== true &&
+      (option.projectSelectionRequired === true
+        ? optionLacksProject(option) && input.canCloneProject(option)
+        : option.reason === null) &&
       option.environmentId !== input.sourceEnvironmentId &&
       input.isConnected(option.environmentId) &&
       isAvailableForAuto(input.weights, option.environmentId) &&

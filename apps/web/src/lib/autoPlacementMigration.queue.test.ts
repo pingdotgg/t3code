@@ -73,6 +73,7 @@ function harness(
     saveResult: true as boolean,
     targets: options.targets ?? [option(TARGET)],
     canRun: (_option: ThreadHandoffOption) => true,
+    clone: async (option: ThreadHandoffOption): Promise<ThreadHandoffOption> => option,
     resourcesGate: null as Promise<void> | null,
     resourcesRead: deferred<void>(),
     startResults: [] as Array<StartResult>,
@@ -114,6 +115,8 @@ function harness(
     isConnected: (environmentId) => state.connected.has(environmentId),
     listTargets: async () => ({ ok: true, value: state.targets }),
     canRunThread: (_thread, candidate) => state.canRun(candidate),
+    canCloneProject: () => true,
+    cloneProject: (_thread, candidate) => state.clone(candidate),
     readResources: async (environmentIds) => {
       state.resourcesRead.resolve();
       if (state.resourcesGate !== null) await state.resourcesGate;
@@ -438,5 +441,29 @@ describe("moves this client did not start", () => {
     expect(starts).toHaveLength(1);
     expect(stays).toEqual([]);
     expect(migration.pendingKeys()).toEqual([KEY]);
+  });
+});
+
+describe("a machine without the project", () => {
+  const missing = { ...option(TARGET), reason: "No project.", projectSelectionRequired: true };
+
+  it("gets it cloned before the thread moves there", async () => {
+    const { state, starts, migration } = harness({ targets: [missing] });
+    const cloned = deferred<ThreadHandoffOption>();
+    state.clone = () => cloned.promise;
+    const turnedOff = migration.setMachineWeight(SOURCE, 0);
+    await flush();
+    expect(starts).toEqual([]);
+    cloned.resolve(option(TARGET));
+    await turnedOff;
+    expect(starts.map((start) => start.target)).toEqual([TARGET]);
+  });
+
+  it("does not get the thread when the clone fails", async () => {
+    const { state, starts, summaries, migration } = harness({ targets: [missing] });
+    state.clone = () => Promise.reject(new Error("Permission denied"));
+    await migration.setMachineWeight(SOURCE, 0);
+    expect(starts).toEqual([]);
+    expect(summaries).toMatchObject([{ moving: 0, failures: ["Permission denied"] }]);
   });
 });

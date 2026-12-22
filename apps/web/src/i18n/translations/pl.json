@@ -25503,6 +25503,14 @@
     ]
   ],
   "a1a771c26098257d": ["Przenoszenie wątków Auto z ", ["machine"]],
+  "c23239ac7f077205": [
+    "Nie udało się sklonować ",
+    ["project"],
+    " na ",
+    ["target"],
+    ": ",
+    ["reason"]
+  ],
   "d78f8a5899b5fa86": ["Przenoszenie ", ["thread"], " na ", ["target"]],
   "b7fd613d4c8484e4": [["thread"], " zostaje na ", ["machine"]],
   "867c76cfbe1c4f99": "Żaden inny komputer dostępny dla Auto nie może go przejąć.",

@@ -58,7 +58,7 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
 
-While the app is open, Auto also moves a working thread off a machine that has been overloaded for several minutes, if another one has clear room. It stops the turn between two tool calls, and the agent carries on there. It moves one thread at a time and rarely the same one twice, and leaves threads you placed yourself and threads with running subagents where they are. The machines must be [linked](#link-another-environment) and both have the project. Files Git ignores stay behind, as in any [move](#continue-a-thread-on-another-machine).
+While the app is open, Auto also moves a working thread off a machine that has been overloaded for several minutes, if another one has clear room. It stops the turn between two tool calls, and the agent carries on there. It moves one thread at a time and rarely the same one twice, and leaves threads you placed yourself and threads with running subagents where they are. The machines must be [linked](#link-another-environment). If the other one lacks the project, Auto first clones it there over SSH, into that machine's folder for new projects, with its `.env` files. If the clone fails, you see why and the thread stays. Other files Git ignores stay behind, as in any [move](#continue-a-thread-on-another-machine).
 
 ### Machines that are often offline
 
