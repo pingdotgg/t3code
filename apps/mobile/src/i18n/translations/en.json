@@ -2715,7 +2715,6 @@
   "caba8b8c1ca63a47": [["count", "plural", { "one": [["tokens"], " token"], "other": [["tokens"], " tokens"] }]],
   "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
   "5994784ab1680709": "Using…",
-  "490557ab1227b83b": "Use a reset credit?",
   "29178d667d6088bb": "Use credit",
   "b7a969be583e9bde": "This connection cannot manage provider accounts.",
   "f4371ee0a9c00c07": "This account is no longer reporting limits on the selected environments.",

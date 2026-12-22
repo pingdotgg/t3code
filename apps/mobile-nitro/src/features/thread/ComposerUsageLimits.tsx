@@ -195,6 +195,8 @@ function AccountLimits(props: {
           input={resetCreditInput}
           credits={account.limits.resetCredits}
           now={now}
+          provider={driverLabel}
+          account={[account.label, account.email].filter(Boolean).join(" · ")}
         />
       ) : null}
     </View>

@@ -89,6 +89,8 @@ export function ResetCredits(props: {
   readonly input: ProviderConsumeResetCreditInput;
   readonly credits: ServerProviderResetCredits;
   readonly now: number;
+  readonly provider: string;
+  readonly account: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -142,7 +144,10 @@ export function ResetCredits(props: {
           {confirming === choice.key ? (
             <View layout={{ gap: 8 }}>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {m(msg("Use a reset credit?"))}
+                {m(msg`Use a reset credit on ${{ provider: props.provider }}?`)}
+              </Text>
+              <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+                {props.account}
               </Text>
               <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
                 {choice.confirmDescription}
@@ -296,6 +301,10 @@ export function UsageAccountScreen() {
                 input={account.redeem.input}
                 credits={account.limits.resetCredits}
                 now={now}
+                provider={providerClients.get(account.driver)?.label ?? account.driver}
+                account={
+                  [account.displayName, account.email].filter(Boolean).join(" · ") || account.key
+                }
               />
             </Card>
           ) : null}
