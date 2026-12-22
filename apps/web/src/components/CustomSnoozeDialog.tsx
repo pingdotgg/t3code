@@ -159,7 +159,9 @@ export function CustomSnoozeDialog() {
                         </PopoverPopup>
                       </Popover>
                     </div>
-                    <div className="flex min-w-0 flex-col gap-2">
+                    {/* Clearing the error only when the time commits on blur would move the submit
+                        button between press and release, and lose the click. */}
+                    <div className="flex min-w-0 flex-col gap-2" onInput={() => setError(null)}>
                       <Label htmlFor={`${id}-time`}>
                         <T context="time of day">Time</T>
                       </Label>
