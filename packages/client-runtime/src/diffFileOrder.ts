@@ -1,3 +1,5 @@
+import jsTokens from "js-tokens";
+
 import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
 
 interface OrderableDiffFile {
@@ -60,23 +62,66 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const KEYWORD_START = String.raw`(?<![#$\p{ID_Continue}\u200c\u200d])`;
-const IMPORT_SPECIFIER = new RegExp(
-  String.raw`${KEYWORD_START}(?:from|import|require\s*\()\s*(?:\(\s*)?(?:"([^"]+)"|'([^']+)')`,
-  "gu",
-);
-// A hunk can start inside JSDoc. Other `*` lines may be namespace imports or generator methods.
-const JSDOC_DECLARATION = /^\*\s+(?:import|export)\b\s*[{*"'\w]/;
-const DANGLING_IMPORT = /^(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)$/;
-const DANGLING_CALL = new RegExp(String.raw`${KEYWORD_START}(?:import|require)\s*\(\s*$`, "u");
-const QUOTED_TEXT = /\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/;
-const REGEXP_LITERAL =
-  /(?:^|[=([,:;!?&|>{]|\breturn)\s*\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+\//;
-const COMMENT = /\/\/.*|\/\*.*?(?:\*\/|$)/;
-const LITERAL_OR_COMMENT = new RegExp(
-  `${QUOTED_TEXT.source}|${REGEXP_LITERAL.source}|${COMMENT.source}`,
-  "g",
-);
+// A hunk can start inside JSDoc. Keep namespace imports and generator methods named import or export.
+const JSDOC_DECLARATION = /^[ \t]*\*[ \t]+(?:import|export)\b[ \t]*[{*"'\w]/gm;
+const MODULE_CANDIDATE = /\b(?:(?:import|from)\s*(?=["'/])|(?:import|require)\s*(?=[(/]))/g;
+
+function* moduleSpecifiers(hunk: string, path: string) {
+  // Most hunks have no imports, and in large ones they usually end near the top.
+  if (!hunk.includes("from") && !hunk.includes("import") && !hunk.includes("require")) return;
+  const source = hunk.replace(JSDOC_DECLARATION, "//$&");
+  let lastCandidate = -1;
+  for (const match of source.matchAll(MODULE_CANDIDATE)) lastCandidate = match.index;
+  if (lastCandidate < 0) return;
+
+  const jsx = /\.[jt]sx$/.test(path);
+  // A JS tokenizer reads TSX generic arrows like <T,>(x: T) => x as unclosed tags.
+  // Mask only the opening angle so string offsets still refer to the original paths.
+  const code = jsx ? source.replace(/<(?=[\w$]+(?:,|\s+extends\s))/g, " ") : source;
+  let offset = 0;
+  let member = false;
+  let keyword = "";
+  let inCall = false;
+  for (const token of jsTokens(code, { jsx })) {
+    if (offset > lastCandidate && !keyword) break;
+    offset += token.value.length;
+    if (
+      token.type === "WhiteSpace" ||
+      token.type === "LineTerminatorSequence" ||
+      token.type === "SingleLineComment" ||
+      token.type === "MultiLineComment" ||
+      token.type === "HashbangComment"
+    ) {
+      continue;
+    }
+
+    const { value } = token;
+    if (!inCall && value === "(" && (keyword === "require" || keyword === "import")) {
+      inCall = true;
+      continue;
+    }
+    if (
+      keyword &&
+      (inCall || keyword !== "require") &&
+      token.type === "StringLiteral" &&
+      token.closed
+    ) {
+      yield {
+        path: source.slice(offset - value.length + 1, offset - 1),
+        isRequire: keyword === "require",
+      };
+    }
+    keyword =
+      !member &&
+      token.type === "IdentifierName" &&
+      (value === "from" || value === "import" || value === "require")
+        ? value
+        : "";
+    member = value === "." || value === "?.";
+    inCall = false;
+  }
+}
+
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
 // Node's lookup order for a relative `require`, with the sources that compile to `.js` before it: a
 // diff that converts `a.js` to `a.ts`, or `a.ts` to `a.tsx`, also lists the deleted file.
@@ -88,10 +133,6 @@ const REQUIRE_SUFFIXES = [
   ...REQUIRE_EXTENSIONS.map((extension) => `/index${extension}`),
 ];
 
-function endsWithMemberDot(code: string): boolean {
-  return code.endsWith(".") && !code.endsWith("...");
-}
-
 function importedPaths(
   path: string,
   files: ReadonlyArray<OrderableDiffFile>,
@@ -100,16 +141,12 @@ function importedPaths(
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  const scan = (line: string) => {
-    if (!line.includes('"') && !line.includes("'")) return;
-    // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
-    if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
-    for (const match of line.matchAll(IMPORT_SPECIFIER)) {
-      if (endsWithMemberDot(line.slice(0, match.index).trimEnd())) continue;
+  const scan = (hunk: string) => {
+    for (const spec of moduleSpecifiers(hunk, path)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
-      const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
+      const request = spec.path.replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
-      const isRelativeRequire = isRelative && match[0].startsWith("require");
+      const isRelativeRequire = isRelative && spec.isRequire;
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
       const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
@@ -144,45 +181,14 @@ function importedPaths(
     lines: ReadonlyArray<string>,
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
-    const starts = file.hunks && new Set(file.hunks.map((hunk) => hunk[hunkStart]));
-    let previous = "";
-    let inBlockComment = false;
-    lines.forEach((raw, index) => {
-      if (starts?.has(index)) {
-        previous = "";
-        inBlockComment = false;
+    let start = 0;
+    for (const end of [...(file.hunks?.map((hunk) => hunk[hunkStart]) ?? []), lines.length]) {
+      if (end > start) {
+        const separator = lines[start]?.endsWith("\n") ? "" : "\n";
+        scan(lines.slice(start, end).join(separator));
       }
-      let line = raw.trim();
-      if (inBlockComment) {
-        const end = line.indexOf("*/");
-        if (end === -1) return;
-        line = line.slice(end + 2).trimStart();
-        inBlockComment = false;
-      }
-      if (line.includes("/*") || line.includes("//")) {
-        line = line
-          .replace(LITERAL_OR_COMMENT, (token) => {
-            if (token.startsWith("//")) return " ";
-            if (!token.startsWith("/*")) return token;
-            inBlockComment = token.indexOf("*/", 2) === -1;
-            return " ";
-          })
-          .trim();
-      }
-      if (!line || JSDOC_DECLARATION.test(line)) return;
-      if (endsWithMemberDot(previous)) {
-        line = "." + line;
-      } else if (line[0] === '"' || line[0] === "'") {
-        const call = DANGLING_CALL.exec(previous);
-        if (call && !endsWithMemberDot(previous.slice(0, call.index).trimEnd())) {
-          line = call[0] + line;
-        } else if (DANGLING_IMPORT.test(previous)) {
-          line = `import ${line}`;
-        }
-      }
-      scan(line);
-      previous = line;
-    });
+      start = end;
+    }
   };
   for (const file of files) {
     scanSide(file, file.additionLines, "additionLineIndex");
