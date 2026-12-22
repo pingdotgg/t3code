@@ -82,11 +82,8 @@ export interface AutoPlacementMigrationDeps<Thread extends MigrationThreadShell>
   ) => Promise<Result<ReadonlyArray<ThreadHandoffOption>>>;
   readonly canRunThread: (thread: Thread, option: ThreadHandoffOption) => boolean;
   readonly canCloneProject: (thread: Thread, option: ThreadHandoffOption) => boolean;
-  /** Clones the thread's repository there and resolves with the option as it then stands. */
-  readonly cloneProject: (
-    thread: Thread,
-    option: ThreadHandoffOption,
-  ) => Promise<ThreadHandoffOption>;
+  /** Clones the thread's repository there; rejects with the reason when that fails. */
+  readonly cloneProject: (thread: Thread, option: ThreadHandoffOption) => Promise<void>;
   readonly readResources: (environmentIds: ReadonlyArray<EnvironmentId>) => Promise<
     ReadonlyMap<
       EnvironmentId,
@@ -117,8 +114,8 @@ interface QueueEntry {
   failures: number;
   /** No new attempt before this time; set after a move that did not start. */
   retryAt: number;
-  /** The user already heard this thread stays, so retries stay quiet. */
-  reported: boolean;
+  /** What the user already heard about this thread staying, so retries stay quiet. */
+  reported: "no-target" | "failed" | null;
 }
 
 const RETRY_BASE_MS = 10_000;
@@ -160,7 +157,7 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
 
   const enqueueRef = (ref: ScopedThreadRef) => {
     const key = deps.threadKey(ref);
-    if (!queue.has(key)) queue.set(key, { ref, failures: 0, retryAt: 0, reported: false });
+    if (!queue.has(key)) queue.set(key, { ref, failures: 0, retryAt: 0, reported: null });
     return key;
   };
   const enqueue = (thread: Thread) => enqueueRef(deps.threadRef(thread));
@@ -221,7 +218,7 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
     // machine turned Manual only. Check again right before the move, with nothing awaited between.
     const latest = stillLeaving(ref);
     if ("kind" in latest) return latest;
-    let target = pickMigrationTarget(candidates, {
+    const target = pickMigrationTarget(candidates, {
       sourceEnvironmentId: ref.environmentId,
       weights: latest.weights,
       isConnected: deps.isConnected,
@@ -232,12 +229,9 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
     });
     if (target === null) return { kind: "no-target" };
     if (optionLacksProject(target)) {
-      target = await deps.cloneProject(latest.thread, target);
-      const afterClone = stillLeaving(ref);
-      if ("kind" in afterClone) return afterClone;
-      if (!isAvailableForAuto(afterClone.weights, target.environmentId)) {
-        return { kind: "deferred" };
-      }
+      // Much can change during a clone, so the next attempt lists and picks the machine anew.
+      await deps.cloneProject(latest.thread, target);
+      return { kind: "deferred" };
     }
     const result = await deps.startMove(ref, target);
     if (result.ok) return { kind: "moving", target };
@@ -286,8 +280,14 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
           case "failed":
             entry.failures += 1;
             entry.retryAt = deps.now() + retryDelay(entry.failures);
-            if (report && !entry.reported) deps.reportStays(entry.ref, outcome);
-            entry.reported = true;
+            // A failure has a reason to show, also after a warning that no machine could take it.
+            if (
+              entry.reported === null ||
+              (entry.reported === "no-target" && outcome.kind === "failed")
+            ) {
+              if (report) deps.reportStays(entry.ref, outcome);
+              entry.reported = outcome.kind;
+            }
             break;
         }
         reconcile();
