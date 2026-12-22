@@ -1,8 +1,8 @@
 export const WITHHELD = "[withheld]";
-// Slashes can be JSON-escaped, or percent-encoded in a URL that is itself a query parameter. Both
+// Slashes can be JSON-escaped, or percent-encoded in a URL that is itself a query parameter. The two
 // never mix: in a plain URL, `%2F` is part of a segment.
 export const WEBHOOK_URL_TOKEN =
-  /(\/(?:v1\\*\/hooks\\*\/[0-9a-f]{16}|api\\*\/hooks)\\*\/[^/\s"'\\]+\\*\/|%2f(?:v1%2fhooks%2f[0-9a-f]{16}|api%2fhooks)%2f(?:(?!%2f)[^/\s"'\\])+%2f)((?:[a-z0-9_-]|%[\da-f]{2})+)/gi;
+  /(\/(?:v1\\*\/hooks\\*\/[0-9a-f]{16}|api\\*\/hooks)\\*\/[^/\s"\\]+\\*\/|%2f(?:v1%2fhooks%2f[0-9a-f]{16}|api%2fhooks)%2f(?:(?!%2f)[^/\s"\\])+%2f)((?:[a-z0-9_-]|%[\da-f]{2})+)/gi;
 
 /**
  * Shows a webhook URL with its last segment withheld, as Settings is where the full URL lives.
