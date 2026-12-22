@@ -4080,6 +4080,6 @@ it("names the running command while a Read sent with it waits its turn", () => {
 
   expect(feed.find((entry) => entry.type === "work-toggle")).toMatchObject({
     live: true,
-    summary: expect.stringContaining("vp check"),
+    summary: "Running vp",
   });
 });
