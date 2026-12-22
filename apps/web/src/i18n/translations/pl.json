@@ -12044,10 +12044,12 @@
   "dfcaa7a8efd41b6e": "Ty",
   "62ded9fcbceb5b7b": [["name"], " (gość)"],
   "2f61fd8d7d7dc60d": "Czeka na odczytanie przez agenta. Agent czyta sterowania między krokami, po zakończeniu działającego polecenia.",
+  "c200964be0b383bb": "Zatrzymano, zanim agent potwierdził odczytanie. Wiadomość mogła nie zostać dostarczona.",
   "90005ecaf617a07c": "Początkowo w kolejce, potem awansowane na sterowanie bieżącą turą",
   "ad7ed8b0d622f0f2": "Sterowano bieżącą turą",
   "5661986afecc9e5e": "Sterowanie · czeka na odczytanie",
   "7aed2deab99c1f43": "Steruj",
+  "70e007bc58648755": "Anulowano",
   "6e597eeb80483dda": "Edytuj od tego miejsca",
   "5b30ae788fdc4fd0": "Wysyłanie…",
   "835b802a3c6cb7ef": [

@@ -2237,6 +2237,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .getHandoffItems(threadId, runIds)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
+  const readBoundedHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId>) =>
+    projectionStore
+      .getBoundedHandoffItems(threadId, runIds)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+
   // Only a thread that ran on several instances can hold a session another one compacted past;
   // provider-switching dispatches reload full history before reading it.
   const readProviderThreadsRetiredByCompaction = (
@@ -8183,7 +8188,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           toProviderInstanceId: input.modelSelection.instanceId,
           coveredRunOrdinals: { from: Math.max(1, contextBoundary), to: targetRun.ordinal },
           strategy: "full_thread_summary",
-          items: yield* readHandoffItems(
+          items: yield* readBoundedHandoffItems(
             input.command.threadId,
             contextBoundary === 0
               ? undefined
@@ -10739,7 +10744,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ];
     const sideChatInheritedItems =
       sideChatWithoutSource && sourceProjection !== null
-        ? yield* readInheritedItems(sourceProjection.thread)
+        ? yield* readInheritedHandoffItems(
+            // The digest's lines are short enough to fit more tool rows than a handoff does.
+            { ...projectionStore, getBoundedHandoffItems: projectionStore.getHandoffItems },
+            sourceProjection.thread,
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
+            ),
+          )
         : [];
     const sideChatDigest =
       !sideChatFork || sourceProjection === null
@@ -10768,7 +10782,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ...sideChatInheritedItems,
                 ...sideChatDigest,
               ]),
-              parentItems: [...sideChatInheritedItems, ...sideChatDigest.map(({ line }) => line)],
+              parentItems: [
+                ...sideChatInheritedItems.flatMap((item) => ("unread" in item ? [] : [item])),
+                ...sideChatDigest.map(({ line }) => line),
+              ],
               createdAt: now,
             })
             .pipe(mapDispatchError(command));
