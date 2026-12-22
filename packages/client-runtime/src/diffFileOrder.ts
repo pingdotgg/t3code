@@ -63,9 +63,10 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 // Bound how far a match can scan through block comments before the path.
 const BLOCK_COMMENT = String.raw`\/\*(?:[^*]|\*(?!\/)){0,256}\*\/`;
 const COMMENT_GAP = String.raw`\s*(?:${BLOCK_COMMENT}\s*){0,3}`;
+const KEYWORD_START = String.raw`(?<![#$\p{ID_Continue}\u200c\u200d])`;
 const IMPORT_SPECIFIER = new RegExp(
-  String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
-  "g",
+  String.raw`${KEYWORD_START}(?:from|import|require\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
+  "gu",
 );
 // A `//` line, a `/*` line whose comment stays open, or a JSDoc `*` line holding an import or
 // export declaration. Any other `*` line may be code: `* as z from`, or a generator method named
@@ -75,7 +76,7 @@ const COMMENT_LINE = new RegExp(
 );
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
-const DANGLING_CALL = /\b(?:import|require)\s*\(\s*$/;
+const DANGLING_CALL = new RegExp(String.raw`${KEYWORD_START}(?:import|require)\s*\(\s*$`, "u");
 const QUOTED_TEXT = /\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/;
 const STRING_OR_COMMENT = new RegExp(`${QUOTED_TEXT.source}|${BLOCK_COMMENT}|//.*`, "g");
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
