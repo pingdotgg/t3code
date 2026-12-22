@@ -12819,7 +12819,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completionWake: command.completionWake,
       updatedAt: now,
     };
-    // Finalization already offered for ended parent runs; another offer would duplicate the wake.
     const planRecords =
       command.completionWake === "always" && isTerminalDelegatedTaskStatus(task.status)
         ? yield* readDelegatedCompletionPlanRecords(parentThreadId, task).pipe(
@@ -12828,6 +12827,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
           )
         : undefined;
+    // Finalization already offered for ended parent runs; another offer would duplicate the wake.
     const completionPlan =
       planRecords?.parentRun !== undefined && hasLiveRun({ runs: [planRecords.parentRun] })
         ? yield* planDelegatedCompletionDelivery({
