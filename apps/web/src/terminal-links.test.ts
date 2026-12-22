@@ -460,6 +460,16 @@ describe("extractTerminalLinks", () => {
       "C:\\xampp\\htdocs\\my site\\index.php",
       "C:\\xampp\\htdocs\\my site\\index.php:4",
     ],
+    [
+      "#0 /Users/dev/My Sites/shop/index.php(3): A->f()",
+      "/Users/dev/My Sites/shop/index.php(3)",
+      "/Users/dev/My Sites/shop/index.php(3)",
+    ],
+    [
+      "#12 C:\\xampp\\htdocs\\my site\\index.php(4): include()",
+      "C:\\xampp\\htdocs\\my site\\index.php(4)",
+      "C:\\xampp\\htdocs\\my site\\index.php(4)",
+    ],
     ["Errors parsing bad.php", "bad.php", null],
   ])("opens the file of the PHP error %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
@@ -553,6 +563,7 @@ describe("extractTerminalLinks", () => {
     [" --> my dir/lib.zig:11:2", "my dir/lib.zig:11:2", 5],
     ["  ┌─ my dir/doc.typ:3:5", "my dir/doc.typ:3:5", 5],
     ["  ┌─ /my dir/src/app.gleam:3:5", "/my dir/src/app.gleam:3:5", 5],
+    ["    └─ lib/my dir/x.ex:3:5", "lib/my dir/x.ex:3:5", 7],
   ])("opens a spaced path after a diagnostic arrow in %j", (line, text, start) => {
     expect(extractTerminalLinks(line, "/w")).toMatchObject([
       { kind: "path", text, start, end: start + text.length },
@@ -1656,12 +1667,11 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it("opens the Java file in a javac diagnostic at its line", () => {
-    expect(
-      extractTerminalLinks(
-        "Main.java:3: error: incompatible types: String cannot be converted to int",
-      ),
-    ).toEqual([{ kind: "path", text: "Main.java:3", start: 0, end: 11 }]);
+  it.each(["", "web-1  | "])("opens the javac diagnostic with prefix %j", (prefix) => {
+    const line = `${prefix}Main.java:3: error: incompatible types: String cannot be converted to int`;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "Main.java:3", start: prefix.length, end: prefix.length + 11 },
+    ]);
   });
 
   it("opens the Scala file in a scalac error at its line", () => {

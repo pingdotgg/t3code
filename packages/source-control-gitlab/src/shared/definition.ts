@@ -106,6 +106,7 @@ export const definition = defineSourceControl({
   authorProfileUrl: ({ login }, repositoryUrl) =>
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitLabReferenceAutolinks,
+  githubEmoji: true,
   reviewSummaryRequired: () => false,
   // Approvals arrive as system notes, which activity leaves out.
   omitsReviewVerdicts: true,

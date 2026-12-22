@@ -5,13 +5,14 @@ import type {
   ReviewDiffPreviewInput,
   ReviewDiffPreviewSource,
 } from "@t3tools/contracts";
-import { reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
+import { reviewFileGroupSize, reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getRenderablePatch, resolveFileDiffPath, type RenderablePatch } from "~/lib/diffRendering";
+import { useEnvironmentSupportsReviewFileGroups } from "~/state/entities";
 import { reviewEnvironment } from "~/state/review";
 
 const filePathCollator = new Intl.Collator(undefined, {
@@ -30,6 +31,7 @@ export function useReviewFilePatches({
   theme,
   previewInput,
   preview,
+  startsFolded,
 }: {
   enabled?: boolean;
   environmentId: EnvironmentId | undefined;
@@ -41,6 +43,8 @@ export function useReviewFilePatches({
   /** The preview the file list came from; a newer revision of it refreshes loaded patches. */
   previewInput: ReviewDiffPreviewInput | undefined;
   preview: RenderablePatch | null;
+  /** Folded files leave the end of a short list in view, so one read loads all of it. */
+  startsFolded: boolean;
 }) {
   const registry = useContext(RegistryContext);
   const scope = JSON.stringify([
@@ -55,7 +59,15 @@ export function useReviewFilePatches({
   const [cache] = useState(createReviewPatchCache);
   const rows = cache.rows(source, scope);
   const files = rows.files;
-  const automaticPaths = files.slice(0, FILE_BATCH_SIZE).map((file) => file.path);
+  // One read of many files costs the server about what one file does. An older server reads each
+  // file alone.
+  const readsGroups = useEnvironmentSupportsReviewFileGroups(environmentId ?? null);
+  const batchEnd = (start: number) =>
+    start + Math.max(FILE_BATCH_SIZE, readsGroups ? reviewFileGroupSize(files.slice(start)) : 0);
+  const fitsOneRead = readsGroups && reviewFileGroupSize(files) === files.length;
+  const automaticPaths = files
+    .slice(0, startsFolded && fitsOneRead ? files.length : FILE_BATCH_SIZE)
+    .map((file) => file.path);
   const [requested, setRequested] = useState(() => ({ scope, paths: automaticPaths }));
   const previousPaths = requested.scope === scope ? requested.paths : [];
   const paths = new Set([...previousPaths, ...automaticPaths]);
@@ -113,10 +125,8 @@ export function useReviewFilePatches({
     const query = index === undefined ? null : queryAt(index);
     if (query) registry.refresh(query);
   });
-  const pendingIndex = files.findIndex((_, index) => {
-    const patch = patches.get(index);
-    return !patch || patch._tag === "Initial";
-  });
+  const isPendingAt = (index: number) => (patches.get(index)?._tag ?? "Initial") === "Initial";
+  const pendingIndex = files.findIndex((_, index) => isPendingAt(index));
   const settledFileCount = source
     ? pendingIndex < 0
       ? files.length
@@ -127,13 +137,14 @@ export function useReviewFilePatches({
   const requestFiles = (added: string[]) =>
     setRequested((current) => {
       const previous = current.scope === scope ? current.paths : [];
-      const next = new Set([...previous, ...added]);
-      return next.size === previous.length ? current : { scope, paths: [...next] };
+      // The read that has the first of them also has those that belong with it.
+      if (added.length === 0 || previous.includes(added[0]!)) return current;
+      return { scope, paths: [...new Set([...previous, ...added])] };
     });
   // The first unsettled file already requested means a batch is in flight; wait for it.
   const loadNextFiles = useStableCallback((mode?: "restore") => {
     if (selection.indices.includes(settledFileCount)) return;
-    let end = settledFileCount + FILE_BATCH_SIZE;
+    let end = batchEnd(settledFileCount);
     if (mode === "restore") {
       // Post-render restore requests are synchronous. Double the loaded prefix while patches
       // are cached, or a deep scroll can exhaust React's update depth four files at a time.
@@ -142,7 +153,7 @@ export function useReviewFilePatches({
         const next = queryAt(end);
         if (!next) break;
         if (registry.get(next)._tag === "Initial") {
-          end += FILE_BATCH_SIZE;
+          end = batchEnd(end);
           break;
         }
         end++;
@@ -151,8 +162,17 @@ export function useReviewFilePatches({
     if (end > settledFileCount)
       requestFiles(files.slice(settledFileCount, end).map((file) => file.path));
   });
-  const requestFile = useStableCallback((path: string) => {
-    if (files.some((file) => file.path === path)) requestFiles([path]);
+  /**
+   * Loads a file. While a whole batch above it has no lines either, the reader is ahead of the
+   * loads: then the same read also has those of `next` below it.
+   */
+  const requestFile = useStableCallback((path: string, next?: ReadonlySet<string>) => {
+    const start = files.findIndex((file) => file.path === path);
+    if (start < 0) return;
+    const wanted = files.slice(start).filter((file, index) => index === 0 || next?.has(file.path));
+    const isAhead = start >= FILE_BATCH_SIZE && isPendingAt(start - FILE_BATCH_SIZE);
+    const size = readsGroups && isAhead ? reviewFileGroupSize(wanted) : 1;
+    requestFiles(wanted.slice(0, size).map((file) => file.path));
   });
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {
