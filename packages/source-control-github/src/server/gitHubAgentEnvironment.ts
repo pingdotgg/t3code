@@ -1,6 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
+  type HostAccountChoice,
   hostAccountsFor,
   readSourceControlHostSettings,
 } from "@t3tools/source-control-core/shared/definition";
@@ -16,6 +17,12 @@ import {
 } from "./gitHubRepositoryResolution.ts";
 
 const NONE: Readonly<Record<string, Redacted.Redacted<string>>> = {};
+
+const hasRuleEntry = (rules: Readonly<Record<string, string>> | undefined) =>
+  rules !== undefined && Object.values(rules).some((account) => account !== undefined);
+
+const choosesLogin = (choice: HostAccountChoice) =>
+  choice.account !== undefined || hasRuleEntry(choice.owners) || hasRuleEntry(choice.repositories);
 
 /**
  * `GH_TOKEN` for an agent in a checkout whose repository Settings read as a chosen `gh` login,
@@ -49,26 +56,32 @@ export const make = Effect.gen(function* () {
     const override = environment.GH_REPO?.trim();
     const fromEnvironment = override ? parseGitHubRepositorySelector(override, defaultHost) : null;
     if (fromEnvironment !== null) return fromEnvironment;
-    const [remotes, resolved] = yield* Effect.all([
-      gitRead(cwd, ["remote", "-v"]),
-      gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
-    ]);
+    const [remotes, resolved] = yield* Effect.all(
+      [
+        gitRead(cwd, ["remote", "-v"]),
+        gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
+      ],
+      { concurrency: 2 },
+    );
     return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
   });
 
   return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
+    const settings = yield* sourceControlHost.settings.get.pipe(Effect.option);
+    if (Option.isNone(settings)) return NONE;
+    const { hosts } = readSourceControlHostSettings(
+      GitHubClient.settings,
+      settings.value.sourceControlHosts[GitHubClient.definition.kind],
+    );
+    const hasConfiguredChoice = Object.entries(hosts).some(
+      ([host, choice]) =>
+        GitHubCredentials.isGitHubDotCom(host.toLowerCase()) && choosesLogin(choice),
+    );
+    if (!hasConfiguredChoice) return NONE;
     const locator = yield* repositoryOf(cwd);
     if (locator === null || !GitHubCredentials.isGitHubDotCom(locator.host)) return NONE;
     const repository = `${locator.owner}/${locator.name}`;
-    const settings = yield* sourceControlHost.settings.get.pipe(Effect.option);
-    if (Option.isNone(settings)) return NONE;
-    const chosen = hostAccountsFor(
-      readSourceControlHostSettings(
-        GitHubClient.settings,
-        settings.value.sourceControlHosts[GitHubClient.definition.kind],
-      ).hosts[locator.host],
-      repository,
-    );
+    const chosen = hostAccountsFor(hosts[locator.host], repository);
     if (chosen.length === 0) return NONE;
     const credential = yield* credentials.get(locator.host, repository).pipe(Effect.option);
     return Option.isSome(credential) &&
