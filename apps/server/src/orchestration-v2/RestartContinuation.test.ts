@@ -1194,7 +1194,11 @@ it("backs off twice from a continuation the provider never took, then lets it fa
   );
 });
 
-it.effect("continues again after a continuation fails before its prompt", () =>
+it.effect.each([
+  ["failed before a provider turn existed", undefined, 1],
+  ["ended with its prompt dropped", { promptDropped: true }, 1],
+  ["ended after the provider took its prompt", {}, 0],
+] as const)("retries (or not) a continuation that %s", ([, endedTurn, expected]) =>
   Effect.gen(function* () {
     const cut = cutMidTurn();
     const failedStart = {
@@ -1205,13 +1209,24 @@ it.effect("continues again after a continuation fails before its prompt", () =>
       status: "failed",
       restartContinuationOfRunId: runId,
     };
+    const failedTurn = {
+      ...cut.providerTurns[0]!,
+      id: ProviderTurnId.make("turn:failed-start"),
+      runAttemptId: failedStart.activeAttemptId,
+      status: "failed",
+      ...endedTurn,
+    };
     const dispatches = yield* continuationDispatches(
-      { ...cut, runs: [...cut.runs, failedStart] } as unknown as OrchestrationV2ThreadProjection,
+      {
+        ...cut,
+        runs: [...cut.runs, failedStart],
+        providerTurns: [...cut.providerTurns, ...(endedTurn === undefined ? [] : [failedTurn])],
+      } as unknown as OrchestrationV2ThreadProjection,
       failedStart.id,
     );
     assert.deepEqual(
       dispatches.map((command) => command.restartContinuationOfRunId),
-      [failedStart.id],
+      Array.from({ length: expected }, () => failedStart.id),
     );
   }),
 );
