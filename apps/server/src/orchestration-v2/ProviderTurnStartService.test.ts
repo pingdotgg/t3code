@@ -2412,15 +2412,20 @@ effectIt.effect("leaves a managed worktree folder without .git that holds user f
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const findRemovedWorktree = yield* makeFindRemovedWorktree().pipe(
-      Effect.provide(layerNoTaskFolders),
-    );
     const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-leftover-" });
+    const findRemovedWorktree = yield* makeFindRemovedWorktree().pipe(
+      Effect.provide([layerNoTaskFolders, layerWorktreeLocation(worktreesDir)]),
+    );
     const worktreePath = path.join(worktreesDir, "project", "restore");
     yield* fileSystem.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
     expect(yield* findRemovedWorktree({ worktreePath, branch: "feature/restore" })).toEqual(
       Option.some(worktreePath),
     );
+    // Initialize Git in the No project folder gives its threads a branch.
+    const scratch = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-scratch-" });
+    expect(
+      Option.isNone(yield* findRemovedWorktree({ worktreePath: scratch, branch: "main" })),
+    ).toBe(true);
     const compactHarness = makeLocalCommandHarness({
       text: "/compact",
       previousMessages: ["Summarize the change"],
