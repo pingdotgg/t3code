@@ -4,14 +4,26 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { stripInlineContextReferences } from "~/lib/composerContextReferences";
+import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { orderByTime } from "@t3tools/client-runtime/time-order";
+import {
+  allowedPullRequestUpdateMethods,
+  canPerformPullRequestAction,
+  type PullRequestActionSubject,
+} from "@t3tools/client-runtime/pull-request-actions";
 
-import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import {
+  isEscapedAlertQuote,
+  isMarkdownHardBreak,
+  markdownHtmlComments,
+  markdownTree,
+} from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
@@ -27,7 +39,6 @@ import {
   PullRequestOperationError,
   type PullRequestAction,
   type PullRequestActor,
-  type PullRequestBaseComparison,
   type PullRequestCheck,
   type PullRequestChecksState as ContractPullRequestChecksState,
   type PullRequestComment,
@@ -292,32 +303,8 @@ export function isStackedPullRequestBase(
   return defaultBranch !== baseBranch;
 }
 
-type PullRequestActionableDetail = Pick<
-  PullRequestDetail,
-  "state" | "isDraft" | "mergeability" | "capabilities" | "viewerPermissions" | "mergeCapabilities"
->;
-
-export function allowedPullRequestMergeMethods(
-  detail: Pick<PullRequestActionableDetail, "capabilities" | "mergeCapabilities"> | null,
-): ReadonlyArray<PullRequestMergeMethod> {
-  return detail === null
-    ? []
-    : detail.capabilities.mergeMethods.filter((method) => detail.mergeCapabilities[method]);
-}
-
-function canPerformPullRequestAction(
-  detail: Pick<PullRequestActionableDetail, "capabilities" | "viewerPermissions"> | null,
-  action: PullRequestAction,
-): boolean {
-  return (
-    detail !== null &&
-    detail.capabilities.actions.includes(action) &&
-    detail.viewerPermissions.actions.includes(action)
-  );
-}
-
 export function isPullRequestConflicting(
-  detail: Pick<PullRequestActionableDetail, "state" | "mergeability"> | null,
+  detail: Pick<PullRequestDetail, "state" | "mergeability"> | null,
 ): boolean {
   return detail?.state === "open" && detail.mergeability === "conflicting";
 }
@@ -382,7 +369,7 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
 type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge";
 
 export function resolveThreadPanelPullRequestAction(
-  detail: (PullRequestActionableDetail & Pick<PullRequestDetail, "checks">) | null,
+  detail: (PullRequestActionSubject & Pick<PullRequestDetail, "checks">) | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
   if (isPullRequestConflicting(detail)) return "resolve";
@@ -392,10 +379,7 @@ export function resolveThreadPanelPullRequestAction(
   const checks = classifyPullRequestChecks(detail.checks);
   if (checks === "failing") return "fix";
   if (checks === "pending") return null;
-  return canPerformPullRequestAction(detail, "merge") &&
-    allowedPullRequestMergeMethods(detail).length > 0
-    ? "merge"
-    : null;
+  return canPerformPullRequestAction(detail, "merge") ? "merge" : null;
 }
 
 export function orderPullRequestComments<T extends { readonly createdAt: string }>(
@@ -783,6 +767,16 @@ function markdownExcerpt(
         prose.push(value);
       }
     }
+    // A task list item keeps its tick, as the comment shows it. The x is no word, so it does not
+    // vote on the direction.
+    if (
+      node.type === "element" &&
+      node.tagName === "input" &&
+      node.properties.type === "checkbox"
+    ) {
+      words.push(node.properties.checked ? "[x]" : "[ ]");
+      prose.push(node.properties.checked ? "[·]" : "[ ]");
+    }
     const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
     if (block || (node.type === "element" && node.tagName === "img")) {
       words.push(" ");
@@ -795,6 +789,22 @@ function markdownExcerpt(
       (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
     )
       continue;
+    // Like collapsed previews: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
+    if (
+      node.type === "element" &&
+      (node.tagName === "sup" || node.tagName === "sub") &&
+      node.children.every((child) => child.type === "text")
+    ) {
+      const scripted = scriptNumber(
+        node.tagName,
+        node.children.map((child) => child.value).join(""),
+      );
+      if (scripted !== null) {
+        words.push(scripted);
+        prose.push(scripted);
+        continue;
+      }
+    }
     if (node.type === "element" && node.tagName === "blockquote") {
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
@@ -802,6 +812,7 @@ function markdownExcerpt(
         const marker = GITHUB_ALERT_MARKER.exec(first.value);
         if (
           marker &&
+          !isEscapedAlertQuote(node) &&
           (/[\r\n]$/.test(marker[0]) ||
             paragraph?.children.length === 1 ||
             isMarkdownHardBreak(paragraph?.children[1]))
@@ -869,10 +880,9 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
     ...markdownExcerpt(
       found.body,
-      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,
     ),
   };
 }
@@ -896,7 +906,7 @@ export function buildPullRequestTimeline(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<PullRequestTimelineEvent> {
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
-  return [
+  const events = [
     {
       id: "created",
       at: detail.createdAt,
@@ -1017,10 +1027,8 @@ export function buildPullRequestTimeline(
           },
         ]
       : []),
-  ]
-    .map((event) => ({ event, timestamp: instant(event.at) || 0 }))
-    .sort((left, right) => right.timestamp - left.timestamp)
-    .map(({ event }) => event);
+  ];
+  return orderByTime(events, (event) => event.at, true);
 }
 
 const FINDING_LIMIT = 20;
@@ -1704,28 +1712,19 @@ export function checkoutFailureDescription(failure: unknown, m: M): string {
   );
 }
 
-export function resolveBaseFreshness(detail: {
-  readonly state: PullRequestState;
-  readonly mergeability: PullRequestMergeability;
-  readonly baseComparison?: PullRequestBaseComparison | undefined;
-  readonly behindBy?: number | undefined;
-  readonly capabilities: {
-    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
-  };
-  readonly viewerPermissions: {
-    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
-  };
-}): {
+export function resolveBaseFreshness(
+  detail: PullRequestActionSubject & Pick<PullRequestDetail, "behindBy">,
+): {
   readonly behindBy: number | null;
   readonly methods: ReadonlyArray<PullRequestUpdateMethod>;
 } | null {
   if (detail.state !== "open" || detail.baseComparison !== "behind") return null;
   if (detail.mergeability !== "mergeable") return null;
-  const offered = detail.capabilities.updateMethods ?? [];
-  const allowed = detail.viewerPermissions.updateMethods ?? [];
   return {
     behindBy: detail.behindBy ?? null,
-    methods: offered.filter((method) => allowed.includes(method)),
+    methods: canPerformPullRequestAction(detail, "update-branch")
+      ? allowedPullRequestUpdateMethods(detail)
+      : [],
   };
 }
 
@@ -1745,20 +1744,6 @@ const ACTION_NEEDS_HOST_REFRESH: Record<PullRequestAction, boolean> = {
 
 export function pullRequestActionNeedsHostRefresh(action: PullRequestAction): boolean {
   return ACTION_NEEDS_HOST_REFRESH[action];
-}
-
-export function canDeletePullRequestBranch(
-  detail: Pick<PullRequestDetail, "state"> & {
-    readonly capabilities: Pick<PullRequestDetail["capabilities"], "actions" | "deleteBranch">;
-    readonly viewerPermissions: Pick<PullRequestDetail["viewerPermissions"], "actions">;
-  },
-): boolean {
-  return (
-    detail.state !== "open" &&
-    detail.capabilities.deleteBranch === true &&
-    detail.capabilities.actions.includes("delete-branch") &&
-    detail.viewerPermissions.actions.includes("delete-branch")
-  );
 }
 
 type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;

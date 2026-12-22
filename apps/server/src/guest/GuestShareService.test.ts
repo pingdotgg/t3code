@@ -24,7 +24,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -49,12 +48,13 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as GuestShareService from "./GuestShareService.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
@@ -95,6 +95,7 @@ const layerConnect = (getHostname: Effect.Effect<string | null>) =>
       requestRecovery: () => Effect.void,
       restartConnector: () => Effect.succeed(false),
       tunnelConnected: Stream.empty,
+      tunnelWanted: Stream.empty,
       withLinkStateLock: (effect) => effect,
     }),
   );
@@ -126,15 +127,9 @@ const layerCleanup = Layer.effect(
   Layer.provide(layerConfig),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
-const layerAnalytics = AnalyticsService.layer.pipe(
-  Layer.provide(
-    ManagedPolicy.layerTest({
-      schemaVersion: 1,
-      organization: "Test",
-      limits: { telemetry: false },
-    }),
-  ),
-  Layer.provide(FetchHttpClient.layer),
+const layerAnalytics = Layer.succeed(
+  AnalyticsService.AnalyticsService,
+  makeTestAnalytics(() => Effect.succeed(true)),
 );
 const makeLayerTest = (getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test")) =>
   GuestShareService.layer.pipe(
@@ -315,6 +310,161 @@ it.effect("closes an open guest stream when T3 Connect stops serving the link's 
       assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.stream(session))));
     }).pipe(Effect.provide(makeLayerTest(Ref.get(hostname))));
   }),
+);
+
+it.effect("coalesces concurrent connector checks and keeps retried waiters interruptible", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make(0);
+    const gate = yield* Ref.make<Deferred.Deferred<string | null> | null>(null);
+    const probe = Effect.gen(function* () {
+      yield* Ref.update(calls, (n) => n + 1);
+      const currentGate = yield* Ref.get(gate);
+      return currentGate === null ? "env.t3.test" : yield* Deferred.await(currentGate);
+    });
+    yield* Effect.gen(function* () {
+      const { guestShares, credential } = yield* shareThread;
+      const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+
+      // 1) Concurrent checks share a single in-flight probe.
+      const firstGate = yield* Deferred.make<string | null>();
+      yield* Ref.set(gate, firstGate);
+      yield* Ref.set(calls, 0);
+      const batch = yield* Effect.forkChild(
+        Effect.all(
+          [guestShares.check(session), guestShares.check(session), guestShares.check(session)],
+          { concurrency: "unbounded" },
+        ),
+      );
+      yield* Effect.yieldNow;
+      assert.equal(yield* Ref.get(calls), 1);
+      yield* Deferred.succeed(firstGate, "env.t3.test");
+      yield* Fiber.join(batch);
+      assert.equal(yield* Ref.get(calls), 1);
+
+      // 2) If the leading check is interrupted, the waiter retries and stays interruptible.
+      const leaderGate = yield* Deferred.make<string | null>();
+      yield* Ref.set(gate, leaderGate);
+      yield* Ref.set(calls, 0);
+      const leader = yield* Effect.forkChild(guestShares.check(session));
+      yield* Effect.yieldNow;
+      const waiter = yield* Effect.forkChild(guestShares.check(session));
+      yield* Effect.yieldNow;
+      assert.equal(yield* Ref.get(calls), 1);
+      const retryGate = yield* Deferred.make<string | null>();
+      yield* Ref.set(gate, retryGate);
+      yield* Fiber.interrupt(leader);
+      yield* Effect.yieldNow;
+      assert.equal(yield* Ref.get(calls), 2);
+      yield* Fiber.interrupt(waiter);
+      const exit = yield* Fiber.await(waiter);
+      assert.isTrue(Exit.isFailure(exit));
+    }).pipe(Effect.provide(makeLayerTest(probe)));
+  }),
+);
+
+it.effect(
+  "encodes live streaming updates as fused text-delta frames when textDeltas is enabled",
+  () =>
+    Effect.gen(function* () {
+      const { orchestrator, guestShares, credential } = yield* shareThread;
+      const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+      const eventSink = yield* EventSink.EventSinkV2;
+      const runId = yield* ownerRun;
+      const now = yield* DateTime.now;
+      const messageId = MessageId.make("msg:delta");
+      const itemId = TurnItemId.make("item:delta");
+
+      const collecting = yield* Stream.runCollect(
+        yield* guestShares.stream(session, {
+          compactTurnItems: true,
+          dedupeBodies: true,
+          compactIds: true,
+          textDeltas: true,
+          compactItemBodies: true,
+          pruneOffWindowMessages: true,
+        }),
+      ).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+
+      const writeChunk = (index: number, text: string, streaming: boolean) =>
+        eventSink.write({
+          events: [
+            {
+              id: EventId.make(`evt:delta-msg-${index}`),
+              type: "message.updated",
+              threadId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: messageId,
+                threadId,
+                runId,
+                nodeId: null,
+                role: "assistant",
+                createdBy: "user",
+                creationSource: "web",
+                text,
+                attachments: [],
+                streaming,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make(`evt:delta-item-${index}`),
+              type: "turn-item.updated",
+              threadId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: itemId,
+                threadId,
+                runId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 10,
+                type: "assistant_message",
+                messageId,
+                text,
+                streaming,
+                status: streaming ? "running" : "completed",
+                title: null,
+                startedAt: now,
+                completedAt: streaming ? null : now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+
+      yield* writeChunk(1, "Hello ", true);
+      yield* TestClock.adjust("60 millis");
+      yield* writeChunk(2, "Hello world!", false);
+      yield* TestClock.adjust("60 millis");
+      yield* orchestrator.dispatch({
+        type: "thread.guest-share.close",
+        commandId: CommandId.make("close:delta"),
+        threadId,
+      });
+
+      const received = Array.from(yield* Fiber.join(collecting));
+      const deltas = received.flatMap((event) =>
+        event.type === "thread" && event.item.kind === "text-delta" ? [event.item] : [],
+      );
+      assert.equal(deltas.length, 1);
+      const delta = deltas[0]!;
+      if (delta.target !== "message") {
+        return assert.fail(`Expected a message text-delta, got ${delta.target}`);
+      }
+      assert.equal(delta.offset, 6);
+      assert.equal(delta.chunk, "world!");
+      assert.equal(delta.done, true);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("refuses new links and every guest request while the beta is off", () =>
@@ -751,6 +901,8 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
     assert.deepEqual(yield* storedFiles, before);
     assert.deepEqual(yield* waitingMessages, []);
 
+    const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const notes = docxFixture(docxParagraph("Available"));
     yield* guestShares.submit(
       session,
       { shareId, text: "" },
@@ -763,9 +915,9 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
           bytes: new TextEncoder().encode("<b>"),
         },
         {
-          name: "notes.rtf",
-          contentType: "application/rtf",
-          bytes: new TextEncoder().encode(String.raw`{\rtf1 Available}`),
+          name: "notes.docx",
+          contentType: DOCX_MIME,
+          bytes: notes,
         },
       ]),
     );
@@ -780,7 +932,7 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
       [
         { type: "image", name: "screen.png", mimeType: "image/png", sizeBytes: PNG.length },
         { type: "file", name: "notes_fdp.html", mimeType: "text/html", sizeBytes: 3 },
-        { type: "file", name: "notes.rtf", mimeType: "application/rtf", sizeBytes: 17 },
+        { type: "file", name: "notes.docx", mimeType: DOCX_MIME, sizeBytes: notes.length },
       ],
     );
     // Agents read a guest's documents through the same extracted text as the owner's uploads.
@@ -792,7 +944,7 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
     assert.isNotNull(document);
     const extracted = yield* DocumentText.resolveExtractedTextPath(document);
     assert.isDefined(extracted);
-    assert.equal(yield* (yield* FileSystem.FileSystem).readFileString(extracted), "Available");
+    assert.include(yield* (yield* FileSystem.FileSystem).readFileString(extracted), "Available");
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
