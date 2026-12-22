@@ -1,4 +1,8 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   executeAtomQuery,
   isAtomCommandInterrupted,
@@ -7,12 +11,14 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  repositoryGroupingKeyOf,
   resolveProjectProviderInstanceEnabled,
   ScopedThreadRef,
   ThreadHandoffError,
   type ThreadHandoffOption,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { Schema } from "effect";
 import { getMessages, mSource, msg, part, plural } from "gt-react";
 
@@ -28,15 +34,17 @@ import {
 import { sampleHostForAuto } from "../hooks/useLoadBalancedEnvironment";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { appAtomRegistry, subscribeAtomChanges } from "../rpc/atomRegistry";
-import { readThreadShell, readThreadShells } from "../state/entities";
+import { readProject, readThreadShell, readThreadShells } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { threadHandoffEnvironment } from "../state/threadHandoff";
 import { environmentThreadShells } from "../state/threads";
+import { cloneProjectOverSsh } from "./addProjectToMachine";
 import {
   eligibleMigrationTargets,
   isAvailableForAuto,
   machineCanRunThread,
+  optionLacksProject,
 } from "./autoPlacementMigration.logic";
 import {
   type OverloadWatch,
@@ -48,6 +56,7 @@ import {
   createAutoPlacementMigration,
   type DrainState,
   type MigrationSummary,
+  type MoveOutcome,
 } from "./autoPlacementMigration.queue";
 
 /** The Auto moves this browser started, so a reload resumes them and only them. */
@@ -165,8 +174,8 @@ async function reportSummary(sourceEnvironmentId: EnvironmentId, summary: Migrat
   );
 }
 
-async function listMoveTargets(ref: ScopedThreadRef) {
-  const listed = await executeAtomQuery(
+const readHandoffOptions = (ref: ScopedThreadRef) =>
+  executeAtomQuery(
     appAtomRegistry,
     threadHandoffEnvironment.options({
       environmentId: ref.environmentId,
@@ -174,13 +183,33 @@ async function listMoveTargets(ref: ScopedThreadRef) {
     }),
     { refresh: true, reportFailure: false, signal: AbortSignal.timeout(20_000) },
   );
-  return listed._tag === "Success"
-    ? { ok: true as const, value: listed.value.options }
-    : { ok: false as const, message: failureMessage(squashAtomCommandFailure(listed)) };
+
+async function listMoveTargets(ref: ScopedThreadRef) {
+  const listed = await readHandoffOptions(ref);
+  if (listed._tag !== "Success") {
+    return { ok: false as const, message: failureMessage(squashAtomCommandFailure(listed)) };
+  }
+  const thread = readThreadShell(ref);
+  const source = thread === null ? null : cloneableProject(thread);
+  // A project shows up there before its env files do, so it counts as missing until the clone is
+  // done; the move then waits for that clone.
+  const value = listed.value.options.map((option): ThreadHandoffOption =>
+    source !== null && runningClones.has(cloneKey(option.environmentId, source.key))
+      ? {
+          environmentId: option.environmentId,
+          label: option.label,
+          projectId: null,
+          reason: option.reason,
+          projectSelectionRequired: true,
+        }
+      : option,
+  );
+  return { ok: true as const, value };
 }
 
 /** The moved thread keeps its model selection, so the target needs that provider instance. */
 function machineCanTakeThread(thread: EnvironmentThreadShell, option: ThreadHandoffOption) {
+  if (hasUnfinishedClone(thread, option.environmentId)) return false;
   const instanceId = thread.modelSelection.instanceId;
   const driver =
     readEnvironmentProviders(thread.environmentId)?.find(
@@ -198,6 +227,139 @@ function machineCanTakeThread(thread: EnvironmentThreadShell, option: ThreadHand
             provider.instanceId,
           )
         : provider.enabled,
+  );
+}
+
+/** A clone that failed once would likely fail again, so Auto leaves that machine out for a while. */
+const CLONE_RETRY_AFTER_MS = 60 * 60_000;
+/** The server never gives up on a clone, but a stuck one must not hold up every later move. */
+const CLONE_WAIT_MS = 15 * 60_000;
+/**
+ * When each clone that has not fully arrived began or failed. Kept in storage, so a reload that
+ * cuts off the env files, or another tab, does not take the project there for complete.
+ */
+const UNFINISHED_CLONES_STORAGE_KEY = "t3code:auto-placement-unfinished-clones:v1";
+const UnfinishedClonesSchema = Schema.Record(Schema.String, Schema.Number);
+const runningClones = new Map<string, Promise<void>>();
+
+/** The thread's project with the key its clones share, or null when it has no remote to clone. */
+function cloneableProject(thread: EnvironmentThreadShell) {
+  const project = readProject(scopeProjectRef(thread.environmentId, thread.projectId));
+  const identity = project?.repositoryIdentity;
+  return project && identity?.locator.remoteUrl
+    ? { project, key: repositoryGroupingKeyOf(identity) }
+    : null;
+}
+
+function markClone(key: string, state: "unfinished" | "complete") {
+  writeLocalStorageValue(
+    UNFINISHED_CLONES_STORAGE_KEY,
+    (clones: Readonly<Record<string, number>>) => {
+      const { [key]: _previous, ...others } = clones;
+      return state === "complete" ? others : { ...others, [key]: Date.now() };
+    },
+    {},
+    UnfinishedClonesSchema,
+    { keepRejected: true },
+  );
+}
+
+const cloneKey = (environmentId: EnvironmentId, projectKey: string) =>
+  `${environmentId}\n${projectKey}`;
+
+/** Clones running here do not count: a move joins those. */
+function hasUnfinishedClone(thread: EnvironmentThreadShell, environmentId: EnvironmentId) {
+  const source = cloneableProject(thread);
+  // Until the project's repository is known, any unfinished clone there could be its own.
+  const wanted = cloneKey(environmentId, source?.key ?? "");
+  const clones = readLocalStorageValue(UNFINISHED_CLONES_STORAGE_KEY, {}, UnfinishedClonesSchema);
+  return Object.entries(clones).some(([key, at]) => {
+    const age = Date.now() - at;
+    return (
+      (source === null ? key.startsWith(wanted) : key === wanted && !runningClones.has(key)) &&
+      age >= 0 &&
+      age < CLONE_RETRY_AFTER_MS
+    );
+  });
+}
+
+async function cloneWithinWait(project: EnvironmentProject, option: ThreadHandoffOption) {
+  const m = await getMessages().catch(() => mSource);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      cloneProjectOverSsh(project, option, { waitUntilReady: true }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(m(msg("The clone is taking too long.")))),
+          CLONE_WAIT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Clones the thread's repository into the folder that machine keeps projects in. */
+async function cloneThreadProject(
+  thread: EnvironmentThreadShell,
+  option: ThreadHandoffOption,
+): Promise<void> {
+  const source = cloneableProject(thread);
+  if (source === null) throw new Error("The thread's project has no repository to clone.");
+  const key = cloneKey(option.environmentId, source.key);
+  // Threads of one project that leave together share its clone.
+  let clone = runningClones.get(key);
+  if (clone === undefined) {
+    clone = (async () => {
+      // An earlier clone may have finished since this machine was picked.
+      const listed = await readHandoffOptions(scopeThreadRef(thread.environmentId, thread.id));
+      const current =
+        listed._tag === "Success"
+          ? listed.value.options.find((other) => other.environmentId === option.environmentId)
+          : undefined;
+      if (current !== undefined && !optionLacksProject(current)) return;
+      markClone(key, "unfinished");
+      try {
+        await cloneWithinWait(source.project, option);
+        markClone(key, "complete");
+      } catch (error) {
+        markClone(key, "unfinished");
+        throw error;
+      }
+    })().finally(() => runningClones.delete(key));
+    runningClones.set(key, clone);
+  }
+  try {
+    await clone;
+  } catch (error) {
+    const m = await getMessages().catch(() => mSource);
+    throw new Error(
+      m(
+        msg`Could not clone ${{ project: source.project.title }} to ${{ target: option.label }}: ${{ reason: failureMessage(error) ?? "" }}`,
+      ),
+      { cause: error },
+    );
+  }
+}
+
+async function reportStays(
+  ref: ScopedThreadRef,
+  outcome: Extract<MoveOutcome, { kind: "no-target" | "failed" }>,
+) {
+  const m = await getMessages().catch(() => mSource);
+  toastManager.add(
+    stackedThreadToast({
+      type: outcome.kind === "no-target" ? "warning" : "error",
+      title: m(
+        msg`${{ thread: threadLabel(ref) }} stays on ${{ machine: machineLabel(ref.environmentId) }}`,
+      ),
+      description:
+        outcome.kind === "no-target"
+          ? m(msg("No other machine available for Auto can take it."))
+          : (outcome.message ?? undefined),
+    }),
   );
 }
 
@@ -227,6 +389,8 @@ const migration = createAutoPlacementMigration({
   isConnected,
   listTargets: listMoveTargets,
   canRunThread: machineCanTakeThread,
+  canCloneProject: (thread) => cloneableProject(thread) !== null,
+  cloneProject: cloneThreadProject,
   readResources: readHostResources,
   startMove: async (ref, target) => {
     const started = await runAtomCommand(
@@ -235,7 +399,11 @@ const migration = createAutoPlacementMigration({
       {
         environmentId: ref.environmentId,
         // The server carries the thread's Auto mark to the thread the move creates there.
-        input: { threadId: ref.threadId, environmentId: target.environmentId, autoPlaced: true },
+        input: {
+          threadId: ref.threadId,
+          environmentId: target.environmentId,
+          autoPlaced: true,
+        },
       },
       { reportFailure: false },
     );
@@ -254,21 +422,7 @@ const migration = createAutoPlacementMigration({
     );
   },
   reportMoving,
-  reportStays: async (ref, outcome) => {
-    const m = await getMessages().catch(() => mSource);
-    toastManager.add(
-      stackedThreadToast({
-        type: outcome.kind === "no-target" ? "warning" : "error",
-        title: m(
-          msg`${{ thread: threadLabel(ref) }} stays on ${{ machine: machineLabel(ref.environmentId) }}`,
-        ),
-        description:
-          outcome.kind === "no-target"
-            ? m(msg("No other machine available for Auto can take it."))
-            : (outcome.message ?? undefined),
-      }),
-    );
-  },
+  reportStays,
   reportSummary,
   now: Date.now,
   setTimer: (run, delayMs) => {
@@ -327,6 +481,8 @@ export function startAutoPlacementRebalance(): () => void {
   let watch: OverloadWatch | null = null;
   const lastTryFrom = new Map<EnvironmentId, number>();
   let checking = false;
+  /** The agent works on while its project is cloned; the check after that decides anew. */
+  let cloning = false;
 
   const check = async () => {
     const settings = getClientSettings();
@@ -357,7 +513,7 @@ export function startAutoPlacementRebalance(): () => void {
       lastTryFrom,
       now,
     });
-    if (move === null) return;
+    if (move === null || cloning) return;
     // Set before trying: a move that cannot start is not worth asking for again every minute.
     lastTryFrom.set(move.threads[0]!.environmentId, now);
     for (const thread of move.threads) {
@@ -369,6 +525,7 @@ export function startAutoPlacementRebalance(): () => void {
         weights: getClientSettings().loadBalancingWeights,
         isConnected,
         canRunThread: (option) => machineCanTakeThread(thread, option),
+        canCloneProject: () => cloneableProject(thread) !== null,
       });
       const target = move.targets
         .map((environmentId) => eligible.find((option) => option.environmentId === environmentId))
@@ -384,6 +541,19 @@ export function startAutoPlacementRebalance(): () => void {
         !isAvailableForAuto(now.loadBalancingWeights, ref.environmentId) ||
         !isAvailableForAuto(now.loadBalancingWeights, target.environmentId)
       ) {
+        return;
+      }
+      if (optionLacksProject(target)) {
+        cloning = true;
+        void cloneThreadProject(thread, target)
+          .then(
+            () => lastTryFrom.delete(ref.environmentId),
+            (error: unknown) =>
+              reportStays(ref, { kind: "failed", message: failureMessage(error) }),
+          )
+          .finally(() => {
+            cloning = false;
+          });
         return;
       }
       const started = await runAtomCommand(
