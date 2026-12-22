@@ -47,8 +47,8 @@ describe("summarizeT3ToolCalls", () => {
     ).toBe("Watching 2 pull requests");
     expect(
       label("comment-issue", [
-        { key: "7", body: "a" },
-        { key: "7", body: "b" },
+        { key: "ENG-7", body: "a" },
+        { key: "eng-7", body: "b" },
       ]),
     ).toBe("Commented on 1 issue");
   });

@@ -162,10 +162,13 @@ export function summarizeT3ToolCalls(
       ? undefined
       : `${id(call.input?.environmentId) ?? ""}\n${id(call.input?.projectId) ?? ""}\n${name}`;
   });
-  // Results drop the PR or issue they name, so calls are told apart by their input.
+  // Results drop the PR or issue they name, so calls are told apart by their input,
+  // ignoring case as the server does.
   const targetIds = (target: (input: Record<string, unknown>) => ReadonlyArray<unknown>) =>
     selected.map(({ input }) =>
-      input === undefined ? undefined : (id(input.url) ?? JSON.stringify(target(input))),
+      input === undefined
+        ? undefined
+        : (id(input.url) ?? JSON.stringify(target(input))).toLowerCase(),
     );
   const pullRequestIds = targetIds(({ environmentId, host, repository, number, threadId }) => [
     environmentId,
