@@ -89,11 +89,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import {
-  getModelSelectionStringOptionValue,
-  modelSelectionsEqual,
-  trimMessageText,
-} from "@t3tools/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
 
 import {
@@ -327,7 +323,8 @@ interface ThreadState {
   directory: string;
   /** The event stream was down and may have missed a move. */
   directoryInvalidation: symbol | undefined;
-  agent: string;
+  /** Undefined while the session runs OpenCode's default agent. */
+  agent: string | undefined;
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
@@ -878,12 +875,6 @@ const sameModel = (left: ModelRef, right: ModelRef | undefined) =>
   left.id === right?.id &&
   (left.variant ?? "default") === (right?.variant ?? "default");
 
-const agentFor = (input: ProviderAdapter.ProviderAdapterTurnInput) => {
-  const selected = getModelSelectionStringOptionValue(input.modelSelection, "agent");
-  if (selected) return selected;
-  return input.runtimePolicy.interactionMode === "plan" ? "plan" : "build";
-};
-
 const commandOf = (text: string) => {
   const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
   return match === null ? undefined : { name: match[1]!, text: match[2] ?? "" };
@@ -1164,7 +1155,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       starts: 0,
       directory,
       directoryInvalidation: undefined,
-      agent: "build",
+      agent: subagent === undefined ? undefined : "build",
       title: undefined,
       rules: undefined,
       policy: input.runtimePolicy,
@@ -5195,9 +5186,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     yield* readModels(session.cwd);
 
     const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();
+    const defaultAgents = new Map<string, string>();
+    const defaultAgentFor = (directory: string) => defaultAgents.get(directory) ?? "build";
+    // A cold server lists custom agents late; read again rather than run one without its rules.
+    const forgetRulesWithout = (directory: string, agent: string) => {
+      if (agentRules.get(directory)?.has(agent) === false) agentRules.delete(directory);
+    };
     const pathsFor = Effect.fnUntraced(function* (
       directory: string,
-      agents: ReadonlyArray<string>,
+      agents: ReadonlyArray<string | undefined>,
     ) {
       let known = agentRules.get(directory);
       if (known === undefined) {
@@ -5221,10 +5218,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           listed.value.data.map((agent) => [agent.id, agentPaths(agent.permissions)]),
         );
         agentRules.set(directory, known);
+        // OpenCode lists its default first; plan is only ever T3's plan mode.
+        const first = listed.value.data.find(
+          (agent) => !agent.hidden && agent.mode !== "subagent" && agent.id !== "plan",
+        );
+        if (first !== undefined) defaultAgents.set(directory, first.id);
       }
       const paths = new Map<string, Rule>();
       for (const agent of agents) {
-        for (const entry of known.get(agent) ?? []) {
+        for (const entry of known.get(agent ?? defaultAgentFor(directory)) ?? []) {
           paths.set(`${entry.action}\u0000${entry.resource}`, entry);
         }
       }
@@ -6375,8 +6377,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
-          const agent =
-            getModelSelectionStringOptionValue(threadInput.modelSelection, "agent") ?? "build";
+          const agent = OpenCodeRuntime.openCode2Agent(threadInput.modelSelection);
+          if (agent !== undefined) forgetRulesWithout(directory, agent);
           const permissions = yield* rulesFor(
             { directory, agent, grants: [] },
             policy,
@@ -6385,7 +6387,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // A session created with a title is never titled by OpenCode's own model, so leave it unset.
           const created = yield* client.session.create({
             location: Location.PublicRef.make({ directory: AbsolutePath.make(directory) }),
-            agent: Agent.ID.make(agent),
+            ...(agent === undefined ? {} : { agent: Agent.ID.make(agent) }),
             model,
             permissions,
           });
@@ -6578,8 +6580,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 Effect.ignore({ log: true }),
               );
               // Switch to the plan agent before writing rules to retain its own path allows.
-              const agent = agentFor(turnInput);
-              if (agent !== state.agent) {
+              const agent =
+                turnInput.runtimePolicy.interactionMode === "plan"
+                  ? "plan"
+                  : (OpenCodeRuntime.openCode2Agent(turnInput.modelSelection) ??
+                    // OpenCode cannot unset a session's agent, so name its default instead.
+                    (state.agent && defaultAgentFor(state.directory)));
+              if (agent !== undefined && agent !== state.agent) {
+                forgetRulesWithout(state.directory, agent);
                 yield* client.session.switchAgent({
                   sessionID: Session.ID.make(sessionId),
                   agent: Agent.ID.make(agent),

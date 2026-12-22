@@ -906,7 +906,7 @@ it("marks a default OpenCode 2 model so clients do not take the alphabetically f
       price: "0/0",
     },
   ];
-  const models = openCode2ProviderModels({ customModels: [] }, catalog, []);
+  const models = openCode2ProviderModels({ customModels: [] }, { models: catalog, agents: [] });
   const resolved =
     models.find((model) => model.isDefault && !model.isCustom) ??
     models.find((model) => !model.isCustom);
@@ -915,45 +915,30 @@ it("marks a default OpenCode 2 model so clients do not take the alphabetically f
   NodeAssert.ok(models.some((model) => model.isDefault));
 });
 
-it("exposes primary and all agents, but not subagent-only agents, as a model option", () => {
-  const catalog: ReadonlyArray<OpenCode2Model> = [
-    { providerID: "openai", id: "gpt-5.5", name: "GPT 5.5", variants: [] },
-  ];
-  const models = openCode2ProviderModels({ customModels: [] }, catalog, [
-    { id: "build", name: "Build", mode: "primary", hidden: false },
-    { id: "plan", name: "Plan", mode: "primary", hidden: false },
-    { id: "security-researcher", name: "Security Researcher", mode: "all", hidden: false },
-    { id: "scout", name: "Scout", mode: "subagent", hidden: false },
-    { id: "compaction", name: "Compaction", mode: "primary", hidden: true },
-  ]);
-  const agentDescriptor = models[0]?.capabilities?.optionDescriptors?.find(
-    (descriptor) => descriptor.id === "agent",
+it("offers OpenCode 2 agents that can lead a session, defaulting to the first listed", () => {
+  const models = openCode2ProviderModels(
+    { customModels: [] },
+    {
+      models: [model("any")],
+      agents: [
+        { id: "orchestrator", name: "Orchestrator", mode: "all", hidden: false },
+        { id: "build", name: "Build", mode: "primary", hidden: false },
+        { id: "plan", name: "Plan", mode: "primary", hidden: false },
+        { id: "scout", name: "Scout", mode: "subagent", hidden: false },
+        { id: "compaction", name: "Compaction", mode: "primary", hidden: true },
+      ],
+    },
   );
   NodeAssert.deepEqual(
-    agentDescriptor?.type === "select"
-      ? agentDescriptor.options.map((option) => option.id)
-      : undefined,
-    ["build", "plan", "security-researcher"],
-  );
-  NodeAssert.equal(
-    agentDescriptor?.type === "select" ? agentDescriptor.currentValue : undefined,
-    "build",
-  );
-});
-
-it("falls back to the first agent when build is absent", () => {
-  const catalog: ReadonlyArray<OpenCode2Model> = [
-    { providerID: "openai", id: "gpt-5.5", name: "GPT 5.5", variants: [] },
-  ];
-  const models = openCode2ProviderModels({ customModels: [] }, catalog, [
-    { id: "plan", name: "Plan", mode: "primary", hidden: false },
-    { id: "security-researcher", name: "Security Researcher", mode: "all", hidden: false },
-  ]);
-  const agentDescriptor = models[0]?.capabilities?.optionDescriptors?.find(
-    (descriptor) => descriptor.id === "agent",
-  );
-  NodeAssert.equal(
-    agentDescriptor?.type === "select" ? agentDescriptor.currentValue : undefined,
-    "plan",
+    models[0]?.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === "agent"),
+    {
+      id: "agent",
+      label: "Agent",
+      type: "select",
+      options: [
+        { id: "orchestrator", label: "Orchestrator", isDefault: true },
+        { id: "build", label: "Build" },
+      ],
+    },
   );
 });

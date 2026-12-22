@@ -577,9 +577,10 @@ const catalogFingerprint = (catalog: OpenCode2Catalog): string | undefined =>
             ]),
           )
           .toSorted(),
-        ...catalog.agents
-          .map((agent) => JSON.stringify([agent.id, agent.name, agent.mode, agent.hidden]))
-          .toSorted(),
+        // Agents keep their order: OpenCode lists the one it defaults to first.
+        ...catalog.agents.map((agent) =>
+          JSON.stringify([agent.id, agent.name, agent.mode, agent.hidden]),
+        ),
       ].join("\n");
 
 // A cold OpenCode 2.2.5 503s model reads for about a minute while its location plugins activate.
@@ -623,17 +624,10 @@ export const makeOpenCode2CatalogLoader = <E>(
     let lastLoaded: OpenCode2Catalog = emptyCatalog;
     return Effect.suspend(() => {
       let latest: OpenCode2Catalog = emptyCatalog;
-      let lastAgents: ReadonlyArray<OpenCode2Agent> = [];
       const tracked = list.pipe(
         Effect.tap((catalog) =>
           Effect.sync(() => {
-            if (catalog.agents.length > 0) lastAgents = catalog.agents;
-            if (catalog.models.length > 0) {
-              latest =
-                catalog.agents.length === 0 && lastAgents.length > 0
-                  ? { ...catalog, agents: lastAgents }
-                  : catalog;
-            }
+            if (catalog.models.length > 0) latest = catalog;
           }),
         ),
       );
@@ -681,16 +675,15 @@ export const readSettledOpenCode2Catalog = <E>(
   );
 
 // The registry keeps this many per-directory snapshots; older directories need no watch.
-const WATCHED_DIRECTORIES = 16;
+export const WATCHED_DIRECTORIES = 16;
 
 interface WatchedCatalog {
   readonly read: Effect.Effect<OpenCode2Catalog, OpenCodeRuntime.OpenCodeRuntimeError>;
   previous: string | undefined;
-  lastAgents: ReadonlyArray<OpenCode2Agent>;
 }
 
 /**
- * OpenCode serves a startup snapshot until discovery ends and only `model.updated` says when, so
+ * OpenCode serves a startup snapshot until discovery ends and only its update events say when, so
  * no wait proves a catalog complete. The watch re-reads after each followed read and each change
  * while the server's event stream lasts, borrowing nothing so a managed server still idles out.
  */
@@ -716,16 +709,10 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
   ) =>
     read.pipe(
       Effect.flatMap((catalog) => {
-        // A timed-out agent read returns no agents; keep the last known list.
-        const preserved =
-          catalog.agents.length === 0 && watched.lastAgents.length > 0
-            ? { ...catalog, agents: watched.lastAgents }
-            : catalog;
-        if (preserved.agents.length > 0) watched.lastAgents = preserved.agents;
-        const fingerprint = catalogFingerprint(preserved);
+        const fingerprint = catalogFingerprint(catalog);
         if (fingerprint === undefined || fingerprint === watched.previous) return Effect.void;
         watched.previous = fingerprint;
-        return changed(preserved);
+        return changed(catalog);
       }),
       // A stopped server fails every read; that must not discard the catalog it had listed.
       Effect.retry({ times: 3, schedule: Schedule.spaced("1 second") }),
@@ -755,22 +742,14 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
           : following!;
         following = watching;
         if (directory === undefined) {
-          watching.machine = {
-            read,
-            previous: watching.machine?.previous,
-            lastAgents: watching.machine?.lastAgents ?? [],
-          };
+          watching.machine = { read, previous: watching.machine?.previous };
         } else {
           const { cwd, settled } = directory;
-          const previous = settled
+          const previous = settled?.models.length
             ? catalogFingerprint(settled)
             : watching.directories.get(cwd)?.previous;
           watching.directories.delete(cwd);
-          watching.directories.set(cwd, {
-            read,
-            previous,
-            lastAgents: settled?.agents ?? watching.directories.get(cwd)?.lastAgents ?? [],
-          });
+          watching.directories.set(cwd, { read, previous });
           for (const oldest of watching.directories.keys()) {
             if (watching.directories.size <= WATCHED_DIRECTORIES) break;
             watching.directories.delete(oldest);
@@ -851,7 +830,7 @@ export const withOpenCode2Catalog = (
         status: "ready",
         auth: { ...snapshot.auth, status: "authenticated" },
         message: openCode2ReadyMessage(snapshot.version, catalog.models.length),
-        models: openCode2ProviderModels(settings, catalog.models, catalog.agents),
+        models: openCode2ProviderModels(settings, catalog),
       };
 
 export interface OpenCode2Workspace {
@@ -955,45 +934,43 @@ const OPENCODE_2_PRESENTATION = {
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
 } as const;
 
+function openCode2AgentDescriptors(
+  agents: ReadonlyArray<OpenCode2Agent>,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  const primary = agents.filter((agent) => !agent.hidden && agent.mode !== "subagent");
+  // OpenCode lists the agent it runs by default first, whether configured or built in.
+  const defaultAgent = primary[0]?.id;
+  // The Plan toggle owns the plan agent; picked here it would run without T3's plan mode.
+  const options = primary
+    .filter((agent) => agent.id !== "plan")
+    .map((agent) => ({
+      id: agent.id,
+      label: nonEmptyTrimmed(agent.name) ?? titleCaseSlug(agent.id),
+      ...(agent.id === defaultAgent ? { isDefault: true as const } : {}),
+    }));
+  return options.length === 0 ? [] : [{ id: "agent", label: "Agent", type: "select", options }];
+}
+
 function openCode2ModelCapabilities(
   model: OpenCode2Model,
-  agents: ReadonlyArray<OpenCode2Agent>,
+  agentDescriptors: ReadonlyArray<ProviderOptionDescriptor>,
 ): ModelCapabilities {
-  const primaryAgents = agents.filter(
-    (agent) => !agent.hidden && (agent.mode === "primary" || agent.mode === "all"),
-  );
-  const defaultAgent =
-    primaryAgents.find((agent) => agent.id === "build")?.id ?? primaryAgents[0]?.id;
-  const agentDescriptor =
-    primaryAgents.length > 0
-      ? {
-          id: "agent",
-          label: "Agent",
-          type: "select" as const,
-          options: primaryAgents.map((agent) => ({
-            id: agent.id,
-            label: nonEmptyTrimmed(agent.name) ?? titleCaseSlug(agent.id),
-            ...(defaultAgent === agent.id ? { isDefault: true as const } : {}),
-          })),
-          ...(defaultAgent ? { currentValue: defaultAgent } : {}),
-        }
-      : undefined;
   return createModelCapabilities({
     optionDescriptors: [
       ...openCodeVariantDescriptors(
         model.providerID,
         model.variants.map((variant) => variant.id),
       ),
-      ...(agentDescriptor ? [agentDescriptor] : []),
+      ...agentDescriptors,
     ],
   });
 }
 
 export function openCode2ProviderModels(
   settings: Pick<OpenCodeSettings, "customModels">,
-  catalog: ReadonlyArray<OpenCode2Model>,
-  agents: ReadonlyArray<OpenCode2Agent>,
+  { models: catalog, agents }: OpenCode2Catalog,
 ): ReadonlyArray<ServerProviderModel> {
+  const agentDescriptors = openCode2AgentDescriptors(agents);
   // OpenCode lists newest first and falls back to its first text model, so without its answer
   // the listed order beats the name sort below, which would put any "B..." model first.
   const defaultModel = catalog.find((model) => model.isDefault) ?? catalog[0];
@@ -1008,7 +985,7 @@ export function openCode2ProviderModels(
             ...(subProvider ? { subProvider } : {}),
             isCustom: false,
             ...(model === defaultModel ? { isDefault: true } : {}),
-            capabilities: openCode2ModelCapabilities(model, agents),
+            capabilities: openCode2ModelCapabilities(model, agentDescriptors),
           },
           release: model,
         };
@@ -1064,7 +1041,7 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
     presentation: OPENCODE_2_PRESENTATION,
     enabled: true,
     checkedAt,
-    models: openCode2ProviderModels(settings, result.value.models, result.value.agents),
+    models: openCode2ProviderModels(settings, result.value),
     slashCommands: [COMPACT_SLASH_COMMAND],
     probe:
       result.value.models.length > 0
