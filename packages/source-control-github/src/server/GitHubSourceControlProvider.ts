@@ -33,7 +33,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY, isGitHubHost } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -220,6 +220,9 @@ function environmentTokenVariable(environment: NodeJS.ProcessEnv): string | null
   return ["GH_TOKEN", "GITHUB_TOKEN"].find((name) => environment[name]?.trim()) ?? null;
 }
 
+/** An Enterprise host behind a VPN may never answer; it must not hold discovery for every forge. */
+const ENTERPRISE_PROBE_TIMEOUT = "3 seconds";
+
 // `gh auth status` may not know environment tokens; check the API.
 export const makeDiscovery = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
@@ -229,6 +232,75 @@ export const makeDiscovery = Effect.gen(function* () {
   const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
   const offerAppSignIn = <A extends SourceControlProviderDiscoveryItem>(item: A): A =>
     appSignIn.enabled ? { ...item, appSignIn: true } : item;
+
+  const checkEnterpriseToken = Effect.fn("GitHubSourceControlProvider.checkEnterpriseToken")(
+    function* (host: string) {
+      const viewer = yield* api
+        .rest({ host, operation: "discovery", path: "user", timeout: ENTERPRISE_PROBE_TIMEOUT })
+        .pipe(Effect.result);
+      if (Result.isFailure(viewer)) {
+        const error = viewer.failure;
+        if (error._tag === "SettingsSecretUnresolvedError") {
+          return providerAuth({ status: "unauthenticated", host, detail: error.message });
+        }
+        if (error._tag !== "GitHubApiAuthenticationError") {
+          return providerAuth({
+            status: "unknown",
+            host,
+            detail: `Could not check the token saved in Settings for ${host}: ${error.message}`,
+          });
+        }
+      }
+      const login = Result.isSuccess(viewer)
+        ? Option.getOrUndefined(decodeViewer(viewer.success.body))?.login
+        : undefined;
+      return login === undefined
+        ? providerAuth({
+            status: "unauthenticated",
+            host,
+            detail: `GitHub refused the token saved in Settings for ${host}. Replace or remove it in Settings → Source control & issues.`,
+          })
+        : providerAuth({
+            status: "authenticated",
+            account: login,
+            host,
+            detail: `Using the token saved in Settings for ${host}.`,
+          });
+    },
+  );
+
+  const withEnterpriseTokens = Effect.fnUntraced(function* (
+    cli: SourceControlProviderDiscoveryItem,
+    settings: GitHubClient.GitHubSettings,
+  ) {
+    if (cli.status === "available" && cli.auth.status === "authenticated") return cli;
+    const hosts = Object.entries(settings.tokens).flatMap(([host, token]) =>
+      host !== "github.com" &&
+      isGitHubHost(host) &&
+      settings.hosts[host]?.enabled !== false &&
+      (typeof token !== "string" || token.trim() !== "")
+        ? [host]
+        : [],
+    );
+    if (hosts.length === 0) return cli;
+    const checked = yield* Effect.forEach(hosts, checkEnterpriseToken, {
+      concurrency: "unbounded",
+    });
+    // A refused token does not settle a gh status that is unknown.
+    const candidates = cli.status === "available" ? [...checked, cli.auth] : checked;
+    const auth =
+      candidates.find((entry) => entry.status === "authenticated") ??
+      candidates.find((entry) => entry.status === "unknown") ??
+      candidates[0]!;
+    return {
+      ...cli,
+      status: "available" as const,
+      auth: {
+        ...auth,
+        ...(cli.auth.accounts === undefined ? {} : { accounts: cli.auth.accounts }),
+      },
+    } satisfies SourceControlProviderDiscoveryItem;
+  });
 
   return {
     type: "managed-cli",
@@ -275,7 +347,7 @@ export const makeDiscovery = Effect.gen(function* () {
           ? `the ${appName} sign-in`
           : variable;
       if (tokenSource === null || settings.hosts["github.com"]?.enabled === false) {
-        return offerAppSignIn(cli);
+        return offerAppSignIn(yield* withEnterpriseTokens(cli, settings));
       }
       const viewer = yield* api
         .rest({ host: "github.com", operation: "discovery", path: "user" })

@@ -13,6 +13,7 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubSourceControlProvider from "./GitHubSourceControlProvider.ts";
 
@@ -185,44 +186,79 @@ it.effect.each([
   }),
 );
 
+const probeWithEnterpriseToken = Effect.fnUntraced(function* (input: {
+  readonly ghStatus: string;
+  readonly refused?: boolean;
+}) {
+  const requests: Array<string> = [];
+  const discovery = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.mock(GitHubRest.GitHubRest)({
+          rest: ({ host, operation, path }) => {
+            requests.push(`${host} ${path}`);
+            return input.refused
+              ? Effect.fail(
+                  new GitHubRequestPolicy.GitHubApiAuthenticationError({ host, operation }),
+                )
+              : Effect.succeed({
+                  status: 200,
+                  headers: {},
+                  body: JSON.stringify({ login: "octocat" }),
+                  truncated: false,
+                  invalidUtf8: false,
+                });
+          },
+        }),
+        Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
+        FileSystem.layerNoop({}),
+        TestSourceControlHost.layer({
+          settings: decodeSettings({
+            sourceControlHosts: {
+              github: { tokens: { "github.acme.example": "enterprise-token" } },
+            },
+          }),
+          process: {
+            run: () => Effect.succeed(TestSourceControlHost.processOutput(input.ghStatus)),
+          },
+        }),
+      ),
+    ),
+    Effect.provideService(HostProcess.Environment, {}),
+  );
+  if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
+  return { item: yield* discovery.probe("/repo"), requests };
+});
+
 it.effect("checks a token saved for an Enterprise host when gh is signed out", () =>
   Effect.gen(function* () {
-    const requests: Array<string> = [];
-    const discovery = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(GitHubRest.GitHubRest)({
-            rest: (input) => {
-              requests.push(`${input.host} ${input.path}`);
-              return Effect.succeed({
-                status: 200,
-                headers: {},
-                body: JSON.stringify({ login: "octocat" }),
-                truncated: false,
-                invalidUtf8: false,
-              });
-            },
-          }),
-          Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
-          FileSystem.layerNoop({}),
-          TestSourceControlHost.layer({
-            settings: decodeSettings({
-              sourceControlHosts: {
-                github: { tokens: { "github.acme.example": "enterprise-token" } },
-              },
-            }),
-            process: {
-              run: () => Effect.succeed(TestSourceControlHost.processOutput('{"hosts":{}}')),
-            },
-          }),
-        ),
-      ),
-      Effect.provideService(HostProcess.Environment, {}),
-    );
-    if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
-    const item = yield* discovery.probe("/repo");
+    const { item, requests } = yield* probeWithEnterpriseToken({ ghStatus: '{"hosts":{}}' });
     assert.deepStrictEqual(requests, ["github.acme.example user"]);
     assert.strictEqual(item.auth.status, "authenticated");
     assert.deepStrictEqual(item.auth.host, Option.some("github.acme.example"));
+  }),
+);
+
+it.effect("leaves a token saved for an Enterprise host unchecked when gh is signed in", () =>
+  Effect.gen(function* () {
+    const { item, requests } = yield* probeWithEnterpriseToken({
+      ghStatus:
+        '{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"hubot"}]}}',
+    });
+    assert.deepStrictEqual(requests, []);
+    assert.deepStrictEqual(item.auth.account, Option.some("hubot"));
+  }),
+);
+
+it.effect.each([
+  { name: "signed out", ghStatus: '{"hosts":{}}', status: "unauthenticated" },
+  { name: "unknown", ghStatus: "not json", status: "unknown" },
+])("reports $status for a refused Enterprise token when gh is $name", (scenario) =>
+  Effect.gen(function* () {
+    const { item } = yield* probeWithEnterpriseToken({
+      ghStatus: scenario.ghStatus,
+      refused: true,
+    });
+    assert.strictEqual(item.auth.status, scenario.status);
   }),
 );
