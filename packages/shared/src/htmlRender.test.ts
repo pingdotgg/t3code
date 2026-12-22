@@ -1,14 +1,58 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  htmlRenderEmbeddedImages,
   htmlRenderFrameHeight,
+  htmlRenderOriginalImages,
+  htmlRenderPhoneImage,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  replaceHtmlRenderImages,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
+
+describe("replaceHtmlRenderImages", () => {
+  const large = `data:image/png;base64,${"A".repeat(8_000_000)}`;
+  const small = `data:image/png;base64,${"B".repeat(30_000)}`;
+  const page = (first: string, second: string) =>
+    `<style>.a{background:url("${small}")}</style><img alt="" src="${first}">` +
+    `<script>const image = new Image(); image.src = "${large}"; const html = '<img src="${small}">';</script>` +
+    `<img src='${second}'>`;
+
+  it("replaces images of any size, but not the images of scripts and styles", () => {
+    expect(htmlRenderEmbeddedImages(page(large, small))).toEqual([large, small]);
+    expect(
+      replaceHtmlRenderImages(
+        page(large, small),
+        new Map([
+          [large, "data:image/webp;base64,x"],
+          [small, "data:image/webp;base64,y"],
+        ]),
+      ),
+    ).toBe(page("data:image/webp;base64,x", "data:image/webp;base64,y"));
+  });
+
+  it("gives an image viewer the published images in place of a phone copy's", async () => {
+    const shown = [
+      { src: htmlRenderPhoneImage(1, "data:image/webp;base64,y")!, name: "Second" },
+      { src: "https://example.com/a.png", name: "Remote" },
+    ];
+    expect(await htmlRenderOriginalImages(shown, async () => page(large, small))).toEqual([
+      { src: small, name: "Second" },
+      shown[1],
+    ]);
+    // Without the published page the viewer still opens, on what the frame shows.
+    expect(await htmlRenderOriginalImages(shown, () => Promise.reject(new Error("offline")))).toBe(
+      shown,
+    );
+    let loads = 0;
+    await htmlRenderOriginalImages([shown[1]!], async () => String(loads++));
+    expect(loads).toBe(0);
+  });
+});
 
 describe("htmlRenderFrameHeight", () => {
   const responsive = {

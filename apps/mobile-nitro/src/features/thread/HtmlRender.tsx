@@ -4,6 +4,7 @@ import {
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  isHtmlRenderPhoneWidth,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
@@ -166,7 +167,11 @@ export function TimelineHtmlRender(props: {
   const width = useTimelineEmbedWidth();
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, width);
-  const resource = htmlRenderResource(attachmentId, title);
+  const pageResource = htmlRenderResource(attachmentId, title);
+  // Full screen mints the page's own URL, so only this inline frame shows the phone copy.
+  const resource = isHtmlRenderPhoneWidth(width)
+    ? { ...pageResource, phoneCopy: true as const }
+    : pageResource;
   const asset = useAssetUrlState(props.environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);

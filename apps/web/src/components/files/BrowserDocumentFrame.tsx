@@ -17,6 +17,7 @@ import {
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
+  htmlRenderOriginalImages,
   htmlRenderResult,
   readHtmlRenderContentHeight,
   readHtmlRenderImageRequest,
@@ -358,6 +359,8 @@ export function HtmlRenderDocument(props: {
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  /** The published page, for a frame that may show its phone copy with compressed images. */
+  readonly originalPage?: (() => Promise<string | null>) | undefined;
 }) {
   const theme = useHtmlRenderTheme();
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
@@ -495,7 +498,10 @@ export function HtmlRenderDocument(props: {
     }
     const imageRequest = readHtmlRenderImageRequest(event.data);
     if (imageRequest !== undefined) {
-      setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
+      const open = (images: typeof imageRequest.images) =>
+        setExpandedImage({ images: [...images], index: imageRequest.index });
+      if (props.originalPage === undefined) open(imageRequest.images);
+      else void htmlRenderOriginalImages(imageRequest.images, props.originalPage).then(open);
     }
   });
   // Attach at commit because a fast page may post its initial height before passive effects run.

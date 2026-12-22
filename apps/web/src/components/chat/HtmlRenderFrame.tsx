@@ -4,6 +4,7 @@ import {
   HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  isHtmlRenderPhoneWidth,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
@@ -43,7 +44,7 @@ export function HtmlRenderFrame(props: {
 }) {
   const gt = useGT();
   const { attachmentId, title } = props.htmlRender;
-  const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
+  const [width, setWidth] = useState<number | null>(null);
   const observeBox = (box: HTMLDivElement) => {
     setWidth(box.clientWidth);
     return observeResize(box, ([entry]) => {
@@ -54,24 +55,45 @@ export function HtmlRenderFrame(props: {
   const [contentHeight, setContentHeight] = useState(() =>
     measuredContentHeights.get(attachmentId),
   );
-  const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
+  const height = htmlRenderFrameHeight(
+    props.htmlRender,
+    width ?? HTML_RENDER_COLUMN_WIDTH,
+    contentHeight,
+  );
   const fileName = htmlRenderFileName(title);
-  const resource = {
+  const pageResource = {
     _tag: "attachment" as const,
     attachmentId,
     fileName,
     mimeType: "text/html",
     disposition: "inline" as const,
   };
-  // The frame keeps the first URL it loads, so later mints do not reload the page.
-  const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
-  const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
+  const phoneCopy = width !== null && isHtmlRenderPhoneWidth(width);
+  const resource = phoneCopy ? { ...pageResource, phoneCopy: true as const } : pageResource;
+  // The frame keeps the first URL it loads, so later mints and widths do not reload the page.
+  // It waits for the measured width, which decides whether the page's phone copy loads.
+  const [loaded, setLoaded] = useState<{
+    readonly src: string;
+    readonly expiresAt: number;
+    readonly phoneCopy: boolean;
+  } | null>(null);
+  const assetUrl = useLongLivedAssetUrl(
+    loaded === null && width !== null ? props.environmentId : null,
+    resource,
+  );
   if (loaded === null && assetUrl._tag === "Success") {
-    setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
+    setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt, phoneCopy });
   }
   const src = loaded?.src ?? null;
   const failed = loaded === null && assetUrl._tag === "Failure";
-  const refresh = useAssetUrlRefresh(props.environmentId, resource);
+  // Full screen and the image viewer show the page as published, never its phone copy.
+  const refresh = useAssetUrlRefresh(props.environmentId, pageResource);
+  const loadPublishedPage = async () => {
+    const url = await refresh();
+    if (url === null) return null;
+    const response = await fetch(url);
+    return response.ok ? response.text() : null;
+  };
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
   const { onFullscreenChange } = props;
   // Tied to the viewer's lifetime: unmounting while expanded must still release
@@ -94,6 +116,7 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
+            originalPage={loaded?.phoneCopy ? loadPublishedPage : undefined}
             onContentHeight={(height) => {
               rememberContentHeight(attachmentId, height);
               setContentHeight(height);
@@ -109,7 +132,9 @@ export function HtmlRenderFrame(props: {
                   variant="glass"
                   onClick={async () => {
                     const url =
-                      loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
+                      loaded !== null &&
+                      !loaded.phoneCopy &&
+                      loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
                         ? src
                         : await refresh().catch(() => null);
                     if (url !== null) {

@@ -5,8 +5,10 @@ import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderOriginalImages,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  isHtmlRenderPhoneWidth,
   readHtmlRenderImageRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
@@ -80,15 +82,18 @@ function parseMessage(data: string): unknown {
   }
 }
 
-function imagePreviewSource(message: unknown): FilePreviewSource | null {
-  const request = readHtmlRenderImageRequest(message);
-  if (request === undefined) return null;
-  const gallery = request.images.map((image) => ({
+type ImageRequest = NonNullable<ReturnType<typeof readHtmlRenderImageRequest>>;
+
+function imagePreviewSource(
+  images: ImageRequest["images"],
+  index: number,
+): FilePreviewSource | null {
+  const gallery = images.map((image) => ({
     kind: "image" as const,
     uri: image.src,
     name: image.name,
   }));
-  const selected = gallery[request.index];
+  const selected = gallery[index];
   return selected ? { ...selected, gallery } : null;
 }
 
@@ -99,6 +104,8 @@ export function HtmlRenderWebView(props: {
   readonly title: string;
   readonly nested: boolean;
   readonly onLoadError?: () => void;
+  /** The published page, for a frame that may show its phone copy with compressed images. */
+  readonly originalPage?: () => Promise<string | null>;
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
@@ -182,9 +189,12 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
-          const image = imagePreviewSource(message);
-          if (image !== null) {
-            setPreview(image);
+          const request = readHtmlRenderImageRequest(message);
+          if (request !== undefined) {
+            const open = (images: ImageRequest["images"]) =>
+              setPreview(imagePreviewSource(images, request.index));
+            if (props.originalPage === undefined) open(request.images);
+            else void htmlRenderOriginalImages(request.images, props.originalPage).then(open);
             return;
           }
           const next = props.nested ? readOverflowMessage(message) : null;
@@ -213,15 +223,26 @@ export function ThreadHtmlRender(props: {
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, props.frameWidth);
   const fileName = htmlRenderFileName(title);
-  const resource = {
+  const pageResource = {
     _tag: "attachment" as const,
     attachmentId,
     fileName,
     mimeType: "text/html",
     disposition: "inline" as const,
   };
+  const resource = isHtmlRenderPhoneWidth(props.frameWidth)
+    ? { ...pageResource, phoneCopy: true as const }
+    : pageResource;
   const asset = useAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
+  // The image viewer shows images as published, never the phone copy's compressed ones.
+  const refreshPage = useRefreshAssetUrl(props.environmentId, pageResource);
+  const loadPublishedPage = async () => {
+    const url = await refreshPage();
+    if (url === null) return null;
+    const response = await fetch(url);
+    return response.ok ? response.text() : null;
+  };
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
   if (uri === null && asset._tag === "Success") setUri(asset.url);
@@ -279,6 +300,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             nested
             onLoadError={handleLoadError}
+            originalPage={loadPublishedPage}
           />
         ) : failed || asset._tag === "Failure" ? (
           <Pressable

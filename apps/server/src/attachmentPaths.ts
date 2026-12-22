@@ -35,8 +35,15 @@ export function extractedTextPath(path: string) {
   return cache ? `${cache.base}-v${cache.version}.txt` : `${path}.txt`;
 }
 
+/** Where a published HTML page keeps its copy for phones, or null for any other file. */
+export function htmlPhoneCopyPath(path: string) {
+  return path.endsWith("-html.html") ? `${path.slice(0, -".html".length)}.phone.html` : null;
+}
+
 export function attachmentStoragePaths(path: string) {
   const paths = [path];
+  const phoneCopy = htmlPhoneCopyPath(path);
+  if (phoneCopy) paths.push(phoneCopy);
   const cache = textCache(path);
   if (cache) {
     for (let v = cache.version; v >= 2; v--) paths.push(`${cache.base}-v${v}.txt`);

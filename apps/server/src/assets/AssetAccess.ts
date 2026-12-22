@@ -47,6 +47,7 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
@@ -159,6 +160,8 @@ const AssetClaimsSchema = Schema.Union([
     version: Schema.Literal(1),
     kind: Schema.Literal("attachment"),
     attachmentId: Schema.String,
+    /** The URL is for the page's phone copy and for no other file. */
+    phoneCopy: Schema.optionalKey(Schema.Literal(true)),
     download: Schema.optionalKey(Schema.Boolean),
     fileName: Schema.optionalKey(Schema.String),
     mimeType: Schema.optionalKey(Schema.String),
@@ -769,10 +772,19 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const mimeType =
         inlinePreviewMimeType ??
         (isVideo ? videoMimeType : download ? input.resource.mimeType : undefined);
+      // Decided here so a URL names one file. A copy lives as long as its page.
+      const phoneCopyPath =
+        input.resource.phoneCopy && inlinePreviewMimeType === "text/html"
+          ? htmlPhoneCopyPath(attachmentPath)
+          : null;
+      const phoneCopy =
+        phoneCopyPath !== null &&
+        (yield* fileSystem.exists(phoneCopyPath).pipe(Effect.orElseSucceed(() => false)));
       claims = {
         version: 1,
         kind: "attachment",
         attachmentId: input.resource.attachmentId,
+        ...(phoneCopy ? { phoneCopy: true as const } : {}),
         ...(download ? { download: true } : {}),
         ...(input.resource.fileName !== undefined ? { fileName: input.resource.fileName } : {}),
         ...(mimeType !== undefined ? { mimeType } : {}),
@@ -1031,14 +1043,14 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       attachmentId: claims.attachmentId,
     });
     if (!attachmentPath) return null;
+    const filePath = claims.phoneCopy ? htmlPhoneCopyPath(attachmentPath) : attachmentPath;
+    if (filePath === null) return null;
     const fileSystem = yield* FileSystem.FileSystem;
-    const info = yield* ProjectFaviconResolver.optionOnNotFound(
-      fileSystem.stat(attachmentPath),
-    ).pipe(
+    const info = yield* ProjectFaviconResolver.optionOnNotFound(fileSystem.stat(filePath)).pipe(
       Effect.tapError((cause) =>
         Effect.logError("Failed to inspect attachment asset.", {
           attachmentId: claims.attachmentId,
-          path: attachmentPath,
+          path: filePath,
           cause,
         }),
       ),
@@ -1051,7 +1063,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         : Option.none();
     return {
       kind: "file",
-      path: attachmentPath,
+      path: filePath,
       ...(claims.download ? { download: true } : {}),
       ...(claims.fileName !== undefined ? { fileName: claims.fileName } : {}),
       ...(claims.mimeType !== undefined ? { mimeType: claims.mimeType } : {}),
