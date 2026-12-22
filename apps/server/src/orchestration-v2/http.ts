@@ -340,7 +340,6 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const looks = yield* loadThreadFirstLooks(args.query.updatedAfter).pipe(
-            Effect.provideService(SqlClient.SqlClient, sql),
             Effect.provideService(
               ThreadManagementService.ThreadManagementService,
               threadManagement,
