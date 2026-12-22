@@ -856,6 +856,164 @@ describe("makeManagedServerProvider", () => {
   );
 
   it.effect(
+    "drops no-team limits when gaining a workspace and keeps newer usage refreshes across full checks",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const noTeamLimits = {
+            checkedAt: "2026-04-10T00:01:00.000Z",
+            windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 10 }],
+          } as const;
+          const teamBLimits = {
+            checkedAt: "2026-04-10T00:03:00.000Z",
+            windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 60 }],
+          } as const;
+          const failedLimits = {
+            checkedAt: "2026-04-10T00:02:00.000Z",
+            windows: [],
+            unavailable: { reason: "probeFailed" as const },
+          };
+          const unsupportedLimits = {
+            checkedAt: "2026-04-10T00:04:00.000Z",
+            windows: [],
+            unavailable: { reason: "unsupported" as const },
+          };
+          const fullCheckStarted = yield* Deferred.make<void>();
+          const usageSwitched = yield* Deferred.make<void>();
+          const clearCheckStarted = yield* Deferred.make<void>();
+          const usageCleared = yield* Deferred.make<void>();
+          const checkResults = yield* Ref.make<
+            ReadonlyArray<
+              Effect.Effect<
+                Omit<ServerProvider, "auth"> & {
+                  readonly auth: Omit<ServerProvider["auth"], "workspaceId"> & {
+                    readonly workspaceId?: string | null | undefined;
+                  };
+                }
+              >
+            >
+          >([
+            // 1. Initial check: unknown workspace (omitted) with healthy windows.
+            Effect.succeed({
+              ...refreshedSnapshot,
+              auth: { status: "authenticated", label: "Max" },
+              usageLimits: noTeamLimits,
+            }),
+            // 2. Confirmed no-team (API key) with healthy windows.
+            Effect.succeed({
+              ...refreshedSnapshot,
+              auth: { status: "authenticated", label: "API key", workspaceId: null },
+              usageLimits: noTeamLimits,
+            }),
+            // 3. Full check after gaining team-a with a failed usage read must drop no-team windows.
+            Effect.succeed({
+              ...refreshedSnapshot,
+              auth: { status: "authenticated", label: "Team", workspaceId: "team-a" },
+              usageLimits: failedLimits,
+            }),
+            // 4. Back to confirmed no-team with healthy windows.
+            Effect.succeed({
+              ...refreshedSnapshot,
+              auth: { status: "authenticated", label: "API key", workspaceId: null },
+              usageLimits: noTeamLimits,
+            }),
+            // 5. Slow full check that started on team-a while refreshUsage switches to team-b.
+            Deferred.succeed(fullCheckStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(usageSwitched)),
+              Effect.as({
+                ...refreshedSnapshot,
+                version: "2.0.0",
+                auth: { status: "authenticated", label: "Team", workspaceId: "team-a" },
+                usageLimits: noTeamLimits,
+              }),
+            ),
+            // 6. Slow full check that started on team-b while refreshUsage clears to no workspace.
+            Deferred.succeed(clearCheckStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(usageCleared)),
+              Effect.as({
+                ...refreshedSnapshot,
+                version: "2.1.0",
+                auth: { status: "authenticated", label: "Team", workspaceId: "team-b" },
+                usageLimits: teamBLimits,
+              }),
+            ),
+          ]);
+          const probes = yield* Ref.make<
+            ReadonlyArray<{
+              readonly usageLimits: ServerProvider["usageLimits"];
+              readonly auth: { readonly workspaceId: string | null };
+            }>
+          >([
+            // Discovering a workspace from an unknown one keeps retained limits and label.
+            { usageLimits: failedLimits, auth: { workspaceId: "org-1" } },
+            // Usage-only refresh gaining team-a from confirmed no-team must drop no-team windows.
+            { usageLimits: failedLimits, auth: { workspaceId: "team-a" } },
+            // Concurrent usage refresh publishing team-b while full check #5 is in flight.
+            { usageLimits: teamBLimits, auth: { workspaceId: "team-b" } },
+            // Concurrent usage refresh clearing team-b while full check #6 is in flight.
+            { usageLimits: unsupportedLimits, auth: { workspaceId: null } },
+          ]);
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Ref.modify(
+              checkResults,
+              ([head, ...rest]) => [head!, rest] as const,
+            ).pipe(Effect.flatten),
+            checkUsageLimits: Ref.modify(probes, ([head, ...rest]) => [head!, rest] as const),
+            refreshOnInterval: false,
+          });
+          yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+
+          // Discovering a workspace from an unknown one keeps prior windows and auth.label.
+          yield* provider.refreshUsage!();
+          const discovered = yield* provider.getSnapshot;
+          assert.strictEqual(discovered.auth.workspaceId, "org-1");
+          assert.strictEqual(discovered.auth.label, "Max");
+          assert.deepStrictEqual(discovered.usageLimits, noTeamLimits);
+
+          // Switch to confirmed no-team, then full check gaining team-a drops no-team windows.
+          yield* provider.refresh;
+          assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, noTeamLimits);
+          const afterFullGain = yield* provider.refresh;
+          assert.strictEqual(afterFullGain.auth.workspaceId, "team-a");
+          assert.deepStrictEqual(afterFullGain.usageLimits, failedLimits);
+
+          // Usage-only refresh gaining team-a from confirmed no-team drops no-team windows too.
+          yield* provider.refresh;
+          assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, noTeamLimits);
+          yield* provider.refreshUsage!();
+          const afterUsageGain = yield* provider.getSnapshot;
+          assert.strictEqual(afterUsageGain.auth.workspaceId, "team-a");
+          assert.deepStrictEqual(afterUsageGain.usageLimits, failedLimits);
+
+          // Full check #5 starts on team-a; concurrent refreshUsage commits team-b before #5 finishes.
+          const fullRefresh = yield* provider.refresh.pipe(Effect.forkChild);
+          yield* Deferred.await(fullCheckStarted);
+          yield* provider.refreshUsage!();
+          yield* Deferred.succeed(usageSwitched, undefined);
+          const merged = yield* Fiber.join(fullRefresh);
+          assert.strictEqual(merged.version, "2.0.0");
+          assert.strictEqual(merged.auth.workspaceId, "team-b");
+          assert.deepStrictEqual(merged.usageLimits, teamBLimits);
+
+          // Full check #6 starts on team-b; concurrent refreshUsage clears workspace before #6 finishes.
+          const clearRefresh = yield* provider.refresh.pipe(Effect.forkChild);
+          yield* Deferred.await(clearCheckStarted);
+          yield* provider.refreshUsage!();
+          yield* Deferred.succeed(usageCleared, undefined);
+          const cleared = yield* Fiber.join(clearRefresh);
+          assert.strictEqual(cleared.version, "2.1.0");
+          assert.isUndefined(cleared.auth.workspaceId);
+          assert.deepStrictEqual(cleared.usageLimits, unsupportedLimits);
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect(
     "awaits one-shot enrichment on explicit refresh without publishing an un-enriched snapshot",
     () =>
       Effect.scoped(

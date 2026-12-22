@@ -34,6 +34,8 @@ interface ProviderSnapshotState {
   readonly enrichmentGeneration: number;
   // null preserves an explicitly cleared plan across probes and enrichment.
   readonly usageAuthLabel: string | null | undefined;
+  // Distinguishes a confirmed no-workspace sign-in (`workspaceId: null`) from an unknown one.
+  readonly workspaceConfirmedNone: boolean;
   readonly checked: boolean;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
@@ -95,6 +97,17 @@ type ProviderCheckResult = Omit<ServerProvider, "auth"> & {
     readonly workspaceId?: string | null | undefined;
   };
 };
+
+function workspaceIdentity(
+  workspaceId: string | undefined,
+  confirmedNone: boolean,
+): string | null | undefined {
+  return workspaceId ?? (confirmedNone ? null : undefined);
+}
+
+function identityDiffers(a: string | null | undefined, b: string | null | undefined): boolean {
+  return a !== undefined && b !== undefined && a !== b;
+}
 
 function unpackProviderCheck(checked: ProviderCheckResult) {
   const { workspaceId, ...auth } = checked.auth;
@@ -167,6 +180,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     snapshot: initialSnapshot,
     enrichmentGeneration: 0,
     usageAuthLabel: undefined,
+    workspaceConfirmedNone: false,
     checked: false,
     published: true,
   });
@@ -339,7 +353,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     }
 
     // A probe without usage must not erase a report published while its I/O was in flight.
-    const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
+    const { snapshot: beforeProbe, workspaceConfirmedNone: beforeProbeConfirmedNone } =
+      yield* Ref.get(snapshotStateRef);
+    const usageBeforeProbe = beforeProbe.usageLimits;
+    const startEmail = beforeProbe.auth.email?.toLowerCase();
+    const startWorkspace = workspaceIdentity(
+      beforeProbe.auth.workspaceId,
+      beforeProbeConfirmedNone,
+    );
     const { probedSnapshot, confirmedNoWorkspace } = unpackProviderCheck(
       yield* input.checkProvider.pipe(
         Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
@@ -369,12 +390,57 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             : state.enrichmentGeneration;
           // Failed reads retain limits only for the same account and original workspace.
           const previous = state.snapshot.auth;
-          const differs = (a: string | undefined, b: string | undefined) =>
-            a !== undefined && b !== undefined && a !== b;
+          const previousWorkspace = workspaceIdentity(
+            previous.workspaceId,
+            state.workspaceConfirmedNone,
+          );
+          const incomingWorkspace = confirmedNoWorkspace ? null : probedSnapshot.auth.workspaceId;
+          const concurrentAccountChange =
+            identityDiffers(previous.email?.toLowerCase(), startEmail) ||
+            previousWorkspace !== startWorkspace;
+          // A usage refresh can commit a newer account or workspace while a full check is in flight.
+          const staleProbeIdentity =
+            concurrentAccountChange &&
+            probedSnapshot.enabled &&
+            probedSnapshot.auth.status === "authenticated" &&
+            probedSnapshot.auth.type === previous.type &&
+            (identityDiffers(
+              probedSnapshot.auth.email?.toLowerCase(),
+              previous.email?.toLowerCase(),
+            ) ||
+              incomingWorkspace !== previousWorkspace);
+          if (staleProbeIdentity) {
+            const { email: _e, workspaceId: _w, label: _l, ...restAuth } = probedSnapshot.auth;
+            const mergedAuth = {
+              ...restAuth,
+              ...(previous.email ? { email: previous.email } : {}),
+              ...(previous.workspaceId ? { workspaceId: previous.workspaceId } : {}),
+              ...(previous.label ? { label: previous.label } : {}),
+            };
+            const usageSnapshot = withUsageLimits(
+              { ...probedSnapshot, auth: mergedAuth },
+              state.snapshot.usageLimits,
+            );
+            const next = input.enrichSnapshot
+              ? keepKnownLatestVersion(state.snapshot, usageSnapshot)
+              : usageSnapshot;
+            return [
+              { snapshot: next, generation: nextGeneration },
+              {
+                snapshot: next,
+                enrichmentGeneration: nextGeneration,
+                usageAuthLabel: state.usageAuthLabel,
+                workspaceConfirmedNone: state.workspaceConfirmedNone,
+                checked: true,
+                published: !deferPublish,
+              },
+            ] as const;
+          }
           const switchedAccount =
-            differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
-            differs(probedSnapshot.auth.workspaceId, previous.workspaceId) ||
-            (confirmedNoWorkspace && previous.workspaceId !== undefined);
+            identityDiffers(
+              probedSnapshot.auth.email?.toLowerCase(),
+              previous.email?.toLowerCase(),
+            ) || identityDiffers(incomingWorkspace, previousWorkspace);
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
             : probedSnapshot.usageLimits === undefined &&
@@ -383,10 +449,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               : resolveUsageLimitsAfterProbe({
                   published: state.snapshot.usageLimits,
                   probed: probedSnapshot.usageLimits,
-                  retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
+                  retainedWorkspace: incomingWorkspace !== undefined ? undefined : state.snapshot,
                 });
           const workspaceId =
             switchedAccount ||
+            confirmedNoWorkspace ||
             !usageLimits ||
             probedSnapshot.auth.status !== "authenticated" ||
             probedSnapshot.auth.type !== previous.type
@@ -412,12 +479,24 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const next = input.enrichSnapshot
             ? keepKnownLatestVersion(state.snapshot, usageSnapshot)
             : usageSnapshot;
+          const workspaceConfirmedNone =
+            next.auth.workspaceId !== undefined
+              ? false
+              : confirmedNoWorkspace
+                ? true
+                : !switchedAccount &&
+                    usageLimits !== undefined &&
+                    probedSnapshot.auth.status === "authenticated" &&
+                    probedSnapshot.auth.type === previous.type
+                  ? state.workspaceConfirmedNone
+                  : false;
           return [
             { snapshot: next, generation: nextGeneration },
             {
               snapshot: next,
               enrichmentGeneration: nextGeneration,
               usageAuthLabel,
+              workspaceConfirmedNone,
               checked: true,
               published: !deferPublish,
             },
@@ -533,7 +612,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimitsProbe = Effect.fn("ManagedServerProvider.applyUsageLimitsProbe")(function* (
     checkUsageLimits: Effect.Effect<UsageLimitsProbeResult>,
   ) {
-    const { snapshot: before } = yield* Ref.get(snapshotStateRef);
+    const { snapshot: before, workspaceConfirmedNone: beforeConfirmedNone } =
+      yield* Ref.get(snapshotStateRef);
     if (!canRefreshUsage(before)) return;
     const { usageLimits: probed, auth: probedAuth } = unpackUsageLimitsProbe(
       yield* checkUsageLimits,
@@ -543,31 +623,39 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
         return [null, state] as const;
       }
-      const differs = (a: string | undefined, b: string | undefined) =>
-        a !== undefined && b !== undefined && a !== b;
+      const beforeWorkspace = workspaceIdentity(before.auth.workspaceId, beforeConfirmedNone);
+      const currentWorkspace = workspaceIdentity(
+        state.snapshot.auth.workspaceId,
+        state.workspaceConfirmedNone,
+      );
+      const incomingWorkspace = probedAuth?.workspaceId;
       const concurrentSwitch =
-        differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
-        differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
-      const probedWorkspaceId = probedAuth?.workspaceId ?? undefined;
+        identityDiffers(
+          state.snapshot.auth.email?.toLowerCase(),
+          before.auth.email?.toLowerCase(),
+        ) || identityDiffers(state.snapshot.auth.workspaceId, before.auth.workspaceId);
       // A check can also set or clear the workspace mid-probe; an older reading must not undo it.
       const staleWorkspace =
-        probedAuth?.workspaceId !== undefined &&
-        state.snapshot.auth.workspaceId !== before.auth.workspaceId &&
-        state.snapshot.auth.workspaceId !== probedWorkspaceId;
+        currentWorkspace !== beforeWorkspace && currentWorkspace !== incomingWorkspace;
       if (concurrentSwitch || staleWorkspace) return [null, state] as const;
+      const probedWorkspaceId = probedAuth?.workspaceId ?? undefined;
       const probedSwitched =
         probedAuth !== undefined &&
-        (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
-          differs(probedWorkspaceId, state.snapshot.auth.workspaceId));
+        (identityDiffers(
+          probedAuth.email?.toLowerCase(),
+          state.snapshot.auth.email?.toLowerCase(),
+        ) ||
+          identityDiffers(probedWorkspaceId, state.snapshot.auth.workspaceId));
       const workspaceCleared =
         probedAuth?.workspaceId === null && state.snapshot.auth.workspaceId !== undefined;
-      const identityChanged = probedSwitched || workspaceCleared;
+      const workspaceGained = probedWorkspaceId !== undefined && state.workspaceConfirmedNone;
+      const identityChanged = probedSwitched || workspaceCleared || workspaceGained;
       const usageLimits = identityChanged
         ? probed
         : resolveUsageLimitsAfterProbe({
             published: state.snapshot.usageLimits,
             probed,
-            retainedWorkspace: probedAuth?.workspaceId ? undefined : state.snapshot,
+            retainedWorkspace: incomingWorkspace !== undefined ? undefined : state.snapshot,
           });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
@@ -606,9 +694,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const usageAuthLabel = probedSwitched
         ? undefined
         : (probedAuth?.label ?? state.usageAuthLabel);
+      const workspaceConfirmedNone =
+        nextAuth.workspaceId !== undefined
+          ? false
+          : probedAuth?.workspaceId === null
+            ? true
+            : probedSwitched
+              ? false
+              : state.workspaceConfirmedNone;
       if (
         Equal.equals(state.snapshot, snapshot) &&
         usageAuthLabel === state.usageAuthLabel &&
+        workspaceConfirmedNone === state.workspaceConfirmedNone &&
         usageProbeTime(state.snapshot) === usageProbeTime(snapshot)
       ) {
         return [null, state] as const;
@@ -618,7 +715,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const published = state.published || identityChanged;
       return [
         published ? snapshot : null,
-        { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },
+        {
+          ...state,
+          snapshot,
+          usageAuthLabel,
+          workspaceConfirmedNone,
+          enrichmentGeneration,
+          published,
+        },
       ] as const;
     });
     if (next !== null) {
