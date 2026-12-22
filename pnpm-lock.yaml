@@ -850,6 +850,15 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: ^0.3.321
         version: 0.3.321(@anthropic-ai/sdk@0.93.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
+      '@betteroffice/docx':
+        specifier: 0.7.1
+        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+      '@betteroffice/pptx':
+        specifier: 0.7.1
+        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+      '@betteroffice/xlsx':
+        specifier: 0.7.1
+        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
       '@cursor/sdk':
         specifier: 1.5.2
         version: 1.5.2(patch_hash=38c103d5c83bd2276fa1b8788747df0b9aedb5ae0006aeb5bc351cd4cd32f95a)(zod@4.6.7)
