@@ -5,8 +5,8 @@ import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
-  retainShownAssetUrl,
-  type ShownAssetUrl,
+  type OpenAssetUrl,
+  retainOpenAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
@@ -66,11 +66,12 @@ export function useAssetUrlState(
  * {@link useAssetUrlState} for a file shown in place: once resolved, the URL stays through a
  * dropped connection, so what is on screen stays until the host refuses it. A failure while the
  * environment is away says nothing about the file, so only `refused` means it cannot be had.
+ * A viewer keys on `returns`, which mounts it again when the environment is back.
  */
 export function useShownAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
-): { readonly state: AssetUrlState; readonly refused: boolean } {
+): { readonly state: AssetUrlState; readonly refused: boolean; readonly returns: number } {
   const { state, waiting } = useAssetUrlQuery(environmentId, resource);
   const connectionPhase = useAtomValue(
     environmentId !== null
@@ -78,11 +79,17 @@ export function useShownAssetUrl(
       : NO_CONNECTION_PHASE_ATOM,
   );
   const key = JSON.stringify([environmentId, resource]);
-  const [shown, setShown] = useState<ShownAssetUrl | null>(null);
+  const [open, setOpen] = useState<OpenAssetUrl<
+    Extract<AssetUrlState, { readonly _tag: "Success" }>
+  > | null>(null);
   const refused = isAssetUrlRefused(state, connectionPhase, waiting);
-  const next = retainShownAssetUrl(shown, key, state, refused);
-  if (next !== shown) setShown(next);
-  return { state: state._tag === "Success" ? state : (next?.state ?? state), refused };
+  const next = retainOpenAssetUrl(open, key, state._tag === "Success" ? state : null, refused);
+  if (next !== open) setOpen(next);
+  return {
+    state: state._tag === "Success" ? state : (next?.state ?? state),
+    refused,
+    returns: next?.returns ?? 0,
+  };
 }
 
 /** {@link useShownAssetUrl} for an image, which draws its own failure. */
@@ -91,6 +98,15 @@ export function useImageAssetUrlState(
   resource: AssetResource | null,
 ): AssetUrlState {
   return useShownAssetUrl(environmentId, resource).state;
+}
+
+/** The URL of a file open in a viewer, kept as {@link useShownAssetUrl} keeps it. */
+export function useOpenAssetUrl(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+): { readonly url: string | null; readonly returns: number } {
+  const { state, returns } = useShownAssetUrl(environmentId, resource);
+  return { url: state._tag === "Success" ? state.url : null, returns };
 }
 
 /**

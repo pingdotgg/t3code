@@ -11,7 +11,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useOpenAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -486,7 +486,10 @@ function AssetImagePreview(props: {
   readonly resource: AssetResource;
 }) {
   return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+    <ImagePreview
+      title={props.title}
+      url={useOpenAssetUrl(props.environmentId, props.resource).url}
+    />
   );
 }
 
@@ -554,7 +557,7 @@ function ResolvedGalleryItemUrl(props: {
   readonly resource: AssetResource;
   readonly onResolved: (index: number, url: string | null) => void;
 }) {
-  const signed = useAssetUrl(props.environmentId, props.resource);
+  const signed = useOpenAssetUrl(props.environmentId, props.resource).url;
   const { index, onResolved } = props;
   useEffect(() => {
     onResolved(index, signed);

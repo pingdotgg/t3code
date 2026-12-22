@@ -1,7 +1,7 @@
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useMemo } from "react";
 
-import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { useOpenAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import {
   isAbsolutePath,
   isAudioPreviewFile,
@@ -40,7 +40,7 @@ export function useWorkspaceFileAssetUrlState(props: {
     if (draftCwd === null) return null;
     return { _tag: "draft-workspace-file", cwd: draftCwd, path: relativePath };
   }, [absolutePath, relativePath, props.threadId, draftCwd]);
-  const state = useAssetUrlState(props.environmentId, resource);
+  const state = useOpenAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
   return { ...state, resource, refresh };
 }

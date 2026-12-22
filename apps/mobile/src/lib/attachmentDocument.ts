@@ -135,7 +135,11 @@ export function useAttachmentDocument(input: {
   const localPreviewAtom = localAttachmentPreviewAtom(attachment);
   const localPreview = localAttachmentPreviewState(useAtomValue(localPreviewAtom));
   const refreshLocalPreview = useAtomRefresh(localPreviewAtom);
-  const remote = useFreshAssetUrl(environmentId, attachment ? null : resource, revision);
+  const { result: remote, returns } = useFreshAssetUrl(
+    environmentId,
+    attachment ? null : resource,
+    revision,
+  );
   const remoteUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;
   const uri = attachment ? localPreview.uri : (remoteUrl?.url ?? null);
   const needsText = kind === "text" || kind === "markdown" || (kind === "html" && !rendered);
@@ -213,6 +217,8 @@ export function useAttachmentDocument(input: {
     rendered,
     setRendered,
     revision,
+    /** Part of a viewer's key: a new count restarts a load the outage may have cut. */
+    returns,
     retry: () => {
       setRevision((value) => value + 1);
       if (attachment) refreshLocalPreview();

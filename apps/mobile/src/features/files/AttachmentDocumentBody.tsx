@@ -33,7 +33,8 @@ export function AttachmentDocumentBody(props: {
     | "needsText"
     | "retry"
     | "revision"
-  >;
+  > &
+    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "returns">>;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
@@ -42,6 +43,7 @@ export function AttachmentDocumentBody(props: {
   readonly onOpenNative: () => void;
 }) {
   const { document } = props;
+  const returns = document.returns ?? 0;
   const gt = useGT();
   const headerInset = useContentTopInset();
   if (document.error) {
@@ -91,15 +93,28 @@ export function AttachmentDocumentBody(props: {
   }
   if (!document.uri) return null;
   if (document.kind === "epub")
-    return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
+    return (
+      <EpubFilePreview key={`${document.uri}:${returns}`} uri={document.uri} name={props.name} />
+    );
   if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
+    return (
+      <AudioFilePreview
+        key={`${document.revision}:${returns}`}
+        uri={document.uri}
+        onRetry={document.retry}
+      />
+    );
   }
   if (document.kind === "html") {
     return props.htmlRender ? (
-      <HtmlRenderWebView key={document.uri} uri={document.uri} title={props.name} nested={false} />
+      <HtmlRenderWebView
+        key={`${document.uri}:${returns}`}
+        uri={document.uri}
+        title={props.name}
+        nested={false}
+      />
     ) : (
-      <WorkspaceFileWebPreview uri={document.uri} />
+      <WorkspaceFileWebPreview key={returns} uri={document.uri} />
     );
   }
   return (

@@ -60,7 +60,9 @@ export function useAssetUrlState(
   };
 }
 
-const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
+export const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(
+  undefined,
+);
 
 /**
  * `state` for an image shown in place: once resolved, the URL stays through a dropped

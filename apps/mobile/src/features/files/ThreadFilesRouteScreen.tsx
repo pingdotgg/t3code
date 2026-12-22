@@ -241,6 +241,8 @@ function FileContent(props: {
   readonly environmentId: EnvironmentId;
   readonly previewUri: string | null;
   readonly previewFailure: AssetUrlFailureReason | null;
+  /** Keys each viewer of the URL, so one cut by an outage loads again after it. */
+  readonly previewReturns: number;
   readonly onRetryPreview: () => void;
   readonly videoSource: MediaVideoPreviewSource | null;
   readonly mediaSource?: MediaActionsSource;
@@ -291,6 +293,7 @@ function FileContent(props: {
   if (isVideoFile) {
     return (
       <WorkspaceFileVideoPreview
+        key={props.previewReturns}
         name={basename(props.relativePath)}
         thumbnailKey={`workspace-video:${thumbnailInstanceId}`}
         uri={props.previewUri}
@@ -304,19 +307,30 @@ function FileContent(props: {
     return props.previewUri === null ? (
       <FilePreviewLoading message={gt`Loading file...`} />
     ) : (
-      <AudioFilePreview uri={props.previewUri} onRetry={props.onRetryPreview} />
+      <AudioFilePreview
+        key={props.previewReturns}
+        uri={props.previewUri}
+        onRetry={props.onRetryPreview}
+      />
     );
   }
 
   if (isEpubFile)
-    return <EpubFilePreview uri={props.previewUri} name={basename(props.relativePath)} />;
+    return (
+      <EpubFilePreview
+        key={props.previewReturns}
+        uri={props.previewUri}
+        name={basename(props.relativePath)}
+      />
+    );
 
   if (props.activeMode === "preview" && isImageFile) {
     if (isSvgImagePreviewFile(props.relativePath)) {
-      return <WorkspaceFileWebPreview uri={props.previewUri} />;
+      return <WorkspaceFileWebPreview key={props.previewReturns} uri={props.previewUri} />;
     }
     return (
       <WorkspaceFileImagePreview
+        key={props.previewReturns}
         accessibilityLabel={basename(props.relativePath)}
         uri={props.previewUri}
         actionsSource={props.mediaSource}
@@ -325,7 +339,7 @@ function FileContent(props: {
   }
 
   if (props.activeMode === "preview" && isBrowserFile) {
-    return <WorkspaceFileWebPreview uri={props.previewUri} />;
+    return <WorkspaceFileWebPreview key={props.previewReturns} uri={props.previewUri} />;
   }
 
   if (props.fileError && props.fileContents === null) {
@@ -781,7 +795,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       ? null
       : { _tag: "draft-workspace-file", cwd, path: relativePath, disposition: "attachment" };
   }, [needsDecodedText, targetPath, relativePath, threadId, cwd]);
-  const decodedTextUrlResult = useFreshAssetUrl(environmentId, decodedTextResource, 0);
+  const decodedTextUrlResult = useFreshAssetUrl(environmentId, decodedTextResource, 0).result;
   const decodedTextUrl =
     AsyncResult.isSuccess(decodedTextUrlResult) && !decodedTextUrlResult.waiting
       ? decodedTextUrlResult.value
@@ -1215,6 +1229,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           environmentId={environmentId}
           previewUri={previewUri}
           previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
+          previewReturns={assetPreview.returns}
           onRetryPreview={handleRetryPreview}
           videoSource={videoSource}
           mediaSource={mediaSource}
