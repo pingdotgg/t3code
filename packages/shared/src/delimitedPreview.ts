@@ -152,9 +152,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
+    // A comma-free header and a record that both hold semicolons are a ragged semicolon file, not
+    // one column. The record's commas are decimal commas, which is why such files use semicolons.
     if (recordSemicolons !== headerSemicolons)
-      return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
+      return headerCommas === 0 && recordSemicolons > 0 ? ";" : ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
