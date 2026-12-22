@@ -176,6 +176,23 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(named, named.length)).toMatchObject({ query: "docs/说明，草稿" });
   });
 
+  it("opens a path mention after a word-leading parenthesis and closes on an extra )", () => {
+    for (const [text, query] of [
+      ["see (@src", "src"],
+      ["(@app/(home)/a.ts", "app/(home)/a.ts"],
+    ] as const) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "path",
+        query,
+        rangeStart: text.indexOf("@"),
+        rangeEnd: text.length,
+      });
+    }
+    for (const text of ["(@src/app.ts)", "foo(@bar"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+  });
+
   it.each([
     "budget $9.99",
     "[budget $50]",
