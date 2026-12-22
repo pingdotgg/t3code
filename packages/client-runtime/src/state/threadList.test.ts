@@ -34,6 +34,29 @@ describe("partitionThreadList", () => {
     expect(partition.nextSnoozeWakeAt).toBe(early);
   });
 
+  it.each([true, false])(
+    "keeps Active member order across snooze with Working enabled=%s",
+    (workingShelfEnabled) => {
+      const group = { id: "g", name: "Group" };
+      const threads = ["second", "first", "third"].map((id, index) => ({
+        ...shell(id, "2026-04-11T13:00:00.000Z"),
+        group,
+        createdAt: ["2026-04-02", "2026-04-01", "2026-04-03"][index]!,
+        ...(id === "third"
+          ? { activeOrderKey: "z", activeOrderAt: "2026-04-05T00:00:00.000Z" }
+          : {}),
+      }));
+      const input = { threads, workingShelfEnabled, now: "2026-04-10T12:00:00.000Z" };
+      const awake = partitionThreadList({
+        ...input,
+        threads: threads.map((thread) => ({ ...thread, snoozedUntil: null })),
+      });
+      expect(partitionThreadList(input).snoozedThreads.map((thread) => thread.id)).toEqual(
+        awake.activeThreads.map((thread) => thread.id),
+      );
+    },
+  );
+
   it("orders snoozed threads by wake time, missing or invalid wakes first, ties in input order", () => {
     const partition = partitionThreadList({
       threads: [

@@ -777,6 +777,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
                     thread: {
                       ...thread,
                       activeOrderKey: orderKey,
+                      activeOrderAt: optimisticDrop.occurredAt,
                     },
                   };
             }

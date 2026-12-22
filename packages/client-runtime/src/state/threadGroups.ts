@@ -36,11 +36,12 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
 export function adjacentGroupMembers<T extends Grouped>(
   threads: readonly T[],
   groupsFirst = false,
-  compareMembers?: (left: T, right: T) => number,
+  memberOrder?: readonly T[],
 ): readonly T[] {
   const groups = threadGroups(threads);
   if (groups.size === 0) return threads;
-  if (compareMembers) for (const members of groups.values()) members.sort(compareMembers);
+  // Replacing an existing Map value preserves the block's position in the shelf.
+  if (memberOrder) for (const [id, members] of threadGroups(memberOrder)) groups.set(id, members);
   if (groupsFirst)
     return [...groups.values()].flat().concat(threads.filter((thread) => !thread.group));
   const result: T[] = [];
