@@ -120,6 +120,7 @@ function nowLine<Msg, R>(
         .class("flex size-3.5 shrink-0 self-center items-center justify-center")
         .children(line.icon),
       (line.measureCutOff === true ? h.span.onMount(MarkTextCutOff({})) : h.span)
+        .attr("dir", "auto")
         .class("min-w-0 truncate")
         .children(
           line.title,
@@ -608,6 +609,7 @@ function detailSections(
           .children(name),
         showDetail &&
           h.span
+            .attr("dir", "auto")
             .class("truncate text-xs font-normal text-muted-foreground/60 max-sm:hidden")
             .children(shown),
       ),

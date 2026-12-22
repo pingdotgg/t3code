@@ -606,7 +606,10 @@ export const McpSignIn = Html.component({
                   .class("truncate text-sm font-medium text-foreground")
                   .children(m(msg`Sign in to ${{ server }}`)),
                 listed?.summary &&
-                  h.p.class("truncate text-xs text-muted-foreground").children(listed.summary),
+                  h.p
+                    .attr("dir", "auto")
+                    .class("truncate text-xs text-muted-foreground")
+                    .children(listed.summary),
               ),
             Button(h, { size: "xs", onPress: McpSignInMessage.PressedSignIn() })
               .class("shrink-0")

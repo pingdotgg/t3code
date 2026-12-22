@@ -56,6 +56,7 @@ export const EnvironmentScopeNotice = <M>(
                       .class("min-w-0 flex-1")
                       .children(
                         h.span
+                          .attr("dir", "auto")
                           .class("block truncate text-sm font-medium")
                           .children(environment.label),
                         h.span

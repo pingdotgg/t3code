@@ -236,6 +236,12 @@ it.effect("a machine that connects after the issues list opened is listed withou
     yield* Deferred.succeed(connected, undefined);
     yield* play.expect(HtmlLocator.role("button", { name: /^#7 / })).toExist();
     yield* play.expect(issue98).toExist();
+    // A machine's name is the user's, so it reads in its own direction.
+    yield* play
+      .expect(
+        Locator.inside(HtmlLocator.role("button", { name: /^#7 / }), Locator.text("Build box")),
+      )
+      .toHaveAttribute("dir", "auto");
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

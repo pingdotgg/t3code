@@ -638,11 +638,14 @@ export const DevicePanel = Html.component({
             h.div
               .class("flex min-w-0 flex-1 flex-col")
               .children(
-                h.span.class("truncate text-sm font-medium text-foreground").children(device.name),
+                h.span
+                  .attr("dir", "auto")
+                  .class("truncate text-sm font-medium text-foreground")
+                  .children(device.name),
                 h.span
                   .class("flex min-w-0 gap-1 text-xs text-muted-foreground")
                   .children(
-                    h.span.class("truncate").children(hostLabel(device.hostId)),
+                    h.span.attr("dir", "auto").class("truncate").children(hostLabel(device.hostId)),
                     h.span
                       .class("shrink-0")
                       .children(

@@ -203,7 +203,10 @@ export const PastedSecretChip = Html.component({
               LucideIcon(h, duplicate ? TriangleAlert : KeyRound)
                 .attr("aria-hidden", "true")
                 .attr("class", "text-warning-foreground"),
-              h.span.class("max-w-[min(55vw,14rem)] truncate").children(item.name),
+              h.span
+                .attr("dir", "auto")
+                .class("max-w-[min(55vw,14rem)] truncate")
+                .children(item.name),
               LucideIcon(h, ChevronDown).attr("aria-hidden", "true"),
             ),
           Popover.Content(h, popover, {

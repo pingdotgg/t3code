@@ -2467,13 +2467,15 @@ export const DiffPanelNoDeps = Html.component({
 
     const repositoryLabel =
       repositoryFilter.length > 0 ? sectionName(repositoryFilter) : m(msg("All repositories"));
+    // apps/web: a repository's name reads left to right; the thread's folder, as typed.
     const repositoryItems = [
-      { value: "", label: m(msg("All repositories")), hint: "" },
+      { value: "", label: m(msg("All repositories")), hint: "", dir: undefined },
       ...sections.map((section) => {
         const name = section.name ?? threadFolderName;
         return {
           value: section.key,
           label: name,
+          dir: section.name === null ? "auto" : "ltr",
           // apps/web names where a repository sits from the thread's folder, unless that's its name.
           hint:
             section.relativePath !== "" && section.relativePath !== name
@@ -2509,7 +2511,13 @@ export const DiffPanelNoDeps = Html.component({
                   .attr("aria-label", m(msg`Repository: ${{ name: repositoryLabel }}`))
                   .class("min-w-14 max-w-48")
                   .children(
-                    h.span.class("truncate").children(repositoryLabel),
+                    h.span
+                      .attr(
+                        "dir",
+                        repositoryItems.find((item) => item.value === repositoryFilter)?.dir,
+                      )
+                      .class("truncate")
+                      .children(repositoryLabel),
                     lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
                   ),
                 Menu.Popup(h, menu, { maxHeight: "80", maxWidth: "72" }).children(
@@ -2521,9 +2529,13 @@ export const DiffPanelNoDeps = Html.component({
                           h.span
                             .class("flex min-w-0 items-center gap-3")
                             .children(
-                              h.span.class("min-w-0 truncate").children(item.label),
+                              h.span
+                                .attr("dir", item.dir)
+                                .class("min-w-0 truncate")
+                                .children(item.label),
                               item.hint.length > 0
                                 ? h.span
+                                    .attr("dir", "ltr")
                                     .class("ml-auto min-w-0 truncate text-xs text-muted-foreground")
                                     .children(item.hint)
                                 : null,
@@ -2539,10 +2551,13 @@ export const DiffPanelNoDeps = Html.component({
     // apps/web's Git repository picker: which checkout the Git scopes read.
     const gitRepositoryName = reached.gitRepository?.name ?? threadFolderName;
     const gitRepositoryItems = [
-      ...(reached.threadFolderIsRepo ? [{ value: THREAD_FOLDER, label: threadFolderName }] : []),
+      ...(reached.threadFolderIsRepo
+        ? [{ value: THREAD_FOLDER, label: threadFolderName, dir: "auto" }]
+        : []),
       ...reached.gitRepositories.map((repository) => ({
         value: repository.repositoryPath,
         label: repository.name,
+        dir: "ltr",
       })),
     ].map((item) => ({
       ...item,
@@ -2574,7 +2589,10 @@ export const DiffPanelNoDeps = Html.component({
                   .attr("aria-label", m(msg`Repository: ${{ name: gitRepositoryName }}`))
                   .class("min-w-14 max-w-48")
                   .children(
-                    h.span.class("truncate").children(gitRepositoryName),
+                    h.span
+                      .attr("dir", reached.gitRepository ? "ltr" : "auto")
+                      .class("truncate")
+                      .children(gitRepositoryName),
                     lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
                   ),
                 Menu.Popup(h, menu, { maxHeight: "80", maxWidth: "72" }).children(
@@ -2584,7 +2602,12 @@ export const DiffPanelNoDeps = Html.component({
                       gitRepositoryItems.map((item) =>
                         Menu.RadioItem(h, menu, { value: item.value })
                           .key(item.value)
-                          .children(h.span.class("min-w-0 truncate").children(item.label)),
+                          .children(
+                            h.span
+                              .attr("dir", item.dir)
+                              .class("min-w-0 truncate")
+                              .children(item.label),
+                          ),
                       ),
                     ),
                 ),

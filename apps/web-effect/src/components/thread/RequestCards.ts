@@ -706,8 +706,12 @@ export const SecretRequestCard = Html.component({
               .attr("aria-hidden", "true")
               .attr("class", "size-4 shrink-0 text-warning"),
             multiple
-              ? h.p.class(titleClass).children(row.label)
-              : h.label.attr("for", inputId(0)).class(titleClass).children(row.label),
+              ? h.p.attr("dir", "auto").class(titleClass).children(row.label)
+              : h.label
+                  .attr("for", inputId(0))
+                  .attr("dir", "auto")
+                  .class(titleClass)
+                  .children(row.label),
             h.span.attr("id", privacyId).class("sr-only").children(m(row.privacyNote)),
             Popover.Root(h, {
               key: "privacy",

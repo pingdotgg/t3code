@@ -960,6 +960,7 @@ export const ImageLightboxRelay = Html.component({
                         )
                         .children(
                           h.span
+                            .attr("dir", "auto")
                             .attr("aria-live", "polite")
                             .attr("aria-atomic", "true")
                             .class("me-auto truncate text-sm font-medium text-white/90")

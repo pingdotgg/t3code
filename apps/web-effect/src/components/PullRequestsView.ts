@@ -2265,7 +2265,10 @@ export const PullRequestsView = Html.component({
                       ActorLabel(h, entry.author),
                       h.span.class("truncate").children(entry.repository),
                       environmentLabel !== null
-                        ? h.span.class("min-w-0 max-w-32 truncate").children(environmentLabel)
+                        ? h.span
+                            .attr("dir", "auto")
+                            .class("min-w-0 max-w-32 truncate")
+                            .children(environmentLabel)
                         : null,
                       RowLabels(h, entry.labels),
                       rowStatusAndTime(entry),

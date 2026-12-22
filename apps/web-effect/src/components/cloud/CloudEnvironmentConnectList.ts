@@ -514,7 +514,10 @@ export const CloudEnvironmentConnectRows = Html.component({
                             "class",
                             "size-4 shrink-0 text-muted-foreground",
                           ),
-                          h.p.class("truncate text-sm font-medium").children(machine.label),
+                          h.p
+                            .attr("dir", "auto")
+                            .class("truncate text-sm font-medium")
+                            .children(machine.label),
                         ),
                       h.p.class("mt-1 truncate text-xs", statusTone).children(statusText),
                     ),

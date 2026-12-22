@@ -618,6 +618,7 @@ export const WorkflowRunFeed = Html.component({
                   ? h.span.class("grid h-6 shrink-0 place-items-center").children(input.mark)
                   : null,
                 h.div
+                  .attr("dir", "auto")
                   .class("min-w-0 flex-1 truncate text-base leading-6 font-semibold")
                   .children(input.name),
                 input.action ? h.div.class("shrink-0").children(input.action) : null,
@@ -825,6 +826,7 @@ export const WorkflowRunFeed = Html.component({
               .class("text-xs font-medium", WORKFLOW_TONE_CLASS.input)
               .children(m(msg({ context: "the workflow run waits on a person" })`Needs you`)),
             h.span
+              .attr("dir", "auto")
               .class("min-w-0 flex-1 truncate text-sm")
               .children(readWorkflowQuestion(question).title),
             h.span
@@ -1123,6 +1125,7 @@ export const WorkflowRunFeed = Html.component({
                 input.tone === "working" ? "animate-none" : "",
               ),
             h.span
+              .attr("dir", "auto")
               .class(
                 "min-w-0 max-w-[60%] shrink-0 truncate text-sm",
                 input.tone === "working" || input.tone === "input" || current
@@ -1132,6 +1135,7 @@ export const WorkflowRunFeed = Html.component({
               .children(input.name),
             input.aside
               ? h.span
+                  .attr("dir", "auto")
                   .class(
                     "min-w-0 flex-1 truncate text-xs",
                     input.tone === "failed" ? "text-destructive" : "text-muted-foreground",

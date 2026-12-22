@@ -338,18 +338,15 @@ export const SnapShotDetails = Html.component({
                 "flex size-7 shrink-0 items-center justify-center rounded-md bg-white/20 text-3xs font-medium text-white uppercase",
               )
               .children(source.appName.slice(0, 1)),
-        h.div
-          .class("min-w-0 flex-1")
-          .children(
-            h.div
-              .class(
-                "flex min-w-0 items-center gap-1.5 text-2xs font-medium leading-3.5 text-white",
-              )
-              .children(h.span.class("truncate").children(source.appName), contents),
-            h.div
-              .class("truncate text-3xs leading-3.5 text-white/70")
-              .children(source.windowTitle || m(msg("Captured window"))),
-          ),
+        h.div.class("min-w-0 flex-1").children(
+          h.div
+            .class("flex min-w-0 items-center gap-1.5 text-2xs font-medium leading-3.5 text-white")
+            .children(h.span.class("truncate").children(source.appName), contents),
+          h.div
+            .attr("dir", "auto")
+            .class("truncate text-3xs leading-3.5 text-white/70")
+            .children(source.windowTitle || m(msg("Captured window"))),
+        ),
       );
   },
 });

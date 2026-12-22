@@ -876,42 +876,39 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
             .on("click", () => options.onSelect(selected ? null : { kind: "stack", id: stack.id })),
           stack.id,
         ).children(
-          h.span
-            .class("flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pr-8")
-            .children(
+          h.span.class("flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pr-8").children(
+            h.span.class("flex items-center gap-1.5").children(
               h.span
-                .class("flex items-center gap-1.5")
-                .children(
-                  h.span
-                    .class("truncate text-xs leading-4 font-semibold text-foreground")
-                    .children(group ?? range),
-                  group === null
-                    ? null
-                    : h.span
-                        .class(
-                          "shrink-0 rounded-full bg-muted px-1.5 text-2xs leading-4 text-muted-foreground tabular-nums",
-                        )
-                        .children(String(count)),
-                ),
-              group !== null
-                ? h.span
-                    .class("block truncate text-2xs leading-4 text-muted-foreground")
-                    .children(range)
+                .attr("dir", "auto")
+                .class("truncate text-xs leading-4 font-semibold text-foreground")
+                .children(group ?? range),
+              group === null
+                ? null
                 : h.span
-                    .class("flex items-center gap-1.5 text-2xs leading-4 text-muted-foreground")
-                    .children(
-                      only !== undefined && stack.sources.length === 1
-                        ? AccessMeter(h, only.access)
-                        : null,
-                      h.span
-                        .class("whitespace-nowrap tabular-nums")
-                        .children(
-                          m(
-                            msg`${plural({ machines: count }, { one: gtPart`${n} machine`, other: gtPart`${n} machines` })}`,
-                          ),
-                        ),
-                    ),
+                    .class(
+                      "shrink-0 rounded-full bg-muted px-1.5 text-2xs leading-4 text-muted-foreground tabular-nums",
+                    )
+                    .children(String(count)),
             ),
+            group !== null
+              ? h.span
+                  .class("block truncate text-2xs leading-4 text-muted-foreground")
+                  .children(range)
+              : h.span
+                  .class("flex items-center gap-1.5 text-2xs leading-4 text-muted-foreground")
+                  .children(
+                    only !== undefined && stack.sources.length === 1
+                      ? AccessMeter(h, only.access)
+                      : null,
+                    h.span
+                      .class("whitespace-nowrap tabular-nums")
+                      .children(
+                        m(
+                          msg`${plural({ machines: count }, { one: gtPart`${n} machine`, other: gtPart`${n} machines` })}`,
+                        ),
+                      ),
+                  ),
+          ),
           partialBand === 0
             ? null
             : h.span

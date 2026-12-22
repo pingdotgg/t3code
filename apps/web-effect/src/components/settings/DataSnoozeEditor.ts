@@ -366,7 +366,7 @@ export const SnoozePresetList = <M>(
               .class("ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground")
               .children(
                 "text" in preview
-                  ? h.span.class("truncate").children(preview.text)
+                  ? h.span.attr("dir", "auto").class("truncate").children(preview.text)
                   : h.span
                       .class("truncate")
                       .children(

@@ -100,6 +100,7 @@ const EnvironmentRow = (h: H, environment: RelayClientEnvironmentRecord, model: 
           .class("min-w-0 flex-1")
           .children(
             h.h3
+              .attr("dir", "auto")
               .class("truncate text-sm leading-4.5 font-medium text-foreground")
               .children(environment.label),
             h.p

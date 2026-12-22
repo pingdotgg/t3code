@@ -349,7 +349,10 @@ function EnvironmentFilterSection(
                     "class",
                     "size-3.5 shrink-0 text-muted-foreground",
                   ),
-                  h.span.class("min-w-0 flex-1 truncate").children(environment.label),
+                  h.span
+                    .attr("dir", "auto")
+                    .class("min-w-0 flex-1 truncate")
+                    .children(environment.label),
                   id === primaryEnvironmentId &&
                     h.span.class("text-xs text-muted-foreground").children(m(msg("This machine"))),
                 );

@@ -355,6 +355,7 @@ export const PullRequestChecksPopover = Html.component({
                   .children(
                     CheckStatusIcon(h, check.status),
                     h.span
+                      .attr("dir", "auto")
                       .class("min-w-0 truncate")
                       .attr("title", check.description ?? check.name)
                       .children(check.name),

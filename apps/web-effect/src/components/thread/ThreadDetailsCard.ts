@@ -2982,7 +2982,10 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
                   .class(ROW, phase.state === "running" ? "" : TONE_MUTED)
                   .children(
                     icon(h, ChevronDown, `transition-transform ${phaseOpen ? "" : "-rotate-90"}`),
-                    h.span.class("min-w-0 flex-1 truncate", LABEL).children(phase.title),
+                    h.span
+                      .attr("dir", "auto")
+                      .class("min-w-0 flex-1 truncate", LABEL)
+                      .children(phase.title),
                     phaseFailed &&
                       h.span
                         .class("shrink-0 text-2xs font-normal text-destructive")
