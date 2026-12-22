@@ -1633,6 +1633,43 @@ describe("sidebar thread group rows", () => {
 
     expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
+
+  // regression: #63020 grouped rows kept an empty line after the layout hid everything on it
+  it("folds the line under a grouped title when the layout hides its items", async () => {
+    const previousSettings = getClientSettings();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: { hidden: ["agents", "environment"] },
+    });
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
+    };
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("grouped-thread"),
+        title: "Grouped thread",
+        group: { id: "fold-group", name: "Fold group" },
+      }),
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const groupedRow = () =>
+      screen.container.querySelector<HTMLElement>('[data-testid="sidebar-row-outline"]');
+    await expect.poll(groupedRow).not.toBeNull();
+
+    // Only the title's line is left.
+    expect(groupedRow()!.childElementCount).toBe(1);
+  });
 });
 
 describe("sidebar thread hover card", () => {
