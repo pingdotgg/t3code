@@ -489,7 +489,8 @@ const CONTEXT_CHIP_CONTRAST = 5;
 const CONTEXT_CHIP_MESSAGE_VARIABLE = "--context-chip-message";
 const CONTEXT_CHIP_INVALID_VARIABLE = "--context-chip-invalid";
 
-function contextChipVariables(colors: ThemeColors): Readonly<Record<string, string>> {
+/** The canvas, and a painter that composites a theme color onto it. */
+function themeCanvas(colors: ThemeColors) {
   // CSS paints surfaces from their unrounded OKLCH, so measure them unrounded.
   const parsedCanvas = parseThemeColor(colors.canvas);
   const canvas = parsedCanvas ? themeOklchToRgb(parsedCanvas.color, false) : THEME_WHITE_FOREGROUND;
@@ -499,6 +500,11 @@ function contextChipVariables(colors: ThemeColors): Readonly<Record<string, stri
       ? mixThemeRgbColors(canvas, themeOklchToRgb(parsed.color, false), parsed.alpha)
       : canvas;
   };
+  return { canvas, onCanvas };
+}
+
+function contextChipVariables(colors: ThemeColors): Readonly<Record<string, string>> {
+  const { canvas, onCanvas } = themeCanvas(colors);
   const isDark = (color: ThemeRgbColor) => themeRelativeLuminance(color) < 0.179;
   const messageMatchesCanvas = isDark(onCanvas(colors.messageSurface)) === isDark(canvas);
   const surfaces = [canvas, onCanvas(colors.surface), onCanvas(colors.surfaceRaised)];
@@ -534,6 +540,52 @@ function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void
   for (const [variable, value] of Object.entries(variables)) {
     root.style.setProperty(variable, value);
   }
+}
+
+const BROADCAST_MASK_VARIABLE = "--broadcast-mask";
+const BROADCAST_MASK_GRAY: ThemeRgbColor = { r: 128, g: 128, b: 128 };
+// Below this the mask reads as a blank gap. Every built-in theme clears it with the default gray.
+const BROADCAST_MASK_MIN_CONTRAST = 1.5;
+const BROADCAST_MASK_SURFACES = [
+  "canvas",
+  "chrome",
+  "toolbar",
+  "toolbarControl",
+  "surface",
+  "surfaceRaised",
+  "surfaceOverlay",
+  "secondary",
+  "muted",
+  "accentSurface",
+  "errorSurface",
+  "warningSurface",
+  "updateSurface",
+  "messageSurface",
+  "codeBackground",
+  "sidebar",
+  "sidebarControlSurface",
+  "sidebarRowHover",
+  "sidebarRowActive",
+  "sidebarRowSelected",
+] as const satisfies ReadonlyArray<ThemeColorRole>;
+
+/** Replaces the default gray only when it would vanish into one of the theme's surfaces. */
+function applyBroadcastMask(root: HTMLElement, colors: ThemeColors): void {
+  const { onCanvas } = themeCanvas(colors);
+  const surfaces = BROADCAST_MASK_SURFACES.map((role) => onCanvas(colors[role]));
+  const contrastOnSurfaces = (color: ThemeRgbColor) =>
+    Math.min(...surfaces.map((surface) => themeContrastRatio(color, surface)));
+  if (contrastOnSurfaces(BROADCAST_MASK_GRAY) >= BROADCAST_MASK_MIN_CONTRAST) {
+    root.style.removeProperty(BROADCAST_MASK_VARIABLE);
+    return;
+  }
+  let best = { color: BROADCAST_MASK_GRAY, contrast: 0 };
+  for (let level = 0; level <= 255; level += 17) {
+    const color = { r: level, g: level, b: level };
+    const contrast = contrastOnSurfaces(color);
+    if (contrast > best.contrast) best = { color, contrast };
+  }
+  root.style.setProperty(BROADCAST_MASK_VARIABLE, themeRgbToHexColor(best.color));
 }
 
 const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEMES;
@@ -830,6 +882,7 @@ export function applyThemeColorPreview(
     if (isThemeColor(value)) root.style.setProperty(APP_THEME_VARIABLES[role], value);
   }
   applyContextChipVariables(root, colors);
+  applyBroadcastMask(root, colors);
   applyThemeCss(css);
   // A draft has no published wallpaper, so the stored theme's must not show under it.
   applyThemeBackground(undefined);
@@ -857,6 +910,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
     applyContextChipVariables(root, colors);
+    applyBroadcastMask(root, colors);
     return;
   }
 
@@ -864,7 +918,9 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   for (const variable of Object.values(APP_THEME_VARIABLES)) {
     root.style.removeProperty(variable);
   }
-  applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
+  const standardColors = getStandardPaintedThemeColors(appearance ?? "light");
+  applyContextChipVariables(root, standardColors);
+  applyBroadcastMask(root, standardColors);
 }
 
 export function resolveThemeAppearance(

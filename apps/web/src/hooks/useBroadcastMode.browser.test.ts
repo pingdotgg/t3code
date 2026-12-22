@@ -1,4 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
+import { getStandardThemeColors } from "@t3tools/shared/themeColors";
+import type { ThemeColors } from "@t3tools/shared/themePalettes";
+import { applyThemeColorPreview, applyThemePalette } from "~/themePalette";
 import { maskBroadcastText } from "./useBroadcastMode";
 
 it("masks pasted and streamed credentials without editing the underlying message", async () => {
@@ -62,19 +65,21 @@ it("masks pasted and streamed credentials without editing the underlying message
   await expectMasked();
 });
 
-it("paints an opaque mask in the active theme's muted foreground", () => {
-  const root = document.documentElement;
+it("changes the mask only when the gray would vanish into a theme surface", () => {
   const message = document.createElement("p");
   message.textContent = "Contact demo@example.org";
   document.body.append(message);
   using _message = { [Symbol.dispose]: () => message.remove() };
-  using _theme = {
-    [Symbol.dispose]: () => root.style.removeProperty("--app-theme-muted-foreground"),
-  };
+  using _theme = { [Symbol.dispose]: () => applyThemePalette("light") };
   const stop = maskBroadcastText(document);
   using _mask = { [Symbol.dispose]: () => stop?.() };
-  const maskColor = () => getComputedStyle(message, "::highlight(broadcast)").backgroundColor;
-  expect(maskColor()).toBe("color(srgb 0.501961 0.501961 0.501961)");
-  root.style.setProperty("--app-theme-muted-foreground", "#33669900");
-  expect(maskColor()).toBe("color(srgb 0.2 0.4 0.6)");
+  const maskWith = (colors: Partial<ThemeColors>) => {
+    applyThemeColorPreview({ ...getStandardThemeColors("light"), ...colors }, "light", undefined);
+    return getComputedStyle(message, "::highlight(broadcast)").backgroundColor;
+  };
+  const gray = "rgb(128, 128, 128)";
+  expect(maskWith({ messageSurface: "#202020", mutedForeground: "#202020" })).toBe(gray);
+  // The darkest and lightest masks would vanish into the bubble and the canvas.
+  expect(maskWith({ messageSurface: "#202020", surface: "#808080" })).toBe("rgb(85, 85, 85)");
+  expect(maskWith({})).toBe(gray);
 });
