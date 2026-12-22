@@ -1266,6 +1266,7 @@ export function buildThreadListItems(input: {
     readonly projectId: ProjectId;
   }> | null;
   readonly delegatedUnderParent?: ReadonlySet<string>;
+  readonly searchLocale?: string | undefined;
   readonly searchOrder?: ThreadResultOrder | undefined;
   readonly searchQuery: string;
   readonly matchedThreadKeys?: ReadonlySet<string>;
@@ -1357,7 +1358,12 @@ export function buildThreadListItems(input: {
     const slim = new Set([...partition.snoozedThreads, ...partition.settledThreads]);
     const snoozedThreads = new Set(partition.snoozedThreads);
     const pinnedThreads = new Set(partition.pinnedThreads);
-    const results = orderedThreadMatches(titleMatches, contentMatches, input.searchOrder);
+    const results = orderedThreadMatches(
+      titleMatches,
+      contentMatches,
+      input.searchOrder,
+      input.searchLocale,
+    );
     return {
       items: results.map((thread, index) => ({
         thread,

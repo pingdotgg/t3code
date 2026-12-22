@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../i18n/I18nProvider";
 import { ThreadResultSort } from "./ThreadResultSort";
 
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1606,11 +1607,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
       titleLimit: 50,
     });
+  const searchLocale = useFormattingLocale();
   const [threadOrder, setThreadOrder] = useState<ThreadResultOrder>("relevance");
   const threadSearchResults = orderedThreadMatches(
     threadTitleResults,
     threadContentResults,
     threadOrder,
+    searchLocale,
   );
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(

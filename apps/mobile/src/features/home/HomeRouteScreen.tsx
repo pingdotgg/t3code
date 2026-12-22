@@ -284,6 +284,7 @@ export function HomeRouteScreen() {
         projectSortOrder={listOptions.projectSortOrder}
         searchActive={searchActive}
         searchOrder={searchOrder}
+        onSearchOrderChange={setSearchOrder}
         searchQuery={searchQuery}
         selectedEnvironmentId={selectedEnvironmentId}
         selectedProjectKey={selectedProjectKey}

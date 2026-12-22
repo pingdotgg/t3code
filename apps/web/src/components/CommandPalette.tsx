@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../i18n/I18nProvider";
 import { type ThreadResultOrder } from "@t3tools/client-runtime/state/thread-search";
 import { ThreadResultSort } from "./ThreadResultSort";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -2301,10 +2302,11 @@ function OpenCommandPaletteDialog(props: {
     messages,
   );
   // Jump shortcuts number the project rows as shown, so a pin cannot move a number to another row.
+  const searchLocale = useFormattingLocale();
   const [threadOrder, setThreadOrder] = useState<ThreadResultOrder>("relevance");
   const showThreadOrder = threadSearchQuery.trim() !== "" && !isLinkedThreadSearch;
   const orderedGroups = showThreadOrder
-    ? sortThreadResults(searchedGroups, threadOrder, messages)
+    ? sortThreadResults(searchedGroups, threadOrder, messages, searchLocale)
     : searchedGroups;
   const filteredGroups = orderedGroups.map((group) => {
     if (group.value !== NEW_THREAD_IN_GROUP) return group;

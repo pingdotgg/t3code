@@ -40,10 +40,11 @@ export function orderThreadResults<T extends { readonly title: unknown }>(
   items: T[],
   order: ThreadResultOrder,
   activityAt: (item: T) => string,
+  locale?: string,
 ): T[] {
   if (order === "relevance") return items;
   if (order === "title")
-    return items.sort((a, b) => String(a.title).localeCompare(String(b.title)));
+    return items.sort((a, b) => String(a.title).localeCompare(String(b.title), locale));
   const direction = order === "oldest" ? 1 : -1;
   return items.sort((a, b) => direction * (Date.parse(activityAt(a)) - Date.parse(activityAt(b))));
 }
@@ -53,11 +54,17 @@ export function orderedThreadMatches<
     EnvironmentThreadShell,
     "title" | "latestUserMessageAt" | "latestRun" | "updatedAt" | "createdAt"
   >,
->(titles: readonly T[], messages: readonly T[], order: ThreadResultOrder = "relevance") {
+>(
+  titles: readonly T[],
+  messages: readonly T[],
+  order: ThreadResultOrder = "relevance",
+  locale?: string,
+) {
   return orderThreadResults(
     [...titles, ...messages],
     order,
     (thread) => resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
+    locale,
   );
 }
 

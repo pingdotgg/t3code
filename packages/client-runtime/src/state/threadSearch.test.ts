@@ -15,6 +15,7 @@ import { searchThreadList } from "./threadList.ts";
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadOpenLedger,
+  orderThreadResults,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
@@ -22,6 +23,14 @@ import {
   threadSearchMatchKey,
   threadTitleMatchesQuery,
 } from "./threadSearch.ts";
+
+it("orders titles using the selected language when it changes", () => {
+  const items = ["Örn", "Zebra", "Äpple", "Ål"].map((title) => ({ title }));
+  const titles = (locale: string) =>
+    orderThreadResults(items, "title", () => "", locale).map((item) => item.title);
+  expect(titles("en")).toEqual(["Ål", "Äpple", "Örn", "Zebra"]);
+  expect(titles("sv")).toEqual(["Zebra", "Ål", "Äpple", "Örn"]);
+});
 
 const envA = EnvironmentId.make("env-a");
 const envB = EnvironmentId.make("env-b");

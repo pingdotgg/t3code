@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   buildBoringProjectFolderScopes,
@@ -189,6 +190,7 @@ export function useThreadList(input: {
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
+  const searchLocale = useFormattingLocale();
   const { threads, workingShelfEnabled, projectFolders = null } = input;
   const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
   const layoutTime = useMemo(
@@ -291,6 +293,7 @@ export function useThreadList(input: {
         threads: threads.filter((thread) => thread.archivedAt === null),
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
+        searchLocale,
         searchOrder: input.searchOrder,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),
@@ -330,6 +333,7 @@ export function useThreadList(input: {
       threads,
       input.environmentId,
       input.projectRefs,
+      searchLocale,
       input.searchOrder,
       input.searchQuery,
       input.searchMatches,

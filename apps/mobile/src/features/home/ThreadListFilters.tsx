@@ -1,4 +1,9 @@
-import { useGT } from "gt-react-native";
+import {
+  type ThreadResultOrder,
+  threadResultOrders,
+  sortThreadsLabel,
+} from "@t3tools/client-runtime/state/thread-search";
+import { useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
@@ -11,6 +16,8 @@ import type {
 } from "./home-list-filter-menu";
 
 export function ThreadListFilters(props: {
+  readonly searchOrder: ThreadResultOrder | null;
+  readonly onSearchOrderChange: (order: ThreadResultOrder) => void;
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -23,6 +30,8 @@ export function ThreadListFilters(props: {
   readonly gutter: number;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const selectedOrder = threadResultOrders.find((option) => option.value === props.searchOrder);
   const { themeAppearance } = useAppearancePreferences();
   const selectedEnvironment = props.environments.find(
     (environment) => environment.environmentId === props.selectedEnvironmentId,
@@ -37,6 +46,22 @@ export function ThreadListFilters(props: {
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
+      {selectedOrder ? (
+        <ListFilterMenu
+          label={m(selectedOrder.label)}
+          accessibilityLabel={m(sortThreadsLabel)}
+          active={selectedOrder.value !== "relevance"}
+          actions={threadResultOrders.map(({ value, label }) => ({
+            id: value,
+            title: m(label),
+            state: value === selectedOrder.value ? ("on" as const) : ("off" as const),
+          }))}
+          onSelect={(id) => {
+            const option = threadResultOrders.find((item) => item.value === id);
+            if (option) props.onSearchOrderChange(option.value);
+          }}
+        />
+      ) : null}
       <ListFilterMenu
         label={selectedEnvironment?.label ?? gt`All environments`}
         selectionIcon={selectedEnvironment?.icon}

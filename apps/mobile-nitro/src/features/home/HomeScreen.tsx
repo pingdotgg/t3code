@@ -103,7 +103,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import {
   useAtomValueWhileVisible,
@@ -630,6 +630,7 @@ function ChatsContent() {
   const selectedThreadKey = useSidebarRowThreadKey(openSplitThreadKey);
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
+  const searchLocale = useFormattingLocale();
   const [searchOrder, setSearchOrder] = useState<ThreadResultOrder>("relevance");
   const searching = searchQuery !== "";
   // Results read live rows, so the held list is off screen and catches up meanwhile.
@@ -949,6 +950,7 @@ function ChatsContent() {
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
+        searchLocale,
         searchOrder,
         searchQuery: query,
         matchedThreadKeys: new Set(searchMatches.keys()),
@@ -976,6 +978,7 @@ function ChatsContent() {
       environmentFilter,
       projectRefs,
       query,
+      searchLocale,
       searchOrder,
       searchMatches,
       searchProjectTitleByKey,

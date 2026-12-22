@@ -157,7 +157,8 @@ interface HomeScreenProps {
     HomeListFilterMenuEnvironment & Pick<WorkspaceEnvironment, "connectionState">
   >;
   readonly searchActive?: boolean;
-  readonly searchOrder?: ThreadResultOrder;
+  readonly searchOrder: ThreadResultOrder;
+  readonly onSearchOrderChange: (order: ThreadResultOrder) => void;
   readonly searchQuery: string;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
@@ -1014,6 +1015,8 @@ export function HomeScreen(props: HomeScreenProps) {
       {topSpacer}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
+          searchOrder={hasSearchQuery ? props.searchOrder : null}
+          onSearchOrderChange={props.onSearchOrderChange}
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
           projects={pickableProjectGroups(

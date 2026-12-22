@@ -614,13 +614,14 @@ export function sortThreadResults(
   groups: CommandPaletteGroup[],
   order: ThreadResultOrder,
   resolve: MessageResolver = mSource,
+  locale?: string,
 ): CommandPaletteGroup[] {
   if (order === "relevance") return groups;
   const isThreadGroup = (group: CommandPaletteGroup) => group.value.startsWith("threads-");
   const first = groups.findIndex(isThreadGroup);
   if (first < 0) return groups;
   const items = groups.filter(isThreadGroup).flatMap((group) => group.items);
-  orderThreadResults(items, order, (item) => item.activityAt ?? "");
+  orderThreadResults(items, order, (item) => item.activityAt ?? "", locale);
   const result = groups.filter((group) => !isThreadGroup(group));
   result.splice(first, 0, { value: "threads-search", label: resolve(msg("Threads")), items });
   return result;
