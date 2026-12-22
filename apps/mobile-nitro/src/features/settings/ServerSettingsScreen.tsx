@@ -980,7 +980,7 @@ export function ServerSettingsScreen() {
                       cleanupManaged ??
                       m(
                         msg(
-                          "Keep large databases small. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.",
+                          "Runs only when the database is over 1 GiB. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.",
                         ),
                       )
                     }

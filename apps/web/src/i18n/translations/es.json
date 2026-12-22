@@ -10804,7 +10804,7 @@
   "2c7c50c2fa083703": "Eliminar registros rotados antiguos",
   "9b4cb2120752a649": "Elimina los archivos de registro rotados inactivos tras este número de días. Se conservan los registros actuales.",
   "5d4bc25be26e6736": "Eliminar llamadas a herramientas antiguas",
-  "c41fa925fd79ffd3": "Mantiene pequeñas las bases de datos grandes. Las llamadas a herramientas y el razonamiento se eliminan cuando un subagente lleva 2 días inactivo u otro hilo lleva 30 días. Los mensajes y las respuestas se conservan.",
+  "c774eafddb0d94c3": "Solo se ejecuta cuando la base de datos supera 1 GiB. Las llamadas a herramientas y el razonamiento se eliminan cuando un subagente lleva 2 días inactivo u otro hilo lleva 30 días. Los mensajes y las respuestas se conservan.",
   "80d58a3fd4e4212a": "Proyecto",
   "de770505be25f1ff": "Carpeta",
   "ada7b9a4d96959d2": "Hilo",

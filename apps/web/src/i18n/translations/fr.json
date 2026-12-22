@@ -10871,7 +10871,7 @@
   "2c7c50c2fa083703": "Supprimer les anciens journaux archivés",
   "9b4cb2120752a649": "Supprime les fichiers journaux archivés inactifs après ce nombre de jours. Les journaux actuels sont conservés.",
   "5d4bc25be26e6736": "Supprimer les anciens appels d’outils",
-  "c41fa925fd79ffd3": "Garde les grandes bases de données légères. Les appels d’outils et le raisonnement sont supprimés après 2 jours d’inactivité d’un sous-agent ou 30 jours pour un autre fil. Les messages et les réponses restent.",
+  "c774eafddb0d94c3": "S’exécute seulement quand la base de données dépasse 1 Gio. Les appels d’outils et le raisonnement sont supprimés après 2 jours d’inactivité d’un sous-agent ou 30 jours pour un autre fil. Les messages et les réponses restent.",
   "80d58a3fd4e4212a": "Projet",
   "de770505be25f1ff": "Dossier",
   "ada7b9a4d96959d2": "Fil",

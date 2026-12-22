@@ -11448,7 +11448,7 @@
   "2c7c50c2fa083703": "Usuwaj stare rotowane logi",
   "9b4cb2120752a649": "Usuwaj nieaktywne rotowane pliki logów po tylu dniach. Bieżące logi są zachowywane.",
   "5d4bc25be26e6736": "Usuwaj stare wywołania narzędzi",
-  "c41fa925fd79ffd3": "Utrzymuje duże bazy danych w małym rozmiarze. Wywołania narzędzi i rozumowanie są usuwane, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni. Wiadomości i odpowiedzi pozostają.",
+  "c774eafddb0d94c3": "Działa tylko wtedy, gdy baza danych przekracza 1 GiB. Wywołania narzędzi i rozumowanie są usuwane, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni. Wiadomości i odpowiedzi pozostają.",
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Folder",
   "ada7b9a4d96959d2": "Wątek",

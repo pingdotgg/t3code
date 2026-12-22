@@ -1812,7 +1812,7 @@
   "c6cf90f7bf8cd51f": "Podmoduły worktree",
   "009d54a3c33f470b": "Pamięć",
   "5d4bc25be26e6736": "Usuwaj stare wywołania narzędzi",
-  "c41fa925fd79ffd3": "Utrzymuje duże bazy danych w małym rozmiarze. Wywołania narzędzi i rozumowanie są usuwane, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni. Wiadomości i odpowiedzi pozostają.",
+  "c774eafddb0d94c3": "Działa tylko wtedy, gdy baza danych przekracza 1 GiB. Wywołania narzędzi i rozumowanie są usuwane, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni. Wiadomości i odpowiedzi pozostają.",
   "ce7cbc4e256df670": "Aktualizacje serwera i dostawców",
   "474db3fce8eb73f9": "Aktualizacje",
   "09f80834666668e9": "Sprawdzaj aktualizacje dostawców",

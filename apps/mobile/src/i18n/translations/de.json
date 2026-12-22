@@ -1830,7 +1830,7 @@
   "c6cf90f7bf8cd51f": "Worktree-Submodule",
   "009d54a3c33f470b": "Speicher",
   "5d4bc25be26e6736": "Alte Tool-Aufrufe löschen",
-  "c41fa925fd79ffd3": "Hält große Datenbanken klein. Tool-Aufrufe und Denkschritte werden gelöscht, wenn ein Subagent 2 Tage oder ein anderer Thread 30 Tage inaktiv war. Nachrichten und Antworten bleiben.",
+  "c774eafddb0d94c3": "Läuft nur, wenn die Datenbank größer als 1 GiB ist. Tool-Aufrufe und Denkschritte werden gelöscht, wenn ein Subagent 2 Tage oder ein anderer Thread 30 Tage inaktiv war. Nachrichten und Antworten bleiben.",
   "ce7cbc4e256df670": "Server- und Anbieter-Updates",
   "474db3fce8eb73f9": "Updates",
   "09f80834666668e9": "Anbieter-Updates prüfen",

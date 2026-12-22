@@ -1004,7 +1004,7 @@ export function StorageCleanupSections() {
               title={gt`Delete old tool calls`}
               status={stepsStatus}
               managedPaths={["storageCleanup.deleteOldSteps"]}
-              description={gt`Keep large databases small. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.`}
+              description={gt`Runs only when the database is over 1 GiB. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.`}
               serverScoped
               control={
                 <Switch

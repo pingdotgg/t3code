@@ -1802,7 +1802,7 @@
   "c6cf90f7bf8cd51f": "Submódulos de worktrees",
   "009d54a3c33f470b": "Almacenamiento",
   "5d4bc25be26e6736": "Eliminar llamadas a herramientas antiguas",
-  "c41fa925fd79ffd3": "Mantiene pequeñas las bases de datos grandes. Las llamadas a herramientas y el razonamiento se eliminan cuando un subagente lleva 2 días inactivo u otro hilo lleva 30 días. Los mensajes y las respuestas se conservan.",
+  "c774eafddb0d94c3": "Solo se ejecuta cuando la base de datos supera 1 GiB. Las llamadas a herramientas y el razonamiento se eliminan cuando un subagente lleva 2 días inactivo u otro hilo lleva 30 días. Los mensajes y las respuestas se conservan.",
   "ce7cbc4e256df670": "Actualizaciones del servidor y los proveedores",
   "474db3fce8eb73f9": "Actualizaciones",
   "09f80834666668e9": "Buscar actualizaciones de proveedores",

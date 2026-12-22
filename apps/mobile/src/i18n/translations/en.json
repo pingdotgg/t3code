@@ -1802,7 +1802,7 @@
   "c6cf90f7bf8cd51f": "Worktree submodules",
   "009d54a3c33f470b": "Storage",
   "5d4bc25be26e6736": "Delete old tool calls",
-  "c41fa925fd79ffd3": "Keep large databases small. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.",
+  "c774eafddb0d94c3": "Runs only when the database is over 1 GiB. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.",
   "ce7cbc4e256df670": "Server and provider updates",
   "474db3fce8eb73f9": "Updates",
   "09f80834666668e9": "Check provider updates",

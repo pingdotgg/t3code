@@ -1802,7 +1802,7 @@
   "c6cf90f7bf8cd51f": "Worktree-submoduler",
   "009d54a3c33f470b": "Lagring",
   "5d4bc25be26e6736": "Ta bort gamla verktygsanrop",
-  "c41fa925fd79ffd3": "Håller stora databaser små. Verktygsanrop och resonemang tas bort när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar. Meddelanden och svar finns kvar.",
+  "c774eafddb0d94c3": "Körs bara när databasen är större än 1 GiB. Verktygsanrop och resonemang tas bort när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar. Meddelanden och svar finns kvar.",
   "ce7cbc4e256df670": "Server- och leverantörsuppdateringar",
   "474db3fce8eb73f9": "Uppdateringar",
   "09f80834666668e9": "Sök efter leverantörsuppdateringar",

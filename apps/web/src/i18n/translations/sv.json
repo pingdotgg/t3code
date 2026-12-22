@@ -10549,7 +10549,7 @@
   "2c7c50c2fa083703": "Ta bort gamla roterade loggar",
   "9b4cb2120752a649": "Ta bort inaktiva roterade loggfiler efter så här många dagar. Aktuella loggar behålls.",
   "5d4bc25be26e6736": "Ta bort gamla verktygsanrop",
-  "c41fa925fd79ffd3": "Håller stora databaser små. Verktygsanrop och resonemang tas bort när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar. Meddelanden och svar finns kvar.",
+  "c774eafddb0d94c3": "Körs bara när databasen är större än 1 GiB. Verktygsanrop och resonemang tas bort när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar. Meddelanden och svar finns kvar.",
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Mapp",
   "ada7b9a4d96959d2": "Tråd",
