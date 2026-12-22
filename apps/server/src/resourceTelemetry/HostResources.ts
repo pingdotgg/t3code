@@ -1316,7 +1316,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     let cpu = yield* readServerCpu(cgroup);
     let previousCpu = lastCpu ?? cpu;
     // Averaging since the last snapshot counts the bursts a 200 ms look would miss.
-    if (cpuIdleBetween(lastCpu, cpu) === null) {
+    if (lastCpu?.quota !== cpu.quota || cpuIdleBetween(lastCpu, cpu) === null) {
       previousCpu = cpu;
       yield* Effect.sleep("200 millis");
       cpu = yield* readServerCpu(cgroup);
