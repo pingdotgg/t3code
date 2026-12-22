@@ -72,7 +72,6 @@ import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { placementProfileOfTags } from "@t3tools/shared/placement";
 
 const isToolCall = (type: string) =>
@@ -1626,27 +1625,6 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /** Whether Auto stopped this run to move its thread, and the user did not stop it since. */
-  const stoppedToMove = (threadId: ThreadId, run: OrchestrationV2Run | undefined) =>
-    run?.status !== "interrupted"
-      ? Effect.succeed(false)
-      : threads
-          .getThreadRecords(threadId, ["turnItems"], {
-            turnItemTypes: ["run_interrupt_request"],
-            turnItemRunIds: [run.id],
-            messageRoles: [],
-          })
-          .pipe(
-            Effect.map(({ turnItems }) =>
-              turnItems.some(
-                (item) =>
-                  item.type === "run_interrupt_request" &&
-                  item.status === "completed" &&
-                  item.message === RUN_STOPPED_TO_MOVE_REASON,
-              ),
-            ),
-          );
-
   const start: ThreadHandoff["Service"]["start"] = Effect.fn("ThreadHandoff.start")(
     function* (input) {
       const records = yield* threads
@@ -1937,22 +1915,19 @@ const make = Effect.gen(function* () {
           return;
         }
         if (yield* waitsOnWork(threadId)) return;
-        const { acceptedAt: _accepted, idle, ...moving } = handoff;
-        // Queued messages go along and start the next turn there themselves.
-        const goesOn =
-          handoff.autoPlaced === true &&
-          !records.runs.some((run) => run.status === "queued") &&
-          (yield* stoppedToMove(threadId, latestExecutedRun(records.runs) ?? undefined));
-        yield* setHandoff(
-          threadId,
-          "pending",
-          {
-            ...moving,
-            ...(idle === undefined || goesOn ? {} : { idle }),
-            state: "departing",
-          },
-          "departing",
-        );
+        const { acceptedAt: _accepted, ...pending } = handoff;
+        const moving = { ...pending, state: "departing" as const };
+        const leave = setHandoff(threadId, "pending", moving, "departing");
+        if (moving.autoPlaced === true && moving.idle === true) {
+          // The orchestrator refuses to go on there unless Auto's own stop ended the turn.
+          // Queued messages go along instead and start the next turn there themselves.
+          const { idle: _idle, ...goingOn } = moving;
+          yield* setHandoff(threadId, "pending", goingOn, "departing-to-go-on").pipe(
+            Effect.catch(() => leave),
+          );
+        } else {
+          yield* leave;
+        }
       }
       const now = yield* threads.getThreadRecords(threadId, []);
       if (now.thread.handoff?.state === "departing") {

@@ -946,6 +946,65 @@ it.live.each([
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a Stop or a pin beats a move Auto has waiting", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns, Effect.never);
+      yield* linkTo(a.links, b, "full-access");
+      // Nothing settles moves here, so the test acts between the turn's end and the departure.
+      yield* seedThread(a, laptopRepo, { autoPlaced: true }).pipe(Effect.forkScoped);
+      const run = (yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      )).runs[0]!;
+      const pending = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        autoPlaced: true,
+        midTurn: true,
+      });
+      if (pending.state !== "pending") return yield* Effect.die("The move did not wait.");
+      const ended = yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.runs[0]?.status === "interrupted",
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* a.threads.interruptThread({
+        projectId: ProjectId.make("project:laptop"),
+        commandId: CommandId.make("command:laptop-login:user-stop"),
+        threadId,
+        runId: run.id,
+      });
+      yield* Fiber.join(ended);
+
+      const { idle: _idle, ...goingOn } = pending;
+      const refused = yield* a.orchestrator
+        .dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make("command:laptop-login:go-on"),
+          threadId,
+          expected: "pending",
+          handoff: { ...goingOn, state: "departing" },
+        })
+        .pipe(Effect.exit);
+      expect(refused._tag).toBe("Failure");
+
+      yield* a.orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:laptop-login:pin"),
+        threadId,
+        autoPlaced: false,
+      });
+      const pinned = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(pinned.thread.handoff).toBeUndefined();
+      expect(pinned.thread.autoPlaced).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a thread waits for its subagents, then moves with their task and their work", () =>
   Effect.scoped(
     Effect.gen(function* () {
