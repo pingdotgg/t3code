@@ -7,6 +7,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { isTauri } from "../env";
 import { getRenderedAppearance, subscribeRenderedAppearance } from "../hooks/useTheme";
 import { resolveDiffThemeName } from "../lib/diffRendering";
+import { createSharedWorker } from "../lib/sharedWorker";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 import { subscribeToThemeSyntax } from "../themePalette";
 
@@ -20,7 +21,6 @@ export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("Diff
   }
 }
 
-const DIFF_WORKER_IDLE_TTL_MS = isTauri ? 30_000 : 120_000;
 function resolveDiffWorkerPoolSize() {
   // The virtualized diff usually needs one file at a time. Each worker loads its own highlighter.
   if (isTauri) return 2;
@@ -28,14 +28,14 @@ function resolveDiffWorkerPoolSize() {
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
   return Math.max(2, Math.min(6, Math.floor(cores / 2)));
 }
-let sharedWorkerPool:
-  | {
-      readonly pool: WorkerPoolManager;
-      readonly unsubscribeTheme: () => void;
-      consumers: number;
-      idleTimer: ReturnType<typeof setTimeout> | undefined;
-    }
-  | undefined;
+
+const sharedWorkerPool = createSharedWorker(
+  () => createDiffWorkerPool(resolveDiffWorkerPoolSize()),
+  ({ pool, unsubscribeTheme }) => {
+    unsubscribeTheme();
+    pool.terminate();
+  },
+);
 
 function applyDiffWorkerTheme(pool: WorkerPoolManager) {
   const themeName = resolveDiffThemeName(getRenderedAppearance());
@@ -83,17 +83,7 @@ function createDiffWorkerPool(poolSize: number) {
       unsubscribeAppearance();
       unsubscribeSyntax();
     },
-    consumers: 0,
-    idleTimer: undefined,
   };
-}
-
-function acquireDiffWorkerPool(poolSize: number) {
-  const entry = (sharedWorkerPool ??= createDiffWorkerPool(poolSize));
-  clearTimeout(entry.idleTimer);
-  entry.idleTimer = undefined;
-  entry.consumers += 1;
-  return entry;
 }
 
 // Plain-text views do not queue a highlight task that could retry a blank first render.
@@ -138,18 +128,9 @@ export function useDiffWorkerPoolReady(workerPool: WorkerPoolManager | undefined
 // the shared pool on every render.
 function subscribeSharedWorkerPool(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
-  const entry = acquireDiffWorkerPool(resolveDiffWorkerPoolSize());
+  sharedWorkerPool.acquire();
   onStoreChange();
-  return () => {
-    entry.consumers -= 1;
-    if (entry.consumers !== 0) return;
-    entry.idleTimer = setTimeout(() => {
-      entry.idleTimer = undefined;
-      entry.unsubscribeTheme();
-      entry.pool.terminate();
-      if (sharedWorkerPool === entry) sharedWorkerPool = undefined;
-    }, DIFF_WORKER_IDLE_TTL_MS);
-  };
+  return sharedWorkerPool.release;
 }
 
 const noSubscription = () => () => {};
@@ -157,7 +138,7 @@ const noSubscription = () => () => {};
 export function useDiffWorkerPool(enabled = true) {
   return useSyncExternalStore(
     enabled ? subscribeSharedWorkerPool : noSubscription,
-    () => (enabled ? sharedWorkerPool?.pool : undefined),
+    () => (enabled ? sharedWorkerPool.current?.pool : undefined),
     () => undefined,
   );
 }

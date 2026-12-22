@@ -1,3 +1,4 @@
+import { loadHeicDecoder } from "./heicDecoder";
 import {
   encodeCanvasOnThisThread,
   fitImageToMaxEdge,
@@ -15,12 +16,14 @@ export type ImageWorkerTask =
     }
   | { kind: "fit"; file: Blob; mimeType: string; quality: number }
   | { kind: "thumbnail"; file: Blob }
+  | { kind: "heic"; file: Blob }
   | { kind: "decode"; file: Blob };
 
 export interface ImageWorkerResults {
   encode: Blob | null;
   fit: { blob: Blob; imageSize: ImageSize } | null;
   thumbnail: string | null;
+  heic: ImageBitmap;
   decode: boolean;
 }
 
@@ -62,6 +65,10 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
       const blob = await renderThumbnail(task.file, encodeCanvasOnThisThread);
       return blob ? readAsDataUrl(blob) : null;
     }
+    case "heic": {
+      const { heicTo } = await loadHeicDecoder();
+      return heicTo({ blob: task.file, type: "bitmap" });
+    }
     case "decode":
       return createImageBitmap(task.file).then(
         (bitmap) => (bitmap.close(), true),
@@ -72,8 +79,13 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
 
 self.addEventListener("message", (event: MessageEvent<{ id: number; task: ImageWorkerTask }>) => {
   const { id, task } = event.data;
-  void run(task).then(
-    (value) => self.postMessage({ id, value } satisfies ImageWorkerResponse, { transfer: [] }),
-    () => self.postMessage({ id, failed: true } satisfies ImageWorkerResponse, { transfer: [] }),
-  );
+  void run(task)
+    .then((value) => {
+      const transfer =
+        typeof ImageBitmap !== "undefined" && value instanceof ImageBitmap ? [value] : [];
+      self.postMessage({ id, value } satisfies ImageWorkerResponse, { transfer });
+    })
+    .catch(() =>
+      self.postMessage({ id, failed: true } satisfies ImageWorkerResponse, { transfer: [] }),
+    );
 });

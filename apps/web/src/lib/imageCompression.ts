@@ -25,6 +25,7 @@ import type {
   ImageWorkerResults,
   ImageWorkerTask,
 } from "./imageCompression.worker";
+import { createSharedWorker } from "./sharedWorker";
 
 const MAX_DIMENSION = IMAGE_ATTACHMENT_MAX_EDGE;
 /** Attachment contracts cap names at 255 characters. */
@@ -219,36 +220,33 @@ function canRecompress(): boolean {
   );
 }
 
-let imageWorker: Worker | null = null;
 let imageWorkerUnavailable = false;
 let nextImageWorkerId = 0;
 const pendingImageWorkerTasks = new Map<number, (response: ImageWorkerResponse | null) => void>();
 
-function settleImageWorkerTask(id: number, response: ImageWorkerResponse | null) {
-  pendingImageWorkerTasks.get(id)?.(response);
-  pendingImageWorkerTasks.delete(id);
-}
-
-function startImageWorker(): Worker | null {
-  if (imageWorker || imageWorkerUnavailable || typeof Worker !== "function") return imageWorker;
-  try {
-    imageWorker = new Worker(new URL("./imageCompression.worker.ts", import.meta.url), {
+const imageWorker = createSharedWorker(
+  () => {
+    const worker = new Worker(new URL("./imageCompression.worker.ts", import.meta.url), {
       type: "module",
     });
-  } catch {
-    imageWorkerUnavailable = true;
-    return null;
-  }
-  imageWorker.addEventListener("message", (event: MessageEvent<ImageWorkerResponse>) =>
-    settleImageWorkerTask(event.data.id, event.data),
-  );
-  imageWorker.addEventListener("error", () => {
-    imageWorkerUnavailable = true;
-    imageWorker?.terminate();
-    imageWorker = null;
-    for (const id of pendingImageWorkerTasks.keys()) settleImageWorkerTask(id, null);
-  });
-  return imageWorker;
+    worker.addEventListener("message", (event: MessageEvent<ImageWorkerResponse>) =>
+      pendingImageWorkerTasks.get(event.data.id)?.(event.data),
+    );
+    const stop = () => {
+      if (worker !== imageWorker.current) return;
+      imageWorkerUnavailable = true;
+      worker.terminate();
+      for (const resolve of pendingImageWorkerTasks.values()) resolve(null);
+    };
+    worker.addEventListener("error", stop);
+    worker.addEventListener("messageerror", stop);
+    return worker;
+  },
+  (worker) => worker.terminate(),
+);
+
+function canUseImageWorker() {
+  return !imageWorkerUnavailable && typeof Worker === "function";
 }
 
 /**
@@ -260,26 +258,38 @@ async function runInImageWorker<Task extends ImageWorkerTask>(
   task: Task,
   transfer: Transferable[] = [],
 ): Promise<{ value: ImageWorkerResults[Task["kind"]] } | null> {
-  const worker = startImageWorker();
-  if (!worker) return null;
+  if (!canUseImageWorker()) return null;
+  let worker: Worker;
+  try {
+    worker = imageWorker.acquire();
+  } catch {
+    imageWorkerUnavailable = true;
+    return null;
+  }
   const id = nextImageWorkerId++;
-  const response = await new Promise<ImageWorkerResponse | null>((resolve) => {
-    pendingImageWorkerTasks.set(id, resolve);
-    worker.postMessage({ id, task }, transfer);
-  });
-  return response && "value" in response
-    ? { value: response.value as ImageWorkerResults[Task["kind"]] }
-    : null;
+  try {
+    const response = await new Promise<ImageWorkerResponse | null>((resolve) => {
+      pendingImageWorkerTasks.set(id, resolve);
+      worker.postMessage({ id, task }, transfer);
+    });
+    return response && "value" in response
+      ? { value: response.value as ImageWorkerResults[Task["kind"]] }
+      : null;
+  } catch {
+    return null;
+  } finally {
+    pendingImageWorkerTasks.delete(id);
+    imageWorker.release();
+  }
 }
 
 export const encodeCanvas: EncodeCanvas = async (canvas, colorSpace, quality, mimeType) => {
   if (
     typeof OffscreenCanvas === "function" &&
     canvas instanceof OffscreenCanvas &&
-    startImageWorker()
+    canUseImageWorker()
   ) {
     const bitmap = await createImageBitmap(canvas);
-    // The worker may have failed during the snapshot; then this falls back below.
     const encoded = await runInImageWorker(
       { kind: "encode", bitmap, colorSpace, mimeType, quality },
       [bitmap],
@@ -642,8 +652,14 @@ async function convertHeicImage(
         : undefined;
     const decodedNatively = bitmap !== undefined;
     if (!bitmap) {
-      const { heicTo } = await loadHeicDecoder();
-      bitmap = await heicTo({ blob: file, type: "bitmap" });
+      // The fallback decoder carries its own WASM heap. Release it with the idle worker.
+      const decoded = await runInImageWorker({ kind: "heic", file });
+      if (decoded) {
+        bitmap = decoded.value;
+      } else {
+        const { heicTo } = await loadHeicDecoder();
+        bitmap = await heicTo({ blob: file, type: "bitmap" });
+      }
     }
     const imageSize = (resize ? fitImageAttachmentSize(bitmap) : null) ?? {
       width: bitmap.width,

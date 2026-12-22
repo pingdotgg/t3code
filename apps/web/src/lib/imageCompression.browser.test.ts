@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import photoUrl from "../../test/fixtures/images/photo.heic?url";
 import { createComposerImageThumbnail, prepareImageForAttachment } from "./imageCompression";
 
 async function makeImage(
@@ -62,6 +63,20 @@ describe("prepareImageForAttachment encoding", () => {
 });
 
 describe("prepareImageForAttachment decoding", () => {
+  it("shares a HEIC conversion with its thumbnail when native decoding is unavailable", async () => {
+    const source = new File([await (await fetch(photoUrl)).blob()], "photo.heic", {
+      type: "image/heic",
+    });
+    const [result, thumbnail] = await Promise.all([
+      prepareImageForAttachment(source, 1024 * 1024),
+      createComposerImageThumbnail(source),
+    ]);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.file.type).toBe("image/jpeg");
+    expect(result.imageSize).toEqual({ width: 128, height: 128 });
+    expect(thumbnail).toMatch(/^data:image\/png;base64,/);
+  });
+
   it("rejects a truncated PNG whose header still reads", async () => {
     const canvas = new OffscreenCanvas(800, 600);
     const context = canvas.getContext("2d");
