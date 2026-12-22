@@ -760,7 +760,9 @@ export const make = Effect.gen(function* () {
   ) {
     // Taken first, so counts published at any point during this read win over handed-over details.
     const previousRemote = (yield* getCachedStatus(cwd))?.remote;
-    const branch = yield* workflow.currentBranch(cwd);
+    const branch = yield* workflow
+      .currentBranch(cwd)
+      .pipe(Effect.tapError(() => localReady ?? Effect.void));
     // GitManager's remote TTL cache is keyed by cwd, not the checked-out branch.
     yield* workflow.invalidateRemoteStatus(cwd);
     const { statusDetails, ...remoteOptions } = options ?? {};
