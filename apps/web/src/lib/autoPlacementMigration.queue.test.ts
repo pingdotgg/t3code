@@ -448,7 +448,7 @@ describe("a machine without the project", () => {
   const missing = { ...option(TARGET), reason: "No project.", projectSelectionRequired: true };
 
   it("gets it cloned, then the thread moves by what holds after the clone", async () => {
-    const { state, starts, migration, advance } = harness({ targets: [missing] });
+    const { state, starts, summaries, migration, advance } = harness({ targets: [missing] });
     const cloned = deferred<void>();
     state.clone = () => cloned.promise;
     const turnedOff = migration.setMachineWeight(SOURCE, 0);
@@ -459,6 +459,7 @@ describe("a machine without the project", () => {
     state.targets = [option(TARGET), option(OTHER)];
     cloned.resolve();
     await turnedOff;
+    expect(summaries).toMatchObject([{ moving: 1, waiting: 0 }]);
     advance(1_000);
     await flush();
     expect(starts.map((start) => start.target)).toEqual([OTHER]);

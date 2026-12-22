@@ -24,9 +24,10 @@ export type MoveOutcome =
   | { readonly kind: "failed"; readonly message: string | null }
   /**
    * A turn started or the machine went away while the move was being prepared; it waits.
-   * `refused` when the server turned the move down for it, so retries back off.
+   * `refused` when the server turned the move down for it, so retries back off. `cloned` when
+   * its project was just cloned, so it moves right after.
    */
-  | { readonly kind: "deferred"; readonly refused?: true }
+  | { readonly kind: "deferred"; readonly refused?: true; readonly cloned?: true }
   /** Auto came back on for the machine, or the thread no longer needs to leave it. */
   | { readonly kind: "cancelled" };
 
@@ -231,7 +232,7 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
     if (optionLacksProject(target)) {
       // Much can change during a clone, so the next attempt lists and picks the machine anew.
       await deps.cloneProject(latest.thread, target);
-      return { kind: "deferred" };
+      return { kind: "deferred", cloned: true };
     }
     const result = await deps.startMove(ref, target);
     if (result.ok) return { kind: "moving", target };
@@ -414,11 +415,15 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
     });
     reconcile();
     const outcomes = await Promise.all(attempts);
+    const isMoving = (outcome: MoveOutcome) =>
+      outcome.kind === "moving" ||
+      outcome.kind === "already-moving" ||
+      (outcome.kind === "deferred" && outcome.cloned === true);
     deps.reportSummary(sourceEnvironmentId, {
-      moving: outcomes.filter(
-        (outcome) => outcome.kind === "moving" || outcome.kind === "already-moving",
-      ).length,
-      waiting: busy.length + outcomes.filter((outcome) => outcome.kind === "deferred").length,
+      moving: outcomes.filter(isMoving).length,
+      waiting:
+        busy.length +
+        outcomes.filter((outcome) => outcome.kind === "deferred" && !isMoving(outcome)).length,
       stranded: outcomes.filter((outcome) => outcome.kind === "no-target").length,
       failures: outcomes.flatMap((outcome) => (outcome.kind === "failed" ? [outcome.message] : [])),
     });

@@ -183,9 +183,25 @@ async function listMoveTargets(ref: ScopedThreadRef) {
     }),
     { refresh: true, reportFailure: false, signal: AbortSignal.timeout(20_000) },
   );
-  return listed._tag === "Success"
-    ? { ok: true as const, value: listed.value.options }
-    : { ok: false as const, message: failureMessage(squashAtomCommandFailure(listed)) };
+  if (listed._tag !== "Success") {
+    return { ok: false as const, message: failureMessage(squashAtomCommandFailure(listed)) };
+  }
+  const thread = readThreadShell(ref);
+  const source = thread === null ? null : cloneableProject(thread);
+  // A project shows up there before its env files do, so it counts as missing until the clone is
+  // done; the move then waits for that clone.
+  const value = listed.value.options.map((option): ThreadHandoffOption =>
+    source !== null && runningClones.has(cloneKey(option.environmentId, source.key))
+      ? {
+          environmentId: option.environmentId,
+          label: option.label,
+          projectId: null,
+          reason: option.reason,
+          projectSelectionRequired: true,
+        }
+      : option,
+  );
+  return { ok: true as const, value };
 }
 
 /** The moved thread keeps its model selection, so the target needs that provider instance. */
@@ -215,7 +231,12 @@ function machineCanTakeThread(thread: EnvironmentThreadShell, option: ThreadHand
 const CLONE_RETRY_AFTER_MS = 60 * 60_000;
 /** The server never gives up on a clone, but a stuck one must not hold up every later move. */
 const CLONE_WAIT_MS = 15 * 60_000;
-const failedClones = new Map<string, number>();
+const FAILED_CLONES_STORAGE_KEY = "t3code:auto-placement-failed-clones:v1";
+const FailedClonesSchema = Schema.Record(Schema.String, Schema.Number);
+/** When each clone failed; kept across reloads, as the moves waiting on them are. */
+const failedClones = new Map(
+  Object.entries(readLocalStorageValue(FAILED_CLONES_STORAGE_KEY, {}, FailedClonesSchema)),
+);
 const runningClones = new Map<string, Promise<void>>();
 
 /** The thread's project with the key its clones share, or null when it has no remote to clone. */
@@ -225,6 +246,17 @@ function cloneableProject(thread: EnvironmentThreadShell) {
   return project && identity?.locator.remoteUrl
     ? { project, key: repositoryGroupingKeyOf(identity) }
     : null;
+}
+
+function recordClone(key: string, failed: boolean) {
+  if (failed) failedClones.set(key, Date.now());
+  else if (!failedClones.delete(key)) return;
+  writeLocalStorageValue(
+    FAILED_CLONES_STORAGE_KEY,
+    Object.fromEntries(failedClones),
+    {},
+    FailedClonesSchema,
+  );
 }
 
 const cloneKey = (environmentId: EnvironmentId, projectKey: string) =>
@@ -272,9 +304,9 @@ async function cloneThreadProject(
   }
   try {
     await clone;
-    failedClones.delete(key);
+    recordClone(key, false);
   } catch (error) {
-    failedClones.set(key, Date.now());
+    recordClone(key, true);
     const m = await getMessages().catch(() => mSource);
     throw new Error(
       m(
