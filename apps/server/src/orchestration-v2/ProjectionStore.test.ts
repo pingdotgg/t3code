@@ -7824,6 +7824,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ),
         [archivedThreadId],
       );
+
+      // A page can cut through a timestamp tie whose ids sort differently in SQLite and JS.
+      const childId = ThreadId.make("thread:sql-project-shell:a-Z");
+      for (const id of [childId, ThreadId.make("thread:sql-project-shell:side")]) {
+        yield* projectionStore.apply(
+          threadCreatedEvent(
+            `event:${id}:created`,
+            makeThread(id, DateTime.makeUnsafe(now), {
+              projectId,
+              lineage: {
+                parentThreadId: activeThreadId,
+                rootThreadId: activeThreadId,
+                relationshipToParent: id === childId ? "subagent" : "fork",
+                sideChat: id !== childId,
+              },
+            }),
+          ),
+        );
+      }
+      const expected = [activeThreadId, forkThreadId, childId].sort((a, b) => b.localeCompare(a));
+      for (let cursor = 0; cursor <= expected.length; cursor++) {
+        const page = yield* projectionStore.listActiveThreadPage({ projectId, cursor, limit: 1 });
+        assert.equal(page.total, expected.length);
+        assert.deepEqual(
+          page.threads.map(({ id }) => id),
+          expected.slice(cursor, cursor + 1),
+        );
+      }
     }),
   );
 
