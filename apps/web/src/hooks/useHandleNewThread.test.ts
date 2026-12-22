@@ -48,6 +48,8 @@ const testState = vi.hoisted(() => {
       openDraftRoute === null
         ? { ...draftSession, promotedTo: null, startFromOrigin: false }
         : {
+            environmentId: draftSession.environmentId,
+            projectId: draftSession.projectId,
             logicalProjectKey: "remote-project",
             promotedTo: null,
             threadId: "thread-open",
