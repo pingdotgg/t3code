@@ -55,6 +55,13 @@ describe("commentPreviewMarkdown", () => {
     expect(commentPreviewMarkdown(body)).toBe(body.slice(0, 1200));
   });
 
+  it("drops an HTML tag the cut would leave unfinished", () => {
+    const image = '<img src="https://example.com/a/long/path.png" alt="shot">';
+    expect(commentPreviewMarkdown(`${"x".repeat(1190)}${image} tail`)).toBe("x".repeat(1190));
+    const code = `${"x".repeat(1190)}\`${image}\` tail`;
+    expect(commentPreviewMarkdown(code)).toBe(code.slice(0, 1200));
+  });
+
   it("does not cut inside a surrogate pair", () => {
     expect(commentPreviewMarkdown(`${"x".repeat(1199)}😀 tail`)).toBe("x".repeat(1199));
   });

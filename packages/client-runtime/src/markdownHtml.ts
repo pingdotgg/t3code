@@ -232,8 +232,8 @@ function scriptText(text: string, name: ScriptName): string {
 
 /**
  * Native Markdown has no superscript, and dropping the tags of `10<sup>6</sup>` leaves `106`.
- * A script attached to its base is written in Unicode script characters where they exist and
- * as `^(…)` or `_(…)` otherwise; one that stands alone is small text and keeps only its text.
+ * A script of digits and signs attached to its base is written in Unicode script characters;
+ * any other script, such as a bot's small print or badge, keeps only its content.
  * `inner` is the script's text when nothing but text lies between its tags.
  */
 function scriptMarkdown(
@@ -253,8 +253,8 @@ function scriptMarkdown(
     scripts.closers.push("");
     return "";
   }
-  scripts.closers.push(attached ? ")" : "");
-  return attached ? (name === "sup" ? "^(" : "\\_(") : "";
+  scripts.closers.push("");
+  return "";
 }
 
 const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;

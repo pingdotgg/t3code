@@ -1,6 +1,6 @@
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
-import { markdownWithHtml, markdownWithoutHtmlComments } from "./markdownHtml.ts";
+import { markdownHtmlTags, markdownWithHtml, markdownWithoutHtmlComments } from "./markdownHtml.ts";
 
 /**
  * A pull request or issue comment as its card shows it: without hidden HTML comments and the
@@ -58,8 +58,11 @@ const PREVIEW_LENGTH = 1200;
 /** The start of a long comment, which is all a collapsed card has room to draw. */
 export function commentPreviewMarkdown(visible: string): string {
   if (visible.length <= PREVIEW_LENGTH) return visible;
-  return visible.slice(
-    0,
-    splitsSurrogatePair(visible, PREVIEW_LENGTH) ? PREVIEW_LENGTH - 1 : PREVIEW_LENGTH,
+  const end = splitsSurrogatePair(visible, PREVIEW_LENGTH) ? PREVIEW_LENGTH - 1 : PREVIEW_LENGTH;
+  // Half an HTML tag is not HTML to the converter, which would draw it as text. Tags in code
+  // are text already and stay.
+  const cut = markdownHtmlTags(visible).find(
+    (tag) => tag.index < end && tag.index + tag[0].length > end,
   );
+  return visible.slice(0, cut?.index ?? end);
 }
