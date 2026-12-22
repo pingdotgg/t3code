@@ -16441,7 +16441,7 @@
   "8eb707d9834e4ba3": ["Reachable at ", ["url"]],
   "ceb45e2895196b36": ["Exposed on all interfaces. Pairing links use ", ["host"], "."],
   "366db3049be070cc": "Exposed on all interfaces.",
-  "e296d3b314d1ec4c": "Limited to this machine.",
+  "02c8ff0ab7f8064e": "Only this machine and your T3 Connect devices can connect.",
   "792ac45bbfe850bd": "This connection cannot view or change network exposure.",
   "95fdc73f6ac30759": "Remote access is already configured. Change network exposure where the server starts.",
   "a85d67300d52c648": "Only this machine can connect. Restart with a non-loopback host for remote pairing.",
