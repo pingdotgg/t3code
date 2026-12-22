@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -39,11 +40,8 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const windowsRoot = env.SystemRoot ?? env.WINDIR;
   const windowsCostQuery = ChildProcess.make(
-    windowsRoot
-      ? `${windowsRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
-      : "powershell.exe",
+    windowsPowerShellPath(env),
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsCostScript],
     commandOptions,
   );
@@ -67,7 +65,8 @@ const make = Effect.gen(function* () {
       }
       return false;
     },
-    Effect.timeout("5 seconds"),
+    // Windows PowerShell often needs several seconds to cold-start.
+    Effect.timeout("15 seconds"),
     Effect.orElseSucceed(() => false),
   );
 
