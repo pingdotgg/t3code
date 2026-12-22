@@ -560,6 +560,8 @@ describe("HtmlRender", () => {
             console.log("50%% off");
             console.log("%s and %s", "one");
             console.log("a", "%s", "b");
+            console.log("%s: %d", "%s", "item", 42);
+            console.dir("literal %c", { depth: null });
           </script>`,
         });
 
@@ -571,6 +573,8 @@ describe("HtmlRender", () => {
           "50% off",
           "one and %s",
           "a %s b",
+          "item: 42",
+          "literal %c Object",
         ]);
       }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),

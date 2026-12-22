@@ -117,16 +117,21 @@ const remoteObjectText = (value: typeof RemoteObject.Type) =>
 // Chrome sends a format string and its values apart; `%c` only styles the text.
 const consoleArgsText = ([first, ...rest]: ReadonlyArray<typeof RemoteObject.Type>) => {
   if (!first) return "";
-  let text = remoteObjectText(first);
-  if (first.type === "string") {
-    text = text.replace(/%[%sdifoOc]/g, (specifier) => {
-      if (specifier === "%%") return "%";
-      const value = rest.shift();
-      if (!value) return specifier;
-      return specifier === "%c" ? "" : remoteObjectText(value);
-    });
+  let text = "";
+  let format = remoteObjectText(first);
+  let match = first.type === "string" ? /%[%sdifoOc]/.exec(format) : null;
+  while (match) {
+    const [specifier] = match;
+    const value = specifier === "%%" ? undefined : rest.shift();
+    text += format.slice(0, match.index);
+    format = format.slice(match.index + specifier.length);
+    if (!value) text += specifier === "%%" ? "%" : specifier;
+    // Text filled in by `%s` can hold placeholders of its own.
+    else if (specifier === "%s") format = remoteObjectText(value) + format;
+    else if (specifier !== "%c") text += remoteObjectText(value);
+    match = /%[%sdifoOc]/.exec(format);
   }
-  return [text, ...rest.map(remoteObjectText)].join(" ");
+  return [text + format, ...rest.map(remoteObjectText)].join(" ");
 };
 
 const CONSOLE_LEVELS: Readonly<Record<string, ConsoleMessage["level"]>> = {
@@ -149,7 +154,13 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
   if (method === "Runtime.consoleAPICalled") {
     const event = Option.getOrUndefined(decodeConsoleApiCalled(params));
     const level = event === undefined ? undefined : CONSOLE_LEVELS[event.type];
-    return event && level ? { level, text: consoleArgsText(event.args) } : undefined;
+    if (!event || !level) return undefined;
+    // `console.dir` shows a value as it is, never as a format string.
+    const text =
+      event.type === "dir"
+        ? event.args.map(remoteObjectText).join(" ")
+        : consoleArgsText(event.args);
+    return { level, text };
   }
   if (method === "Runtime.exceptionThrown") {
     const details = Option.getOrUndefined(decodeExceptionThrown(params))?.exceptionDetails;
