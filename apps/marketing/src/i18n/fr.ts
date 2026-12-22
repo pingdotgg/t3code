@@ -23,7 +23,7 @@ export const fr: Messages = {
   home: {
     title: "T3 Code | Le poste de pilotage open source pour agents de codage",
     description: "T3 Code. Le poste de pilotage open source pour agents de codage.",
-    heroTitle: ["Le poste de pilotage", "open source", "pour agents de codage."],
+    heroTitle: ["La meilleure façon", "de gérer", "vos agents."],
     heroLead: "Apportez votre abonnement.",
     heroSub:
       "Utilisez Claude Code, Codex et d'autres avec les abonnements que vous payez déjà. Depuis votre bureau ou votre téléphone.",
@@ -33,6 +33,8 @@ export const fr: Messages = {
     downloadForIos: "Télécharger pour iOS",
     downloadForAndroid: "Télécharger pour Android",
     desktop: "Ordinateur",
+    openSource: "Open source sur GitHub",
+    appOfTheYear: "App de l'année",
     sourceLink: "Volez notre code (légalement)",
     screenshotAlt:
       "T3 Code exécutant des sous-agents Claude, Codex, Muse et Gemini dans un même fil",
@@ -62,6 +64,7 @@ export const fr: Messages = {
     gitBody:
       "Chaque fil d'agent écrit dans sa propre branche. Quand c'est bon, un bouton ouvre la PR sur GitHub avec un titre, une description et un changelog générés. Plus besoin de jongler dans le terminal.",
     openTitle: "Si quelque chose ne vous plaît pas, forkez-le.",
+    openLead: "Chaque ligne est open source.",
     openPoints: [
       { lead: "Changez l'interface.", rest: "Personnalisez chaque écran à votre goût." },
       { lead: "Ajoutez un agent.", rest: "Branchez vos propres outils, modèles et workflows." },

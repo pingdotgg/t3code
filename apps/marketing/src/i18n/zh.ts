@@ -23,7 +23,7 @@ export const zh: Messages = {
   home: {
     title: "T3 Code | 面向编程智能体的开源控制中心",
     description: "T3 Code：面向编程智能体的开源控制中心。",
-    heroTitle: ["开源的", "编程智能体", "控制中心。"],
+    heroTitle: ["管理智能体", "的最佳方式。"],
     heroLead: "自带订阅。",
     heroSub: "用你已经付费的套餐运行 Claude Code、Codex 等智能体。在电脑前或手机上都行。",
     downloadForMac: "下载 macOS 版",
@@ -32,6 +32,8 @@ export const zh: Messages = {
     downloadForIos: "下载 iOS 版",
     downloadForAndroid: "下载 Android 版",
     desktop: "桌面版",
+    openSource: "在 GitHub 上开源",
+    appOfTheYear: "年度应用",
     sourceLink: "来偷我们的代码（合法地）",
     screenshotAlt: "T3 Code 在同一个线程中运行 Claude、Codex、Muse 和 Gemini 子智能体",
     endorsementsTitle: "超过 {users} 名开发者觉得还行",
@@ -56,6 +58,7 @@ export const zh: Messages = {
     gitBody:
       "每个智能体线程都写入自己的分支。满意之后，一键在 GitHub 上创建 PR，标题、描述和更新日志都会自动生成。不用在终端里来回折腾。",
     openTitle: "哪里不喜欢，就 fork 它。",
+    openLead: "每一行代码都开源。",
     openPoints: [
       { lead: "改 UI。", rest: "按你的喜好重新设计每个界面。" },
       { lead: "加智能体。", rest: "接入你自己的工具、模型和工作流。" },

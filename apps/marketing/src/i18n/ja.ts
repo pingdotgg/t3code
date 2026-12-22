@@ -23,7 +23,7 @@ export const ja: Messages = {
   home: {
     title: "T3 Code | オープンソースのコーディングエージェント制御プレーン",
     description: "T3 Code。オープンソースのコーディングエージェント制御プレーン。",
-    heroTitle: ["オープンソースの", "コーディングエージェント", "制御プレーン。"],
+    heroTitle: ["エージェントの", "管理なら、", "これが一番。"],
     heroLead: "サブスクは持ち込みで。",
     heroSub:
       "Claude Code や Codex などを、すでに契約しているプランのまま使えます。デスクからも、スマホからも。",
@@ -33,6 +33,8 @@ export const ja: Messages = {
     downloadForIos: "iOS 版をダウンロード",
     downloadForAndroid: "Android 版をダウンロード",
     desktop: "デスクトップ",
+    openSource: "GitHub でオープンソース",
+    appOfTheYear: "今年のベストアプリ",
     sourceLink: "コードを盗もう（合法的に）",
     screenshotAlt:
       "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす T3 Code",
@@ -61,6 +63,7 @@ export const ja: Messages = {
     gitBody:
       "エージェントのスレッドはそれぞれ専用のブランチに書き込みます。仕上がったら、ボタンひとつで GitHub に PR を作成。タイトル、本文、変更履歴も自動で生成されます。ターミナルでの面倒な操作は不要です。",
     openTitle: "気に入らなければ、フォークすればいい。",
+    openLead: "コードはすべてオープンソース。",
     openPoints: [
       { lead: "UI を変える。", rest: "あらゆる画面を好みのスタイルに。" },
       { lead: "エージェントを追加する。", rest: "独自のツール、モデル、フローを組み込めます。" },

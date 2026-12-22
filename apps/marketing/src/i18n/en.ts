@@ -23,7 +23,7 @@ export const en = {
   home: {
     title: "T3 Code | The open-source control plane for coding agents",
     description: "T3 Code. The open-source control plane for coding agents.",
-    heroTitle: ["The open-source", "control plane for", "coding agents."],
+    heroTitle: ["The best way to", "manage your", "agents."],
     heroLead: "Bring your own sub.",
     heroSub:
       "Run Claude Code, Codex, and more on the plans you already pay for. From your desk or your phone.",
@@ -33,6 +33,8 @@ export const en = {
     downloadForIos: "Download for iOS",
     downloadForAndroid: "Download for Android",
     desktop: "Desktop",
+    openSource: "Open source on GitHub",
+    appOfTheYear: "App of the Year",
     sourceLink: "Steal our code (legally)",
     screenshotAlt: "T3 Code running Claude, Codex, Muse, and Gemini subagents in one thread",
     endorsementsTitle: "Tolerated by over {users} devs",
@@ -60,6 +62,7 @@ export const en = {
     gitBody:
       "Every agent thread writes to its own branch. When it's good, one button opens the PR on GitHub with a generated title, body and changelog. No terminal dance required.",
     openTitle: "If you don't like something, fork it.",
+    openLead: "Every line is open source.",
     openPoints: [
       { lead: "Change the UI.", rest: "Restyle every surface to match your taste." },
       { lead: "Add an agent.", rest: "Wire in your own tools, models, and flows." },

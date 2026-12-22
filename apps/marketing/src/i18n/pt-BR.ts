@@ -23,7 +23,7 @@ export const ptBR: Messages = {
   home: {
     title: "T3 Code | O painel de controle open source para agentes de programação",
     description: "T3 Code. O painel de controle open source para agentes de programação.",
-    heroTitle: ["O painel de controle", "open source para", "agentes de código."],
+    heroTitle: ["O melhor jeito", "de gerenciar", "seus agentes."],
     heroLead: "Traga sua própria assinatura.",
     heroSub:
       "Use Claude Code, Codex e outros com os planos que você já paga. Do computador ou do celular.",
@@ -33,6 +33,8 @@ export const ptBR: Messages = {
     downloadForIos: "Baixar para iOS",
     downloadForAndroid: "Baixar para Android",
     desktop: "Computador",
+    openSource: "Open source no GitHub",
+    appOfTheYear: "App do ano",
     sourceLink: "Roube nosso código (legalmente)",
     screenshotAlt:
       "T3 Code executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
@@ -61,6 +63,7 @@ export const ptBR: Messages = {
     gitBody:
       "Cada thread de agente escreve no seu próprio branch. Quando estiver bom, um botão abre o PR no GitHub com título, descrição e changelog gerados. Sem malabarismo no terminal.",
     openTitle: "Se não gostar de algo, faça um fork.",
+    openLead: "Cada linha é open source.",
     openPoints: [
       { lead: "Mude a interface.", rest: "Redesenhe cada tela do seu jeito." },
       { lead: "Adicione um agente.", rest: "Integre suas próprias ferramentas, modelos e fluxos." },

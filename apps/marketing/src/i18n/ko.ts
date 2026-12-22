@@ -23,7 +23,7 @@ export const ko: Messages = {
   home: {
     title: "T3 Code | 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인",
     description: "T3 Code. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
-    heroTitle: ["코딩 에이전트를 위한", "오픈 소스", "컨트롤 플레인."],
+    heroTitle: ["에이전트를", "관리하는", "가장 좋은 방법."],
     heroLead: "쓰던 구독 그대로.",
     heroSub:
       "이미 결제 중인 요금제로 Claude Code, Codex 등을 실행하세요. 책상에서도, 휴대폰에서도.",
@@ -33,6 +33,8 @@ export const ko: Messages = {
     downloadForIos: "iOS용 다운로드",
     downloadForAndroid: "Android용 다운로드",
     desktop: "데스크톱",
+    openSource: "GitHub에 공개된 오픈 소스",
+    appOfTheYear: "올해의 앱",
     sourceLink: "코드 훔쳐 가기(합법적으로)",
     screenshotAlt: "하나의 스레드에서 Claude, Codex, Muse, Gemini 서브에이전트를 실행 중인 T3 Code",
     endorsementsTitle: "{users}명이 넘는 개발자가 나쁘지 않다고 합니다",
@@ -60,6 +62,7 @@ export const ko: Messages = {
     gitBody:
       "에이전트 스레드마다 별도 브랜치에서 작업합니다. 결과가 마음에 들면 버튼 하나로 GitHub에 PR이 열리고, 제목과 본문, 변경 로그까지 자동으로 생성됩니다. 터미널에서 씨름할 필요가 없습니다.",
     openTitle: "마음에 안 들면 포크하세요.",
+    openLead: "모든 코드가 오픈 소스입니다.",
     openPoints: [
       { lead: "UI를 바꾸세요.", rest: "모든 화면을 취향대로 꾸밀 수 있습니다." },
       { lead: "에이전트를 추가하세요.", rest: "나만의 도구, 모델, 워크플로를 연결하세요." },

@@ -24,7 +24,7 @@ export const pl: Messages = {
   home: {
     title: "T3 Code | Open source'owa płaszczyzna sterowania dla agentów kodujących",
     description: "T3 Code. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
-    heroTitle: ["Open source'owa", "płaszczyzna sterowania", "dla agentów kodujących."],
+    heroTitle: ["Najlepszy sposób", "na zarządzanie", "agentami."],
     heroLead: "Przynieś własną subskrypcję.",
     heroSub:
       "Używaj Claude Code, Codex i innych w planach, za które już płacisz. Przy biurku albo na telefonie.",
@@ -34,6 +34,8 @@ export const pl: Messages = {
     downloadForIos: "Pobierz na iOS",
     downloadForAndroid: "Pobierz na Androida",
     desktop: "Komputer",
+    openSource: "Open source na GitHubie",
+    appOfTheYear: "Aplikacja roku",
     sourceLink: "Ukradnij nasz kod (legalnie)",
     screenshotAlt: "T3 Code uruchamiający subagenty Claude, Codex, Muse i Gemini w jednym wątku",
     endorsementsTitle: "Tolerowany przez ponad {users} programistów",
@@ -61,6 +63,7 @@ export const pl: Messages = {
     gitBody:
       "Każdy wątek agenta pisze na własnej gałęzi. Gdy wszystko wygląda dobrze, jeden przycisk otwiera PR na GitHubie z wygenerowanym tytułem, opisem i listą zmian. Bez tańczenia w terminalu.",
     openTitle: "Nie podoba Ci się coś? Sforkuj to.",
+    openLead: "Każda linijka jest open source.",
     openPoints: [
       { lead: "Zmień interfejs.", rest: "Przystosuj każdy ekran do własnego gustu." },
       { lead: "Dodaj agenta.", rest: "Podłącz własne narzędzia, modele i przepływy." },

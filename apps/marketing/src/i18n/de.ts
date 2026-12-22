@@ -23,7 +23,7 @@ export const de: Messages = {
   home: {
     title: "T3 Code | Die Open-Source-Steuerzentrale für Coding-Agenten",
     description: "T3 Code. Die Open-Source-Steuerzentrale für Coding-Agenten.",
-    heroTitle: ["Die Open-Source-", "Steuerzentrale", "für Coding-Agenten."],
+    heroTitle: ["Die beste Art,", "deine Agenten", "zu steuern."],
     heroLead: "Bring dein eigenes Abo mit.",
     heroSub:
       "Nutze Claude Code, Codex und mehr mit den Abos, für die du schon zahlst. Am Schreibtisch oder am Handy.",
@@ -33,6 +33,8 @@ export const de: Messages = {
     downloadForIos: "Für iOS herunterladen",
     downloadForAndroid: "Für Android herunterladen",
     desktop: "Desktop",
+    openSource: "Open Source auf GitHub",
+    appOfTheYear: "App des Jahres",
     sourceLink: "Klau unseren Code (legal)",
     screenshotAlt:
       "T3 Code führt Subagenten von Claude, Codex, Muse und Gemini in einem Thread aus",
@@ -61,6 +63,7 @@ export const de: Messages = {
     gitBody:
       "Jeder Agenten-Thread schreibt in seinen eigenen Branch. Wenn alles passt, öffnet ein Klick den PR auf GitHub, mit generiertem Titel, Beschreibung und Changelog. Kein Terminal-Gefrickel nötig.",
     openTitle: "Wenn dir etwas nicht gefällt, forke es.",
+    openLead: "Jede Zeile ist Open Source.",
     openPoints: [
       { lead: "Ändere die UI.", rest: "Gestalte jede Oberfläche nach deinem Geschmack." },
       { lead: "Füge einen Agenten hinzu.", rest: "Binde eigene Tools, Modelle und Abläufe ein." },

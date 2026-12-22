@@ -4,9 +4,12 @@ import desktopScreenshot from "../../assets/app-desktop.webp";
 import { messagesFor } from "../../i18n";
 import type { Locale } from "../../i18n/locales";
 import { fitLines } from "../../lib/fitLines";
+import { MACSTORIES_AWARD } from "../../lib/macstories";
 import { GITHUB_REPOSITORY_URL } from "../../lib/site";
+import { MARKETING_STATS } from "../../lib/stats";
 import DownloadButtons from "./DownloadButtons.astro";
 import FloatingLogos from "./FloatingLogos.astro";
+import GithubMark from "./GithubMark.astro";
 import Phone from "./Phone.astro";
 
 interface Props {
@@ -25,9 +28,17 @@ const t = messagesFor(locale).home;
     </h1>
     <p data-rise style="--d:90ms"><strong>{t.heroLead}</strong> {t.heroSub}</p>
     <div data-rise style="--d:180ms"><DownloadButtons locale={locale} /></div>
-    <a class="source" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer" data-rise style="--d:240ms">
-      {t.sourceLink}
-    </a>
+    <div class="proof" data-rise style="--d:240ms">
+      <a class="source" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">
+        <GithubMark />
+        <span>{t.openSource}</span>
+        <span class="stars">★ {MARKETING_STATS.githubStars}</span>
+      </a>
+      <a class="award" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
+        <strong>{t.appOfTheYear}</strong>
+        <span>{MACSTORIES_AWARD.name}</span>
+      </a>
+    </div>
   </div>
   <div class="hero-stage">
     <div class="hero-desktop tilt">
@@ -81,18 +92,42 @@ const t = messagesFor(locale).home;
   /* On narrow laptops the last button sits on top of the app window. */
   .hero-copy :global(.dl-btn:not(.dl-btn--main)) { background: #000; }
 
-  .source {
-    display: inline-block;
-    margin: 22px 0 0 34px;
-    color: var(--fg-muted);
-    font-size: 14px;
-    text-decoration: underline;
-    text-decoration-color: var(--fg-faint);
-    text-underline-offset: 4px;
-    rotate: -2deg;
+  .proof {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    gap: 30px;
+    margin-top: 26px;
   }
 
-  .source:hover { color: var(--fg); }
+  .source {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  .source :global(svg) { width: 22px; height: 22px; flex: none; }
+  .source:hover span:not(.stars) { text-decoration: underline; text-underline-offset: 4px; }
+  .stars { color: var(--fg-muted); font-weight: 500; }
+
+  .award {
+    display: grid;
+    gap: 5px;
+    margin-left: 34px;
+    padding: 14px 20px 15px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: #111;
+    rotate: -4deg;
+    transition: border-color 0.16s ease;
+  }
+
+  .award:hover { border-color: rgba(255, 255, 255, 0.24); }
+  .award strong { font-size: 24px; letter-spacing: -0.035em; line-height: 1.05; }
+  .award span { color: var(--fg-muted); font-size: 14px; }
 
   .hero-desktop {
     --r: -4deg;

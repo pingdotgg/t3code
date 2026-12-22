@@ -24,7 +24,7 @@ export const es: Messages = {
   home: {
     title: "T3 Code | El panel de control de código abierto para agentes de programación",
     description: "T3 Code. El panel de control de código abierto para agentes de programación.",
-    heroTitle: ["El panel de control", "de código abierto", "para agentes de código."],
+    heroTitle: ["La mejor forma", "de gestionar", "tus agentes."],
     heroLead: "Trae tu propia suscripción.",
     heroSub:
       "Usa Claude Code, Codex y más con los planes que ya pagas. Desde tu escritorio o tu teléfono.",
@@ -34,6 +34,8 @@ export const es: Messages = {
     downloadForIos: "Descargar para iOS",
     downloadForAndroid: "Descargar para Android",
     desktop: "Escritorio",
+    openSource: "Código abierto en GitHub",
+    appOfTheYear: "App del año",
     sourceLink: "Roba nuestro código (legalmente)",
     screenshotAlt: "T3 Code ejecutando subagentes de Claude, Codex, Muse y Gemini en un mismo hilo",
     endorsementsTitle: "Tolerado por más de {users} desarrolladores",
@@ -62,6 +64,7 @@ export const es: Messages = {
     gitBody:
       "Cada hilo de agente escribe en su propia rama. Cuando está listo, un botón abre el PR en GitHub con título, descripción y changelog generados. Sin malabares en la terminal.",
     openTitle: "Si algo no te gusta, haz un fork.",
+    openLead: "Cada línea es de código abierto.",
     openPoints: [
       { lead: "Cambia la interfaz.", rest: "Rediseña cada pantalla a tu gusto." },
       { lead: "Añade un agente.", rest: "Integra tus propias herramientas, modelos y flujos." },

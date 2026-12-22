@@ -1,8 +1,10 @@
 ---
 import { messagesFor } from "../../i18n";
 import type { Locale } from "../../i18n/locales";
+import { GITHUB_REPOSITORY_URL } from "../../lib/site";
 import { tweetBy } from "../../lib/tweets";
 import ForkTerminal from "./ForkTerminal.astro";
+import GithubMark from "./GithubMark.astro";
 import PrCard from "./PrCard.astro";
 import TweetLink from "./TweetLink.astro";
 
@@ -23,9 +25,14 @@ const t = messagesFor(locale).home;
   <div class="ship-term tilt"><ForkTerminal /></div>
   <div class="ship-fork">
     <h2>{t.openTitle}</h2>
+    <p class="ship-lead">{t.openLead}</p>
     <p>
       {t.openPoints.map((point) => <Fragment><strong>{point.lead}</strong> {point.rest}{" "}</Fragment>)}
     </p>
+    <a class="ship-source" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">
+      <GithubMark />
+      {t.sourceLink}
+    </a>
     <div class="ship-quote"><TweetLink tweet={tweetBy("ryanflorence", "2129248790091870421")} /></div>
   </div>
 </section>
@@ -62,10 +69,30 @@ const t = messagesFor(locale).home;
     line-height: 1.5;
   }
 
+  .ship .ship-lead { color: var(--fg); font-size: 21px; font-weight: 600; letter-spacing: -0.02em; }
+  .ship .ship-lead + p { margin-top: 10px; }
+
   .ship-git { grid-column: 1 / 6; }
   .ship-pr { --r: 3deg; grid-column: 6 / 13; align-self: end; margin: 0 -48px -70px 12px; }
   .ship-term { --r: -4deg; grid-column: 1 / 8; z-index: 1; margin: 52px -20px 0 -12px; }
-  .ship-quote { margin-top: 32px; }
+  .ship-quote { margin-top: 36px; }
+
+  .ship-source {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 26px;
+    padding: 12px 18px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 500;
+    rotate: -1.5deg;
+    transition: background 0.16s ease, border-color 0.16s ease;
+  }
+
+  .ship-source:hover { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.24); }
+  .ship-source :global(svg) { width: 18px; height: 18px; flex: none; }
 
   .ship-fork { grid-column: 8 / 13; margin: 150px 0 0 56px; }
 

@@ -23,7 +23,7 @@ export const sv: Messages = {
   home: {
     title: "T3 Code | Kontrollpanelen med öppen källkod för kodagenter",
     description: "T3 Code. Kontrollpanelen med öppen källkod för kodagenter.",
-    heroTitle: ["Kontrollpanelen", "med öppen källkod", "för kodagenter."],
+    heroTitle: ["Bästa sättet", "att hantera", "dina agenter."],
     heroLead: "Ta med eget abonnemang.",
     heroSub:
       "Kör Claude Code, Codex och fler med abonnemangen du redan betalar för. Från datorn eller mobilen.",
@@ -33,6 +33,8 @@ export const sv: Messages = {
     downloadForIos: "Ladda ned för iOS",
     downloadForAndroid: "Ladda ned för Android",
     desktop: "Dator",
+    openSource: "Öppen källkod på GitHub",
+    appOfTheYear: "Årets app",
     sourceLink: "Sno koden (lagligt)",
     screenshotAlt: "T3 Code kör subagenter från Claude, Codex, Muse och Gemini i samma tråd",
     endorsementsTitle: "Tolererat av över {users} utvecklare",
@@ -60,6 +62,7 @@ export const sv: Messages = {
     gitBody:
       "Varje agenttråd skriver till en egen gren. När allt ser bra ut öppnar en knapp PR:en på GitHub med genererad titel, beskrivning och ändringslogg. Inget krångel i terminalen.",
     openTitle: "Gillar du inte något? Forka det.",
+    openLead: "Varje rad är öppen källkod.",
     openPoints: [
       { lead: "Ändra gränssnittet.", rest: "Ge varje yta den stil du vill ha." },
       { lead: "Lägg till en agent.", rest: "Koppla in egna verktyg, modeller och flöden." },

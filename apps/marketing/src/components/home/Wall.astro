@@ -1,6 +1,7 @@
 ---
 import { messagesFor } from "../../i18n";
 import { fillTemplate, type Locale } from "../../i18n/locales";
+import { MACSTORIES_AWARD } from "../../lib/macstories";
 import { MARKETING_STATS } from "../../lib/stats";
 import { tweetBy } from "../../lib/tweets";
 import TweetLink from "./TweetLink.astro";
@@ -31,7 +32,7 @@ const wall = [
     { tweet: tweetBy("ChristianSelig"), size: "m" },
     { tweet: tweetBy("_winter_wonders"), size: "l" },
     { tweet: tweetBy("MichaelArnaldi"), size: "m" },
-    { tweet: tweetBy("viticci"), size: "s" },
+    { tweet: tweetBy("milos_gis"), size: "s" },
   ],
   [
     { tweet: tweetBy("jarrodwatts"), size: "m" },
@@ -44,6 +45,13 @@ const wall = [
 
 <section class="wall">
   <h2>{fillTemplate(t.endorsementsTitle, { users })}</h2>
+  <a class="press tilt" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
+    <blockquote lang="en">{MACSTORIES_AWARD.quote}</blockquote>
+    <span>
+      <img src="/pfps/viticci.webp" alt="" width="32" height="32" loading="lazy" decoding="async" />
+      <span><strong>Federico Viticci</strong><br />{t.appOfTheYear}, {MACSTORIES_AWARD.name}</span>
+    </span>
+  </a>
   <div class="wall-columns">
     {wall.map((column) => (
       <div>
@@ -65,11 +73,40 @@ const wall = [
     line-height: 0.96;
   }
 
+  .press {
+    --r: -1.5deg;
+    display: block;
+    width: min(100%, 800px);
+    margin: 56px 0 0 26%;
+  }
+
+  .press blockquote {
+    margin: 0;
+    font-size: clamp(27px, 3.1vw, 45px);
+    font-weight: 500;
+    letter-spacing: -0.035em;
+    line-height: 1.1;
+    text-wrap: pretty;
+  }
+
+  .press > span {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 22px;
+    color: var(--fg-muted);
+    font-size: 15px;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  .press img { border-radius: 50%; }
+
   .wall-columns {
     display: grid;
     grid-template-columns: 1.1fr 1.25fr 1fr 0.95fr;
     gap: 40px;
-    margin-top: 48px;
+    margin-top: 110px;
   }
 
   .wall-columns > div { display: grid; align-content: start; gap: 52px; }
@@ -88,6 +125,8 @@ const wall = [
   @media (max-width: 1080px) {
     .wall { padding-top: 110px; }
     .wall h2 { margin-left: 0; }
+    .press { width: auto; margin: 40px 0 0 8%; }
+    .wall-columns { margin-top: 72px; }
     .wall-columns { grid-template-columns: 1fr 1fr; }
     .wall-columns > :nth-child(n) { margin-top: 0; }
     .wall-columns > :nth-child(even) { margin-top: 64px; }

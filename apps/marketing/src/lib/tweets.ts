@@ -7,6 +7,13 @@ export type Tweet = {
 
 export const tweets = [
   {
+    handle: "milos_gis",
+    content:
+      "Installed T3 Code today and was blown away by its core functionalities: one of them being support for major providers (Anthropic/Cursor/OpenAI) and automatic connection to all of my accounts, including Git and GitHub!\n\nOn top of that, T3 Code consumes several times less RAM than either Claude ot Codex desktop apps. I found my new IDE and I'm not going back to memory eaters. Thank you for developing and open-sourcing this power machine",
+    excerpt: "...I found my new IDE and I'm not going back to memory eaters.",
+    link: "https://x.com/milos_gis/status/2085668795109056980",
+  },
+  {
     handle: "nutlope",
     content:
       "This didn't make it into the video since I recorded this a few weeks ago, but I've been using T3 Code quite a lot as my main orchestrator the last couple weeks.\n\nWould highly recommend trying it, @theo & team killed it!",
