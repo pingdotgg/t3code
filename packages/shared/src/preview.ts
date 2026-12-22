@@ -88,6 +88,10 @@ const ADDRESS_HOST_PATTERN = new RegExp(
 // with a letter, so an IPv4 form such as alice@127.1 stays an address.
 const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$/u;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
+const CREDENTIALS_PATTERN = new RegExp(
+  String.raw`^[^/?#:@\\\s]+:[^/?#@\\\s]*@(?:(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\]|(?:[^\s@:/?#\\.]+\.)+(?:\p{L}{2,}|xn--[a-z\d-]+)\.?)(?::\d+)?|[^\s@:/?#\\.]+:\d+)(?:[/?#]|$)`,
+  "iu",
+);
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
 const KNOWN_NON_WEB_SCHEMES: ReadonlySet<string> = new Set([
@@ -192,7 +196,8 @@ export function resolveAddressBarInput(
         });
       }
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
-      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+      if (!CREDENTIALS_PATTERN.test(trimmed))
+        return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
     if (!protocolRelative && BARE_EMAIL_PATTERN.test(address)) {
       let loopback = false;
