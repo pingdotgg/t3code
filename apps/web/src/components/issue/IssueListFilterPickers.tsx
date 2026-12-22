@@ -298,7 +298,7 @@ function LabelChoices(props: {
                   className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
                   {...(dot ? { style: { backgroundColor: dot } } : {})}
                 />
-                <span className="min-w-0 flex-1 truncate" dir={textDirection(label.name)}>
+                <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(label.name)}>
                   {label.name}
                 </span>
               </span>

@@ -46,12 +46,13 @@ function CandidateRow(props: {
             fontSize={16}
             color={props.disabled ? theme.tertiary : theme.foreground}
             numberOfLines={1}
+            textAlign="start"
             iosRenderer="label"
           >
             {candidate.title}
           </Text>
           {candidate.subtitle === undefined ? null : (
-            <Text fontSize={13} color={theme.muted} numberOfLines={2}>
+            <Text fontSize={13} color={theme.muted} numberOfLines={2} textAlign="start">
               {candidate.subtitle}
             </Text>
           )}

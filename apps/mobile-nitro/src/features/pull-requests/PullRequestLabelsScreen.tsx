@@ -64,12 +64,13 @@ export function SelectionRow(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          textAlign="start"
           iosRenderer="label"
         >
           {props.title}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={2}>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={2} textAlign="start">
             {props.subtitle}
           </Text>
         )}
