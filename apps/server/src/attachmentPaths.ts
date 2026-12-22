@@ -6,11 +6,11 @@ const TEXT_VERSIONS = new Map([
   [".docx", 34],
   [".epub", 27],
   [".ipynb", 12],
-  [".odp", 12],
-  [".ods", 7],
-  [".odt", 23],
+  [".odp", 13],
+  [".ods", 8],
+  [".odt", 25],
   [".pptx", 27],
-  [".rtf", 18],
+  [".rtf", 20],
   [".xlsx", 8],
 ]);
 

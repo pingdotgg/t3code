@@ -15,6 +15,8 @@ import {
   RTF_CHARACTERS,
   RTF_LIST_BULLETS,
   RTF_TAB,
+  closeRtfParagraph,
+  isRtfTableParagraph,
   rtfCodePageDecoder,
   rtfFontDecoder,
   rtfStyleFlag,
@@ -22,6 +24,7 @@ import {
   symbolText,
   type RtfCharacterStyle,
   type RtfDecoder,
+  type RtfParagraph,
 } from "@t3tools/shared/rtf";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
@@ -323,6 +326,8 @@ interface XmlNode {
   odfSpanHidden?: boolean;
   odfScript?: OdfScript;
   odfSymbol?: boolean;
+  /** A list item's ☐, ☑ or ☒ until its first paragraph takes it. */
+  odfTaskBullet?: string | undefined;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
   odfControl?: boolean;
@@ -1160,7 +1165,11 @@ interface OdfStyleFamily {
   automatic: Map<string, OdfTextStyle>;
 }
 // fonts maps a style:font-face name such as "Symbol1" to its svg:font-family.
-type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & { fonts: Map<string, string> };
+// taskBullets maps a list style's name to its ☐, ☑ and ☒ bullets by level.
+type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & {
+  fonts: Map<string, string>;
+  taskBullets: Map<string, Map<string, string>>;
+};
 
 function odfTextProperty<K extends "hidden" | "script" | "symbol">(
   styles: OdfStyleFamily,
@@ -1510,6 +1519,16 @@ function xml(
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
+      if (node.name === "list-item" && odfTextStyles.taskBullets.size > 0) {
+        // List levels restart in text boxes, table cells and notes.
+        const start = stack.findLastIndex(({ name }) => !/^list(?:-item|-header)?$/.test(name)) + 1;
+        const lists = stack.slice(start).filter(({ name }) => name === "list");
+        const style =
+          node.attrs["style-override"] ??
+          lists.findLast((list) => list.attrs["style-name"])?.attrs["style-name"];
+        const bullet = odfTextStyles.taskBullets.get(style ?? "")?.get(String(lists.length));
+        if (bullet) node.odfTaskBullet = bullet;
+      }
     }
     if (
       odfHiddenLayers &&
@@ -1668,6 +1687,22 @@ function xml(
           });
         }
       }
+    }
+    // Automatic styles in styles.xml serve only headers and footers, never the body.
+    if (
+      odfTextStyles &&
+      extension === ".odt" &&
+      node.name === "list-style" &&
+      node.attrs.name &&
+      (parent.name === "styles" || !rootTagName?.endsWith("document-styles"))
+    ) {
+      // Writer keeps a Word task list's ☐ or ☒ in the list style's bullet, outside the item text.
+      const bullets = new Map<string, string>();
+      for (const { attrs } of children(node)) {
+        const bullet = attrs["bullet-char"];
+        if (attrs.level && bullet && /^[☐☑☒]$/u.test(bullet)) bullets.set(attrs.level, bullet);
+      }
+      odfTextStyles.taskBullets.set(node.attrs.name, bullets);
     }
     const isOdfHiddenText =
       extension === ".odt" &&
@@ -1849,7 +1884,12 @@ function xml(
       const namespace = namespaceOf(tag.name, [...stack, node]);
       node.odfSlideNameField = namespace === ODF_TEXT_NS || namespace === ODF_LOEXT_NS;
     }
-    if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
+    let taskBullet: string | undefined;
+    if (odf && (node.name === "p" || node.name === "h")) {
+      collapseOdfWhitespace(node);
+      taskBullet = parent.odfTaskBullet;
+      if (taskBullet) parent.odfTaskBullet = undefined;
+    }
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.officeHiddenContent = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
@@ -1916,6 +1956,7 @@ function xml(
       }
       return;
     }
+    if (taskBullet && hasVisibleText(node)) node.children.unshift(`${taskBullet} `);
     // Legacy form fields keep their shown value only in ffData. Word also caches a drop-down's choice
     // as result text, which then replaces the added one; a space typed after a check box replaces the
     // mark's own. A run can hold a whole field, so its parts are read in order.
@@ -2254,8 +2295,8 @@ function xml(
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
     const script = node.odfScript || node.epubScript;
-    if (script) value = scriptText(value, script);
     if (node.odfSymbol) value = symbolText(value);
+    if (script) value = scriptText(value, script);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -3335,7 +3376,12 @@ const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
 const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
 const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
 
-function isRtfScriptNumber(run: string, uc: number) {
+function isRtfScriptNumber(
+  run: string,
+  uc: number,
+  font: number,
+  symbolFonts: ReadonlySet<number>,
+) {
   let text = "";
   let fallback = 0;
   let i = 0;
@@ -3349,9 +3395,11 @@ function isRtfScriptNumber(run: string, uc: number) {
     }
     if (control === "u") {
       const code = Number(value);
-      text += String.fromCharCode(code < 0 ? code + 65536 : code);
+      const char = String.fromCharCode(code < 0 ? code + 65536 : code);
+      text += symbolFonts.has(font) ? symbolText(char) : char;
       fallback = uc;
     } else if (control === "uc") uc = Number(value);
+    else if (control === "f") font = Number(value);
     else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
       return scriptNumber("sup", text) !== null;
     else if (control) {
@@ -3366,7 +3414,7 @@ function* rtf(source: string): Generator<TextPart, void> {
   // \nestcell ends a nested cell without a delimiter; space it only from adjacent text.
   let last = "";
   let afterNestedCell = false;
-  for (const part of rtfParts(source)) {
+  for (const part of rtfParagraphs(source)) {
     if (part === RTF_NESTED_CELL_END) {
       afterNestedCell = true;
       continue;
@@ -3386,12 +3434,52 @@ function* rtf(source: string): Generator<TextPart, void> {
   }
 }
 
+type RtfBreak = { lineBreak: string; paragraph: RtfParagraph; text: string };
+type RtfPart =
+  | string
+  | ColumnGap
+  | typeof RTF_NESTED_CELL_END
+  | typeof RTF_NOTE_START
+  | typeof RTF_NOTE_END;
+const RTF_PARAGRAPH_END = Symbol("rtf-paragraph-end");
+const RTF_ROW_BREAK = Symbol("rtf-row-break");
+
+// \pard and \intbl can follow the text they format. Stream the prefix and
+// defer only the suffix starting at the first encoded break.
+function* rtfParagraphs(source: string): Generator<RtfPart, void> {
+  let pending: RtfBreak[] = [];
+  let pendingLength = 0;
+  function* resolve() {
+    for (const { lineBreak, paragraph, text } of pending)
+      yield (isRtfTableParagraph(paragraph) ? " " : lineBreak) + text;
+    pending = [];
+    pendingLength = 0;
+  }
+  try {
+    for (const part of rtfParts(source)) {
+      if (typeof part === "object" && "lineBreak" in part) {
+        pending.push(part);
+        pendingLength++;
+      } else if (typeof part !== "string") {
+        yield* resolve();
+        if (part === RTF_ROW_BREAK) yield "\n";
+        else if (part !== RTF_PARAGRAPH_END) yield part;
+      } else if (pending.length) {
+        pending.at(-1)!.text += part;
+        pendingLength += part.length;
+      } else yield part;
+      if (pendingLength >= MAX_OUTPUT) yield* resolve();
+    }
+  } catch (error) {
+    if (error instanceof Truncation) yield* resolve();
+    throw error;
+  }
+  yield* resolve();
+}
+
 function* rtfParts(
   source: string,
-): Generator<
-  string | ColumnGap | typeof RTF_NESTED_CELL_END | typeof RTF_NOTE_START | typeof RTF_NOTE_END,
-  void
-> {
+): Generator<RtfPart | RtfBreak | typeof RTF_PARAGRAPH_END | typeof RTF_ROW_BREAK, void> {
   if (!source.startsWith("{\\rtf")) throw new Error("Invalid RTF document");
   const ansiDecoder: RtfDecoder = new TextDecoder("windows-1252");
   let state = {
@@ -3402,7 +3490,9 @@ function* rtfParts(
     styleDeleted: false,
     inheritedHidden: false,
     inheritedDeleted: false,
-    inTable: false,
+    paragraph: { inTable: false } as RtfParagraph,
+    // A note or text box in a cell stays in that cell after its own \pard.
+    storyInTable: false,
     uc: 1,
     font: 0,
     fontTable: false,
@@ -3416,6 +3506,7 @@ function* rtfParts(
   const stack: Array<typeof state> = [];
   const openGroup = () => {
     stack.push({ ...state });
+    state.paragraph = { inTable: state.paragraph.inTable };
     state.definedStyle = undefined;
     state.inheritedHidden = state.styleHidden;
     state.inheritedDeleted = state.styleDeleted;
@@ -3441,13 +3532,18 @@ function* rtfParts(
     encodedLength = 0;
     yield decoder().decode(chunk);
   }
-  // Only \cell and \row split a table, so encoded tabs and line breaks in a cell become spaces.
+  const lineBreak = (code: number): RtfBreak => ({
+    lineBreak: String.fromCharCode(code),
+    paragraph: state.paragraph,
+    text: "",
+  });
+  // Tabs stay local to the cell. rtfParagraphs resolves line breaks at the paragraph boundary.
   const textCharacter = (code: number) => {
-    const char =
-      state.inTable && (code === 9 || code === 10 || code === 13) ? " " : String.fromCharCode(code);
+    if (code === 10 || code === 13) return lineBreak(code);
+    const char = state.paragraph.inTable && code === 9 ? " " : String.fromCharCode(code);
     return state.script ? scriptText(char, state.script) : char;
   };
-  function* emitByte(byte: number): Generator<string, void> {
+  function* emitByte(byte: number): Generator<string | RtfBreak, void> {
     const bullet =
       state.listText &&
       symbolCharsetFonts.has(state.font) &&
@@ -3491,6 +3587,7 @@ function* rtfParts(
         if (hidden() || footnoteDepth !== undefined) state.skip = true;
         else {
           footnoteDepth = stack.length;
+          state.storyInTable = state.paragraph.inTable;
           yield RTF_NOTE_START;
         }
       }
@@ -3499,7 +3596,9 @@ function* rtfParts(
         footnoteDepth = undefined;
         yield RTF_NOTE_END;
       }
-      state = stack.pop() ?? state;
+      const parent = stack.pop();
+      if (parent) closeRtfParagraph(state.paragraph, parent.paragraph);
+      state = parent ?? state;
     } else if (char === "\\") {
       const rest = source.slice(i + 1, i + 80);
       const hex = /^'([0-9a-f]{2})/i.exec(rest);
@@ -3610,12 +3709,17 @@ function* rtfParts(
         }
         if (control === "listtext" || control === "pntext") state.listText = true;
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
-        if (control === "intbl") state.inTable = true;
-        else if (control === "pard") state.inTable = false;
+        if (control === "intbl" || control === "pard") {
+          state.paragraph.inTable = control === "intbl" || state.storyInTable;
+        } else if (control === "shptxt") {
+          state.paragraph.textBox = true;
+          state.storyInTable = state.paragraph.inTable;
+        }
         // Like Word and ODF runs, a raised or lowered run keeps its position only when it is a number.
         if (["super", "sub", "up", "dn"].includes(control))
           state.script =
-            value !== 0 && isRtfScriptNumber(source.slice(i + 1, i + 200), state.uc)
+            value !== 0 &&
+            isRtfScriptNumber(source.slice(i + 1, i + 200), state.uc, state.font, symbolFonts)
               ? control === "sub" || control === "dn"
                 ? "subscript"
                 : "superscript"
@@ -3648,17 +3752,19 @@ function* rtfParts(
           state.uc = value;
         } else if (control === "u") {
           const code = value < 0 ? value + 65536 : value;
-          const glyph =
-            (state.listText && RTF_LIST_BULLETS.get(code)) ||
-            (symbolFonts.has(state.font) && symbolGlyph(code));
-          if (!hidden()) yield glyph || textCharacter(code);
+          const bullet = state.listText && RTF_LIST_BULLETS.get(code);
+          const glyph = symbolFonts.has(state.font) ? symbolGlyph(code) : undefined;
+          if (!hidden()) yield bullet || textCharacter(glyph?.charCodeAt(0) ?? code);
           fallback = state.uc;
-        } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
-          // A cell's paragraphs share its column, as in DOCX and ODT tables.
-          yield state.inTable && (control === "par" || control === "line") ? " " : "\n";
-        else if (!hidden() && RTF_TAB.test(control)) yield textCharacter(9);
+        } else if (!hidden() && control === "line") yield lineBreak(10);
+        else if (!hidden() && ["par", "sect", "page", "column"].includes(control)) {
+          if (state.paragraph.inTable && control === "par") {
+            yield RTF_PARAGRAPH_END;
+            yield " ";
+          } else yield RTF_ROW_BREAK;
+        } else if (!hidden() && RTF_TAB.test(control)) yield textCharacter(9);
         // Table structure survives tracked deletions; only the deleted cell text is dropped.
-        else if (!state.skip && control === "row") yield "\n";
+        else if (!state.skip && control === "row") yield RTF_ROW_BREAK;
         else if (!state.skip && control === "cell") yield { columnGap: 1 };
         else if (!state.skip && control === "nestcell") yield RTF_NESTED_CELL_END;
         else if (!hidden() && RTF_CHARACTERS.has(control)) yield RTF_CHARACTERS.get(control)!;
@@ -3675,9 +3781,10 @@ function* rtfParts(
           if (rest[0] === "*" && !shapeInstructions.test(source) && !characterStyle.test(source))
             state.skip = true;
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
-          else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
-            yield state.inTable ? " " : "\n";
-          else if (!hidden() && RTF_CHARACTERS.has(rest[0]!)) yield RTF_CHARACTERS.get(rest[0]!)!;
+          else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r")) {
+            yield RTF_PARAGRAPH_END;
+            yield state.paragraph.inTable ? " " : RTF_ROW_BREAK;
+          } else if (!hidden() && RTF_CHARACTERS.has(rest[0]!)) yield RTF_CHARACTERS.get(rest[0]!)!;
         }
       }
     } else if (char !== "\n" && char !== "\r") {
@@ -3873,6 +3980,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         text: odfFamily(),
         paragraph: odfFamily(),
         fonts: new Map(),
+        taskBullets: new Map(),
       };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
@@ -3885,6 +3993,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfTextStyles.text = odfFamily();
           odfTextStyles.paragraph = odfFamily();
           odfTextStyles.fonts.clear();
+          odfTextStyles.taskBullets.clear();
           odfHiddenLayers?.clear();
         }
       }

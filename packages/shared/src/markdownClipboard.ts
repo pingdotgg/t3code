@@ -1231,6 +1231,12 @@ function sanitizedHtmlFrom(container: Element): string {
   for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
     wrapper.replaceWith(mathSourceElement(wrapper));
   }
+  // A details summary renders as its toggle button, which is dropped below with other controls.
+  for (const summary of container.querySelectorAll("[data-markdown-details-summary]")) {
+    const paragraph = document.createElement("p");
+    paragraph.append(...summary.childNodes);
+    summary.replaceWith(paragraph);
+  }
   for (const node of container.querySelectorAll(SANITIZED_HTML_SELECTOR)) {
     if (
       node.classList.contains("chat-markdown-file-link") ||

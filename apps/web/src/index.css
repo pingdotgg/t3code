@@ -434,6 +434,28 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Cut-off text runs in the direction of its first letter, so a right-to-left title keeps its
+   opening words. A `dir` on the element or above it decides instead. Code and monospace text, such
+   as paths and commands, stay left to right. Firefox needs an ellipsis for each side; the other
+   browsers do not know that syntax and skip it. */
+@utility truncate {
+  &:not([dir], code, pre, .font-mono, body :is([dir], code, pre, .font-mono) *) {
+    unicode-bidi: plaintext;
+    text-overflow: ellipsis ellipsis;
+  }
+}
+@layer base {
+  [class*="line-clamp-"]:not(
+    [dir],
+    code,
+    pre,
+    .font-mono,
+    body :is([dir], code, pre, .font-mono) *
+  ) {
+    unicode-bidi: plaintext;
+  }
+}
+
 @utility glass-backdrop {
   -webkit-backdrop-filter: var(
     --glass-backdrop-filter,

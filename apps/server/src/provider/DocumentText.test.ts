@@ -380,6 +380,60 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps task list checkboxes in ODT attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "tasks.odt");
+      const ns =
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
+      const bullets = (name: string, ...chars: string[]) =>
+        `<text:list-style style:name="${name}">` +
+        chars
+          .map(
+            (char, index) =>
+              `<text:list-level-style-bullet text:level="${index + 1}" text:bullet-char="${char}"/>`,
+          )
+          .join("") +
+        "</text:list-style>";
+      // LibreOffice saves a Pandoc Word task list with the ☐ or ☒ as the list style's bullet.
+      const { local, central, end } = buildZip({
+        "styles.xml":
+          `<office:document-styles ${ns}><office:styles>` +
+          bullets("WWNum1001", "☐", "☐") +
+          bullets("WWNum1002", "☒", "☒") +
+          bullets("WWNum1003", "•", "☒") +
+          bullets("WWNum1004", "☐", "☒") +
+          bullets("L1", "☐", "☒") +
+          "</office:styles><office:automatic-styles>" +
+          bullets("L2", "☒") +
+          bullets("WWNum1001", "☒") +
+          "</office:automatic-styles></office:document-styles>",
+        "content.xml":
+          `<office:document-content ${ns}><office:automatic-styles>` +
+          bullets("L1", "•") +
+          "</office:automatic-styles><office:body><office:text>" +
+          '<text:list text:style-name="WWNum1001"><text:list-item><text:p>todo item</text:p><text:p>more detail</text:p></text:list-item></text:list>' +
+          '<text:list text:style-name="WWNum1002"><text:list-item><text:p>done item</text:p></text:list-item></text:list>' +
+          '<text:list text:style-name="WWNum1003"><text:list-item><text:p>plain bullet</text:p><text:list><text:list-item><text:p>nested done</text:p></text:list-item></text:list></text:list-item></text:list>' +
+          '<text:list text:style-name="WWNum1001"><text:list-item text:style-override="WWNum1002"><text:p>overridden done</text:p></text:list-item></text:list>' +
+          // List levels restart inside a text box.
+          '<text:list text:style-name="WWNum1003"><text:list-item><text:p>box: <draw:frame><draw:text-box><text:list text:style-name="WWNum1004"><text:list-item><text:p>boxed todo</text:p></text:list-item></text:list></draw:text-box></draw:frame></text:p></text:list-item></text:list>' +
+          // The body's own L1 replaces every level of the L1 in styles.xml, whose automatic L2 never reaches the body.
+          '<text:list text:style-name="L1"><text:list-item><text:p>parent</text:p><text:list><text:list-item><text:p>child</text:p></text:list-item></text:list></text:list-item></text:list>' +
+          '<text:list text:style-name="L2"><text:list-item><text:p>unstyled</text:p></text:list-item></text:list>' +
+          "</office:text></office:body></office:document-content>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const expected =
+        "☐ todo item\nmore detail\n☒ done item\nplain bullet\n☒ nested done\n☒ overridden done\nbox: ☐ boxed todo\nparent\nchild\nunstyled";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
+      const sidecar = yield* documents.ensure(path);
+      expect(sidecar).toBe(path + "-v25.txt");
+      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("preserves ODT Symbol font characters in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -406,7 +460,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v23.txt");
+      expect(sidecar).toBe(path + "-v25.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -449,6 +503,24 @@ describe("DocumentText", () => {
           "5\u00b12",
         );
       }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps ODT Symbol font numbers raised or lowered", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "symbol-scripts.odt");
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles>' +
+          '<style:style style:name="Sup" style:family="text"><style:text-properties fo:font-family="Symbol" style:text-position="super 58%"/></style:style>' +
+          '<style:style style:name="Sub" style:family="text"><style:text-properties fo:font-family="Symbol" style:text-position="sub 58%"/></style:style>' +
+          '</office:automatic-styles><office:body><office:text><text:p>10<text:span text:style-name="Sup">\uf032</text:span> H<text:span text:style-name="Sub">\uf032</text:span>O x<text:span text:style-name="Sup">\uf02d</text:span></text:p></office:text></office:body></office:document-content>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+        "10\u00b2 H\u2082O x\u207b",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -699,6 +771,34 @@ describe("DocumentText", () => {
           "A B\tC D\t\nE\nF",
         ],
         [
+          "late-table-reset",
+          String.raw`{\rtf1\trowd\cellx2000\pard\intbl A\cell\row E\u10?F\pard\par}`,
+          "A\t\nE\nF",
+        ],
+        [
+          "late-table-properties",
+          String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\intbl\par C\u10?D\cell\row E\'0a{\b F}\pard\par}`,
+          "A B C D\t\nE\nF",
+        ],
+        [
+          "table-reset-scope",
+          String.raw`{\rtf1\pard\intbl A\u10?B{\*\unknown\pard skipped}{\pard}\cell\row {\pard C\u10?D}\par E\u10?F\cell\row}`,
+          "A B\t\nC\nD E F",
+        ],
+        [
+          "text-box-before-cell",
+          String.raw`{\rtf1\pard Body {\shp{\*\shpinst{\shptxt\pard Box A\line Box B}}}{\intbl C\cell\row}\par}`,
+          "Body Box A\nBox BC",
+        ],
+        [
+          "cell-note-and-text-box",
+          // LibreOffice and Word start each paragraph of a note or text box with \pard, even in a cell.
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl Apples{\super \chftn{\*\footnote \chftn\pard\plain {Imported from Spain.}\par \pard\plain {Price set in June.}}}\cell 3\cell\row` +
+            String.raw`\trowd\cellx2000\cellx4000\pard\intbl Pears {\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt\pard\plain Box one.\par \pard\plain Box two.}}}\cell 5\cell\row` +
+            String.raw`\pard After{\footnote\pard\plain Line one.\par\pard\plain Line two.}\par}`,
+          "Apples[Note: Imported from Spain. Price set in June.]\t3\t\nPears Box one. Box two.\t5\t\nAfter[Note: Line one.\nLine two.]",
+        ],
+        [
           "leading-empty-cell",
           String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
           "\tQ1\tQ2\t\nRevenue\t100\t200",
@@ -743,8 +843,8 @@ describe("DocumentText", () => {
           "libreoffice-symbol-font",
           // LibreOffice writes Symbol-font text as U+F020 to U+F0FF; Wingdings, OpenSymbol and unmapped U+F080 keep theirs.
           String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0\froman\fprq2\fcharset0 Times New Roman;}{\f1\froman\fprq2\fcharset2{\*\panose 05050102010706020507}Symbol;}{\f5\fnil\fprq0\fcharset2 Symbol;}{\f6\fnil\fprq2\fcharset2 Wingdings;}{\f7\fnil\fprq2\fcharset2 OpenSymbol;}}` +
-            String.raw`{Angle }{\f5\u-3999\'3f}{ = 5}{\f1\u-3919\'b1}{2 \u-3999\'3f}{\f1\u-3968\'3f}{\f6\u-3999\'3f}{\f7\u-3999\'3f}\par }`,
-          "Angle \u03b1 = 5\u00b12 \uf061\uf080\uf061\uf061",
+            String.raw`{Angle }{\f5\u-3999\'3f}{ = 5}{\f1\u-3919\'b1}{2 \u-3999\'3f}{\f1\u-3968\'3f}{\f6\u-3999\'3f}{\f7\u-3999\'3f}{ 10}{\f5\super\u-4051\'3f\u-4046\'3f}{ H}{\f5\sub\u-4046\'3f}{O}\par }`,
+          "Angle \u03b1 = 5\u00b12 \uf061\uf080\uf061\uf061 10⁻² H₂O",
         ],
         [
           "list-bullets",
@@ -778,6 +878,11 @@ describe("DocumentText", () => {
         }
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
+        if (name === "late-table-reset") {
+          const stale = path + "-v19.txt";
+          NodeFS.writeFileSync(stale, "A\t\nE F");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         if (name === "nested-table") {
           const stale = path + "-v17.txt";
           NodeFS.writeFileSync(stale, "A A B B \tOuter\t\nDone");
@@ -828,10 +933,10 @@ describe("DocumentText", () => {
       const deepPath = NodePath.join(config.attachmentsDir, "deep.rtf");
       NodeFS.writeFileSync(
         deepPath,
-        String.raw`{\rtf1 Kept` + "{".repeat(128) + "Lost" + "}".repeat(129),
+        String.raw`{\rtf1 Kept\u10?Next` + "{".repeat(128) + "Lost" + "}".repeat(129),
       );
       expect(yield* Effect.promise(() => extractDocumentText(deepPath, ".rtf"))).toBe(
-        "Kept\n\n[Extracted text truncated at document extraction limits.]",
+        "Kept\nNext\n\n[Extracted text truncated at document extraction limits.]",
       );
 
       const truncatedPath = NodePath.join(config.attachmentsDir, "truncated.rtf");
@@ -1759,11 +1864,11 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v23.txt"
+              ? path + "-v25.txt"
               : item.ext === "odp"
-                ? path + "-v12.txt"
+                ? path + "-v13.txt"
                 : item.ext === "ods"
-                  ? path + "-v7.txt"
+                  ? path + "-v8.txt"
                   : item.ext === "xlsx"
                     ? path + "-v8.txt"
                     : item.ext === "docx"
@@ -2072,7 +2177,7 @@ describe("DocumentText", () => {
         const expectedOdt = "# Report\n## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v23.txt");
+        expect(odtSidecar).toBe(odtPath + "-v25.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
