@@ -100,10 +100,9 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 
-      # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-      # knip:check (~23s), i18n:check (~11s), and html-render:generate (~1s) are
-      # independent read-only Node scripts; running them alongside vpr check keeps
-      # all 8 vCPUs busy instead of serializing ~35s of single-threaded work.
+      # Single-threaded checks that change no tracked files, so they overlap the steps
+      # below. "Finish background lint checks" waits for them and reports the results.
+      # Knip: files/dependencies are repo-wide; export checks cover clean workspaces only.
       - name: Start background lint checks
         id: lint_bg
         run: |
@@ -113,12 +112,8 @@ jobs:
             shift
             (
               set +e
-              SECONDS=0
               "$@"
-              rc=$?
-              echo "Finished $name in ${SECONDS}s (exit $rc)"
-              echo "$rc" > "$RUNNER_TEMP/lint-bg/$name.status.tmp"
-              mv "$RUNNER_TEMP/lint-bg/$name.status.tmp" "$RUNNER_TEMP/lint-bg/$name.status"
+              echo "$?" > "$RUNNER_TEMP/lint-bg/$name.status"
             ) > "$RUNNER_TEMP/lint-bg/$name.log" 2>&1 < /dev/null &
           }
           start_bg knip node scripts/knip-check.ts
@@ -145,21 +140,17 @@ jobs:
           failed=0
           deadline=$((SECONDS + 280))
           for name in knip i18n html-render; do
-            while (( SECONDS < deadline )) && ! test -s "$RUNNER_TEMP/lint-bg/$name.status"; do
-              sleep 1
-            done
-            echo "::group::Background check: $name"
-            test -f "$RUNNER_TEMP/lint-bg/$name.log" && cat "$RUNNER_TEMP/lint-bg/$name.log"
+            status="$RUNNER_TEMP/lint-bg/$name.status"
+            until test -s "$status" || (( SECONDS >= deadline )); do sleep 1; done
+            echo "::group::$name"
+            cat "$RUNNER_TEMP/lint-bg/$name.log"
             echo "::endgroup::"
-            if ! test -s "$RUNNER_TEMP/lint-bg/$name.status"; then
-              echo "::error::$name did not finish within the 280s deadline"
+            if ! test -s "$status"; then
+              echo "::error::$name did not finish in time"
               failed=1
-            else
-              rc="$(cat "$RUNNER_TEMP/lint-bg/$name.status")"
-              if [[ "$rc" != "0" ]]; then
-                echo "::error::$name failed with exit code $rc"
-                failed=1
-              fi
+            elif [[ "$(cat "$status")" != 0 ]]; then
+              echo "::error::$name failed with exit code $(cat "$status")"
+              failed=1
             fi
           done
           exit "$failed"
