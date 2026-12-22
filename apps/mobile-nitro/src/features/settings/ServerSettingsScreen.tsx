@@ -967,7 +967,13 @@ export function ServerSettingsScreen() {
             targets={selectedTargets}
             storage={
               !projectSelected && deletesOldSteps !== undefined ? (
-                <GroupedSection title={m(msg("Storage"))}>
+                <GroupedSection
+                  title={
+                    deletesOldSteps === null
+                      ? `${m(msg("Storage"))} · ${m(msg("Mixed"))}`
+                      : m(msg("Storage"))
+                  }
+                >
                   <ToggleRow
                     title={m(msg("Delete old tool calls"))}
                     description={
@@ -978,7 +984,8 @@ export function ServerSettingsScreen() {
                         ),
                       )
                     }
-                    value={deletesOldSteps}
+                    // Mixed shows on, so one tap stops the deletion on every machine.
+                    value={deletesOldSteps !== false}
                     disabled={!canWrite || pending || cleanupManaged !== undefined}
                     onChange={(deleteOldSteps) => write({ storageCleanup: { deleteOldSteps } })}
                   />
