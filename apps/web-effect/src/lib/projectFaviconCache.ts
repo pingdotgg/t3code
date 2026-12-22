@@ -10,9 +10,9 @@ import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-// apps/web's own database stays apps/web's to create and upgrade.
-const DATABASE_NAME = "t3code:web-effect:project-favicons";
-const DATABASE_VERSION = 1;
+// apps/web's database, which both apps read and write, opened at apps/web's version.
+const DATABASE_NAME = "t3code:project-favicons";
+const DATABASE_VERSION = 2;
 const STORE_NAME = "images";
 let database: Promise<IDBDatabase> | undefined;
 let connection: IDBDatabase | undefined;
@@ -27,6 +27,9 @@ function openDatabase() {
   return (database ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
     request.addEventListener("upgradeneeded", () => {
+      for (const name of request.result.objectStoreNames) {
+        if (name !== STORE_NAME) request.result.deleteObjectStore(name);
+      }
       if (!request.result.objectStoreNames.contains(STORE_NAME)) {
         request.result.createObjectStore(STORE_NAME);
       }
