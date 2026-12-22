@@ -77,3 +77,34 @@ it.effect("places a run-start item ahead of the run's items, then appends once t
     assert.equal(yield* allocate("item:reply"), message + 2);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("places a request of no run after the newest run that left the queue", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const threadId = ThreadId.make("thread:background-approval");
+    for (const [ordinal, status] of [
+      [1, "completed"],
+      [2, "running"],
+      [3, "queued"],
+    ] as const) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+        ) VALUES (
+          ${`run:${ordinal}`}, ${threadId}, ${ordinal}, 'claude', ${status}, '2026-01-01', '{}'
+        )`;
+    }
+    const allocate = (id: string, placement?: "newest_run") =>
+      positions.allocate({
+        threadId,
+        turnItemId: TurnItemId.make(id),
+        runId: null,
+        ...(placement === undefined ? {} : { placement }),
+      });
+    const approval = yield* allocate("item:approval", "newest_run");
+    assert.isAbove(approval, 2_000_000);
+    assert.isBelow(approval, 3_000_000);
+    assert.isBelow(yield* allocate("item:other"), 1_000_000);
+  }).pipe(Effect.provide(layerTest)),
+);

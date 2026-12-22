@@ -68,8 +68,17 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
     providerSessions: [],
     providerThreads: [],
     runs: [],
-    nodes: [],
-    turnItems: [],
+    nodes: [{ id: "node_orphaned", kind: "approval_request", runId: null, status: "waiting" }],
+    turnItems: [
+      {
+        id: "card_orphaned",
+        type: "approval_request",
+        requestId: "request_orphaned",
+        nodeId: "node_orphaned",
+        runId: null,
+        status: "waiting",
+      },
+    ],
   } as unknown as OrchestrationV2ThreadProjection;
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(layerSettingsAndDatabase),
@@ -104,6 +113,17 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
       [
         ["request_orphaned", "expired", "not_resumable"],
         ["request_orphaned_question", "expired", "not_resumable"],
+      ],
+    );
+    assert.deepEqual(
+      command.events.flatMap((event) =>
+        event.type === "node.updated" || event.type === "turn-item.updated"
+          ? [[event.payload.id, event.payload.status, event.payload.completedAt !== null]]
+          : [],
+      ),
+      [
+        ["node_orphaned", "cancelled", true],
+        ["card_orphaned", "cancelled", true],
       ],
     );
   }).pipe(Effect.provide(layer));
