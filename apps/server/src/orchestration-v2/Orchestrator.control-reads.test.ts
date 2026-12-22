@@ -45,6 +45,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -3017,6 +3018,124 @@ it.effect(
       assert.equal(run?.status, "running");
     }).pipe(Effect.provide(layerTest)),
 );
+
+// regression: #62642 a command the provider stopped listing as awaited still runs in its process
+it.effect("auto-settling a delegated thread keeps a session whose command is still running", () => {
+  const capabilities = {
+    ...CodexProviderCapabilities,
+    sessions: {
+      ...CodexProviderCapabilities.sessions,
+      supportsMultipleProviderThreadsPerSession: false,
+    },
+  };
+  const layerDelegate = Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
+    EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "settle-running-command" },
+      ProviderAdapterRegistry.layerFromAdapters([
+        {
+          ...adapter,
+          getCapabilities: () => Effect.succeed(capabilities),
+          openSession: (input) =>
+            Effect.map(
+              DateTime.now,
+              (now) =>
+                ({
+                  instanceId,
+                  driver: adapter.driver,
+                  providerSessionId: input.providerSessionId,
+                  providerSession: {
+                    id: input.providerSessionId,
+                    driver: adapter.driver,
+                    providerInstanceId: instanceId,
+                    status: "ready",
+                    cwd: process.cwd(),
+                    model: modelSelection.model,
+                    capabilities,
+                    createdAt: now,
+                    updatedAt: now,
+                    lastError: null,
+                  },
+                  events: Stream.never,
+                  hasPendingBackgroundWork: Effect.succeed(true),
+                }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
+            ),
+        },
+      ]),
+      { databaseLayer: layerDatabase, runEffectWorker: false },
+    ),
+  );
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const threadId = ThreadId.make("thread:settle-running-command");
+    const parentThreadId = ThreadId.make("thread:settle-running-command:parent");
+    const sessionId = ProviderSessionId.make("session:settle-running-command");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-settle-running-command"),
+      threadId,
+      projectId: ProjectId.make("project:settle-running-command"),
+      title: "Delegate",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const { thread } = yield* projections.getThreadProjection(threadId);
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("settle-running-command:lineage"),
+      type: "thread.metadata-updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        ...thread,
+        lineage: {
+          parentThreadId,
+          rootThreadId: parentThreadId,
+          relationshipToParent: "subagent",
+        },
+      },
+    });
+    const runtime = yield* sessions.open({
+      threadId,
+      providerSessionId: sessionId,
+      modelSelection,
+      runtimePolicy: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("settle-running-command:session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: runtime.providerSession,
+    });
+
+    const commandId = CommandId.make("settle-running-command:auto-settle");
+    // Refusing to settle and settling without the detach both keep the command alive.
+    yield* orchestrator
+      .dispatch({ type: "thread.auto-settle", commandId, threadId, snapshotAt: now })
+      .pipe(Effect.result);
+
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(commandId)).map((effect) => effect.request),
+      [],
+      "closing the session ends the command and loses its result",
+    );
+  }).pipe(Effect.provide(layerDelegate));
+});
 
 it.effect("a message waits for the worktree a launch is still preparing", () =>
   Effect.gen(function* () {
