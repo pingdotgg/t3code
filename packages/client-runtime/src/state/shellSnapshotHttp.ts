@@ -161,11 +161,11 @@ export class ShellSnapshotLoader extends Context.Service<
       prepared: PreparedConnection,
       options?: ShellSnapshotOptions,
     ) => Effect.Effect<Option.Option<ShellHttpAnswer>>;
-    /** What changed after a cursor; empty when the host cannot say, as older ones cannot. */
+    /** What changed after a cursor; none when the host cannot say without the whole list. */
     readonly loadChanges: (
       prepared: PreparedConnection,
       options: ShellChangesOptions,
-    ) => Effect.Effect<ReadonlyArray<OrchestrationV2ShellStreamItem>>;
+    ) => Effect.Effect<Option.Option<ReadonlyArray<OrchestrationV2ShellStreamItem>>>;
   }
 >()("@t3tools/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
 
@@ -182,10 +182,10 @@ export const layer: Layer.Layer<ShellSnapshotLoader, never, HttpClient.HttpClien
     return ShellSnapshotLoader.of({
       loadChanges: Effect.fn("ShellSnapshotLoader.loadChanges")((prepared, options) =>
         fetchEnvironmentShellChanges({ prepared, signer, remoteAuthorization, ...options }).pipe(
-          Effect.map(({ changes }) => changes ?? []),
+          Effect.map(({ changes }) => Option.fromNullishOr(changes)),
           Effect.provideService(HttpClient.HttpClient, httpClient),
           // The socket asks the same question once it is open.
-          Effect.orElseSucceed(() => []),
+          Effect.orElseSucceed(() => Option.none()),
         ),
       ),
       load: Effect.fn("ShellSnapshotLoader.load")(function (prepared, options) {

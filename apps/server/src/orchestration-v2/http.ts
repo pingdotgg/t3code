@@ -155,22 +155,19 @@ export const layer = HttpApiBuilder.group(
         const replay = yield* subscribeOrchestrationV2Shell({
           ...input,
           httpSnapshotFallback: true,
+          changesOnly: true,
           requestCompletionMarker: true,
           acceptShellDeltas: true,
         });
-        // The snapshot marked with identity roots only names repositories, and the socket sends it
-        // again. An unmarked one is the whole list, for a cursor whose changes cannot stand alone.
-        const needsList = (item: OrchestrationV2ShellStreamItem) =>
-          item.kind === "snapshot-required" ||
-          (item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined);
         const items = yield* replay.pipe(
-          Stream.takeUntil((item) => item.kind === "synchronized" || needsList(item)),
+          Stream.takeUntil(
+            (item) => item.kind === "synchronized" || item.kind === "snapshot-required",
+          ),
           Stream.runCollect,
         );
-        if (items.some(needsList)) return { changes: null };
+        if (items.some((item) => item.kind === "snapshot-required")) return { changes: null };
         return {
           changes: items.flatMap((item): ReadonlyArray<OrchestrationV2ShellStreamItem> => {
-            if (item.kind === "snapshot") return [];
             if (item.kind !== "synchronized") return [item];
             return item.throughSequence === undefined
               ? []

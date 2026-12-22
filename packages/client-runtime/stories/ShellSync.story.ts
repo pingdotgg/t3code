@@ -558,6 +558,11 @@ describe("Spec: Environment Shell Synchronization", () => {
         Shell.expectState(relay, "shows the change but is not live", (current) => {
           expect(current.status).toBe("synchronizing");
           expect(Option.getOrThrow(current.snapshot).threads[0]?.title).toBe("Renamed while away");
+          expect(current.earlySequence).toBe(CACHED_SEQUENCE + 3);
+        }),
+        // The changes take the place of the request that asks whether the rows can resume.
+        Story.Connection.expectTransport(relay, {
+          httpRequests: { pathname: "/api/orchestration/shell", count: 0 },
         }),
         Shell.releaseConfig(relay, { awaitPhase: "connected" }),
         // The replay reads the row later, so it can hold a change the server will not send again.
@@ -569,10 +574,58 @@ describe("Spec: Environment Shell Synchronization", () => {
         Shell.expectLive(relay, { sequence: CACHED_SEQUENCE + 4 }),
         Shell.expectState(relay, "holds the socket's row", (current) => {
           expect(Option.getOrThrow(current.snapshot).threads[0]?.title).toBe("Renamed again");
+          expect(current.earlySequence).toBeUndefined();
         }),
       );
     },
   );
+
+  it.effect("asks for changes while a silent socket is replaced, not when it answers", () => {
+    const relay = Shell.familyBox("env-resume-changes", undefined, { shellChanges: true });
+    const changesRequests = (count: number) =>
+      Story.Connection.expectTransport(relay, {
+        httpRequests: { pathname: "/api/orchestration/shell/changes", count },
+      });
+    return Story.make({
+      name: "shell-resume-changes",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+    })(
+      Shell.setClock(NOW),
+      Shell.open(relay, {
+        transport: "relay",
+        http: {
+          kind: "custom",
+          snapshot: { ...v2ShellSnapshot, snapshotSequence: CACHED_SEQUENCE },
+        },
+      }),
+      Shell.acceptSub(relay, { match: { afterSequence: CACHED_SEQUENCE } }),
+      Shell.push(relay, Shell.synced()),
+      Shell.expectLive(relay, { sequence: CACHED_SEQUENCE }),
+      answerShellChanges(relay, [
+        Shell.threadUpdated(CACHED_SEQUENCE + 2, { title: "Renamed while away" }),
+      ]),
+
+      Story.Network.wakeup("application-active-probe"),
+      Story.advance("200 millis"),
+      changesRequests(0),
+
+      Story.Host.setProbeBehavior(relay, { mode: "ok", delay: "30 seconds" }),
+      Story.Connection.setEndpoint(relay, { socketOpenDelay: "1 second" }),
+      Story.Network.wakeup("application-active-probe"),
+      Story.advance("200 millis"),
+      Story.settle(),
+      changesRequests(1),
+      Story.Client.expectConnected(relay, { generation: 1 }),
+      Shell.expectState(relay, "shows the change before the replacement connects", (current) => {
+        expect(Option.getOrThrow(current.snapshot).threads[0]?.title).toBe("Renamed while away");
+        expect(current.earlySequence).toBe(CACHED_SEQUENCE + 2);
+      }),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(relay, { minGeneration: 2 }),
+      Shell.acceptSub(relay, { match: { afterSequence: CACHED_SEQUENCE } }),
+    );
+  });
 
   it.effect("ignores early changes that answer after the socket caught up", () => {
     const relay = Shell.familyBox("env-late-changes", undefined, { shellChanges: true });

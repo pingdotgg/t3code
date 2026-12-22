@@ -202,6 +202,21 @@ export function isNearbyAddress(httpBaseUrl: string): boolean {
   }
 }
 
+/**
+ * Whether the host is this machine or on its network, so a round trip costs next to nothing. A
+ * relay or an SSH tunnel can have a loopback address here and a remote host behind it.
+ */
+export function isLocalConnection(
+  prepared: Pick<PreparedConnection, "target" | "httpBaseUrl">,
+): boolean {
+  const { _tag } = prepared.target;
+  return (
+    _tag !== "RelayConnectionTarget" &&
+    _tag !== "SshConnectionTarget" &&
+    isNearbyAddress(prepared.httpBaseUrl)
+  );
+}
+
 const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   loopback: 0,
   lan: 1,

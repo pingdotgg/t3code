@@ -1795,6 +1795,8 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   function* (input: {
     readonly afterSequence?: number;
     readonly httpSnapshotFallback?: true;
+    /** Only the changes after the cursor, for HTTP: no project metadata, and never a snapshot. */
+    readonly changesOnly?: true;
     readonly knownProjectIdentities?: string;
     readonly requestCompletionMarker?: boolean;
     readonly omitIdleSubagents?: boolean;
@@ -2072,9 +2074,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       }
 
       const highWater = resume.throughSequence;
-      const projectMetadata = yield* Effect.forkChild(loadProjectMetadataSnapshot(highWater), {
-        startImmediately: true,
-      });
+      if (input.changesOnly === true && input.afterSequence === highWater) {
+        return completionMarker();
+      }
+      const projectMetadata =
+        input.changesOnly === true
+          ? null
+          : yield* Effect.forkChild(loadProjectMetadataSnapshot(highWater), {
+              startImmediately: true,
+            });
       subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
       let replayed: ReadonlyArray<ShellApplicationEvent> | undefined;
       if (input.afterSequence < highWater) {
@@ -2093,12 +2101,13 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             })
             .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect);
           if (input.afterSequence < (yield* applicationEvents.prunedThroughSequence)) {
-            yield* Fiber.interrupt(projectMetadata);
+            if (projectMetadata !== null) yield* Fiber.interrupt(projectMetadata);
             return yield* fromSnapshot;
           }
           replayed = events.map(toShellApplicationEvent);
         }
       }
+      if (projectMetadata === null) return completionThenLive(highWater, replayed);
       const loaded = yield* Fiber.join(projectMetadata);
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems({
@@ -2127,13 +2136,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       input.omitIdleSubagents === true || input.omitOlderSettled === true
         ? stream.pipe(
             guardShellChains(
-              loadSnapshot().pipe(
-                Effect.map((loaded) => loaded.snapshot),
-                Effect.provideService(
-                  ProjectEnrichmentService.ProjectEnrichmentService,
-                  projectEnrichment,
-                ),
-              ),
+              input.changesOnly === true
+                ? Effect.succeed(null)
+                : loadSnapshot().pipe(
+                    Effect.map((loaded) => loaded.snapshot),
+                    Effect.provideService(
+                      ProjectEnrichmentService.ProjectEnrichmentService,
+                      projectEnrichment,
+                    ),
+                  ),
             ),
           )
         : stream;
