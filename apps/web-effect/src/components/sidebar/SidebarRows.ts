@@ -1558,7 +1558,9 @@ export function SlimRow(
               outline.active ? "opacity-40" : "opacity-20",
             )
             .children(
-              outline.last ? null : h.span.class("absolute inset-y-0 start-0 w-px bg-current"),
+              outline.last
+                ? null
+                : h.span.class("absolute inset-y-0 start-0 border-s border-current"),
               h.span.class(
                 "absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current",
               ),
