@@ -14,6 +14,7 @@ import type * as Pool from "effect/Pool"
 import type * as Queue from "effect/Queue"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Redacted from "effect/Redacted"
+import type * as Schedule from "effect/Schedule"
 import type * as Scope from "effect/Scope"
 import * as Client from "effect/sql/SqlClient"
 import type { Borrower, Connection } from "effect/sql/SqlConnection"
@@ -74,8 +75,13 @@ export interface PgClient extends Client.Base {
   /**
    * Returns a snapshot of connection pool occupancy. A client from `makeClient`
    * has one session that stays leased for its lifetime, so it always reports
-   * `{ idle: 0, used: 1, pending: 0, min: 1, max: 1 }` whatever statements run
-   * on it.
+   * `{ idle: 0, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 }` regardless
+   * of statement activity.
+   *
+   * **Gotchas**
+   *
+   * Zero occupancy does not guarantee that sockets have closed: connection
+   * finalizers initiate socket shutdown without awaiting its completion.
    */
   readonly poolStats: Effect.Effect<Pool.Stats>
   /**
@@ -253,6 +259,14 @@ export interface PgPoolConfig<R = never> extends PgClientConfig<R> {
   readonly maxConnections?: number | undefined
   readonly minConnections?: number | undefined
   readonly connectionTTL?: Duration.Input | undefined
+  /**
+   * Retries a checkout that fails to open a connection. See
+   * `PgPool.Config.connectRetrySchedule`. `make` rejects configuration errors
+   * such as a malformed URL before any checkout, but an unreachable server is
+   * retried for as long as the schedule allows, so bound the schedule or set
+   * `acquireTimeout`.
+   */
+  readonly connectRetrySchedule?: Schedule.Schedule<unknown, SqlError> | undefined
   /** Bounds how long acquiring a pooled connection takes. See `PgPool.Config.acquireTimeout`. */
   readonly acquireTimeout?: Duration.Input | undefined
 }
@@ -302,7 +316,7 @@ export const makeClient = <R = never>(
       listenAcquirer: options.acquireForStream ? PgConnection.make(options) : connection.pin,
       config: options,
       // The one session is leased for the client's lifetime.
-      poolStats: Effect.succeed({ idle: 0, used: 1, pending: 0, min: 1, max: 1 })
+      poolStats: Effect.succeed({ idle: 0, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 })
     }))
 
 /**
@@ -352,14 +366,14 @@ const makeImpl = Effect.fnUntraced(function*<R>(
   ): Effect.Effect<Queue.Dequeue<PgConnection.Notification, SqlError>, SqlError, Scope.Scope> =>
     Effect.flatMap(listenAcquirer, (connection) => connection.listen(channel))
 
-  const spanAttributes: ReadonlyArray<readonly [string, unknown]> = [
-    ...(config.spanAttributes ? Object.entries(config.spanAttributes) : []),
-    [ATTR_DB_SYSTEM_NAME, "postgresql"],
+  const spanAttributes = Object.entries({
+    [ATTR_DB_SYSTEM_NAME]: "postgresql",
     // PostgreSQL connects to the database named after the user when none is given.
-    [ATTR_DB_NAMESPACE, resolved.startupParameters.database ?? resolved.username],
-    [ATTR_SERVER_ADDRESS, resolved.host],
-    [ATTR_SERVER_PORT, resolved.port]
-  ]
+    [ATTR_DB_NAMESPACE]: resolved.startupParameters.database ?? resolved.username,
+    [ATTR_SERVER_ADDRESS]: resolved.host,
+    [ATTR_SERVER_PORT]: resolved.port,
+    ...config.spanAttributes
+  })
 
   const client = yield* Client.make({
     driver: "pg",
@@ -381,8 +395,8 @@ const makeImpl = Effect.fnUntraced(function*<R>(
 
   // Routed and traced as a statement is, without the connection wait time.
   const queryTextValues = (sql: string, params?: ReadonlyArray<unknown>) =>
-    Effect.useSpan(Statement.spanName(spanAttributes), { kind: "client" }, (span) =>
-      Effect.withFiber((fiber) => {
+    Effect.withFiber((fiber) =>
+      Effect.useSpan(fiber.getRef(Statement.SpanNameGenerator)(spanAttributes), { kind: "client" }, (span) => {
         for (const [key, value] of spanAttributes) {
           span.attribute(key, value)
         }
@@ -398,7 +412,8 @@ const makeImpl = Effect.fnUntraced(function*<R>(
         return fiber.cache.tracerEnabled && fiber.getRef(Statement.SpanPropagationEnabled)
           ? Effect.provideService(execute, Tracer.ParentSpan, span)
           : execute
-      }))
+      })
+    )
 
   return Object.assign(
     client,
@@ -468,6 +483,12 @@ class ConnectionImpl implements Connection {
     return transformRows
       ? Effect.map(operation, transformRows)
       : operation
+  }
+  executeBatch(statements: ReadonlyArray<readonly [sql: string, params: ReadonlyArray<unknown>]>) {
+    return Effect.map(
+      this.connection.batch(statements.map(([sql, params]) => ({ sql, params }))),
+      (results) => results.map((result) => result.rows)
+    )
   }
   executeStream(
     sql: string,

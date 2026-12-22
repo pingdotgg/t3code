@@ -24,11 +24,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
-import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -55,7 +54,7 @@ const layerCliRuntime = Layer.mergeAll(
   FetchHttpClient.layer,
 );
 const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
+  runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layerCliRuntime));
 
 const makeConfig = (baseDir: string) =>
   Effect.gen(function* () {
@@ -338,53 +337,41 @@ const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixt
   return { baseDir, workspaceRoot, project: project! };
 });
 
-it.effect.each([{ label: "keeps its title", args: [], expectedTitle: undefined, named: false }])(
-  "adding an archived project's folder again unarchives it and $label",
-  ({ args, expectedTitle, named }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-      const kept = { path: NodePath.join(baseDir, "..", "cli-kept"), name: "Kept" };
-      const added = { path: NodePath.join(baseDir, "..", "cli-named"), name: "cli-named" };
-      yield* fs.makeDirectory(kept.path);
-      yield* fs.makeDirectory(added.path);
-      yield* withProjectService(baseDir, (projects) =>
-        projects.update({
-          commandId: CommandId.make("project-cli-archive"),
-          projectId: project.id,
-          archived: true,
+it.effect("adding an archived project's folder again unarchives it and keeps its title", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+    const kept = { path: NodePath.join(baseDir, "..", "cli-kept"), name: "Kept" };
+    yield* fs.makeDirectory(kept.path);
+    yield* withProjectService(baseDir, (projects) =>
+      projects.update({
+        commandId: CommandId.make("project-cli-archive"),
+        projectId: project.id,
+        archived: true,
+        trackedFolders: [kept],
+      }),
+    );
+
+    yield* runCli(["project", "add", workspaceRoot, "--base-dir", baseDir]);
+
+    const projects = (yield* readProjects(baseDir)).projects;
+    assert.deepEqual(
+      projects.map((entry) => ({
+        id: entry.id,
+        title: entry.title,
+        archivedAt: entry.archivedAt,
+        trackedFolders: entry.trackedFolders,
+      })),
+      [
+        {
+          id: project.id,
+          title: project.title,
+          archivedAt: null,
           trackedFolders: [kept],
-        }),
-      );
-
-      yield* runCli([
-        "project",
-        "add",
-        workspaceRoot,
-        ...args,
-        ...(named ? ["--track", kept.path, "--track", added.path] : []),
-        "--base-dir",
-        baseDir,
-      ]);
-
-      const projects = (yield* readProjects(baseDir)).projects;
-      assert.deepEqual(
-        projects.map((entry) => ({
-          id: entry.id,
-          title: entry.title,
-          archivedAt: entry.archivedAt,
-          trackedFolders: entry.trackedFolders,
-        })),
-        [
-          {
-            id: project.id,
-            title: expectedTitle ?? project.title,
-            archivedAt: null,
-            trackedFolders: named ? [kept, added] : [kept],
-          },
-        ],
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+        },
+      ],
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
 
 const makeThreadPersistenceLayer = Effect.fn("ProjectCliTest.makeThreadPersistenceLayer")(
@@ -592,23 +579,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "project lookup with unavailable workspaces",
   (it) => {
-    it.effect.each(["stored path"] as const)(
-      "removes an empty project by %s after its directory is gone",
-      (identifier) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-          yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
-          const target = {
-            id: project.id,
-            "stored path": workspaceRoot,
-            "relative path": NodePath.relative(process.cwd(), workspaceRoot),
-            "path with a trailing separator": `${workspaceRoot}${NodePath.sep}`,
-          }[identifier];
-          yield* runCli(["project", "remove", target, "--base-dir", baseDir]);
-          assert.deepEqual((yield* readProjects(baseDir)).projects, []);
-          assert.isFalse(yield* fs.exists(workspaceRoot));
-        }),
+    it.effect("removes an empty project by stored path after its directory is gone", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { baseDir, workspaceRoot } = yield* makeProjectLookupFixture();
+        yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
+        yield* runCli(["project", "remove", workspaceRoot, "--base-dir", baseDir]);
+        assert.deepEqual((yield* readProjects(baseDir)).projects, []);
+        assert.isFalse(yield* fs.exists(workspaceRoot));
+      }),
     );
   },
 );

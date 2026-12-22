@@ -3,11 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   resetVoiceInputGlobalsForTests,
   resolveTranscriptCommit,
+  resolveVoiceInputState,
   VoiceInputController,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecorder,
 } from "./controller.ts";
+import { msg, mSource } from "gt-i18n";
+import { translatableMessage } from "../errors/translatable.ts";
 import { VoiceTranscriptionError, type PreparedVoiceTranscription } from "./transcription.ts";
 
 function deferred<T>() {
@@ -88,13 +91,17 @@ describe("environment voice input", () => {
     const postProcess = vi.fn(() => null);
     const harness = createHarness({
       getRecordingHandler: () => attach,
+      recordingDurationMillis: () => 1234,
       getTranscriber,
       postProcess,
     });
     await harness.controller.start();
     expect(harness.controller.currentState.phase).toBe("recording");
     await harness.controller.stop();
-    expect(attach).toHaveBeenCalledWith("file:///voice.m4a", { signal: expect.any(AbortSignal) });
+    expect(attach).toHaveBeenCalledWith("file:///voice.m4a", {
+      durationMillis: 1234,
+      signal: expect.any(AbortSignal),
+    });
     expect(getTranscriber).not.toHaveBeenCalled();
     expect(postProcess).not.toHaveBeenCalled();
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
@@ -114,6 +121,33 @@ describe("environment voice input", () => {
       error: "Attachment limit reached.",
       errorAction: "retry",
     });
+  });
+
+  it("commits raw audio in the background while the microphone is still releasing", async () => {
+    const releasing = deferred<void>();
+    const committed = deferred<void>();
+    const releaseRecording = vi.fn(() => releasing.promise);
+    const { controller, deleted } = createHarness({
+      releaseRecording,
+      getRecordingHandler: () => async () => undefined,
+      onDraftCommitted: () => committed.resolve(),
+    });
+    await controller.start();
+    const stopped = controller.stop();
+    controller.appMovedToBackground();
+    await committed.promise;
+    expect(releaseRecording).toHaveBeenCalledOnce();
+    expect(deleted).toEqual([]);
+    expect(controller.currentState.phase).toBe("idle");
+    const next = createHarness();
+    const restarting = next.controller.start();
+    expect(next.controller.currentState.phase).toBe("preparing");
+    releasing.resolve();
+    await stopped;
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+    await restarting;
+    expect(next.controller.currentState.phase).toBe("recording");
+    await next.controller.stop();
   });
 
   it("retries failed batch audio without recording again, then deletes it", async () => {
@@ -222,6 +256,15 @@ describe("environment voice input", () => {
 describe("resolveTranscriptCommit", () => {
   it.each([
     ["Hello", "world", "Hello world"],
+    ["Привет", "мир", "Привет мир"],
+    ["Γεια", "σου", "Γεια σου"],
+    ["שלום", "עולם", "שלום עולם"],
+    ["코드를", "검토해 주세요", "코드를 검토해 주세요"],
+    ["আগে", "কোড দেখো", "আগে কোড দেখো"],
+    ["पहले", "कोड देखो", "पहले कोड देखो"],
+    ["मैं ठीक हूँ।", "आप कैसे हैं", "मैं ठीक हूँ। आप कैसे हैं"],
+    ["مرحبا", "كيف حالك", "مرحبا كيف حالك"],
+    ["كيف حالك؟", "أنا بخير", "كيف حالك؟ أنا بخير"],
     ["你好", "世界", "你好世界"],
   ])(
     "preserves script boundaries with an autodetected language: %s + %s",
@@ -236,7 +279,32 @@ describe("resolveTranscriptCommit", () => {
 
   it.each([
     ["Korean", "코드를", 3, "검토해 주세요", "ko_KR", "코드를 검토해 주세요"],
+    ["Cyrillic after the caret", "мир", 0, "Привет", "auto", "Привет мир"],
+    ["Greek after the caret", "σου", 0, "Γεια", "auto", "Γεια σου"],
+    ["Hebrew after the caret", "עולם", 0, "שלום", "auto", "שלום עולם"],
+    ["Hebrew after a maqaf", "רב־", 3, "לשוני", "auto", "רב־לשוני"],
+    ["Hebrew ending in a maqaf", "לשוני", 0, "רב־", "auto", "רב־לשוני"],
+    ["Korean after the caret", "검토해 주세요", 0, "코드를", "auto", "코드를 검토해 주세요"],
     ["a non-ASCII word after the caret", "Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"],
+    ["Bangla after the caret", "কোডটা", 0, "আগে", "auto", "আগে কোডটা"],
+    ["Hindi after the caret", "कोड देखो", 0, "पहले", "auto", "पहले कोड देखो"],
+    ["Hindi after a double danda", "श्लोक॥", 6, "अगला", "hi-IN", "श्लोक॥ अगला"],
+    ["Arabic after the caret", "كيف حالك", 0, "مرحبا", "auto", "مرحبا كيف حالك"],
+    ["Urdu after a full stop", "ٹھیک ہے۔", 8, "آپ کیسے ہیں", "ur-PK", "ٹھیک ہے۔ آپ کیسے ہیں"],
+    ["Urdu before a full stop", "ٹھیک ۔", 5, "تھا", "auto", "ٹھیک تھا۔"],
+    ["Urdu full stop dictated alone", "ٹھیک ہے", 7, "۔", "auto", "ٹھیک ہے۔"],
+    ["Urdu full stop before a word", "آپ کیسے ہیں", 0, "ٹھیک ہے۔", "auto", "ٹھیک ہے۔ آپ کیسے ہیں"],
+    ["Arabic after a percent sign", "50٪", 3, "من الملفات", "auto", "50٪ من الملفات"],
+    ["after a closing curly quote", "He said “hi”", 12, "then", "en-US", "He said “hi” then"],
+    ["period after a closing curly quote", "He said “hi”", 12, ".", "en-US", "He said “hi”."],
+    ["after an opening Swedish quote", "Han sa: ”", 9, "hej", "sv-SE", "Han sa: ”hej"],
+    ["after an ellipsis", "Wait…", 5, "then", "auto", "Wait… then"],
+    ["before an opening curly quote", "“hi”", 0, "then", "auto", "then “hi”"],
+    ["after a closing guillemet", "«bonjour»", 9, "puis", "fr-FR", "«bonjour» puis"],
+    ["before an opening guillemet", "«bonjour»", 0, "puis", "auto", "puis «bonjour»"],
+    ["after an opening French guillemet", "Il dit «", 8, "bonjour", "fr-FR", "Il dit « bonjour"],
+    ["after an opening Danish guillemet", "Han sagde »", 11, "hej", "da-DK", "Han sagde »hej"],
+    ["before a closing German quote", "„Hallo “", 7, "Welt", "de-DE", "„Hallo Welt“"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
   ])(
     "inserts at a caret with the recorded language's word spacing: %s",
@@ -265,7 +333,20 @@ describe("resolveTranscriptCommit", () => {
       "new text",
       "en-US",
     );
-    expect(result).toMatchObject({ kind: "commit", text: expected });
+    expect(result).toMatchObject({
+      kind: "commit",
+      text: expected,
+      selection: { start: 0, end: 0 },
+    });
+  });
+
+  it("keeps the draft when its whole text was selected as dictation started", () => {
+    const text = "first dictation. second dictation.";
+    const captured = draft({ text, selection: { start: 0, end: text.length } });
+    const result = resolveTranscriptCommit(captured, captured, "third dictation", "en-US");
+    expect(result).toMatchObject({ kind: "commit" });
+    expect(result.kind === "commit" && result.text).toContain(text);
+    expect(result.kind === "commit" && result.text).toContain("third dictation");
   });
 });
 
@@ -280,7 +361,7 @@ describe("VoiceInputController", () => {
 
     const reason = new VoiceTranscriptionError({
       code: "unavailable",
-      message: "This device requires iOS 26 or later.",
+      ...translatableMessage(msg`This device requires ${{ platform: "iOS 26" }} or later.`),
     });
     const configureRecording = vi.fn(async () => undefined);
     const unavailable = createHarness({
@@ -293,6 +374,10 @@ describe("VoiceInputController", () => {
     });
     await unavailable.controller.start();
     expect(unavailable.controller.currentState.error).toBe(reason.message);
+    const presented = resolveVoiceInputState(unavailable.controller.currentState, (message) =>
+      mSource(message, { platform: "iOS 27" }),
+    );
+    expect(presented.error).toBe("This device requires iOS 27 or later.");
     // Environment and web transcribers gate capture on consent checked during preparation.
     expect(configureRecording).not.toHaveBeenCalled();
     expect(unavailable.recorder.record).not.toHaveBeenCalled();
