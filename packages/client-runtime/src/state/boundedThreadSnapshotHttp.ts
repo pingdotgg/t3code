@@ -118,7 +118,7 @@ export const layer: Layer.Layer<
           Effect.catchCause((cause) =>
             Effect.logDebug("Could not load first looks; full pages load as usual.").pipe(
               Effect.annotateLogs({ cause: Cause.pretty(cause) }),
-              Effect.as([]),
+              Effect.as(null),
             ),
           ),
         ),

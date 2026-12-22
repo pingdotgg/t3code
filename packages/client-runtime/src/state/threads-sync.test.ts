@@ -139,7 +139,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly httpSnapshot?: ThreadSnapshotLoadResult;
   /** Answers per load call; the last one repeats. Overrides `httpSnapshot`. */
   readonly httpSnapshots?: readonly ThreadSnapshotLoadResult[];
-  readonly firstLooks?: () => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>;
+  readonly firstLooks?: (
+    updatedAfter: string,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot> | null>;
   /** The test sends the completion marker itself instead of the fake server sending it first. */
   readonly completionMarker?: boolean;
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
@@ -220,7 +222,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     Option.some(PREPARED),
   );
   const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
-    loadFirstLooks: () => options?.firstLooks?.() ?? Effect.succeed([]),
+    loadFirstLooks: (_prepared, updatedAfter) =>
+      options?.firstLooks?.(updatedAfter) ?? Effect.succeed([]),
     load: (_prepared, threadId) =>
       Ref.updateAndGet(loaderCalls, (count) => count + 1).pipe(
         Effect.map((count) =>
@@ -2356,6 +2359,87 @@ describe("EnvironmentThreads", () => {
       yield* TestClock.adjust("100 millis");
       yield* Fiber.join(page);
       expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
+    }),
+  );
+
+  it.effect("asks again for threads that finish together while the client is open", () =>
+    Effect.gen(function* () {
+      const order: string[] = [];
+      const look = (id: ThreadId, minute: number): OrchestrationV2ThreadDetailSnapshot => ({
+        snapshotSequence: 11,
+        firstLook: true,
+        projection: {
+          ...BASE_PROJECTION,
+          // It kept changing for half an hour after it finished, while others were still running.
+          thread: {
+            ...BASE_PROJECTION.thread,
+            id,
+            updatedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 20, 0, minute + 30)),
+          },
+          runs: [
+            {
+              id: RunId.make(`run:${id}`),
+              threadId: id,
+              ordinal: 1,
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              modelSelection: BASE_PROJECTION.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make(`message:${id}`),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 20)),
+              startedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 20)),
+              completedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 20, 0, minute)),
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+        },
+      });
+      const [first, second] = [ThreadId.make("thread:first"), ThreadId.make("thread:second")];
+      const answers = [[], [look(second, 9), look(first, 8)], [], null];
+      const harness = yield* makeHarness({
+        socketSnapshots: true,
+        firstLooks: (updatedAfter) =>
+          Effect.sync(() => {
+            order.push(`looks after ${updatedAfter.slice(14, 16)}`);
+            return answers.shift() ?? null;
+          }),
+      });
+      yield* awaitSubscriptionCount(harness, 1);
+      const threads = yield* harness.threads;
+      const { environmentId } = TARGET;
+      const savePage = (threadId: ThreadId) =>
+        threads
+          .saveLatestPage({ environmentId, threadId })
+          .pipe(Effect.andThen(Effect.sync(() => order.push(threadId))));
+
+      // Nothing to cover until a wake has asked once, and never on a server without the route.
+      yield* savePage(first);
+      yield* threads.saveFirstLooks(environmentId, PREPARED, "2026-06-20T00:05:00.000Z");
+      yield* savePage(second);
+      yield* savePage(first);
+      // Past the server's limit a thread has no look: ask once, then leave the rest to their pages.
+      yield* savePage(first);
+      yield* savePage(second);
+      // Later it asks again, and a failed request is not repeated for the next page either.
+      yield* TestClock.adjust("5 seconds");
+      yield* savePage(first);
+      yield* savePage(second);
+      expect(order).toEqual([
+        first,
+        "looks after 05",
+        "looks after 05",
+        second,
+        first,
+        "looks after 09",
+        first,
+        second,
+        "looks after 09",
+        first,
+        second,
+      ]);
     }),
   );
 

@@ -1935,6 +1935,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
 /** A server too busy to answer first looks must not hold back the full pages for long. */
 const FIRST_LOOKS_WAIT = "3 seconds";
+const FIRST_LOOKS_RETRY_MS = 5_000;
 
 /**
  * Every open thread's live state, synced once per thread and shared by everyone reading it.
@@ -1996,6 +1997,16 @@ const make = Effect.gen(function* () {
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
   const firstLooks = new Map<EnvironmentIdType, Deferred.Deferred<void>>();
+  const covered = new Map<
+    EnvironmentIdType,
+    {
+      /** The newest finish the first looks include. */
+      readonly until: string;
+      /** The threads that have one and whose page follows. */
+      readonly threads: Set<ThreadIdType>;
+    }
+  >();
+  const askAgainAt = new Map<EnvironmentIdType, number>();
   // A resume entry outlives its readers by the idle TTL, so it covers both.
   const isUnheld = (ref: ScopedThreadRef) =>
     activeResumes.get(ref.environmentId)?.has(threadKey(ref)) !== true &&
@@ -2078,6 +2089,48 @@ const make = Effect.gen(function* () {
     // A thread's subscription and its large projection go when its last reader leaves.
     idleTimeToLive: 0,
   });
+  const saveFirstLooks: EnvironmentThreads["Service"]["saveFirstLooks"] = Effect.fn(
+    "EnvironmentThreads.saveFirstLooks",
+  )(function* (environmentId, prepared, updatedAfter) {
+    if (Option.isNone(historyController)) return;
+    const done = yield* Deferred.make<void>();
+    firstLooks.set(environmentId, done);
+    yield* Effect.gen(function* () {
+      const looks = yield* snapshotLoader.loadFirstLooks(prepared, updatedAfter);
+      if (looks === null) {
+        const now = yield* Clock.currentTimeMillis;
+        askAgainAt.set(environmentId, now + FIRST_LOOKS_RETRY_MS);
+        return;
+      }
+      // The newest finish, not the newest update: a finished thread still changes while its look is
+      // built, and a thread that finishes meanwhile must not fall before the next request.
+      const finishes = looks.flatMap(({ projection }) => {
+        const finishedAt = projection.runs.at(-1)?.completedAt;
+        return finishedAt ? [DateTime.formatIso(finishedAt)] : [];
+      });
+      covered.set(environmentId, {
+        until: finishes.reduce((left, right) => (left > right ? left : right), updatedAfter),
+        threads: new Set(looks.map(({ projection }) => projection.thread.id)),
+      });
+      yield* Effect.forEach(
+        looks,
+        (look) =>
+          cache
+            .saveThreadIfNewer(environmentId, look, () =>
+              isUnheld({ environmentId, threadId: look.projection.thread.id }),
+            )
+            .pipe(Effect.ignore({ log: true })),
+        { discard: true },
+      );
+    }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          if (firstLooks.get(environmentId) === done) firstLooks.delete(environmentId);
+          return Deferred.succeed(done, undefined);
+        }),
+      ),
+    );
+  });
   return EnvironmentThreads.of({
     changes: (ref) =>
       Stream.unwrap(Effect.map(RcMap.get(states, threadKey(ref)), SubscriptionRef.changes)),
@@ -2109,8 +2162,36 @@ const make = Effect.gen(function* () {
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
       const loading = firstLooks.get(ref.environmentId);
-      if (loading !== undefined) {
-        yield* Effect.timeoutOption(Deferred.await(loading), FIRST_LOOKS_WAIT);
+      const isLate =
+        loading !== undefined &&
+        Option.isNone(yield* Effect.timeoutOption(Deferred.await(loading), FIRST_LOOKS_WAIT));
+      const looks = covered.get(ref.environmentId);
+      const hasLook = looks?.threads.delete(ref.threadId) === true;
+      // Pages load one at a time, so one request here covers every thread that waits behind this.
+      // Threads past the server's limit have none, so an answer without this one is not repeated
+      // for each of them.
+      if (
+        looks !== undefined &&
+        !hasLook &&
+        !isLate &&
+        (yield* Clock.currentTimeMillis) >= (askAgainAt.get(ref.environmentId) ?? 0)
+      ) {
+        yield* registry
+          .run(
+            ref.environmentId,
+            Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (supervisor) =>
+              Effect.flatMap(SubscriptionRef.get(supervisor.prepared), (prepared) =>
+                Option.isSome(prepared)
+                  ? saveFirstLooks(ref.environmentId, prepared.value, looks.until)
+                  : Effect.void,
+              ),
+            ),
+          )
+          .pipe(Effect.timeoutOption(FIRST_LOOKS_WAIT), Effect.ignore);
+        if (covered.get(ref.environmentId)?.threads.delete(ref.threadId) !== true) {
+          const now = yield* Clock.currentTimeMillis;
+          askAgainAt.set(ref.environmentId, now + FIRST_LOOKS_RETRY_MS);
+        }
       }
       const unheld = () => isUnheld(ref);
       // Without the history controller a client cannot page past a saved bounded window.
@@ -2128,32 +2209,7 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
-    saveFirstLooks: Effect.fn("EnvironmentThreads.saveFirstLooks")(
-      function* (environmentId, prepared, updatedAfter) {
-        if (Option.isNone(historyController)) return;
-        const done = yield* Deferred.make<void>();
-        firstLooks.set(environmentId, done);
-        yield* snapshotLoader.loadFirstLooks(prepared, updatedAfter).pipe(
-          Effect.flatMap(
-            Effect.forEach(
-              (look) =>
-                cache
-                  .saveThreadIfNewer(environmentId, look, () =>
-                    isUnheld({ environmentId, threadId: look.projection.thread.id }),
-                  )
-                  .pipe(Effect.ignore({ log: true })),
-              { discard: true },
-            ),
-          ),
-          Effect.ensuring(
-            Effect.suspend(() => {
-              if (firstLooks.get(environmentId) === done) firstLooks.delete(environmentId);
-              return Deferred.succeed(done, undefined);
-            }),
-          ),
-        );
-      },
-    ),
+    saveFirstLooks,
   });
 });
 
