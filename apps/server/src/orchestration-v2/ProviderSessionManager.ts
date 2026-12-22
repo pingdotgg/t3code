@@ -356,6 +356,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface LiveSessionEntry {
+  readonly openedCwd: string | null;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
@@ -3600,25 +3601,47 @@ export const layerWithOptions = (
                 !existing.supportsMultipleProviderThreads &&
                 existing.attachedThreadIds.has(input.threadId) &&
                 existing.environmentKey !== environmentKey;
+              // An exclusive runtime can capture its launch directory for later native restarts.
+              // Shared sessions may legitimately serve threads in different directories.
+              const workspaceChanged =
+                existing !== undefined &&
+                !existing.supportsMultipleProviderThreads &&
+                existing.attachedThreadIds.has(input.threadId) &&
+                existing.openedCwd !== cwd;
               const isSuperseded =
                 existing?.superseded !== undefined && (yield* Deferred.isDone(existing.superseded));
-              if (existing !== undefined && (isSuperseded || environmentChanged)) {
+              if (
+                existing !== undefined &&
+                (isSuperseded || environmentChanged || workspaceChanged)
+              ) {
                 // A renewed token for the same account waits until background work is done.
                 const keepIf =
-                  !isSuperseded && existing.environmentAccountKey === environmentAccountKey
+                  !isSuperseded &&
+                  !workspaceChanged &&
+                  existing.environmentAccountKey === environmentAccountKey
                     ? existing.runtime.hasPendingBackgroundWork
                     : undefined;
-                // Pins such as a listening dev server must not keep a new turn on a stale catalog.
+                // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
-                  detail: environmentChanged
-                    ? `Provider session ${input.providerSessionId} workspace environment changed.`
-                    : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
+                  detail: workspaceChanged
+                    ? "The thread's working directory changed."
+                    : environmentChanged
+                      ? `Provider session ${input.providerSessionId} workspace environment changed.`
+                      : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
                   ...(keepIf === undefined ? {} : { keepIf }),
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
+                if (workspaceChanged && existing !== undefined) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause:
+                      "The session is still busy in the previous working directory. Retry when the turn finishes.",
+                  });
+                }
               }
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
@@ -3756,6 +3779,7 @@ export const layerWithOptions = (
                 runtime.providerSession.capabilities.sessions
                   .supportsMultipleProviderThreadsPerSession;
               const entry: LiveSessionEntry = {
+                openedCwd: cwd,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
