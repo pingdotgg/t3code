@@ -69,9 +69,12 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   ([`ManagedEndpointRuntime.ts`](../../apps/server/src/cloud/ManagedEndpointRuntime.ts)), and
   clients and the server's outbound requests use their platform's TLS. Signatures are classical.
   Clients sign DPoP proofs with ES256, so replacing it needs every client and server version to
-  follow. Relay and environment JWTs are Ed25519 between the relay and the server
-  ([`relayJwt.ts`](../../packages/shared/src/relayJwt.ts)), so replacing it moves those two
-  together.
+  follow. Relay and environment JWTs are Ed25519 between the relay and the server. Servers can also
+  verify relay tokens signed with ML-DSA-65
+  ([`relayJwt.ts`](../../packages/shared/src/relayJwt.ts)), but the relay does not sign with it yet.
+  An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
+  from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
+  that cannot verify it: they follow it and can then verify nothing.
 - **Connect sessions never renew on the host.** They last an hour and every new one is minted
   through the relay, so unlinking or account changes cut a device off without the host learning
   about them. A device that wants a route independent of the relay pairs directly instead: over its

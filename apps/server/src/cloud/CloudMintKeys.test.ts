@@ -5,6 +5,7 @@ import { RELAY_CLOUD_MINT_KEYS_PATH } from "@t3tools/contracts/relay";
 import {
   RELAY_HEALTH_REQUEST_TYP,
   type RelayMintKey,
+  relayKeyId,
   relayMintKeyFromPem,
   signRelayJwt,
   signRelayKeyManifest,
@@ -15,6 +16,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
+import * as Jwk from "effect/jose/Jwk";
 import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -37,12 +39,20 @@ const keyPair = () => {
   return { ...pair, listed: relayMintKeyFromPem(pair.publicKey) };
 };
 
-// An ML-DSA key in the JOSE `AKP` key type; this build carries it but cannot verify with it.
-const postQuantumKey: RelayMintKey = {
-  kid: "pq-key",
-  alg: "ML-DSA-65",
-  jwk: { kty: "AKP", alg: "ML-DSA-65", pub: "AAAA" },
+// A key of an algorithm this build does not implement; it carries it but cannot verify with it.
+const futureKey: RelayMintKey = {
+  kid: "future-key",
+  alg: "SLH-DSA-SHA2-128s",
+  jwk: { kty: "AKP", alg: "SLH-DSA-SHA2-128s", pub: "AAAA" },
 };
+
+const mlDsaKeyPair = Effect.gen(function* () {
+  const pair = yield* Jwk.generateKeyPair({ algorithm: "ML-DSA-65" });
+  const publicKey = yield* Jwk.importPublic(pair.publicKey, "ML-DSA-65");
+  const { kty, alg, pub } = pair.publicKey as { kty: string; alg: string; pub: string };
+  const listed: RelayMintKey = { kid: yield* relayKeyId(publicKey), alg, jwk: { kty, alg, pub } };
+  return { privateKey: yield* Jwk.importPrivate(pair.privateKey, "ML-DSA-65"), listed };
+});
 
 const crypto = Layer.mergeAll(Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(
   Layer.provide(SecureRandom.layerWebCrypto),
@@ -117,7 +127,7 @@ const makeHost = () => {
   return { relay, store, layer, pin, corruptManifest, stored, secrets };
 };
 
-const proof = (privateKey: string, kid: string | undefined) =>
+const proof = (privateKey: string | Jwk.PrivateKey, kid: string | undefined) =>
   Effect.gen(function* () {
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
     const token = yield* signRelayJwt({
@@ -135,11 +145,11 @@ const proof = (privateKey: string, kid: string | undefined) =>
     });
     return verified._tag;
   });
-const accepts = (privateKey: string, kid: string | undefined) =>
+const accepts = (privateKey: string | Jwk.PrivateKey, kid: string | undefined) =>
   Effect.map(proof(privateKey, kid), (tag) => tag === "Verified");
 
 const manifest = (
-  signer: { readonly privateKey: string },
+  signer: { readonly privateKey: string | Jwk.PrivateKey },
   signerKid: string,
   generation: number,
   keys: ReadonlyArray<RelayMintKey>,
@@ -189,7 +199,7 @@ describe("CloudMintKeys", () => {
         // cannot verify, and drops A.
         host.relay.manifests = [
           yield* manifest(a, keyA.kid, 1, [keyA, keyB]),
-          yield* manifest(b, keyB.kid, 2, [keyB, postQuantumKey]),
+          yield* manifest(b, keyB.kid, 2, [keyB, futureKey]),
         ];
         yield* TestClock.adjust("1 minute");
         expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
@@ -230,6 +240,35 @@ describe("CloudMintKeys", () => {
         expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
       }).pipe(Effect.provide(host.layer()));
     }).pipe(Effect.provide(crypto));
+  });
+
+  it.effect("moves from the pinned Ed25519 key to an ML-DSA one", () => {
+    const host = makeHost();
+    const a = keyPair();
+    return Effect.gen(function* () {
+      const keyA = yield* a.listed;
+      const next = yield* mlDsaKeyPair;
+      const kid = next.listed.kid;
+      yield* host.pin(a.publicKey);
+      host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, next.listed])];
+      expect(yield* accepts(next.privateKey, kid)).toBe(true);
+      expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
+      // The key id picks the key, and the key fixes the algorithm.
+      expect(yield* proof(a.privateKey, kid)).toBe("Rejected");
+
+      // The ML-DSA key then retires the Ed25519 one.
+      host.relay.manifests = [
+        ...host.relay.manifests,
+        yield* manifest(next, kid, 2, [next.listed]),
+      ];
+      yield* TestClock.adjust("25 hours");
+      expect(yield* awaitSignal(host.store, "manifestWritten", accepts(next.privateKey, kid))).toBe(
+        true,
+      );
+      expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
+      expect(yield* accepts(a.privateKey, undefined)).toBe(false);
+      expect(yield* accepts(next.privateKey, kid)).toBe(true);
+    }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
   });
 
   it.effect(
