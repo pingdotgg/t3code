@@ -13,6 +13,7 @@ import {
   type GuestSubmitRequest,
   type OrchestrationV2AppThread,
   type OrchestrationV2CommandOutputFrame,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2GetTurnItemResult,
   type OrchestrationV2ThreadHistoryPage,
@@ -243,7 +244,7 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
 
 /**
  * A guest sees that a file changed, never the text of the change, whatever its status. Nor does a
- * guest learn which of the owner's other threads stopped a run or answered a question.
+ * guest learn which of the owner's other threads stopped a run, answered a question or finished.
  */
 const guestItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
   switch (item.type) {
@@ -259,13 +260,26 @@ const guestItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
       const { answeredBy: _answeredBy, ...shown } = item;
       return shown;
     }
+    case "notification": {
+      const { threads: _threads, ...shown } = item;
+      return shown;
+    }
     default:
       return item;
   }
 };
+/** A notice is on its message as well as on its item. */
+const guestMessage = (
+  message: OrchestrationV2ConversationMessage,
+): OrchestrationV2ConversationMessage => {
+  if (message.notification?.threads === undefined) return message;
+  const { threads: _threads, ...notification } = message.notification;
+  return { ...message, notification };
+};
 /** The live events that carry the thread carry all of it, so what launched it is left out. */
 const guestEvent = (event: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent => {
   if (event.type === "turn-item.updated") return { ...event, payload: guestItem(event.payload) };
+  if (event.type === "message.updated") return { ...event, payload: guestMessage(event.payload) };
   if (!("launchedFrom" in event.payload)) return event;
   const { launchedFrom: _launchedFrom, ...payload } = event.payload;
   return { ...event, payload } as OrchestrationV2DomainEvent;
@@ -679,6 +693,7 @@ const make = Effect.gen(function* () {
       projection: projectThreadProjectionForWire({
         ...snapshot.projection,
         thread: guestThread,
+        messages: snapshot.projection.messages.map(guestMessage),
         turnItems: snapshot.projection.turnItems.map(guestItem),
         visibleTurnItems: snapshot.projection.visibleTurnItems.map(guestRow),
       }),

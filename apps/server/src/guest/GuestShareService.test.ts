@@ -540,6 +540,10 @@ const writeItem = (
         "type" | "status" | "requestId" | "questions" | "answeredBy"
       >
     | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "notification" }>,
+        "type" | "status" | "source" | "outcome" | "summary" | "threads"
+      >
+    | Pick<
         Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
         "type" | "status" | "toolName" | "input" | "output"
       >,
@@ -678,7 +682,7 @@ it.effect("gives the guest a failed edit without the text it tried to write", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("never names the owner's other threads that launched, stopped or answered this one", () =>
+it.effect("never names the owner's other threads behind a launch, stop, answer or notice", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, credential } = yield* shareThread;
     const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
@@ -688,8 +692,15 @@ it.effect("never names the owner's other threads that launched, stopped or answe
       title: "Acquisition talks",
     };
     const eventSink = yield* EventSink.EventSinkV2;
+    const notification = {
+      source: { kind: "delegated_task" as const, taskIds: [] },
+      outcome: "completed" as const,
+      summary: "2 delegated tasks finished",
+      threads: [secret],
+    };
     const writeAll = (id: string) =>
       Effect.gen(function* () {
+        const now = yield* DateTime.now;
         const { thread } = yield* orchestrator.getThreadProjection(threadId);
         yield* eventSink.write({
           events: [
@@ -697,8 +708,29 @@ it.effect("never names the owner's other threads that launched, stopped or answe
               id: EventId.make(`event:${id}:thread`),
               type: "thread.metadata-updated",
               threadId,
-              occurredAt: yield* DateTime.now,
+              occurredAt: now,
               payload: { ...thread, launchedFrom: secret },
+            },
+            {
+              id: EventId.make(`event:${id}:message`),
+              type: "message.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: MessageId.make(`${id}:message`),
+                threadId,
+                runId: yield* ownerRun,
+                nodeId: null,
+                role: "user",
+                text: "Finished",
+                notification,
+                createdBy: "agent",
+                creationSource: "server",
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              },
             },
           ],
         });
@@ -708,26 +740,33 @@ it.effect("never names the owner's other threads that launched, stopped or answe
           message: "Stopped by an agent",
           stoppedBy: secret,
         });
-        return yield* writeItem(`${id}:answer`, {
+        yield* writeItem(`${id}:answer`, {
           type: "user_input_request",
           status: "completed",
           requestId: RuntimeRequestId.make(`${id}:request`),
           questions: [],
           answeredBy: secret,
         });
+        return yield* writeItem(`${id}:notice`, {
+          type: "notification",
+          status: "completed",
+          ...notification,
+        });
       });
-    const answered = yield* writeAll("before");
+    const notice = yield* writeAll("before");
     const events = yield* guestShares.stream(session);
     yield* writeAll("during");
-    const { item } = yield* guestShares.item(session, answered);
+    const { item } = yield* guestShares.item(session, notice);
     yield* orchestrator.dispatch({
       type: "thread.guest-share.close",
       commandId: CommandId.make("close-after-origins"),
       threadId,
     });
     const received = JSON.stringify([item, Array.from(yield* Stream.runCollect(events))]);
-    assert.include(received, "before:stop");
-    assert.include(received, "during:answer");
+    for (const id of ["before", "during"])
+      for (const kind of ["message", "stop", "answer", "notice"])
+        assert.include(received, `"${id}:${kind}"`);
+    assert.notInclude(received, secret.environmentId);
     assert.notInclude(received, secret.threadId);
     assert.notInclude(received, secret.title);
   }).pipe(Effect.provide(layerTest)),
