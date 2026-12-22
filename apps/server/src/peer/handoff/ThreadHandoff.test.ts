@@ -833,8 +833,27 @@ it.live.each([
             ],
           });
         });
-      yield* command("build", "running");
-      yield* command("lint", "running");
+      // A queued message the user takes back leaves a newer, cancelled run behind.
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:laptop-login:queue"),
+        threadId,
+        messageId: MessageId.make("message:laptop-login:queued"),
+        text: "Never mind.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const queued = (yield* a.orchestrator.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.status === "queued",
+      )!;
+      yield* a.orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("command:laptop-login:unqueue"),
+        threadId,
+        runId: queued.id,
+      });
 
       const asked = yield* a.handoff.start({
         threadId,
@@ -843,6 +862,39 @@ it.live.each([
         midTurn: true,
       });
       expect(asked).toMatchObject({ state: "pending", idle: true });
+      // Not a tool call: ending it is no reason to stop the turn.
+      const noticed = yield* DateTime.now;
+      yield* a.sink.write({
+        events: [
+          {
+            type: "turn-item.updated",
+            id: EventId.make("event:laptop-login:notice"),
+            threadId,
+            runId: run.id,
+            occurredAt: noticed,
+            payload: {
+              id: TurnItemId.make("turn-item:laptop-login:notice"),
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 149,
+              status: "completed",
+              title: "Notice",
+              startedAt: noticed,
+              completedAt: noticed,
+              updatedAt: noticed,
+              type: "system_notice",
+              message: "Context was compacted.",
+            },
+          },
+        ],
+      });
+      yield* command("build", "running");
+      yield* command("lint", "running");
       yield* command("lint", "completed");
       const cutShort = yield* Effect.exit(
         a.threads.interruptThread({
@@ -856,7 +908,7 @@ it.live.each([
       expect(cutShort._tag).toBe("Failure");
       const settled = yield* until(a.orchestrator, threadId, (projection) =>
         ending === "refused"
-          ? projection.runs.length > 1
+          ? projection.runs.length > 2
           : projection.thread.handoff?.state === "departed",
       ).pipe(Effect.forkScoped({ startImmediately: true }));
       if (ending === "user-stop") {
@@ -871,6 +923,14 @@ it.live.each([
       }
       const here = yield* Fiber.join(settled);
       expect(here.runs[0]?.status).toBe("interrupted");
+      if (ending !== "user-stop") {
+        const built = here.turnItems.find((item) => item.id.endsWith(":build"))!;
+        const stop = here.turnItems.find((item) => item.type === "run_interrupt_request")!;
+        expect(built.status).toBe("completed");
+        expect(DateTime.toEpochMillis(stop.startedAt!)).toBeGreaterThanOrEqual(
+          DateTime.toEpochMillis(built.completedAt!),
+        );
+      }
       if (ending === "refused") {
         expect(here.thread.handoff?.state).toBe("failed");
         expect(yield* Ref.get(boxTurns)).toHaveLength(0);

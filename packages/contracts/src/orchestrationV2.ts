@@ -784,6 +784,8 @@ export const IDLE_COMPACTION_TEXT = "/compact";
  * missing reason means a person stopped the run. Clients show these defaults translated.
  */
 export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
+/** Auto stopped the run to move its thread. A user's Stop replaces it, and then nothing resumes. */
+export const RUN_STOPPED_TO_MOVE_REASON = "Moving to another machine";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
 
 /** Message IDs of the compactions placement queues before it moves or compacts a thread. */
