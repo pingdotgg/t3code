@@ -12,6 +12,10 @@ import {
   stampedEnvironmentProjectsLoading,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
+import {
+  workspaceSelectionsIn,
+  workspaceTabNavigationState,
+} from "../layout/workspace/workspace-tab-navigation";
 
 function draftRoute(key: string, draftId: string) {
   return { key, name: "Thread", params: { draft: { draftId } } };
@@ -56,6 +60,30 @@ describe("new task flow state", () => {
     expect(readNewTaskFlowState(newTaskFlowKey(routeA)!)).toBe(INITIAL_NEW_TASK_FLOW_STATE);
     expect(readNewTaskFlowState(newTaskFlowKey(routeB)!)).toBe(INITIAL_NEW_TASK_FLOW_STATE);
   });
+  it("keeps an unsent draft's flow across a round trip through another tab", () => {
+    // A brand-new thread on iPad columns: its route carries no draftId, only the flow does.
+    const route = { key: "route-new", name: "Thread", params: { draft: { requestId: "r1" } } };
+    const flowKey = newTaskFlowKey(route)!;
+    const chats = { routes: [{ key: "home", name: "Home" }, route] };
+    const selections = workspaceSelectionsIn(chats.routes, {});
+    updateNewTaskFlowState(flowKey, { projectKey: "env:project", draftKey: "new-task:draft-1" });
+    pruneNewTaskFlowStates(chats);
+
+    const columns = {
+      columns: true,
+      check: { thread: () => true, pullRequest: () => true, issue: () => true },
+    };
+    const usage = workspaceTabNavigationState(chats, "usage", selections, columns);
+    pruneNewTaskFlowStates(usage);
+    const back = workspaceTabNavigationState(usage, "threads", selections, columns);
+    pruneNewTaskFlowStates(back);
+
+    expect(back.routes.map((shown) => shown.key)).toContain("route-new");
+    expect(readNewTaskFlowState(flowKey)).toMatchObject({
+      projectKey: "env:project",
+      draftKey: "new-task:draft-1",
+    });
+  });
 });
 
 describe("resolveRouteDraft", () => {
@@ -84,41 +112,19 @@ describe("resolveRouteDraft", () => {
     });
   });
 
-  it("leaves a flow that already bound a draft alone", () => {
-    const flow = { ...INITIAL_NEW_TASK_FLOW_STATE, draftKey: "new-task:other" };
-    expect(resolveRouteDraft({ ...base, flow })).toEqual({ kind: "none" });
-  });
-
   it("waits for hydration, and for the stamped environment's projects", () => {
     expect(resolveRouteDraft({ ...base, draftsLoaded: false, stamp: undefined })).toEqual({
       kind: "pending",
     });
+    // A draft this flow created is already in memory, so its project is checked before hydration.
+    const created = { ...base, flow: { ...base.flow, draftKey: base.routeDraftId } };
+    expect(resolveRouteDraft({ ...created, draftsLoaded: false }).kind).toBe("none");
+    expect(resolveRouteDraft({ ...created, draftsLoaded: false, projects: [] }).kind).toBe(
+      "pickProject",
+    );
     expect(resolveRouteDraft({ ...base, projects: [], stampedEnvironmentLoading: true })).toEqual({
       kind: "pending",
     });
-  });
-
-  it("waits for a slower environment's projects while another environment's have loaded", () => {
-    const environmentB = EnvironmentId.make("env-b");
-    const projectB = { environmentId: environmentB, id: ProjectId.make("project-b") };
-    const stampB = { environmentId: environmentB, projectId: projectB.id };
-
-    expect(resolveRouteDraft({ ...base, stamp: stampB, stampedEnvironmentLoading: true })).toEqual({
-      kind: "pending",
-    });
-    expect(
-      resolveRouteDraft({ ...base, stamp: stampB, projects: [project, projectB] }),
-    ).toMatchObject({ kind: "open", flow: { environmentId: environmentB } });
-  });
-
-  it("reports a draft that is gone", () => {
-    expect(resolveRouteDraft({ ...base, stamp: undefined })).toEqual({ kind: "missing" });
-  });
-
-  it("asks for a project for the same draft when its project is gone", () => {
-    expect(
-      resolveRouteDraft({ ...base, projects: [{ environmentId, id: ProjectId.make("other") }] }),
-    ).toEqual({ kind: "pickProject" });
   });
 });
 

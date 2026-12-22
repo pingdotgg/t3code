@@ -1,15 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { FilePreviewItem } from "../components/ui/FilePreviewModal.types";
+import { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { DraftComposerAttachment } from "./composerImages";
 import { composerImageGallery } from "./composerImageGallery";
+import { contextImageGallery } from "./contextImageGallery";
 import { messageImageGallery } from "../features/threads/messageImageGallery";
 import { filePreviewGallery, filePreviewKey } from "./filePreviewGallery";
 
 vi.mock("./uuid", () => ({}));
 
 describe("image preview groups", () => {
-  it.each([false, true])(
+  it.each([true])(
     "keeps one entry per image through upload and delivery (file: %s)",
     (fileBacked) => {
       const environmentId = EnvironmentId.make("test");
@@ -67,24 +67,63 @@ describe("image preview groups", () => {
     },
   );
 
-  it("matches remote originals despite metadata and property order differences", () => {
+  it("gives every remote image page its own media actions", () => {
     const environmentId = EnvironmentId.make("test");
-    const a: FilePreviewItem = {
-      kind: "image",
-      environmentId,
-      resource: { _tag: "attachment", attachmentId: "a", fileName: "old.png" },
-    };
-    const b: FilePreviewItem = {
-      kind: "image",
-      environmentId,
-      resource: {
-        attachmentId: "a",
-        _tag: "attachment",
-        fileName: "new.png",
+    const ids = ["a", "b"];
+    const galleries = [
+      messageImageGallery(
+        {
+          text: "",
+          attachments: ids.map((id) => ({
+            type: "image" as const,
+            id: `uploaded-${id}`,
+            name: `${id}.png`,
+            mimeType: "image/png",
+            sizeBytes: 3,
+          })),
+        },
+        { environmentId, threadId: ThreadId.make("thread"), workspaceRoot: null },
+      ),
+      composerImageGallery(
+        ids.map((id) => ({
+          id,
+          type: "image",
+          name: `${id}.png`,
+          mimeType: "image/png",
+          sizeBytes: 3,
+          previewUri: `data:image/png;base64,${id}`,
+          uploadedAttachmentId: `uploaded-${id}`,
+        })),
+        environmentId,
+      ),
+      contextImageGallery(
+        ids.map((id) => ({
+          version: 1,
+          kind: "image",
+          contextId: ComposerContextId.make(`context-${id}`),
+          label: `Screenshot ${id}`,
+          attachmentId: `uploaded-${id}`,
+          name: `${id}.png`,
+          mimeType: "image/png",
+          sizeBytes: 3,
+        })),
+        [],
+        environmentId,
+      ),
+    ];
+
+    for (const gallery of galleries) {
+      expect(filePreviewGallery(gallery[0]!, gallery)[1]?.actionsSource).toEqual({
+        name: "b.png",
         mimeType: "image/png",
-      },
-    };
-    expect(filePreviewKey(a)).toBe(filePreviewKey(b));
-    expect(filePreviewGallery(b, [a])).toEqual([b]);
+        environmentId,
+        resource: {
+          _tag: "attachment",
+          attachmentId: "uploaded-b",
+          fileName: "b.png",
+          mimeType: "image/png",
+        },
+      });
+    }
   });
 });

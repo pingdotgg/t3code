@@ -1,14 +1,23 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  MarkedText,
+  messageFromError,
+  translatableMessage,
+  translatableError,
+} from "@t3tools/client-runtime/errors";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Dialog from "../components/ui/Dialog";
 import { msg, useMessages } from "gt-react-native";
-import { m } from "../i18n/messages";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
-import { filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
+import {
+  isFilePreviewDecodeError,
+  filePreviewKind,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+} from "@t3tools/shared/filePreview";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import * as Effect from "effect/Effect";
@@ -48,7 +57,7 @@ async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
       key.environmentId === null
         ? null
         : await refreshAssetUrl(key.environmentId, key.resource, signal).catch(() => null);
-    if (!refreshed) throw new Error(m(msg("Reconnect to this environment and try again.")));
+    if (!refreshed) throw translatableError(msg("Reconnect to this environment and try again."));
     target = refreshed;
   }
   const response = await fetch(target, {
@@ -65,26 +74,29 @@ class AttachmentTextReadError extends Schema.TaggedError<AttachmentTextReadError
   "AttachmentTextReadError",
   {
     message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
     cause: Schema.Defect(),
   },
 ) {}
 
 // Plain-object keys compare structurally (Effect `Equal`/`Hash`). Unmounting the
 // last reader interrupts the read, which aborts the fetch.
-const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
+export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
   Atom.make(
     Effect.tryPromise({
       try: (signal) => readAttachmentText(key, signal),
       catch: (cause) =>
         new AttachmentTextReadError({
-          message: errorDisplayMessage(cause, m) ?? m(msg("Could not read this file.")),
+          ...(cause instanceof Error
+            ? messageFromError(cause)
+            : translatableMessage(msg("Could not read this file."))),
           cause,
         }),
     }),
   ).pipe(Atom.withLabel("attachment-text")),
 );
 
-const noAttachmentText = Atom.make(
+export const noAttachmentText = Atom.make(
   AsyncResult.initial<{ text: string; truncated: boolean }, AttachmentTextReadError>(),
 ).pipe(Atom.withLabel("attachment-text:none"));
 
@@ -98,7 +110,11 @@ export function useAttachmentDocument(input: {
   readonly attachment: FileBackedComposerAttachment | null;
 }) {
   const resolve = useMessages();
-  const kind = filePreviewKind(input, { richDocuments: false });
+  const richKind = filePreviewKind(input);
+  const kind =
+    richKind === "epub" && !input.attachment && input.environmentId
+      ? "epub"
+      : filePreviewKind(input, { richDocuments: false });
   const delimiter = filePreviewDelimiter(input);
   const shareController = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight attachment share download when the component unmounts
@@ -136,11 +152,16 @@ export function useAttachmentDocument(input: {
       : noAttachmentText,
   );
   const content = AsyncResult.isSuccess(text) ? text.value : null;
-  const contentError = AsyncResult.isFailure(text)
-    ? (Option.getOrNull(AsyncResult.error(text))?.message ??
-      resolve(msg("Could not read this file.")))
-    : null;
-  const table = content && delimiter ? parseDelimitedPreview(content.text, delimiter) : null;
+  const readError = Option.getOrNull(AsyncResult.error(text));
+  const openNative = needsText && isFilePreviewDecodeError(readError?.cause);
+  const contentError =
+    readError && !openNative
+      ? (errorDisplayMessage(readError, resolve) ?? resolve(msg("Could not read this file.")))
+      : null;
+  const table =
+    content && delimiter
+      ? parseDelimitedPreview(content.text, delimiter, { inputComplete: !content.truncated })
+      : null;
   const presentation = attachmentDocumentPresentation({
     kind,
     hasTable: table !== null,
@@ -149,9 +170,10 @@ export function useAttachmentDocument(input: {
   });
   const error = attachment
     ? localPreview.error &&
-      (localPreview.error.message || resolve(msg("The local file is unavailable.")))
+      (errorDisplayMessage(localPreview.error, resolve) ??
+        resolve(msg("The local file is unavailable.")))
     : AsyncResult.isFailure(remote)
-      ? (Option.getOrNull(AsyncResult.error(remote))?.message ??
+      ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(remote)), resolve) ??
         resolve(msg("The attachment is unavailable.")))
       : null;
   const share = async () => {
@@ -173,13 +195,13 @@ export function useAttachmentDocument(input: {
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
-        m(msg("Could not share file")),
-        errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
+        resolve(msg("Could not share file")),
+        errorDisplayMessage(cause, resolve) ?? resolve(msg("Please try again.")),
       );
     }
   };
   return {
-    kind,
+    kind: openNative ? ("unsupported" as const) : kind,
     ...presentation,
     uri,
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
@@ -187,7 +209,7 @@ export function useAttachmentDocument(input: {
     content,
     table,
     error: error ?? contentError,
-    needsText,
+    needsText: needsText && !openNative,
     rendered,
     setRendered,
     revision,

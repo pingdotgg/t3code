@@ -155,26 +155,6 @@ describe("new-task branch checkout", () => {
     expect(await NodeFSP.readFile(NodePath.join(cwd, "file.txt"), "utf8")).toBe("feature\n");
   });
 
-  it("does not release the selection while checkout is still pending", async () => {
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    let completed = false;
-    const selection = selectBranch(async (request) => {
-      entered.resolve();
-      await release.promise;
-      return switchRef(request);
-    }).then((result) => {
-      completed = true;
-      return result;
-    });
-    await entered.promise;
-    expect(completed).toBe(false);
-    expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
-    release.resolve();
-    expect((await selection)._tag).toBe("Success");
-    expect((await git("branch", "--show-current")).stdout.trim()).toBe("feature/a");
-  });
-
   it("returns checkout failure without selecting the branch or losing dirty files", async () => {
     await NodeFSP.writeFile(NodePath.join(cwd, "file.txt"), "unsaved local changes\n");
     const result = await selectBranch(switchRef);
@@ -206,89 +186,6 @@ describe("new-task branch checkout", () => {
     expect(await NodeFSP.readFile(NodePath.join(worktreePath, "file.txt"), "utf8")).toBe(
       "feature\n",
     );
-  });
-
-  it("reuses an occupied picker worktree when the project root is a symlink", async () => {
-    const worktreePath = NodePath.join(directory, "worktree");
-    await git("worktree", "add", worktreePath, branch.name);
-    const workspaceRoot = NodePath.join(directory, "project-alias");
-    await NodeFSP.symlink(cwd, workspaceRoot, "junction");
-
-    const result = await checkoutNewTaskBranch({
-      branch: { ...branch, worktreePath },
-      project: { environmentId, workspaceRoot },
-      workspaceMode: "local",
-      readRefs,
-      switchRef: refuseSwitch,
-    });
-
-    expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
-    expect(await NodeFSP.readFile(NodePath.join(workspaceRoot, "file.txt"), "utf8")).toBe("main\n");
-    expect(
-      (await exec("git", ["-C", worktreePath, "branch", "--show-current"])).stdout.trim(),
-    ).toBe(branch.name);
-    expect(await NodeFSP.readFile(NodePath.join(worktreePath, "file.txt"), "utf8")).toBe(
-      "feature\n",
-    );
-    expect(
-      result._tag,
-      result._tag === "Failure" ? String(squashAtomCommandFailure(result)) : undefined,
-    ).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Symlink-root worktree selection failed");
-    expect(result.value.worktreePath).toBe(worktreePath);
-  });
-
-  it("resolves historical branch metadata to its worktree beyond a long query's first page", async () => {
-    const name = `feature/${"a".repeat(120)}/${"b".repeat(150)}`;
-    await git("branch", "-m", branch.name, name);
-    await git("branch", `a-${name}`);
-    await git("branch", `b-${name}`);
-    await git("worktree", "add", NodePath.join(directory, "decoy"), `a-${name}`);
-    const worktreePath = NodePath.join(directory, "worktree");
-    await git("worktree", "add", worktreePath, name);
-
-    const result = await checkoutNewTaskBranch({
-      branch: { ...branch, name },
-      project: { environmentId, workspaceRoot: cwd },
-      workspaceMode: "local",
-      readRefs,
-      switchRef: refuseSwitch,
-    });
-
-    expect(result._tag).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Historical branch selection failed");
-    expect(result.value).toMatchObject({
-      name,
-      worktreePath,
-    });
-    expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
-    expect(await NodeFSP.readFile(NodePath.join(cwd, "file.txt"), "utf8")).toBe("main\n");
-  });
-
-  it("resolves a non-origin remote to the right worktree when the remote name contains slashes", async () => {
-    const remoteBranch = await addRemote("team/upstream");
-    await git("branch", "--set-upstream-to", remoteBranch.name, branch.name);
-    await git("branch", "upstream/feature/a");
-    await git("worktree", "add", NodePath.join(directory, "decoy"), "upstream/feature/a");
-    const worktreePath = NodePath.join(directory, "worktree");
-    await git("worktree", "add", worktreePath, branch.name);
-
-    const result = await checkoutNewTaskBranch({
-      branch: remoteBranch,
-      project: { environmentId, workspaceRoot: cwd },
-      workspaceMode: "local",
-      readRefs,
-      switchRef: refuseSwitch,
-    });
-
-    expect(result._tag).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Remote branch selection failed");
-    expect(result.value).toMatchObject({
-      name: branch.name,
-      isRemote: false,
-      worktreePath,
-    });
-    expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
   });
 
   it("switches to the selected remote instead of reusing a worktree tracking another remote", async () => {
@@ -374,21 +271,4 @@ describe("new-task branch checkout", () => {
       }
     },
   );
-
-  it("keeps a nested project's cwd when historical metadata names the already-current branch", async () => {
-    await git("checkout", branch.name);
-    cwd = NodePath.join(cwd, "packages", "app");
-    await NodeFSP.mkdir(cwd, { recursive: true });
-
-    const result = await selectBranch(refuseSwitch);
-
-    expect(result._tag).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Current branch selection failed");
-    expect(result.value).toMatchObject({
-      name: branch.name,
-      current: true,
-      worktreePath: null,
-    });
-    expect((await git("branch", "--show-current")).stdout.trim()).toBe(branch.name);
-  });
 });

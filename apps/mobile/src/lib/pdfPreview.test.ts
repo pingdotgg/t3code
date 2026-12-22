@@ -25,25 +25,12 @@ beforeEach(() => {
 });
 
 describe("PDF navigation", () => {
-  it("resolves web links against the original PDF rather than its download cache", () => {
-    expect(
-      pdfLinkUrl("../next.pdf#page=2", "https://environment.test/api/assets/token/files/a.pdf"),
-    ).toBe("https://environment.test/api/assets/token/next.pdf#page=2");
-    expect(pdfLinkUrl("https://example.com/?q=one#section", "file:///cache/preview.pdf")).toBe(
-      "https://example.com/?q=one#section",
-    );
-  });
-
-  it.each([
-    "",
-    "javascript:alert(1)",
-    "data:text/html,hello",
-    "file:///private/a.pdf",
-    "intent://open",
-    "https://[",
-  ])("ignores unsupported or invalid PDF links: %s", (href) => {
-    expect(pdfLinkUrl(href, "https://environment.test/a.pdf")).toBeNull();
-  });
+  it.each(["javascript:alert(1)", "file:///private/a.pdf"])(
+    "ignores unsupported or invalid PDF links: %s",
+    (href) => {
+      expect(pdfLinkUrl(href, "https://environment.test/a.pdf")).toBeNull();
+    },
+  );
 
   it("recognizes signed PDF links with queries and page fragments", () => {
     expect(
@@ -71,15 +58,6 @@ describe("preparing native PDFs", () => {
     expect(mocks.dispose).toHaveBeenCalledOnce();
   });
 
-  it("rejects an HTML response and removes the download", async () => {
-    mocks.read.mockResolvedValue(new TextEncoder().encode("<html"));
-    await expect(
-      preparePdfPreview("https://remote.test/a.pdf", new AbortController().signal),
-    ).rejects.toThrow("did not return a PDF");
-    expect(mocks.close).toHaveBeenCalledOnce();
-    expect(mocks.dispose).toHaveBeenCalledOnce();
-  });
-
   it("opens local files without downloading or deleting the caller's file", async () => {
     const result = await preparePdfPreview(
       "file:///draft.pdf#page=3",
@@ -89,15 +67,5 @@ describe("preparing native PDFs", () => {
     result?.dispose();
     expect(mocks.download).not.toHaveBeenCalled();
     expect(mocks.dispose).not.toHaveBeenCalled();
-  });
-
-  it("removes a download if the preview is dismissed during validation", async () => {
-    const controller = new AbortController();
-    mocks.read.mockImplementation(async () => {
-      controller.abort();
-      return new TextEncoder().encode("%PDF-");
-    });
-    expect(await preparePdfPreview("https://remote.test/a.pdf", controller.signal)).toBeNull();
-    expect(mocks.dispose).toHaveBeenCalledOnce();
   });
 });

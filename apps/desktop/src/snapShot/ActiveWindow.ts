@@ -1,10 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This platform boundary asks the OS for its foreground window with Node.
+// oxlint-disable effecttsgo/node-builtin-import -- This platform boundary asks the OS for its foreground window with Node.
 
 import * as NodeChildProcess from "node:child_process";
 
 import * as Schema from "effect/Schema";
 
+import { JXA_STDIN_ARGS, sendJxaScript } from "../electron/MacJxa.ts";
 import { loadWindowsForegroundApi } from "../electron/WindowsForeground.ts";
+import macLookupScript from "./activeWindow.jxa.js?raw";
 
 /** id is CGWindowNumber on macOS or HWND on Windows, matching the capture backend. */
 export type ActiveWindow = {
@@ -28,6 +30,11 @@ export type ActiveWindow = {
 const MAC_LOOKUP_TIMEOUT_MS = 5_000;
 
 const MAC_HELPER_STRIP_MAX_THICKNESS_RATIO = 0.25;
+// During a ScreenCaptureKit window share macOS adds a titled sharing indicator (66x20 or 31x20)
+// to the shared app's own window list, in front of the window being shared.
+const MAC_SHARING_INDICATOR_TITLE = "Window";
+const MAC_SHARING_INDICATOR_MAX_WIDTH = 100;
+const MAC_SHARING_INDICATOR_MAX_HEIGHT = 28;
 
 const MacActiveWindowLookup = Schema.Struct({
   owner: Schema.Struct({
@@ -54,58 +61,18 @@ const decodeMacActiveWindowLookup = Schema.decodeUnknownSync(
   Schema.fromJsonString(MacActiveWindowLookup),
 );
 
-const MAC_LOOKUP_SCRIPT = `
-ObjC.import("CoreGraphics");
-ObjC.import("AppKit");
-function run() {
-  const app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
-  if (app.isNil()) return "";
-  const pid = app.processIdentifier;
-  let ownerName = String(app.localizedName.js || "");
-  const list = $.CGWindowListCopyWindowInfo(
-    $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements,
-    $.kCGNullWindowID,
-  );
-  $.CFMakeCollectable(list);
-  const count = $.CFArrayGetCount(list);
-  const windows = [];
-  for (let i = 0; i < count; i++) {
-    const w = ObjC.castRefToObject($.CFArrayGetValueAtIndex(list, i));
-    if (w.objectForKey("kCGWindowOwnerPID").js !== pid) continue;
-    if (w.objectForKey("kCGWindowLayer").js !== 0) continue;
-    if (!ownerName) {
-      ownerName = String(ObjC.unwrap(w.objectForKey("kCGWindowOwnerName")) || "");
-    }
-    const b = ObjC.deepUnwrap(w.objectForKey("kCGWindowBounds"));
-    windows.push({
-      id: w.objectForKey("kCGWindowNumber").js,
-      title: String(ObjC.unwrap(w.objectForKey("kCGWindowName")) || ""),
-      bounds: { x: b.X, y: b.Y, width: b.Width, height: b.Height },
-      alpha: w.objectForKey("kCGWindowAlpha").js,
-    });
-  }
-  return JSON.stringify({
-    owner: {
-      name: ownerName,
-      processId: pid,
-      path: String(app.bundleURL.path.js || ""),
-      bundleId: String(app.bundleIdentifier.js || ""),
-    },
-    windows,
-  });
-}`;
-
 function runMacLookup(): Promise<string> {
   return new Promise((resolve, reject) => {
-    NodeChildProcess.execFile(
+    const child = NodeChildProcess.execFile(
       "/usr/bin/osascript",
-      ["-l", "JavaScript", "-e", MAC_LOOKUP_SCRIPT],
+      JXA_STDIN_ARGS,
       { timeout: MAC_LOOKUP_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
       (error, stdout) => {
         if (error) reject(error);
         else resolve(stdout);
       },
     );
+    sendJxaScript(child.stdin, macLookupScript);
   });
 }
 
@@ -118,6 +85,13 @@ async function macActiveWindow(): Promise<ActiveWindow | undefined> {
   );
   // Helpers belong to the content behind them, which may not be the app's largest window.
   const window = visible.find((candidate, index) => {
+    if (
+      candidate.title === MAC_SHARING_INDICATOR_TITLE &&
+      candidate.bounds.width < MAC_SHARING_INDICATOR_MAX_WIDTH &&
+      candidate.bounds.height < MAC_SHARING_INDICATOR_MAX_HEIGHT
+    ) {
+      return false;
+    }
     if (candidate.title.trim() !== "") return true;
     const bounds = candidate.bounds;
     return !visible.some((reference, referenceIndex) => {

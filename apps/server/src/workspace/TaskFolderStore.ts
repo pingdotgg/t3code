@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 /**
  * The record of each task folder. Reads live here so the services that only need to know where a
@@ -32,6 +33,18 @@ const TaskFolderRow = Schema.Struct({
   projectPath: Schema.String,
   projectIsWorktree: Schema.BooleanFromBit,
   repositories: Schema.fromJsonString(Schema.Array(TaskFolderRepository)),
+  baseBranch: Schema.NullOr(Schema.String),
+});
+
+const toTaskFolder = (row: typeof TaskFolderRow.Type): TaskFolder => ({
+  root: row.root,
+  projectId: row.projectId,
+  projectRoot: row.projectRoot,
+  anchor: row.anchor,
+  projectPath: row.projectPath,
+  projectIsWorktree: row.projectIsWorktree,
+  repositories: row.repositories,
+  ...(row.baseBranch ? { baseBranch: row.baseBranch } : {}),
 });
 
 const make = Effect.gen(function* () {
@@ -67,7 +80,8 @@ const make = Effect.gen(function* () {
     anchor,
     project_path AS "projectPath",
     project_is_worktree AS "projectIsWorktree",
-    repositories_json AS "repositories"
+    repositories_json AS "repositories",
+    base_branch AS "baseBranch"
   `;
 
   // Both spellings on both sides: a worktrees directory reached through a symlink is stored as
@@ -89,6 +103,25 @@ const make = Effect.gen(function* () {
     execute: () => sql`SELECT ${selectColumns} FROM task_folders ORDER BY root`,
   });
 
+  // Every send looks a folder up, so lookups use a reader (or, usually, a cached empty table) instead
+  // of queuing behind event commits. A lookup that finds one of our writes queued keeps the writer,
+  // and a probe overlapping a write never caches. Relies on this store being the only writer of
+  // task_folders, outside transactions.
+  const hasAny = sql`SELECT 1 FROM task_folders LIMIT 1`;
+  let pendingWrites = 0;
+  let epoch = 0;
+  let empty: boolean | undefined;
+  const writing = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        empty = undefined;
+        epoch++;
+        pendingWrites++;
+      }),
+      () => effect,
+      () => Effect.sync(() => pendingWrites--),
+    );
+
   const encodeRepositories = Schema.encodeEffect(
     Schema.fromJsonString(Schema.Array(TaskFolderRepository)),
   );
@@ -97,44 +130,63 @@ const make = Effect.gen(function* () {
     "TaskFolderStore.findContaining",
   )(function* (target) {
     if (!path.isAbsolute(target)) return null;
+    if (pendingWrites === 0) {
+      if (empty === undefined) {
+        const at = epoch;
+        const rows = yield* NodeSqliteClient.readOnly(hasAny).pipe(Effect.mapError(failed));
+        if (at === epoch && pendingWrites === 0) empty = rows.length === 0;
+      }
+      if (empty) return null;
+    }
     const named = path.resolve(target);
     const candidates = [
       ...new Set([...ancestors(named), ...ancestors(yield* realLocation(named))]),
     ];
-    const rows = yield* findRows(candidates).pipe(Effect.mapError(failed));
-    return rows[0] ?? null;
+    const query = findRows(candidates);
+    const rows = yield* (pendingWrites === 0 ? NodeSqliteClient.readOnly(query) : query).pipe(
+      Effect.mapError(failed),
+    );
+    const row = rows[0];
+    return row === undefined ? null : toTaskFolder(row);
   });
 
-  const put: TaskFolderStore["Service"]["put"] = Effect.fn("TaskFolderStore.put")(function* (
-    taskFolder,
-  ) {
-    const repositories = yield* encodeRepositories(taskFolder.repositories);
-    const realRoot = yield* realLocation(taskFolder.root);
-    const createdAt = DateTime.formatIso(yield* DateTime.now);
-    yield* sql`
+  const put: TaskFolderStore["Service"]["put"] = Effect.fn("TaskFolderStore.put")(
+    function* (taskFolder) {
+      const repositories = yield* encodeRepositories(taskFolder.repositories);
+      const realRoot = yield* realLocation(taskFolder.root);
+      const baseBranch = taskFolder.baseBranch || null;
+      const createdAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
         INSERT INTO task_folders (
           root, real_root, project_id, project_root, anchor, project_path,
-          project_is_worktree, repositories_json, created_at
+          project_is_worktree, repositories_json, base_branch, created_at
         ) VALUES (
           ${taskFolder.root}, ${realRoot}, ${taskFolder.projectId}, ${taskFolder.projectRoot},
           ${taskFolder.anchor}, ${taskFolder.projectPath},
-          ${taskFolder.projectIsWorktree ? 1 : 0}, ${repositories}, ${createdAt}
+          ${taskFolder.projectIsWorktree ? 1 : 0}, ${repositories}, ${baseBranch}, ${createdAt}
         )
         ON CONFLICT (root) DO UPDATE SET
           real_root = excluded.real_root,
           project_path = excluded.project_path,
           project_is_worktree = excluded.project_is_worktree,
-          repositories_json = excluded.repositories_json
+          repositories_json = excluded.repositories_json,
+          base_branch = excluded.base_branch
       `;
-  }, Effect.mapError(failed));
+    },
+    Effect.mapError(failed),
+    writing,
+  );
 
   return TaskFolderStore.of({
     findContaining,
-    list: listRows(undefined).pipe(Effect.mapError(failed)),
+    list: listRows(undefined).pipe(
+      Effect.map((rows) => rows.map(toTaskFolder)),
+      Effect.mapError(failed),
+    ),
     put,
     remove: Effect.fn("TaskFolderStore.remove")(function* (root) {
       yield* sql`DELETE FROM task_folders WHERE root = ${root}`.pipe(Effect.mapError(failed));
-    }),
+    }, writing),
   });
 });
 

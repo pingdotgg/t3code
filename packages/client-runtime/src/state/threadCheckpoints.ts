@@ -9,11 +9,34 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { needsWorkspaceBasenameLookup } from "../workspaceBasenameLookup.ts";
 import {
-  changedFileTotals,
   deriveTurnRepositoryChanges,
+  isRelativePathInsideFolder,
+  repositoryCheckpointScopeIds,
+  repositoryFilePath,
   type TurnRepositoryChanges,
 } from "./threadRepositories.ts";
+
+export function findRevertCheckpoint(
+  projection:
+    | Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">
+    | null
+    | undefined,
+  turnCount: number | undefined,
+) {
+  if (projection == null || turnCount === undefined) return undefined;
+  const repositories = repositoryCheckpointScopeIds(projection.checkpointScopes);
+  return projection.checkpoints.findLast(
+    (checkpoint) =>
+      !repositories.has(checkpoint.scopeId) &&
+      checkpoint.status !== "stale" &&
+      (checkpoint.appRunOrdinal === turnCount ||
+        (checkpoint.appRunOrdinal === null &&
+          checkpoint.ordinalWithinScope === turnCount &&
+          (turnCount === 0 || checkpoint.conversationOnly === true))),
+  );
+}
 
 export interface ThreadCheckpointSummary {
   readonly checkpointId?: CheckpointId;
@@ -22,7 +45,7 @@ export interface ThreadCheckpointSummary {
   readonly checkpointTurnCount: number;
   readonly checkpointRef: CheckpointRef;
   readonly status: "ready" | "missing" | "error" | "stale";
-  /** A prefix of the changed files when `filesTotal` is set; see `checkpointFileTotals`. */
+  /** A prefix of the changed files when `filesTotal` is set; see `changedFileTotals`. */
   readonly files: ReadonlyArray<{
     readonly path: string;
     readonly kind: string;
@@ -53,7 +76,13 @@ export function deriveThreadCheckpointSummaries(
   let assistantMessageIdsByRun: Map<RunId, MessageId | null | undefined> | undefined;
   let nextMessageIndex = -1;
   return projection.checkpoints.flatMap((checkpoint) => {
-    if (checkpoint.appRunOrdinal === null || checkpoint.runId === null) return [];
+    // A revert keeps the checkpoints of the turns it discarded, marked stale.
+    if (
+      checkpoint.appRunOrdinal === null ||
+      checkpoint.runId === null ||
+      checkpoint.status === "stale"
+    )
+      return [];
     const messages = projection.messages;
     if (assistantMessageIdsByRun === undefined) {
       assistantMessageIdsByRun = new Map();
@@ -98,9 +127,79 @@ export function deriveThreadCheckpointSummaries(
   });
 }
 
-/** The thread folder's own totals; `turnChanges` adds the repositories. */
-export function checkpointFileTotals(
-  checkpoint: Pick<ThreadCheckpointSummary, "files" | "filesTotal">,
-): OrchestrationV2CheckpointFileTotals {
-  return changedFileTotals(checkpoint);
+interface ChangedPaths {
+  readonly paths: ReadonlySet<string>;
+  /** A turn that lists only some of its files can hide another file with the same name. */
+  readonly truncated: boolean;
+}
+
+// Every file link in every mounted reply asks; a checkpoint summary never changes once it lands.
+const changedPathsBySummary = new WeakMap<object, ChangedPaths>();
+
+function changedPathsOf(
+  summary: Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
+    readonly repositories?: ReadonlyArray<
+      Pick<TurnRepositoryChanges, "cwd" | "relativePath" | "files" | "filesTotal">
+    >;
+  },
+): ChangedPaths {
+  const cached = changedPathsBySummary.get(summary);
+  if (cached !== undefined) return cached;
+  // Links resolve in the thread's folder, so a repository outside it neither matches nor hides one.
+  const repositories = (summary.repositories ?? []).filter(
+    (repository): repository is typeof repository & { readonly relativePath: string } =>
+      repository.relativePath !== undefined &&
+      isRelativePathInsideFolder(repository.relativePath, repository.cwd),
+  );
+  const changed: ChangedPaths = {
+    paths: new Set([
+      ...summary.files.map((file) => file.path),
+      ...repositories.flatMap(({ relativePath, files }) =>
+        files.map((file) => repositoryFilePath(relativePath, file.path)),
+      ),
+    ]),
+    truncated:
+      summary.filesTotal !== undefined ||
+      repositories.some((repository) => repository.filesTotal !== undefined),
+  };
+  changedPathsBySummary.set(summary, changed);
+  return changed;
+}
+
+/**
+ * The latest turn that changed a chat file link's path, and that file's path in its diff. A bare
+ * name (`user.ts`) can mean a file anywhere in the tree, as the files viewer reads it, so it counts
+ * when exactly one changed file ends with it; a path must match exactly, less any leading `./`.
+ */
+export function findLatestTurnChangingFile<
+  Summary extends Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
+    readonly repositories?: ReadonlyArray<
+      Pick<TurnRepositoryChanges, "cwd" | "relativePath" | "files" | "filesTotal">
+    >;
+  },
+>(
+  summaries: ReadonlyArray<Summary>,
+  writtenPath: string,
+): { readonly summary: Summary; readonly path: string } | null {
+  // Checkpoints list `src/foo.ts`; a link can say `./src/foo.ts`.
+  const linkPath = writtenPath.replace(/^(?:\.\/)+/, "");
+  for (let index = summaries.length - 1; index >= 0; index--) {
+    const summary = summaries[index]!;
+    const { paths, truncated } = changedPathsOf(summary);
+    let found: ReadonlyArray<string> = [];
+    if (paths.has(linkPath)) found = [linkPath];
+    else if (needsWorkspaceBasenameLookup(linkPath)) {
+      const suffix = `/${linkPath}`;
+      const matches: Array<string> = [];
+      for (const changed of paths) if (changed.endsWith(suffix)) matches.push(changed);
+      found = matches;
+    }
+    const [path] = found;
+    if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
+      return { summary, path };
+    }
+    // Never fall back to an older turn past an ambiguous or incomplete one.
+    if (found.length > 0 || truncated) return null;
+  }
+  return null;
 }

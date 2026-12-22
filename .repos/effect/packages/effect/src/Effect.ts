@@ -65,6 +65,7 @@ import type * as Result from "./Result.ts"
 import type { Metadata as ScheduleMetadata, Schedule } from "./Schedule.ts"
 import type { Scheduler } from "./Scheduler.ts"
 import type { Scope } from "./Scope.ts"
+import * as Supervisor from "./Supervisor.ts"
 import type {
   AnySpan,
   ParentSpan,
@@ -84,6 +85,7 @@ import type {
   ExcludeTag,
   ExtractReason,
   ExtractTag,
+  IsUnion,
   NarrowReason,
   NoInfer,
   OmitReason,
@@ -1303,6 +1305,11 @@ export {
  * the fiber; later calls are ignored. Return an optional cleanup effect from
  * the registration function to run if the fiber is interrupted.
  *
+ * Pass `blockedOn` when only the program itself can complete the wait, as in
+ * a custom synchronization primitive. A `Supervisor` receives it in
+ * `onBlock` while the fiber waits; without it, `onBlock` receives
+ * `undefined`.
+ *
  * **Gotchas**
  *
  * The parameter check reads the registration function's `length` property,
@@ -1339,7 +1346,10 @@ export const callback: <A, E = never, R = never>(
     this: Scheduler,
     resume: (effect: Effect<A, E, R>) => void,
     signal: AbortSignal
-  ) => void | Effect<void, never, R>
+  ) => void | Effect<void, never, R>,
+  options?: {
+    readonly blockedOn?: object | undefined
+  } | undefined
 ) => Effect<A, E, R> = internal.callback
 
 /**
@@ -2932,12 +2942,13 @@ export const catchTag: {
   >
   <
     A,
-    E,
-    R,
-    const K extends Tags<E> | Arr.NonEmptyReadonlyArray<Tags<E>>,
-    R1,
-    E1,
-    A1,
+    // Default `E` to `any` so `K` is not rejected while TS defers an inline `self` (e.g. `Effect.map(...)`)
+    E = any,
+    R = unknown,
+    const K extends Tags<E> | Arr.NonEmptyReadonlyArray<Tags<E>> = never,
+    R1 = unknown,
+    E1 = unknown,
+    A1 = unknown,
     A2 = unassigned,
     E2 = never,
     R2 = never
@@ -3189,6 +3200,22 @@ export const catchReason: {
   >
 } = internal.catchReason
 
+type RequiredCaseKeys<Cases> = {
+  [RK in keyof Cases & string]: {} extends Record<RK, 1> ? never
+    : [Cases] extends [Record<RK, (...args: Array<any>) => any>] ? RK
+    : never
+}[keyof Cases & string]
+
+type CaseReturn<Cases> = Cases extends unknown ? ReturnType<Extract<Cases[keyof Cases], (...args: Array<any>) => any>>
+  : never
+
+type UnhandledParent<E, K extends string, Handled extends string> = {} extends Record<K, 1> ? ExtractTag<E, K>
+  : IsUnion<K> extends true ? ExtractTag<E, K>
+  : ExtractTag<E, K> extends infer P
+    ? P extends { readonly reason: { readonly _tag: string } } ? [ExcludeReason<P, Handled>] extends [never] ? never : P
+    : P
+  : never
+
 /**
  * Catches multiple reasons within a tagged error using an object of handlers.
  *
@@ -3197,6 +3224,8 @@ export const catchReason: {
  * If the cause contains a defect, the handler is skipped and every typed error
  * is converted to a defect, preserving reason order and interrupts. An
  * interruption alongside a typed error does not prevent recovery.
+ *
+ * Only own enumerable properties of `cases` are matched; inherited properties are ignored.
  *
  * **Example** (Handling multiple error reasons)
  *
@@ -3245,37 +3274,57 @@ export const catchReasons: {
         error: NarrowReason<ExtractTag<NoInfer<E>, K>, RK>
       ) => Effect<any, any, any>
     },
-    A2 = unassigned,
+    // `A2`, `E2` and `R2` are only for calls that pass explicit type arguments.
+    A2 = never,
     E2 = never,
-    R2 = never
+    R2 = never,
+    Ret extends Effect<any, any, any> = Effect<A2, E2, R2>
+  >(
+    errorTag: K,
+    cases: Cases,
+    orElse: (
+      reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>,
+      error: OmitReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>
+    ) => Ret
+  ): <A, R>(
+    self: Effect<A, E, R>
+  ) => Effect<
+    A | Success<Ret | CaseReturn<Cases>>,
+    | ExcludeTag<E, K>
+    | UnhandledParent<E, K, string>
+    | Error<Ret | CaseReturn<Cases>>,
+    R | Services<Ret | CaseReturn<Cases>>
+  >
+  <
+    K extends Tags<E>,
+    E,
+    Cases extends {
+      [RK in ReasonTags<ExtractTag<NoInfer<E>, K>>]+?: (
+        reason: ExtractReason<ExtractTag<NoInfer<E>, K>, RK>,
+        error: NarrowReason<ExtractTag<NoInfer<E>, K>, RK>
+      ) => Effect<any, any, any>
+    },
+    A2 = never,
+    E2 = never,
+    R2 = never,
+    Ret extends Effect<any, any, any> = Effect<A2, E2, R2>
   >(
     errorTag: K,
     cases: Cases,
     orElse?:
       | ((
-        reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, Extract<keyof Cases, string>>,
-        error: OmitReason<ExtractTag<NoInfer<E>, K>, Extract<keyof Cases, string>>
-      ) => Effect<A2, E2, R2>)
+        reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>,
+        error: OmitReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>
+      ) => Ret)
       | undefined
   ): <A, R>(
     self: Effect<A, E, R>
   ) => Effect<
-    | A
-    | Exclude<A2, unassigned>
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<infer A, any, any> ? A : never
-    }[keyof Cases],
+    A | Success<Ret | CaseReturn<Cases>>,
     | ExcludeTag<E, K>
-    | E2
-    | (A2 extends unassigned ? ExtractTag<E, K> : never)
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<any, infer E, any> ? E : never
-    }[keyof Cases],
-    | R
-    | R2
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<any, any, infer R> ? R : never
-    }[keyof Cases]
+    | UnhandledParent<E, K, RequiredCaseKeys<Cases>>
+    | Error<Ret | CaseReturn<Cases>>,
+    R | Services<Ret | CaseReturn<Cases>>
   >
   <
     A,
@@ -3288,36 +3337,56 @@ export const catchReasons: {
         error: NarrowReason<ExtractTag<E, K>, RK>
       ) => Effect<any, any, any>
     },
-    A2 = unassigned,
+    A2 = never,
     E2 = never,
-    R2 = never
+    R2 = never,
+    Ret extends Effect<any, any, any> = Effect<A2, E2, R2>
+  >(
+    self: Effect<A, E, R>,
+    errorTag: K,
+    cases: Cases,
+    orElse: (
+      reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>,
+      error: OmitReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>
+    ) => Ret
+  ): Effect<
+    A | Success<Ret | CaseReturn<Cases>>,
+    | ExcludeTag<E, K>
+    | UnhandledParent<E, K, string>
+    | Error<Ret | CaseReturn<Cases>>,
+    R | Services<Ret | CaseReturn<Cases>>
+  >
+  <
+    A,
+    E,
+    R,
+    K extends Tags<E>,
+    Cases extends {
+      [RK in ReasonTags<ExtractTag<E, K>>]+?: (
+        reason: ExtractReason<ExtractTag<E, K>, RK>,
+        error: NarrowReason<ExtractTag<E, K>, RK>
+      ) => Effect<any, any, any>
+    },
+    A2 = never,
+    E2 = never,
+    R2 = never,
+    Ret extends Effect<any, any, any> = Effect<A2, E2, R2>
   >(
     self: Effect<A, E, R>,
     errorTag: K,
     cases: Cases,
     orElse?:
       | ((
-        reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, Extract<keyof Cases, string>>,
-        error: OmitReason<ExtractTag<NoInfer<E>, K>, Extract<keyof Cases, string>>
-      ) => Effect<A2, E2, R2>)
+        reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>,
+        error: OmitReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>
+      ) => Ret)
       | undefined
   ): Effect<
-    | A
-    | Exclude<A2, unassigned>
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<infer A, any, any> ? A : never
-    }[keyof Cases],
+    A | Success<Ret | CaseReturn<Cases>>,
     | ExcludeTag<E, K>
-    | E2
-    | (A2 extends unassigned ? ExtractTag<E, K> : never)
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<any, infer E, any> ? E : never
-    }[keyof Cases],
-    | R
-    | R2
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<any, any, infer R> ? R : never
-    }[keyof Cases]
+    | UnhandledParent<E, K, RequiredCaseKeys<Cases>>
+    | Error<Ret | CaseReturn<Cases>>,
+    R | Services<Ret | CaseReturn<Cases>>
   >
 } = internal.catchReasons
 
@@ -8686,6 +8755,11 @@ export const annotateSpans: {
 /**
  * Adds an annotation to the current span if available.
  *
+ * **Details**
+ *
+ * Does nothing when there is no current span or when the nearest parent span is
+ * an `ExternalSpan`.
+ *
  * **Example** (Annotating the current span)
  *
  * ```ts import.meta.vitest
@@ -8717,8 +8791,9 @@ export const annotateCurrentSpan: {
  *
  * **Details**
  *
- * The effect fails with `NoSuchElementError` when there is no active local
- * `Span`.
+ * The effect fails with `NoSuchElementError` when there is no parent span or
+ * when the nearest parent span is an `ExternalSpan`. Use `currentParentSpan` to
+ * read either kind.
  *
  * **Example** (Reading the current span)
  *
@@ -15132,8 +15207,12 @@ export const fnUntraced: fn.Untraced = internal.fnUntraced
  * have a readable operation name and the returned `Effect` should create a
  * tracing span when run. {@link SpanOptionsNoTrace} configures span metadata
  * such as attributes, links, parent or root selection, kind, sampling, and log
- * level. Additional arguments after the generator body act like `pipe`
- * transforms: each transform receives the previous result and the original
+ * level. Each call captures its call-site stack, which is costly on hot paths.
+ * Pass `captureStackTrace: false` in the named form's options, or call
+ * `Effect.fn({ captureStackTrace: false })(body, ...)`, to skip it while
+ * keeping the definition location and, for the named form, the tracing span.
+ * Additional arguments after the generator body act like `pipe` transforms:
+ * each transform receives the previous result and the original
  * function arguments. When those transforms return an `Effect`, the returned
  * effect includes stack-frame metadata and, for the named form, a tracing span.
  * Generator bodies may declare a `this` parameter; pass `{ self }` before the
@@ -15237,6 +15316,8 @@ export const fnUntraced: fn.Untraced = internal.fnUntraced
  * @since 3.11.0
  */
 export const fn: fn.Traced & {
+  (name: string, options?: SpanOptionsNoTrace & { readonly captureStackTrace?: boolean | undefined }): fn.Traced
+  (options: { readonly captureStackTrace?: boolean | undefined }): fn.Traced
   (name: string, options?: SpanOptionsNoTrace): fn.Traced
 } = internal.fn
 
@@ -15552,6 +15633,39 @@ export const withLogger: {
     internal.CurrentLoggers,
     (loggers) => new Set([...loggers, logger])
   ))
+
+/**
+ * Runs an effect in a new child fiber whose context adds `supervisor` to the
+ * Supervisor in place, and joins it.
+ *
+ * **Details**
+ *
+ * It forks so that the region's own fiber is observed, as well as everything
+ * it forks: inside, `Fiber.getCurrent()` is the child, and a Supervisor
+ * already in place sees the caller block on that child.
+ *
+ * @stability experimental
+ * @category forking
+ * @since 4.1.2
+ */
+export const withSupervisor: {
+  (supervisor: Supervisor.Supervisor): <A, E, R>(self: Effect<A, E, R>) => Effect<A, E, R>
+  <A, E, R>(self: Effect<A, E, R>, supervisor: Supervisor.Supervisor): Effect<A, E, R>
+} = dual(
+  2,
+  <A, E, R>(self: Effect<A, E, R>, supervisor: Supervisor.Supervisor): Effect<A, E, R> =>
+    core.withFiber((fiber) => {
+      const current = fiber.getRef(Supervisor.Supervisor)
+      return internal.flatMap(
+        internal.provideService(
+          internal.forkChild(self, { startImmediately: true, uninterruptible: "inherit" }),
+          Supervisor.Supervisor,
+          current === undefined ? supervisor : Supervisor.combine(current, supervisor)
+        ),
+        (child) => internal.onInterrupt(internal.fiberJoin(child), () => internal.fiberInterrupt(child))
+      )
+    })
+)
 
 /**
  * Adds an annotation to each log line in this effect.
@@ -16353,8 +16467,9 @@ const isTransactionConsistent = (state: TransactionMeta) => {
   return true
 }
 
-const awaitPendingTransaction = (state: TransactionMeta) =>
-  callback<void>((resume) => {
+const awaitPendingTransaction = (state: TransactionMeta) => {
+  const refs = Array.from(state.journal.keys())
+  return internal.callbackNoSignal<void>((resume) => {
     // Validate the read set and register the waiter in one synchronous step.
     // A commit that landed after the reads has already signalled its waiters
     // and will not signal this one, so a stale read set reruns immediately.
@@ -16362,7 +16477,6 @@ const awaitPendingTransaction = (state: TransactionMeta) =>
       return resume(void_)
     }
     const key = {}
-    const refs = Array.from(state.journal.keys())
     const clearPending = () => {
       for (const clear of refs) {
         clear.pending.delete(key)
@@ -16376,7 +16490,8 @@ const awaitPendingTransaction = (state: TransactionMeta) =>
       ref.pending.set(key, onCall)
     }
     return sync(clearPending)
-  })
+  }, refs)
+}
 
 function commitTransaction(fiber: Fiber<unknown, unknown>, state: TransactionMeta) {
   for (const [ref, { value, written }] of state.journal) {

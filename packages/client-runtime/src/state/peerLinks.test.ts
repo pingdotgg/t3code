@@ -1,8 +1,10 @@
 import {
   EnvironmentId,
+  PeerLinkThreadReadError,
   WS_METHODS,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
+  type PeerLinkSubscribeThreadInput,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -15,7 +17,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-
+import { TestClock } from "effect/testing";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
@@ -25,7 +27,7 @@ import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.t
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
-  "keeps loaded messages when a linked thread's view opens again on the same snapshot",
+  "keeps loaded messages when a linked thread retries and reopens on the same snapshot",
   () =>
     Effect.gen(function* () {
       const recent = v2MessageRow("Recent message", 2);
@@ -33,23 +35,30 @@ it.effect(
       const snapshot = (historyCursor: string): OrchestrationV2ThreadStreamItem => ({
         kind: "snapshot",
         snapshotSequence: 7,
+        snapshotHash: "a".repeat(64),
         projection: { ...v2Projection, turnItems: [recent.item], visibleTurnItems: [recent] },
         historyCursor,
         hasMoreHistory: true,
       });
       const subscriptions = yield* Queue.unbounded<{
-        items: Queue.Queue<OrchestrationV2ThreadStreamItem>;
+        ifSnapshotMatches: string | null | undefined;
+        items: Queue.Queue<OrchestrationV2ThreadStreamItem, PeerLinkThreadReadError>;
         stopped: Deferred.Deferred<void>;
       }>();
       const requested: string[] = [];
       const client = {
-        [WS_METHODS.peerLinksSubscribeThread]: () =>
+        [WS_METHODS.peerLinksSubscribeThread]: ({
+          ifSnapshotMatches,
+        }: PeerLinkSubscribeThreadInput) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              const items = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+              const items = yield* Queue.unbounded<
+                OrchestrationV2ThreadStreamItem,
+                PeerLinkThreadReadError
+              >();
               const stopped = yield* Deferred.make<void>();
               yield* Effect.addFinalizer(() => Deferred.succeed(stopped, undefined));
-              yield* Queue.offer(subscriptions, { items, stopped });
+              yield* Queue.offer(subscriptions, { ifSnapshotMatches, items, stopped });
               return Stream.fromQueue(items);
             }),
           ),
@@ -95,6 +104,7 @@ it.effect(
 
       const unmount = open();
       const first = yield* Queue.take(subscriptions);
+      expect(first.ifSnapshotMatches).toBeNull();
       yield* Queue.offer(first.items, snapshot("before-recent"));
       (yield* Queue.take(views)).loadEarlier();
       yield* Queue.take(views); // Loading.
@@ -102,13 +112,33 @@ it.effect(
         older.sourceItemId,
         recent.sourceItemId,
       ]);
+      const unreachable = new PeerLinkThreadReadError({
+        reason: "unreachable",
+        label: "Linked",
+        message: "The linked machine is temporarily unreachable.",
+      });
+      yield* Queue.fail(first.items, unreachable);
+      expect((yield* Queue.take(views)).error).toBe(unreachable);
+
+      registry.refresh(links.threadView(target));
+      yield* TestClock.adjust(0);
+      const retry = yield* Queue.poll(subscriptions);
+      if (Option.isNone(retry)) throw new Error("Refresh did not start a new linked thread read");
+      yield* Queue.offer(retry.value.items, snapshot("before-recent"));
+      const recovered = yield* Queue.take(views).pipe(
+        Effect.repeat({ until: (view) => view.error === null }),
+      );
+      expect(visibleMessages(recovered)).toEqual([older.sourceItemId, recent.sourceItemId]);
+
       unmount();
-      yield* Deferred.await(first.stopped);
+      yield* Deferred.await(retry.value.stopped);
 
       open();
       const reopened = yield* Queue.take(subscriptions);
-      yield* Queue.offer(reopened.items, snapshot("before-recent"));
+      expect(reopened.ifSnapshotMatches).toBe("a".repeat(64));
+      yield* Queue.offer(reopened.items, { kind: "synchronized" });
       const resumed = yield* Queue.take(views);
+      expect(resumed.thread).toEqual(recovered.thread);
       expect(visibleMessages(resumed)).toEqual([older.sourceItemId, recent.sourceItemId]);
       // Paging goes on from where the closed view stopped, without reading the same page again.
       expect(resumed.thread.historyCursor).toBe("before-earlier");
