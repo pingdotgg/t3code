@@ -21,7 +21,14 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
     refresh: true,
   });
   if (!canReadFiles || environmentId === null) return null;
-  return (cwd: string, filePath: string | Promise<string>) =>
+  return (cwd: string, filePath: string | Promise<string>) => {
+    let progressToast: string | undefined;
+    const timer = setTimeout(() => {
+      progressToast = toastManager.add({
+        type: "loading",
+        title: gt`Preparing file download…`,
+      });
+    }, 300);
     void (async () => {
       const path = await filePath;
       const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
@@ -34,11 +41,16 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
       const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
       if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
       await downloadMedia(url, path.split(/[\\/]/).at(-1) || path);
-    })().catch((cause: unknown) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not download file`,
-        description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
-      }),
-    );
+      if (progressToast !== undefined) toastManager.close(progressToast);
+    })()
+      .finally(() => clearTimeout(timer))
+      .catch((cause: unknown) =>
+        toastManager.add({
+          id: progressToast,
+          type: "error",
+          title: gt`Could not download file`,
+          description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
+        }),
+      );
+  };
 }
