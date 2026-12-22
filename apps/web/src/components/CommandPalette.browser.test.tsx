@@ -46,7 +46,8 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
-  useVisibleThreadShells: () => entities.threads,
+  usePaletteThreadShells: () => entities.threads,
+  readVisibleThreadShells: () => entities.threads,
 }));
 vi.mock(import("../hooks/useUiTranslation"), async () => {
   const { translateUi } = await import("@t3tools/shared/uiLocale");
@@ -237,5 +238,23 @@ describe("CommandPalette open intents", () => {
         projectId: ProjectId.make("alpine"),
       }),
     );
+  });
+
+  it("hides projects from excluded environments in new-thread-in intent", async () => {
+    const remoteId = EnvironmentId.make("remote");
+    setup({
+      projects: [
+        makeProject("visible-local"),
+        { ...makeProject("hidden-remote"), environmentId: remoteId },
+      ],
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in", excludedEnvironmentIds: [remoteId] });
+
+    await expect.element(page.getByRole("option", { name: /visible-local/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: /hidden-remote/ }))
+      .not.toBeInTheDocument();
   });
 });

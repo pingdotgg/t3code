@@ -842,8 +842,11 @@ export interface PendingBackgroundWorkPresentation {
 
 function joinWithAnd(parts: ReadonlyArray<string>, t: UiTranslator): string {
   if (parts.length <= 1) return parts.join("");
+  const items = parts
+    .slice(0, -1)
+    .reduceRight((rest, first) => t("{first}, {rest}", { first, rest }));
   return t("{items} and {last}", {
-    items: parts.slice(0, -1).join(", "),
+    items,
     last: parts.at(-1) ?? "",
   });
 }

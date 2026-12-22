@@ -189,6 +189,14 @@ import Migration0169 from "./Migrations/169_ScheduledTaskSendMode.ts";
 import Migration0170 from "./Migrations/170_WorkspaceCheckoutRootAndDeliveryIndexes.ts";
 import Migration0171 from "./Migrations/171_EventPromptSequenceIndex.ts";
 import Migration0172 from "./Migrations/172_SshEnvironmentsAndBridge.ts";
+import Migration0173 from "./Migrations/173_ThreadMessageCjkSearch.ts";
+import Migration0174 from "./Migrations/174_TimelineHistoryReadIndexes.ts";
+import Migration0175 from "./Migrations/175_TurnPlanningIndexes.ts";
+import Migration0176 from "./Migrations/176_LiveWindowReadIndexes.ts";
+import Migration0177 from "./Migrations/177_TaskFolderBaseBranch.ts";
+import Migration0178 from "./Migrations/178_DeletedThreadWorktreeIndex.ts";
+import Migration0179 from "./Migrations/179_PullRequestWatchCandidateIndex.ts";
+import Migration0180 from "./Migrations/180_RemoteResultIndex.ts";
 
 const outboxPruneMigration = [140, "EffectOutboxPruneIndex", Migration0140] as const;
 
@@ -366,6 +374,14 @@ const migrationEntries = [
   [170, "WorkspaceCheckoutRootAndDeliveryIndexes", Migration0170],
   [171, "EventPromptSequenceIndex", Migration0171],
   [172, "SshEnvironmentsAndBridge", Migration0172],
+  [173, "ThreadMessageCjkSearch", Migration0173],
+  [174, "TimelineHistoryReadIndexes", Migration0174],
+  [175, "TurnPlanningIndexes", Migration0175],
+  [176, "LiveWindowReadIndexes", Migration0176],
+  [177, "TaskFolderBaseBranch", Migration0177],
+  [178, "DeletedThreadWorktreeIndex", Migration0178],
+  [179, "PullRequestWatchCandidateIndex", Migration0179],
+  [180, "RemoteResultIndex", Migration0180],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -374,6 +390,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 80, 92, 93, 96, 97, 99, 104, 106, 108, 112, 151, 154, 157, 162, 171,
+  173, 174, 175,
 ]);
 
 const makeMigrationLoader = (throughId?: number) =>

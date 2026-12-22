@@ -35,7 +35,14 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
@@ -52,7 +59,9 @@ import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  type ComposerDraftInsertion,
   captureComposerDraftInsertion,
+  insertComposerDraftText,
   getComposerDraftSnapshot,
   rememberComposerDraftSelection,
   setComposerDraftText,
@@ -78,6 +87,9 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
+import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
+import { useSecurePastedKeys } from "./useSecurePastedKeys";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -512,6 +524,68 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           icon: props.serverConfig.settings.botIcon,
         }
       : null;
+  const supportsPastedSecretFiles = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.pastedSecretFiles === true,
+  );
+  const mayStorePastedSecret = useAtomValue(
+    serverEnvironment.storePastedSecret.permissionAtom(props.environmentId),
+  );
+  const canAddSecret = props.canOperateThread && mayStorePastedSecret && supportsPastedSecretFiles;
+  const offerToSecurePastedKeys = useSecurePastedKeys({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    draftKey: composerDraftKey,
+    canStore: canAddSecret,
+    canFill: props.canOperateThread,
+  });
+  type AddingSecretSession = {
+    readonly draftKey: string;
+    readonly environmentId: EnvironmentId;
+    readonly target: ComposerDraftInsertion;
+    readonly takenNames: readonly string[];
+  };
+  const [addingSecret, setAddingSecret] = useState<AddingSecretSession | null>(null);
+  // The sheet belongs to the draft and machine it opened for; switching either closes it.
+  const activeAddingSecret =
+    addingSecret !== null &&
+    addingSecret.draftKey === composerDraftKey &&
+    addingSecret.environmentId === props.environmentId
+      ? addingSecret
+      : null;
+  if (addingSecret !== null && activeAddingSecret === null) {
+    setAddingSecret(null);
+  }
+  const activeSecretSheetRef = useRef<AddingSecretSession | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the active secret sheet session current for async insertion callbacks
+  useLayoutEffect(() => {
+    activeSecretSheetRef.current = activeAddingSecret;
+    return () => {
+      activeSecretSheetRef.current = null;
+    };
+  }, [activeAddingSecret]);
+  // A caret, never a selection: edits made while the sheet is open must not be replaced.
+  const openAddSecret = (target: ComposerDraftInsertion) => {
+    const session: AddingSecretSession = {
+      draftKey: composerDraftKey,
+      environmentId: props.environmentId,
+      target: { ...target, end: target.start },
+      takenNames: pastedSecretReferenceFiles(target.text).map((ref) => ref.name),
+    };
+    activeSecretSheetRef.current = session;
+    setAddingSecret(session);
+  };
+  const insertSecretReference = (session: AddingSecretSession, reference: string) => {
+    if (activeSecretSheetRef.current !== session) return;
+    const draftEnvironmentId = getComposerDraftSnapshot(session.draftKey).project?.environmentId;
+    if (draftEnvironmentId !== undefined && draftEnvironmentId !== session.environmentId) {
+      return;
+    }
+    const target = session.target;
+    const before = target.text[target.start - 1];
+    const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
+    insertComposerDraftText(session.draftKey, `${prefix}${reference} `, target);
+  };
   const composerMenu = useComposerCommandMenu({
     projects,
     draftMessage: draftMessage,
@@ -540,6 +614,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
+    ...(canAddSecret ? { onAddSecret: openAddSecret } : {}),
     bot: botMention,
   });
   const voiceInput = useVoiceInputController({
@@ -1041,7 +1116,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 supportsFiles={props.serverConfig !== null}
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
+                {...(canAddSecret
+                  ? {
+                      onAddSecret: () =>
+                        openAddSecret(captureComposerDraftInsertion(composerDraftKey)),
+                    }
+                  : {})}
               />
+              {activeAddingSecret ? (
+                <ComposerAddSecretSheet
+                  key={`${activeAddingSecret.environmentId}:${activeAddingSecret.draftKey}`}
+                  environmentId={activeAddingSecret.environmentId}
+                  threadId={props.selectedThread.id}
+                  takenNames={activeAddingSecret.takenNames}
+                  onAdded={(reference) => insertSecretReference(activeAddingSecret, reference)}
+                  onClose={() =>
+                    setAddingSecret((current) => (current === activeAddingSecret ? null : current))
+                  }
+                />
+              ) : null}
               <Animated.View
                 className="min-w-0 flex-1"
                 onLayout={compactEditor.onEditorLayout}
@@ -1099,7 +1192,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
                     if (composerLocked || !ownsActiveDraft()) return;
                     if (text.length > 0) dismissPrediction();
+                    const previous = getComposerDraftSnapshot(composerDraftKey).text;
                     props.onChangeDraftMessage(text);
+                    offerToSecurePastedKeys(previous, text);
                   }}
                   onSelectionChange={composerMenu.onSelectionChange}
                   onPasteImages={(uris) => {

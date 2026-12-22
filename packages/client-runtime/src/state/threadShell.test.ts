@@ -1078,6 +1078,52 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("follows recorded opens in a list that ranks by them, and still holds through ticks", () => {
+    const harness = makeHarness();
+    const setThread = (thread: OrchestrationV2ThreadShell, sequence: number) =>
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads: [thread],
+      });
+    const idle: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      activeRunId: null,
+      status: "completed",
+      lastVisitedAt: v2Now,
+    };
+    setThread(idle, 1);
+    const ranked = quietThreadShellList(harness.threads.visibleThreadShellsAtom, {
+      followOpens: true,
+    });
+    const unranked = quietThreadShellList(harness.threads.visibleThreadShellsAtom);
+    const dispose = [harness.registry.mount(ranked), harness.registry.mount(unranked)];
+    try {
+      const unrankedBefore = harness.registry.get(unranked);
+      setThread({ ...idle, opens: { openedAt: 1_000, score: 1, picks: [] } }, 2);
+      expect(harness.registry.get(ranked)[0]?.opens?.openedAt).toBe(1_000);
+      expect(harness.registry.get(unranked)).toBe(unrankedBefore);
+
+      const runId = RunId.make("ranked-run");
+      const running: OrchestrationV2ThreadShell = {
+        ...idle,
+        opens: { openedAt: 1_000, score: 1, picks: [] },
+        latestRunId: runId,
+        activeRunId: runId,
+        status: "running",
+        itemCount: 1,
+        visibleItemCount: 1,
+      };
+      setThread(running, 3);
+      const rankedRunning = harness.registry.get(ranked);
+      setThread({ ...running, updatedAt: DateTime.add(v2Now, { seconds: 1 }), itemCount: 2 }, 4);
+      expect(harness.registry.get(ranked)).toBe(rankedRunning);
+    } finally {
+      for (const stop of dispose) stop();
+      harness.registry.dispose();
+    }
+  });
+
   it("preserves project memberships on updates and keeps the same thread separate per environment", () => {
     const harness = makeHarness([environmentId, remoteEnvironmentId]);
     const otherThread = {

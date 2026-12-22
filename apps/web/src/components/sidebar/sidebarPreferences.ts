@@ -56,3 +56,12 @@ export function resolveSidebarEnvironmentId(
     ? selectedId
     : null;
 }
+
+export function resolveActiveExcludedEnvironmentIds(
+  excludedIds: readonly EnvironmentId[],
+  liveEnvironmentIds: Iterable<EnvironmentId>,
+): Set<EnvironmentId> {
+  if (excludedIds.length === 0) return new Set();
+  const liveIds = new Set(liveEnvironmentIds);
+  return new Set(excludedIds.filter((id) => liveIds.has(id)));
+}

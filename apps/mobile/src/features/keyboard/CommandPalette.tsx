@@ -51,7 +51,12 @@ import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
-import { useProjects, useThreadShell, useVisibleThreadShells } from "../../state/entities";
+import {
+  readThreadShell,
+  usePaletteThreadShells,
+  useProjects,
+  useQuietThreadShell,
+} from "../../state/entities";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
@@ -261,9 +266,9 @@ export function CommandPalette(props: {
   const runCommand = props.onCommand;
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
-  const threads = useVisibleThreadShells();
+  const threads = usePaletteThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
-  const activeThread = useThreadShell(activeThreadRef);
+  const activeThread = useQuietThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const boringSidebarEnabled = useAtomValue(mobilePreferencesAtom, (prefs) =>
@@ -403,6 +408,13 @@ export function CommandPalette(props: {
         title: t("Scheduled tasks"),
         searchTerms: ["schedule", "automations", "recurring"],
         run: () => openSettings(navigation, "SettingsScheduledTasks"),
+      },
+      {
+        key: "tools",
+        kind: "action",
+        title: gt`MCP servers`,
+        searchTerms: ["tools", "mcp", "sign in", "oauth"],
+        run: () => openSettings(navigation, "SettingsTools"),
       },
       {
         key: "usage",
@@ -659,7 +671,10 @@ export function CommandPalette(props: {
         environmentId: thread.environmentId,
         input: {
           threadId: thread.id,
-          visitedAt: thread.updatedAt,
+          // The palette's rows hold `updatedAt` through streaming ticks.
+          visitedAt:
+            readThreadShell({ environmentId: thread.environmentId, threadId: thread.id })
+              ?.updatedAt ?? thread.updatedAt,
           opened: true,
           searchQuery: pickedQuery(query),
         },

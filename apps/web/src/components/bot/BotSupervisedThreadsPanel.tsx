@@ -55,7 +55,11 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ProjectLabel } from "../ProjectLabel";
-import { BackgroundWorkDetails } from "../chat/BackgroundWorkDetails";
+import {
+  BackgroundWorkDetailsPanel,
+  BackgroundWorkDetailsTrigger,
+} from "../chat/BackgroundWorkDetails";
+import { ThreadNowDisclosureProvider } from "../chat/ThreadNow";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import {
@@ -199,55 +203,69 @@ function BotBackgroundWorkCard({
   const heading = only?.task.label ?? presentation.title;
 
   return (
-    <div
-      data-bot-background-work-card
-      className="mx-1.5 mb-1.5 flex items-start gap-2 rounded-lg border border-info/25 bg-info/8 px-2.5 py-2"
-    >
-      <span
-        aria-hidden
-        className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center text-info-foreground"
+    <ThreadNowDisclosureProvider>
+      <div
+        data-bot-background-work-card
+        className="mx-1.5 mb-1.5 flex flex-col gap-1.5 rounded-lg border border-info/25 bg-info/8 px-2.5 py-2"
       >
-        {allCommands ? (
-          <TerminalIcon className="size-3.5" />
-        ) : (
-          <CircleDashedIcon className="size-3.5" />
-        )}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span data-privacy="title" className="min-w-0 truncate text-xs font-medium text-foreground">
-          {heading}
-        </span>
-        <div className="flex min-w-0 items-center justify-between gap-2 text-2xs text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-1 truncate tabular-nums">
-            <span>{presentation.waiting ? gt`Waiting` : gt`Running`}</span>
-            {startedAtMs !== null ? (
-              <>
-                <span aria-hidden>·</span>
-                <span
-                  ref={tickTextContent(
-                    (nowMs) => formatDuration(Math.max(1_000, nowMs - startedAtMs), m),
-                    true,
-                  )}
+        <div className="flex items-start gap-2">
+          <span
+            aria-hidden
+            className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center text-info-foreground"
+          >
+            {allCommands ? (
+              <TerminalIcon className="size-3.5" />
+            ) : (
+              <CircleDashedIcon className="size-3.5" />
+            )}
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span
+              data-privacy="title"
+              className="min-w-0 truncate text-xs font-medium text-foreground"
+            >
+              {heading}
+            </span>
+            <div className="flex min-w-0 items-center justify-between gap-2 text-2xs text-muted-foreground">
+              <span className="flex min-w-0 items-center gap-1 truncate tabular-nums">
+                <span>{presentation.waiting ? gt`Waiting` : gt`Running`}</span>
+                {startedAtMs !== null ? (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span
+                      ref={tickTextContent(
+                        (nowMs) => formatDuration(Math.max(1_000, nowMs - startedAtMs), m),
+                        true,
+                      )}
+                    />
+                  </>
+                ) : null}
+              </span>
+              <span className="flex shrink-0 items-center gap-2">
+                <BackgroundWorkDetailsTrigger
+                  environmentId={environmentId}
+                  threadId={work.threadId}
+                  tasks={work.tasks}
+                  turnItems={work.turnItems}
+                  lineLabel={only?.task.label}
                 />
-              </>
-            ) : null}
-          </span>
-          <span className="flex shrink-0 items-center gap-2">
-            <BackgroundWorkDetails
-              environmentId={environmentId}
-              threadId={work.threadId}
-              tasks={work.tasks}
-              turnItems={work.turnItems}
-              onOpenThread={work.onOpenThread}
-              lineLabel={only?.task.label}
-            />
-            <InlineButton disabled={work.stopDisabled} onClick={() => void work.onStop()}>
-              {work.stopping ? gt`Stopping...` : gt`Stop`}
-            </InlineButton>
-          </span>
+                <InlineButton disabled={work.stopDisabled} onClick={() => void work.onStop()}>
+                  {work.stopping ? gt`Stopping...` : gt`Stop`}
+                </InlineButton>
+              </span>
+            </div>
+          </div>
         </div>
+        <BackgroundWorkDetailsPanel
+          environmentId={environmentId}
+          threadId={work.threadId}
+          tasks={work.tasks}
+          turnItems={work.turnItems}
+          onOpenThread={work.onOpenThread}
+          lineLabel={only?.task.label}
+        />
       </div>
-    </div>
+    </ThreadNowDisclosureProvider>
   );
 }
 

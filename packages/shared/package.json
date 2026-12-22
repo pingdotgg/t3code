@@ -641,6 +641,10 @@
       "types": "./src/markdownChunks.ts",
       "import": "./src/markdownChunks.ts"
     },
+    "./markdownStreamBlocks": {
+      "types": "./src/markdownStreamBlocks.ts",
+      "import": "./src/markdownStreamBlocks.ts"
+    },
     "./markdownHast": {
       "types": "./src/markdownHast.ts",
       "import": "./src/markdownHast.ts"
@@ -684,6 +688,10 @@
     "./markdownLinks": {
       "types": "./src/markdownLinks.ts",
       "import": "./src/markdownLinks.ts"
+    },
+    "./markdownNativeAutolinks": {
+      "types": "./src/markdownNativeAutolinks.ts",
+      "import": "./src/markdownNativeAutolinks.ts"
     },
     "./markdownScriptPunctuationAutolinks": {
       "types": "./src/markdownScriptPunctuationAutolinks.ts",

@@ -3,6 +3,7 @@ import {
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -217,17 +218,20 @@ export function composerContextEditorTokens(
 ) {
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
+  const secrets = pastedSecretReferenceFiles(text);
   const inlineTokens = tokens.filter(
     (token) =>
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
       (token.type !== "skill" || composerSkillLabelForToken(skillLabels, token) !== undefined) &&
       !references.some((ref) => token.start < ref.end && token.end > ref.start) &&
-      !citations.some((ref) => token.start < ref.end && token.end > ref.start),
+      !citations.some((ref) => token.start < ref.end && token.end > ref.start) &&
+      !secrets.some((ref) => token.start < ref.end && token.end > ref.start),
   );
   const taken = [
     ...inlineTokens,
     ...references,
     ...citations,
+    ...secrets,
     ...composerMathRanges(text, markdownMathRanges),
   ];
   const models = modelTokens.filter(
@@ -249,6 +253,13 @@ export function composerContextEditorTokens(
       type: "model" as const,
       value: mention.model,
       ...mention,
+    })),
+    ...secrets.map((ref) => ({
+      type: "secret" as const,
+      value: ref.name,
+      source: text.slice(ref.start, ref.end),
+      start: ref.start,
+      end: ref.end,
     })),
   ].sort((a, b) => a.start - b.start);
 }

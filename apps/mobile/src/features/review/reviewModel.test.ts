@@ -5,6 +5,7 @@ import {
   buildReviewParsedDiff,
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
+  resolvePreferredReviewSectionId,
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
   type ReviewRenderableFile,
@@ -40,6 +41,28 @@ describe("resolveReviewSelectedSectionId", () => {
     expect(resolveReviewSelectedSectionId(sections, null, "latest-turn")).toBe("turn:2");
     expect(resolveReviewSelectedSectionId([changes], null, "latest-turn")).toBe("git:branch-range");
     expect(resolveReviewSelectedSectionId(sections, "turn:1", "latest-turn")).toBe("turn:1");
+  });
+
+  it("prefers initialSectionId until overridden for the same entry, then follows the stored pick", () => {
+    const sections = [makeSection("turn:3"), turn, makeSection("turn:1"), changes];
+    const resolve = (
+      initialSectionId: string | null,
+      overriddenInitialSectionId: string | null,
+      storedSectionId: string | null,
+    ) =>
+      resolveReviewSelectedSectionId(
+        sections,
+        resolvePreferredReviewSectionId({
+          initialSectionId,
+          overriddenInitialSectionId,
+          storedSectionId,
+        }),
+        "branch-range",
+      );
+
+    expect(resolve("turn:2", null, "turn:1")).toBe("turn:2");
+    expect(resolve("turn:2", "turn:2", "turn:1")).toBe("turn:1");
+    expect(resolve("turn:3", "turn:2", "turn:1")).toBe("turn:3");
   });
 });
 

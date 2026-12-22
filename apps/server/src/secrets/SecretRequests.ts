@@ -91,14 +91,15 @@ export class SecretRequests extends Context.Service<
       { readonly file: string } | { readonly files: { readonly [name: string]: string } },
       SecretRequestError
     >;
-    /** Writes a secret the user pasted in chat to an owner-only file and returns its path. */
-    readonly savePasted: (input: {
-      readonly threadId: ThreadId;
-      /** The provider session's namespace, so two sessions' keys never share a file. */
-      readonly requestNamespace: string;
-      readonly requestKey: string;
-      readonly value: string;
-    }) => Effect.Effect<string, SecretRequestError>;
+    /** Writes a secret the user pasted in chat, or one read through `reference`, to an owner-only file and returns its path. */
+    readonly savePasted: (
+      input: {
+        readonly threadId: ThreadId;
+        /** The provider session's namespace, so two sessions' keys never share a file. */
+        readonly requestNamespace: string;
+        readonly requestKey: string;
+      } & ({ readonly value: string } | { readonly reference: SecretReference }),
+    ) => Effect.Effect<string, SecretRequestError>;
   }
 >()("t3/secrets/SecretRequests") {}
 
@@ -400,11 +401,13 @@ const make = Effect.gen(function* () {
       `pasted\u0000${input.requestNamespace}\u0000${input.requestKey}`,
     );
     const file = path.join(filesDir, ref.slice(SECRET_REF_PREFIX.length));
+    // Read outside the lock: a locked provider can wait on an unlock prompt.
+    const value = "reference" in input ? yield* readReference(input.reference) : input.value;
     // A retry with the same clientRequestId gets the file the first call wrote, unchanged, so a
     // command already holding that path never reads another value.
     return yield* Effect.gen(function* () {
       if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) return file;
-      yield* writeSecretFile(filesDir, file, input.value);
+      yield* writeSecretFile(filesDir, file, value);
       return file;
     }).pipe(consumeLock.withPermits(1));
   });
@@ -437,10 +440,23 @@ const make = Effect.gen(function* () {
     for (const name of yield* fileSystem.readDirectory(filesDir)) {
       if (!FILE_NAME_PATTERN.test(name)) continue;
       const file = path.join(filesDir, name);
-      const { mtime } = yield* fileSystem.stat(file);
-      if (Option.exists(mtime, (time) => now - time.getTime() <= SECRET_REF_TTL_MS)) continue;
-      yield* fileSystem.remove(file);
-      removed += 1;
+      // Concurrent atomic renames of `.partial` files can vanish between readdir, stat, and remove.
+      const stat = yield* fileSystem.stat(file).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.undefined,
+        ),
+      );
+      if (stat === undefined) continue;
+      if (Option.exists(stat.mtime, (time) => now - time.getTime() <= SECRET_REF_TTL_MS)) continue;
+      const didRemove = yield* fileSystem.remove(file).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeed(false),
+        ),
+      );
+      if (didRemove) removed += 1;
     }
     yield* Effect.annotateCurrentSpan({ "secret_request.expired_files_removed": removed });
   }).pipe(

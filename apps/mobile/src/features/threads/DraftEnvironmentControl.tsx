@@ -6,6 +6,7 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 
+import { cn } from "../../lib/cn";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 
 export function DraftEnvironmentControl(props: {
@@ -27,7 +28,10 @@ export function DraftEnvironmentControl(props: {
       }
       disabled={props.disabled}
       onPress={props.onChooseEnvironment}
-      className="min-h-[44px] flex-row items-center gap-1.5 rounded-xl px-3 py-2 active:opacity-65 android:min-h-[48px]"
+      className={cn(
+        "min-h-[44px] flex-row items-center gap-1.5 rounded-xl px-3 py-2 active:opacity-65 android:min-h-[48px]",
+        props.disabled && "opacity-50",
+      )}
     >
       <EnvironmentMachineSymbol
         kind={props.machineKind}

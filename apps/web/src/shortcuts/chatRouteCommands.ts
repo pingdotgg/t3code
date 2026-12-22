@@ -11,6 +11,7 @@ import { dispatchPreviewAction, type PreviewAction } from "../components/preview
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import {
   readSidebarPreferences,
+  resolveActiveExcludedEnvironmentIds,
   resolveSidebarEnvironmentId,
 } from "../components/sidebar/sidebarPreferences";
 import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
@@ -120,7 +121,10 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     };
   };
   // Grouped like the sidebar, so the shortcut and the New thread button agree.
-  const readProjectGroups = (environmentId: EnvironmentId | null = null) => {
+  const readProjectGroups = (
+    environmentId: EnvironmentId | null = null,
+    excludedEnvironmentIds?: ReadonlySet<EnvironmentId>,
+  ) => {
     const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     const candidateProjects = filterNonBotProjects(
       readProjects(),
@@ -129,18 +133,50 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     );
     return buildSidebarProjectSnapshots({
       projects: candidateProjects.filter(
-        (project) => environmentId === null || project.environmentId === environmentId,
+        (project) =>
+          (environmentId === null || project.environmentId === environmentId) &&
+          !excludedEnvironmentIds?.has(project.environmentId),
       ),
+      excludedEnvironmentIds,
       groupScratchProjects: true,
       settings: selectProjectGroupingSettings(getClientSettings()),
       primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
       resolveEnvironmentLabel: () => null,
     });
   };
-  const readSidebarEnvironmentId = () =>
-    resolveSidebarEnvironmentId(
+  const readActiveEnvironmentSelection = () => {
+    const liveEnvironments = appAtomRegistry.get(environmentSummaries.identitiesAtom);
+    const environmentId = resolveSidebarEnvironmentId(
       readSidebarPreferences().environmentId,
-      appAtomRegistry.get(environmentSummaries.identitiesAtom),
+      liveEnvironments,
+    );
+    const excludedEnvironmentIds =
+      environmentId === null
+        ? resolveActiveExcludedEnvironmentIds(
+            useUiStateStore.getState().sidebarExcludedEnvironmentIds,
+            liveEnvironments.map((environment) => environment.environmentId),
+          )
+        : new Set<EnvironmentId>();
+    const remainingEnvironmentIds =
+      environmentId === null && excludedEnvironmentIds.size > 0
+        ? liveEnvironments
+            .filter((environment) => !excludedEnvironmentIds.has(environment.environmentId))
+            .map((environment) => environment.environmentId)
+        : null;
+    const singleEnvironmentId =
+      environmentId ?? (remainingEnvironmentIds?.length === 1 ? remainingEnvironmentIds[0]! : null);
+    return { environmentId, excludedEnvironmentIds, singleEnvironmentId };
+  };
+  const openNewThreadPicker = (
+    singleEnvironmentId: EnvironmentId | null,
+    excludedEnvironmentIds: ReadonlySet<EnvironmentId>,
+  ) =>
+    openCommandPalette(
+      singleEnvironmentId !== null
+        ? { open: "new-thread-in", environmentId: singleEnvironmentId }
+        : excludedEnvironmentIds.size > 0
+          ? { open: "new-thread-in", excludedEnvironmentIds: [...excludedEnvironmentIds] }
+          : { open: "new-thread-in" },
     );
   const canOperatePreview = (environmentId: EnvironmentId) =>
     readEnvironmentScope(environmentId, AuthPreviewOperateScope);
@@ -172,14 +208,36 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
 
   const startNewLocal: CommandHandler = (event) => {
     claim(event);
-    const environmentId = readSidebarEnvironmentId();
-    if (environmentId !== null) {
-      startNewInEnvironment(environmentId, true);
+    const { excludedEnvironmentIds, singleEnvironmentId } = readActiveEnvironmentSelection();
+    if (singleEnvironmentId !== null) {
+      startNewInEnvironment(singleEnvironmentId, true);
       return;
     }
+    const context = readThreadContext();
+    const visibleContext =
+      excludedEnvironmentIds.size === 0
+        ? context
+        : {
+            ...context,
+            activeThread:
+              context.activeThread &&
+              !excludedEnvironmentIds.has(context.activeThread.environmentId)
+                ? context.activeThread
+                : undefined,
+            activeDraftThread:
+              context.activeDraftThread &&
+              !excludedEnvironmentIds.has(context.activeDraftThread.environmentId)
+                ? context.activeDraftThread
+                : null,
+            defaultProjectRef:
+              context.defaultProjectRef &&
+              !excludedEnvironmentIds.has(context.defaultProjectRef.environmentId)
+                ? context.defaultProjectRef
+                : null,
+          };
     // With no current or open project, such as when every project is archived, pick one.
-    void startNewThreadFromContext(readThreadContext()).then((started) => {
-      if (!started) openCommandPalette({ open: "new-thread-in" });
+    void startNewThreadFromContext(visibleContext).then((started) => {
+      if (!started) openNewThreadPicker(null, excludedEnvironmentIds);
     });
   };
 
@@ -197,38 +255,44 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
         const { activeThread, activeDraftThread } = readThreadContext();
-        const scopedId = readSidebarEnvironmentId();
+        const { excludedEnvironmentIds, singleEnvironmentId } = readActiveEnvironmentSelection();
+        const activeEnvironmentId =
+          activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
         const environmentId =
-          scopedId ??
-          scratch.scratchEnvironmentId(
-            activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
-          );
+          singleEnvironmentId ??
+          scratch.scratchEnvironmentId(activeEnvironmentId, excludedEnvironmentIds);
         if (environmentId === null || scratch.scratchWorkspaceRootFor(environmentId) === null)
           return;
         claim(event);
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
-        const environmentId = readSidebarEnvironmentId();
+        const { environmentId, excludedEnvironmentIds, singleEnvironmentId } =
+          readActiveEnvironmentSelection();
         if (environmentId !== null) {
           claim(event);
           startNewInEnvironment(environmentId, false);
           return;
         }
-        const groups = readProjectGroups();
+        const { sidebarProjectScopeKeys } = useUiStateStore.getState();
+        const groups = readProjectGroups(null, excludedEnvironmentIds);
         const settings = getClientSettings();
         const scopeKeys = resolveSidebarProjectScopeKeys({
           groups,
-          keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+          keys: sidebarProjectScopeKeys,
           settings: selectProjectGroupingSettings(settings),
         });
         const { activeThread, activeDraftThread } = readThreadContext();
+        const visibleGroups = pickableProjectGroups(groups);
+        const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
-          // The folder sidebar's header button always opens the picker.
-          scopedProjectGroups: settings.boringSidebarEnabled
-            ? []
-            : pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
+          scopedProjectGroups:
+            hasEnvironmentFilter && visibleGroups.length === 1
+              ? visibleGroups
+              : settings.boringSidebarEnabled
+                ? []
+                : visibleGroups.filter((group) => scopeKeys.includes(group.projectKey)),
           viewed: activeThread ?? activeDraftThread,
         });
         if (scopedProjectRef) {
@@ -238,13 +302,13 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         }
         if (
           !shouldCreateNewThreadInCurrentProject(
-            false,
-            groups.filter((group) => !group.archived).length,
+            hasEnvironmentFilter,
+            visibleGroups.length,
             groups.length,
           )
         ) {
           claim(event);
-          openCommandPalette({ open: "new-thread-in" });
+          openNewThreadPicker(singleEnvironmentId, excludedEnvironmentIds);
           return;
         }
         startNewLocal(event);

@@ -19,6 +19,7 @@ import {
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
+  trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -427,6 +428,12 @@ const layoutAnchor = (
     else anchor = shared;
   }
   return { anchor, unreachable };
+};
+
+const normalizeBaseBranch = (baseBranch: string | undefined): string | undefined => {
+  if (baseBranch === undefined) return undefined;
+  const trimmed = trimAsciiWhitespace(baseBranch);
+  return trimmed === "" || trimmed === "HEAD" ? undefined : trimmed;
 };
 
 const isGitCommandError = Schema.is(GitCommandError);
@@ -1349,6 +1356,7 @@ const make = Effect.gen(function* () {
         ? requested
         : yield* freeBranchName("create", requested, [...names, projectNames]);
       const root = yield* allocateRoot(taskPlan, branch);
+      const baseBranch = normalizeBaseBranch(input.baseBranch);
       const empty: TaskFolder = {
         root,
         projectId: taskPlan.projectId,
@@ -1357,6 +1365,7 @@ const make = Effect.gen(function* () {
         projectPath: path.join(root, path.relative(taskPlan.anchor, taskPlan.projectRoot)),
         projectIsWorktree: taskPlan.projectIsRepository,
         repositories: [],
+        ...(baseBranch !== undefined ? { baseBranch } : {}),
       };
       const created: TaskFolderRepository[] = [];
       let repositoriesStartedFromOrigin = false;
@@ -1594,7 +1603,7 @@ const make = Effect.gen(function* () {
                       repository,
                       branch,
                       input.startFromOrigin,
-                      input.baseBranch,
+                      baseBranch,
                       {
                         ...(input.childWorktree === undefined
                           ? {}
@@ -1871,7 +1880,11 @@ const make = Effect.gen(function* () {
               path: worktreePath,
             });
           } else {
-            const start = yield* repositoryStart(repositoryPath, startFromOrigin);
+            const start = yield* repositoryStart(
+              repositoryPath,
+              startFromOrigin,
+              taskFolder.baseBranch,
+            );
             yield* git.createWorktree({
               cwd: repositoryPath,
               refName: start.refName,
@@ -1982,50 +1995,79 @@ const make = Effect.gen(function* () {
     }
   });
 
+  // One rename at a time per repository: parallel launches can pick the same branch name.
+  const branchRenameLocks = yield* KeyedLock.make<string>();
+  const withBranchRenameLocks = <A, E>(
+    repositories: ReadonlyArray<string>,
+    effect: Effect.Effect<A, E>,
+  ) =>
+    Effect.forEach(
+      repositories,
+      (repository) => commonGitDir(repository).pipe(Effect.flatMap(comparable)),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    ).pipe(
+      Effect.flatMap((keys) =>
+        [...new Set(keys)]
+          .toSorted()
+          .reduceRight((next, key) => branchRenameLocks.withLock(key, next), effect),
+      ),
+    );
+
   const renameBranch: TaskFolders["Service"]["renameBranch"] = Effect.fn(
     "TaskFolders.renameBranch",
   )(function* (input) {
     const taskFolder = yield* requireTaskFolder("create", input.root);
-    const cwds = [
-      ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
-      ...taskFolder.repositories.map((repository) => repository.worktreePath),
+    const checkouts: ReadonlyArray<TaskFolderCheckout> = [
+      ...(taskFolder.projectIsWorktree
+        ? [{ repositoryPath: taskFolder.projectRoot, worktreePath: taskFolder.projectPath }]
+        : []),
+      ...taskFolder.repositories,
     ];
-    if (cwds.length === 0 || input.oldBranch === input.newBranch)
+    if (checkouts.length === 0 || input.oldBranch === input.newBranch)
       return { branch: input.oldBranch };
-    const renameFailed = fail("create", "Could not rename the branch");
-    const branch =
-      input.exactName === true
-        ? input.newBranch
-        : yield* freeBranchName(
-            "create",
-            input.newBranch,
-            (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
-              list.filter((existing) => existing !== input.oldBranch),
-            ),
-          );
-    const renamed: string[] = [];
-    yield* Effect.forEach(
-      cwds,
-      (cwd) =>
-        git
-          .renameBranch({ cwd, oldBranch: input.oldBranch, newBranch: branch, exactName: true })
-          .pipe(Effect.tap(() => Effect.sync(() => renamed.push(cwd)))),
-      { discard: true },
-    ).pipe(
-      // One name everywhere or the old one everywhere.
-      Effect.onError(() =>
-        Effect.forEach(
-          renamed,
+    const cwds = checkouts.map((checkout) => checkout.worktreePath);
+    return yield* withBranchRenameLocks(
+      checkouts.map((checkout) => checkout.repositoryPath),
+      Effect.gen(function* () {
+        const branch =
+          input.exactName === true
+            ? input.newBranch
+            : yield* freeBranchName(
+                "create",
+                input.newBranch,
+                (yield* branchNames(cwds)).map((list) =>
+                  list.filter((existing) => existing !== input.oldBranch),
+                ),
+              );
+        const renamed: string[] = [];
+        yield* Effect.forEach(
+          cwds,
           (cwd) =>
             git
-              .renameBranch({ cwd, oldBranch: branch, newBranch: input.oldBranch, exactName: true })
-              .pipe(Effect.ignoreCause({ log: true })),
+              .renameBranch({ cwd, oldBranch: input.oldBranch, newBranch: branch, exactName: true })
+              .pipe(Effect.tap(() => Effect.sync(() => renamed.push(cwd)))),
           { discard: true },
-        ),
-      ),
-      Effect.mapError(renameFailed),
+        ).pipe(
+          // One name everywhere or the old one everywhere.
+          Effect.onError(() =>
+            Effect.forEach(
+              renamed,
+              (cwd) =>
+                git
+                  .renameBranch({
+                    cwd,
+                    oldBranch: branch,
+                    newBranch: input.oldBranch,
+                    exactName: true,
+                  })
+                  .pipe(Effect.ignoreCause({ log: true })),
+              { discard: true },
+            ),
+          ),
+        );
+        return { branch };
+      }).pipe(Effect.mapError(fail("create", "Could not rename the branch"))),
     );
-    return { branch };
   });
 
   const restore: TaskFolders["Service"]["restore"] = Effect.fn("TaskFolders.restore")(function* ({

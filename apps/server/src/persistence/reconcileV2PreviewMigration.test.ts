@@ -79,6 +79,14 @@ describe("V2 preview upgrade", () => {
           [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
           [171, "EventPromptSequenceIndex"],
           [172, "SshEnvironmentsAndBridge"],
+          [173, "ThreadMessageCjkSearch"],
+          [174, "TimelineHistoryReadIndexes"],
+          [175, "TurnPlanningIndexes"],
+          [176, "LiveWindowReadIndexes"],
+          [177, "TaskFolderBaseBranch"],
+          [178, "DeletedThreadWorktreeIndex"],
+          [179, "PullRequestWatchCandidateIndex"],
+          [180, "RemoteResultIndex"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id >= 127 ORDER BY migration_id`,
@@ -129,6 +137,14 @@ describe("V2 preview upgrade", () => {
             { name: "WorkspaceCheckoutRootAndDeliveryIndexes" },
             { name: "EventPromptSequenceIndex" },
             { name: "SshEnvironmentsAndBridge" },
+            { name: "ThreadMessageCjkSearch" },
+            { name: "TimelineHistoryReadIndexes" },
+            { name: "TurnPlanningIndexes" },
+            { name: "LiveWindowReadIndexes" },
+            { name: "TaskFolderBaseBranch" },
+            { name: "DeletedThreadWorktreeIndex" },
+            { name: "PullRequestWatchCandidateIndex" },
+            { name: "RemoteResultIndex" },
           ],
         );
         assert.deepStrictEqual(
@@ -195,6 +211,14 @@ describe("V2 preview upgrade", () => {
                 [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
                 [171, "EventPromptSequenceIndex"],
                 [172, "SshEnvironmentsAndBridge"],
+                [173, "ThreadMessageCjkSearch"],
+                [174, "TimelineHistoryReadIndexes"],
+                [175, "TurnPlanningIndexes"],
+                [176, "LiveWindowReadIndexes"],
+                [177, "TaskFolderBaseBranch"],
+                [178, "DeletedThreadWorktreeIndex"],
+                [179, "PullRequestWatchCandidateIndex"],
+                [180, "RemoteResultIndex"],
               ]
             : [
                 [141, "WorkflowOpenedRunReceipts"],
@@ -229,6 +253,14 @@ describe("V2 preview upgrade", () => {
                 [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
                 [171, "EventPromptSequenceIndex"],
                 [172, "SshEnvironmentsAndBridge"],
+                [173, "ThreadMessageCjkSearch"],
+                [174, "TimelineHistoryReadIndexes"],
+                [175, "TurnPlanningIndexes"],
+                [176, "LiveWindowReadIndexes"],
+                [177, "TaskFolderBaseBranch"],
+                [178, "DeletedThreadWorktreeIndex"],
+                [179, "PullRequestWatchCandidateIndex"],
+                [180, "RemoteResultIndex"],
               ],
         );
         assert.deepStrictEqual(
@@ -267,6 +299,14 @@ describe("V2 preview upgrade", () => {
             { name: "WorkspaceCheckoutRootAndDeliveryIndexes" },
             { name: "EventPromptSequenceIndex" },
             { name: "SshEnvironmentsAndBridge" },
+            { name: "ThreadMessageCjkSearch" },
+            { name: "TimelineHistoryReadIndexes" },
+            { name: "TurnPlanningIndexes" },
+            { name: "LiveWindowReadIndexes" },
+            { name: "TaskFolderBaseBranch" },
+            { name: "DeletedThreadWorktreeIndex" },
+            { name: "PullRequestWatchCandidateIndex" },
+            { name: "RemoteResultIndex" },
           ],
         );
         assert.deepStrictEqual(
@@ -406,6 +446,14 @@ describe("V2 preview upgrade", () => {
         [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
         [171, "EventPromptSequenceIndex"],
         [172, "SshEnvironmentsAndBridge"],
+        [173, "ThreadMessageCjkSearch"],
+        [174, "TimelineHistoryReadIndexes"],
+        [175, "TurnPlanningIndexes"],
+        [176, "LiveWindowReadIndexes"],
+        [177, "TaskFolderBaseBranch"],
+        [178, "DeletedThreadWorktreeIndex"],
+        [179, "PullRequestWatchCandidateIndex"],
+        [180, "RemoteResultIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(
@@ -606,6 +654,14 @@ describe("V2 preview upgrade", () => {
         [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
         [171, "EventPromptSequenceIndex"],
         [172, "SshEnvironmentsAndBridge"],
+        [173, "ThreadMessageCjkSearch"],
+        [174, "TimelineHistoryReadIndexes"],
+        [175, "TurnPlanningIndexes"],
+        [176, "LiveWindowReadIndexes"],
+        [177, "TaskFolderBaseBranch"],
+        [178, "DeletedThreadWorktreeIndex"],
+        [179, "PullRequestWatchCandidateIndex"],
+        [180, "RemoteResultIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

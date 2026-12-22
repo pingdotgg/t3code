@@ -781,6 +781,10 @@ test ! -e "$HOME/.t3/runtime/versions/.${ARCHIVE.archiveVersion}.install.lock"
         yield* fs.writeFileString(
           `${home}/bin/curl`,
           `#!/bin/sh
+if [ -f "$HOME/.t3/runtime/versions/.${ARCHIVE.archiveVersion}.install.lock" ] &&
+   [ "$(cat "$HOME/.t3/runtime/versions/.${ARCHIVE.archiveVersion}.install.lock")" = "$PPID" ]; then
+  touch "$HOME/published-lock"
+fi
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -C) resume="$2"; shift;;
@@ -799,21 +803,8 @@ exit 28
           `${home}/bin/uname`,
           '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n',
         );
-        yield* fs.writeFileString(
-          `${home}/bin/ln`,
-          `#!/bin/sh
-case "$2" in
-  *.install.lock)
-    test "$(cat "$1")" = "$PPID" || exit 24
-    touch "$HOME/published-lock"
-    ;;
-esac
-exec /bin/ln "$@"
-`,
-        );
         yield* fs.chmod(`${home}/bin/curl`, 0o700);
         yield* fs.chmod(`${home}/bin/uname`, 0o700);
-        yield* fs.chmod(`${home}/bin/ln`, 0o700);
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const child = yield* spawner.spawn(
           ChildProcess.make(
@@ -3864,18 +3855,15 @@ it.layer(Layer.succeed(HttpClient.HttpClient, noDownloadHttpClient))(
       ["dead owner", "99999999\n", 0],
       ["empty file", "", 4_000],
     ] as const)(
-      "fails fast without deleting an abandoned recovery lock (%s)",
+      "launches without deleting an abandoned recovery lock (%s)",
       ([, breakLock, expectedNow]) =>
         Effect.gen(function* () {
           const result = runLauncher(yield* captureLauncher, {
             launchLocks: { lock: "99999999\n", breakLock },
-            allowFailure: true,
           });
-          assert.equal(result.status, 1);
+          assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
           assert.equal(result.now, expectedNow);
           assert.isTrue(result.breakLockExists);
-          assert.include(result.stderr, "A T3 server launch stopped while recovering");
-          assert.include(result.stderr, ".launch.lock.break");
         }),
     );
 

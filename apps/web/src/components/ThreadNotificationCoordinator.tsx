@@ -67,6 +67,7 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { resolveActiveExcludedEnvironmentIds } from "./sidebar/sidebarPreferences";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -106,8 +107,10 @@ export function startThreadNotifications(
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
   let notificationSequence = 0;
   let scopedProjectKeys: ReadonlySet<string> | null = null;
+  let excludedEnvironmentIds: ReadonlySet<EnvironmentId> = new Set();
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
-    scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+    !excludedEnvironmentIds.has(environmentId) &&
+    (scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`));
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
@@ -173,6 +176,7 @@ export function startThreadNotifications(
       return (
         hidden.has(key) ||
         (live !== null && !live.has(key)) ||
+        excludedEnvironmentIds.has(ref.environmentId) ||
         (scopedProjectKeys !== null && (!state || !inProjectScope(ref.environmentId, state.thread)))
       );
     };
@@ -780,9 +784,15 @@ export function startThreadNotifications(
 
   const syncProjectScope = () => {
     const settings = selectProjectGroupingSettings(getClientSettings());
+    const uiState = useUiStateStore.getState();
+    excludedEnvironmentIds = resolveActiveExcludedEnvironmentIds(
+      uiState.sidebarExcludedEnvironmentIds,
+      registry.get(environmentSummaries.environmentIdsAtom),
+    );
     const groups = buildSidebarProjectSnapshots(
       {
         projects: registry.get(environmentProjects.projectsAtom),
+        excludedEnvironmentIds,
         settings,
         groupScratchProjects: true,
         primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
@@ -792,14 +802,18 @@ export function startThreadNotifications(
     );
     const scope = resolveSidebarProjectScope({
       groups,
-      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+      keys: uiState.sidebarProjectScopeKeys,
       settings,
     });
     scopedProjectKeys = scope.scopedProjectKeys;
     closeHiddenPending();
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
-    if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) syncProjectScope();
+    if (
+      state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys ||
+      state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds
+    )
+      syncProjectScope();
   });
   const unsubscribeProjects = [
     registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),
@@ -815,6 +829,7 @@ export function startThreadNotifications(
     environmentSummaries.environmentIdsAtom,
     () => {
       pruneRemovedEnvironments();
+      syncProjectScope();
       syncEnvironments();
     },
   );

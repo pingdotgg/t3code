@@ -41,6 +41,7 @@ import {
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
@@ -131,9 +132,11 @@ import {
 import {
   buildProjectDisambiguatorMap,
   buildSidebarProjectPickerEntries,
+  filterSidebarProjectScopeKeysByEnvironment,
   formatDisambiguatedProjectName,
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScope,
+  resolveSidebarProjectScopeKey,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
@@ -305,7 +308,11 @@ import {
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { useSidebarArchivedThreads } from "./sidebar/SidebarArchivedThreads";
-import { resolveSidebarEnvironmentId, useSidebarPreferences } from "./sidebar/sidebarPreferences";
+import {
+  resolveActiveExcludedEnvironmentIds,
+  resolveSidebarEnvironmentId,
+  useSidebarPreferences,
+} from "./sidebar/sidebarPreferences";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -448,6 +455,7 @@ const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 
 const inboxReturns = createInboxReturnTracker();
+const sortSettled = createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
 
 type SidebarOptimisticDrop = {
   readonly key: string;
@@ -778,6 +786,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     sortActiveBySend,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
+    sortSettled,
     overrideThread:
       optimisticDrop === null
         ? undefined
@@ -937,20 +946,26 @@ function isOptimisticDropReleased(input: {
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
 function useSidebarLookups(
   environmentId: EnvironmentId | null,
+  excludedEnvironmentIds: ReadonlySet<EnvironmentId>,
   environments: ReturnType<typeof useEnvironmentIdentities>,
 ) {
+  const isVisibleEnvironment = (id: EnvironmentId) =>
+    (environmentId === null || id === environmentId) && !excludedEnvironmentIds.has(id);
   const allProjects = useProjects();
   const projects =
-    environmentId === null
+    environmentId === null && excludedEnvironmentIds.size === 0
       ? allProjects
-      : allProjects.filter((project) => project.environmentId === environmentId);
+      : allProjects.filter((project) => isVisibleEnvironment(project.environmentId));
   const allServerConfigs = useServerConfigs();
   const serverConfigs =
-    environmentId === null
+    environmentId === null && excludedEnvironmentIds.size === 0
       ? allServerConfigs
-      : new Map([...allServerConfigs].filter(([id]) => id === environmentId));
+      : new Map([...allServerConfigs].filter(([id]) => isVisibleEnvironment(id)));
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const { projectGroups, allGroupsByKey } = useSidebarProjectGroupViews(environmentId);
+  const { projectGroups, allGroupsByKey } = useSidebarProjectGroupViews(
+    environmentId,
+    excludedEnvironmentIds,
+  );
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentLabelById = new Map(
@@ -992,6 +1007,7 @@ function useSidebarLookups(
     }),
   );
   return {
+    hasAnyProjects: allProjects.length > 0,
     projects,
     allServerConfigs,
     serverConfigs,
@@ -1056,12 +1072,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const gt = useGT();
   const messages = useMessages();
   const [sidebarPreferences, setSidebarPreferences] = useSidebarPreferences();
+  const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
   const environments = useEnvironmentIdentities();
+  const excludedEnvironmentIds = resolveActiveExcludedEnvironmentIds(
+    excludedIds,
+    environments.map((environment) => environment.environmentId),
+  );
   const environmentFilterId = resolveSidebarEnvironmentId(
     sidebarPreferences.environmentId,
     environments,
   );
+  const isVisibleEnvironment = (id: EnvironmentId) =>
+    (environmentFilterId === null || id === environmentFilterId) && !excludedEnvironmentIds.has(id);
   const {
+    hasAnyProjects,
     projects,
     allServerConfigs,
     serverConfigs,
@@ -1072,7 +1096,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectByKey,
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
-  } = useSidebarLookups(environmentFilterId, environments);
+  } = useSidebarLookups(environmentFilterId, excludedEnvironmentIds, environments);
   const allDelegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -1195,9 +1219,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [isKeyboardSearchHighlight, setIsKeyboardSearchHighlight] = useState(false);
   const allConnectedEnvironmentIds = useConnectedEnvironmentIds();
   const connectedEnvironmentIds =
-    environmentFilterId === null
+    environmentFilterId === null && excludedEnvironmentIds.size === 0
       ? allConnectedEnvironmentIds
-      : allConnectedEnvironmentIds.filter((id) => id === environmentFilterId);
+      : allConnectedEnvironmentIds.filter((id) => isVisibleEnvironment(id));
   const readableEnvironmentIds = useEnvironmentsWithScope(environments, AuthOrchestrationReadScope);
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
@@ -1292,9 +1316,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : thread,
         );
   const environmentThreads =
-    environmentFilterId === null
+    environmentFilterId === null && excludedEnvironmentIds.size === 0
       ? observedThreads
-      : observedThreads.filter((thread) => thread.environmentId === environmentFilterId);
+      : observedThreads.filter((thread) => isVisibleEnvironment(thread.environmentId));
   const botProjectKeys = collectBotProjectKeys(environmentThreads, serverConfigs);
   const threads = environmentThreads.filter((thread) => !isBotThread(thread, serverConfigs));
   const sidebarObservedThreads = observedThreads.filter(
@@ -1379,12 +1403,46 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectScopeKeys = revealWidensScope
     ? []
     : chosenProjectGroups.map((project) => project.projectKey);
-  const projectScopeKey = JSON.stringify([environmentFilterId, projectScopeKeys]);
+  const projectScopeKey = JSON.stringify([
+    environmentFilterId,
+    projectScopeKeys,
+    [...excludedEnvironmentIds],
+  ]);
+  const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
+    const keys = filterSidebarProjectScopeKeysByEnvironment({
+      groups: projectGroups,
+      environmentIds: environments.map((environment) => environment.environmentId),
+      keys: persistedProjectScopeKeys,
+      settings: projectGroupingSettings,
+      excludedEnvironmentIds: next,
+    });
+    suppressSidebarRouteScopeWiden(routeReveal);
+    clearSelection();
+    setSearchHighlightKey(null);
+    scrollSidebarToTop(sidebarContentRef.current);
+    if (environmentFilterId !== null) {
+      setSidebarPreferences(({ environmentId: _old, ...preferences }) => preferences);
+    }
+    useUiStateStore.setState({
+      sidebarExcludedEnvironmentIds: [...next],
+      sidebarProjectScopeKeys: [...keys],
+    });
+  });
+  const showAllEnvironments = () => {
+    changeEnvironmentFilter(new Set());
+  };
   const toggleProjectScopeKey = (key: string) =>
     setProjectScopeKeys(
       projectScopeKeys.includes(key)
-        ? projectScopeKeys.filter((candidate) => candidate !== key)
-        : [...projectScopeKeys, key],
+        ? persistedProjectScopeKeys.filter(
+            (candidate) =>
+              resolveSidebarProjectScopeKey({
+                groups: projectGroups,
+                key: candidate,
+                settings: projectGroupingSettings,
+              }) !== key,
+          )
+        : [...persistedProjectScopeKeys, key],
     );
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
@@ -1763,6 +1821,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
+    excludedEnvironmentIds,
   );
   // Match the rendered order: pinned threads, drafts, then the remaining shelves.
   // Search hides drafts, so they drop out while it is open.
@@ -2569,6 +2628,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
     !isSearchingThreads &&
+    draftIds.length === 0 &&
     !hasProjectFolders &&
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0 &&
@@ -2579,6 +2639,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !Object.entries(store.draftThreadsByThreadKey).some(
         ([draftKey, session]) =>
           session.promotedTo == null &&
+          !excludedEnvironmentIds.has(session.environmentId) &&
+          (environmentFilterId === null || session.environmentId === environmentFilterId) &&
           (scopedProjectKeys === null ||
             scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
           (draftTerminalLabel(session, draftTerminalLabels) !== null ||
@@ -3878,12 +3940,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ...newThreadContext,
     activeThread: newThreadContext.activeThread ?? undefined,
   });
+  const hasEnvironmentFilter = environmentFilterId !== null || excludedEnvironmentIds.size > 0;
+  const menuExcludedEnvironmentIds =
+    environmentFilterId === null
+      ? excludedEnvironmentIds
+      : new Set([
+          ...excludedEnvironmentIds,
+          ...environments
+            .filter((environment) => environment.environmentId !== environmentFilterId)
+            .map((environment) => environment.environmentId),
+        ]);
+  const canReuseCurrentProject = shouldCreateNewThreadInCurrentProject(
+    hasEnvironmentFilter,
+    visibleScopeGroupsCount,
+    visibleProjectGroupsCount,
+  );
+  const remainingEnvironmentIds =
+    environmentFilterId === null && excludedEnvironmentIds.size > 0
+      ? environments
+          .filter((environment) => !excludedEnvironmentIds.has(environment.environmentId))
+          .map((environment) => environment.environmentId)
+      : null;
+  const effectiveEnvironmentId =
+    environmentFilterId ??
+    (remainingEnvironmentIds?.length === 1 ? remainingEnvironmentIds[0]! : null);
+  const openNewThreadPicker = () =>
+    openCommandPalette(
+      effectiveEnvironmentId !== null
+        ? { open: "new-thread-in", environmentId: effectiveEnvironmentId }
+        : excludedEnvironmentIds.size > 0
+          ? { open: "new-thread-in", excludedEnvironmentIds: [...excludedEnvironmentIds] }
+          : { open: "new-thread-in" },
+    );
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
-      environmentId: environmentFilterId,
-      // The folder sidebar's header button always opens the picker.
-      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      environmentId: effectiveEnvironmentId,
+      scopedProjectGroups:
+        excludedEnvironmentIds.size > 0 && visibleScopeGroupsCount === 1
+          ? scopeGroups.filter((group) => !hiddenBotProjectGroupKeys.has(group.projectKey))
+          : // The folder sidebar's header button always opens the picker.
+            boringSidebarEnabled
+            ? []
+            : scopedProjectGroups,
       viewed:
         environmentFilterId === null
           ? (newThreadContext.activeThread ?? newThreadContext.activeDraftThread)
@@ -3894,19 +3993,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       void handleNewThread(scopedProjectRef);
       return;
     }
-    if (environmentFilterId !== null) {
+    if (effectiveEnvironmentId !== null) {
       if (isMobile) setOpenMobile(false);
-      openCommandPalette({ open: "new-thread-in", environmentId: environmentFilterId });
+      openNewThreadPicker();
       return;
     }
-    if (
-      shouldCreateNewThreadInCurrentProject(
-        event?.shiftKey ?? false,
-        visibleScopeGroupsCount,
-        visibleProjectGroupsCount,
-      )
-    ) {
+    if (event?.shiftKey || canReuseCurrentProject) {
       if (isMobile) setOpenMobile(false);
+      if (excludedEnvironmentIds.size > 0) {
+        const viewedRef = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
+        const candidateRef =
+          viewedRef && !excludedEnvironmentIds.has(viewedRef.environmentId)
+            ? viewedRef
+            : newThreadContext.defaultProjectRef &&
+                !excludedEnvironmentIds.has(newThreadContext.defaultProjectRef.environmentId)
+              ? newThreadContext.defaultProjectRef
+              : null;
+        if (candidateRef) {
+          void handleNewThread(scopeProjectRef(candidateRef.environmentId, candidateRef.projectId));
+          return;
+        }
+        openNewThreadPicker();
+        return;
+      }
       // With no current or open project, such as when every project is archived, pick one.
       void startNewThreadFromContext({
         activeDraftThread: newThreadContext.activeDraftThread,
@@ -3914,20 +4023,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         defaultProjectRef: newThreadContext.defaultProjectRef,
         handleNewThread,
       }).then((started) => {
-        if (!started) openCommandPalette({ open: "new-thread-in" });
+        if (!started) openNewThreadPicker();
       });
       return;
     }
     if (isMobile) setOpenMobile(false);
-    openCommandPalette({ open: "new-thread-in" });
+    openNewThreadPicker();
   };
 
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
-    (environmentFilterId === null &&
-    shouldCreateNewThreadInCurrentProject(false, visibleScopeGroupsCount, visibleProjectGroupsCount)
-      ? shortcutLabelForCommand(keybindings, "chat.newLocal")
-      : undefined);
+    (canReuseCurrentProject ? shortcutLabelForCommand(keybindings, "chat.newLocal") : undefined);
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader
@@ -3936,14 +4042,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarEnvironmentPicker
             environments={environments}
             selectedId={environmentFilterId}
+            excludedEnvironmentIds={excludedEnvironmentIds}
             onSelect={(environmentId) => {
-              if (environmentId === environmentFilterId) return;
+              if (
+                environmentId === environmentFilterId &&
+                excludedEnvironmentIds.size === 0 &&
+                excludedIds.length === 0
+              )
+                return;
               suppressSidebarRouteScopeWiden(routeReveal);
               clearSelection();
               setSidebarPreferences(({ environmentId: _old, ...preferences }) => ({
                 ...preferences,
                 ...(environmentId === null ? {} : { environmentId }),
               }));
+              if (excludedIds.length > 0) {
+                useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [] });
+              }
               scrollSidebarToTop(sidebarContentRef.current);
               setSearchHighlightKey(null);
             }}
@@ -3970,6 +4085,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               <SidebarThreadHeader
                 projectScope={
                   <SidebarProjectScopeMenu
+                    environments={environments}
+                    excludedEnvironmentIds={menuExcludedEnvironmentIds}
+                    showEnvironmentFilterIndicator={
+                      environmentFilterId === null && excludedEnvironmentIds.size > 0
+                    }
+                    onChangeEnvironmentFilter={changeEnvironmentFilter}
                     scopeGroups={visibleScopeGroups}
                     scopedProjectGroups={scopedProjectGroups}
                     projectScopeKeys={projectScopeKeys}
@@ -4106,7 +4227,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
             {showEmptyState ? (
               <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
-                {projects.length === 0 ? (
+                {hasEnvironmentFilter && hasAnyProjects && projects.length === 0 ? (
+                  <>
+                    <span>
+                      <T>No threads in the selected environments</T>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={showAllEnvironments}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                    >
+                      <T>Show all environments</T>
+                    </button>
+                  </>
+                ) : projects.length === 0 ? (
                   <>
                     <span>
                       <T>No projects yet</T>
@@ -4137,6 +4271,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                     >
                       <T>Show all projects</T>
+                    </button>
+                  </>
+                ) : hasEnvironmentFilter ? (
+                  <>
+                    <span>
+                      <T>No threads in the selected environments</T>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={showAllEnvironments}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                    >
+                      <T>Show all environments</T>
                     </button>
                   </>
                 ) : (

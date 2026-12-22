@@ -5508,6 +5508,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       activityRunStatus: null,
       pendingBackgroundTasks: [{ taskId: "sleep-600", kind: "command", awaited: true }],
     },
+    {
+      ...shell("thread:a-archived", "project:a", false),
+      archivedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
+    },
   ];
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorMcp({
@@ -5517,7 +5521,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         listProjectThreads: (input) =>
           Effect.succeed(
             shells.filter(
-              (thread) => input.projectId === undefined || thread.projectId === input.projectId,
+              (thread) =>
+                (input.projectId === undefined || thread.projectId === input.projectId) &&
+                (input.threadId === undefined || thread.id === input.threadId) &&
+                (thread.archivedAt !== null) === (input.archived === true) &&
+                (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
             ),
           ),
         listActiveShellIndex: () =>
@@ -5531,9 +5539,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         getShellSnapshot: (options) => {
           const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
           shellRequests.push(threadIds);
-          return Effect.succeed(
-            makeShellSnapshot(shells.filter((thread) => threadIds.includes(thread.id))),
-          );
+          const requested = shells.filter((thread) => threadIds.includes(thread.id));
+          // As the store does, archived shells come back in `archivedThreads`.
+          return Effect.succeed({
+            ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
+            archivedThreads:
+              options?.location === "active"
+                ? []
+                : requested.filter((thread) => thread.archivedAt !== null),
+          });
         },
       }),
     wrapProjects: (real) =>
@@ -5584,6 +5598,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
           ],
         ],
       );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("lists archived threads only when asked", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const archived = yield* mcp.listThreads(client, { allProjects: true, archived: true });
+      assert.equal(archived.total, 1);
+      assert.deepStrictEqual(
+        archived.threads.map((thread) => [thread.threadId, thread.archivedAt]),
+        [["thread:a-archived", "2026-01-03T00:00:00.000Z"]],
+      );
+      const active = yield* mcp.listThreads(client, { allProjects: true });
+      assert.isFalse(active.threads.some((thread) => thread.threadId === "thread:a-archived"));
     }).pipe(Effect.provide(service)),
   );
 

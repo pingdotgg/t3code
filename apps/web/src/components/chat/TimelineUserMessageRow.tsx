@@ -105,6 +105,8 @@ import {
   MessageAuthorHeading,
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
+import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
+import { SavedSecretChip } from "./SavedSecretChip";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
   resolvePreviewAnnotationImage,
@@ -1514,9 +1516,25 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   if (props.text.length === 0) {
     return null;
   }
+  // Only the display copy uses context links. The actual prompt keeps its full file references.
+  const { text, secrets } = linkPastedSecretReferences(props.text);
+  const renderReference = (reference: ChatMarkdownContextReference) => {
+    if (reference.kind === "secret") {
+      const secret = secrets[Number(reference.contextId)];
+      if (secret) {
+        return (
+          <SavedSecretChip
+            name={secret.name}
+            copyMarkdown={props.text.slice(secret.start, secret.end)}
+          />
+        );
+      }
+    }
+    return props.renderContextReference ? props.renderContextReference(reference) : reference.label;
+  };
   return (
     <ChatMarkdown
-      text={props.text}
+      text={text}
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}
       skills={props.skills}
@@ -1524,7 +1542,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       lineBreaks
       parseRawHtml={false}
       extensions={USER_MESSAGE_MARKDOWN}
-      renderContextReference={props.renderContextReference}
+      renderContextReference={secrets.length ? renderReference : props.renderContextReference}
       headingLevelOffset={MESSAGE_HEADING_LEVEL}
     />
   );

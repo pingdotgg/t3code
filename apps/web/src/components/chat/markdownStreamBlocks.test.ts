@@ -2,7 +2,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
-import { splitMarkdownBlocks } from "./markdownStreamBlocks";
+import { splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>

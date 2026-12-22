@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as KeepAwake from "./KeepAwake.ts";
 
 describe("KeepAwake.holdWhileWanted", () => {
@@ -86,7 +87,17 @@ it.effect(
       yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'checks-unread'`;
 
       yield* insertThread("checks-running", { checksPending: true });
-      expect(yield* KeepAwake.hasActiveWork).toBe(true);
+      const { queries, trace } = traceSqlRouting();
+      expect(yield* trace(KeepAwake.hasActiveWork)).toBe(true);
+      // Idle checks visit only watch candidates, not every linked thread's payload.
+      const [check] = queries;
+      expect(check).toBeDefined();
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${check!.query}`,
+      );
+      expect(plan.map((row) => row.detail).join("\n")).toContain(
+        "orchestration_v2_projection_threads_pull_request_watch_idx",
+      );
       // A watched pull request runs no provider CLI, so it does not hold back provider updates.
       expect(yield* KeepAwake.hasProviderWork).toBe(false);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

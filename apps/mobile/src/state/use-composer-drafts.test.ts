@@ -1,4 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -1674,6 +1675,32 @@ describe("mobile composer drafts", () => {
 
     retargetNewTaskDraft(key, otherMachine);
     expect(getComposerDraftSnapshot(key).botSupervision).toBeUndefined();
+  });
+
+  it("allows same-environment retargets and blocks cross-environment retargets when secrets are saved", () => {
+    const from = {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+    };
+    const sameMachine = {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-2"),
+    };
+    const otherMachine = {
+      environmentId: EnvironmentId.make("environment-2"),
+      projectId: ProjectId.make("project-1"),
+    };
+    const key = createNewTaskDraft(from);
+    setComposerDraftText(
+      key,
+      pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`),
+    );
+
+    retargetNewTaskDraft(key, sameMachine);
+    expect(getComposerDraftSnapshot(key).project).toMatchObject(sameMachine);
+
+    retargetNewTaskDraft(key, otherMachine);
+    expect(getComposerDraftSnapshot(key).project).toMatchObject(sameMachine);
   });
 
   it("clears an explicit Bot supervision override back to the inherited default", () => {

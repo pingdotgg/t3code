@@ -185,8 +185,12 @@ import {
   joinThreadGroup,
   removeThreadFromGroup,
   renameThreadGroup,
+  runThreadGroupHeadingAction,
   ungroupThreadGroup,
+  type ThreadGroupHeadingChoice,
 } from "./threadGroupActions";
+import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
+import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { useThreadContextMenuLayout } from "./thread-context-menu-layout";
@@ -834,21 +838,54 @@ function ThreadGroupRail(props: {
   );
 }
 
-const GROUP_MENU_ACTION_IDS = { rename: "group:rename", ungroup: "group:ungroup" } as const;
+const GROUP_MENU_ACTION_IDS = {
+  rename: "group:rename",
+  ungroup: "group:ungroup",
+  pin: "group:pin",
+  settle: "group:settle",
+  wake: "group:wake",
+  snooze: "group:snooze",
+} as const;
 
-/** A thread group's heading: toggles its rows, and long press or ⋯ renames or ungroups it. */
+/** The bulk thread actions a group heading's Pin, Settle, Snooze and Wake run. */
+export type ThreadGroupHeadingActions = Pick<
+  BulkThreadListHandlers,
+  | "pinThreads"
+  | "unpinThreads"
+  | "settleThreads"
+  | "unsettleThreads"
+  | "snoozeThreads"
+  | "unsnoozeThreads"
+>;
+
+/**
+ * A thread group's heading: toggles its rows, and long press or ⋯ pins, settles, snoozes,
+ * renames or ungroups it.
+ */
 export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: {
   readonly heading: ThreadListGroupHeading;
   readonly sharedWakeLabelText: string | undefined;
   /** Every machine under the heading lets this connection change its threads. */
   readonly canEdit: boolean;
+  /** Every machine under the heading supports pinning and lets this connection change threads. */
+  readonly canPin: boolean;
+  /** Every machine under the heading supports settling and lets this connection triage. */
+  readonly canSettle: boolean;
+  /** Every machine under the heading supports snoozing and lets this connection triage. */
+  readonly canSnooze: boolean;
+  /** The snooze choices of the heading's first machine. */
+  readonly snoozePresets: ReadonlyArray<SnoozePreset> | undefined;
+  readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
+  readonly actions: ThreadGroupHeadingActions;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: (heading: ThreadListGroupHeading) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const t = useUiTranslation();
   const { heading } = props;
   const { projectIconSize } = useThreadRowMetrics();
+  const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
@@ -862,7 +899,53 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   );
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
+  const settled = heading.section === "settled";
+  const snoozed = heading.section === "snoozed";
+  const pinned = heading.section === "pinned";
   const menuActions: MenuAction[] = [
+    ...(threadGroupPinnable(heading.section)
+      ? [
+          {
+            id: GROUP_MENU_ACTION_IDS.pin,
+            title: pinned ? gt`Unpin group` : gt`Pin group`,
+            image: pinned ? "pin.slash" : "pin",
+            attributes: { disabled: !props.canPin },
+          } satisfies MenuAction,
+        ]
+      : []),
+    {
+      id: GROUP_MENU_ACTION_IDS.settle,
+      title: settled ? gt`Reopen group` : gt`Settle group`,
+      image: settled ? "arrow.uturn.backward" : "checkmark",
+      attributes: { disabled: !props.canSettle },
+    },
+    snoozed
+      ? {
+          id: GROUP_MENU_ACTION_IDS.wake,
+          title: gt`Wake group`,
+          image: "clock",
+          attributes: { disabled: !props.canSnooze },
+        }
+      : {
+          id: GROUP_MENU_ACTION_IDS.snooze,
+          title: gt`Snooze group`,
+          image: "clock",
+          attributes: { disabled: !props.canSnooze },
+          // Native submenus do not inherit the parent's disabled state.
+          subactions: [
+            ...(props.snoozePresets ?? []).map((preset) => ({
+              id: `snooze:${preset.id}`,
+              title: preset.label,
+              subtitle: preset.whenLabel,
+              attributes: { disabled: !props.canSnooze },
+            })),
+            {
+              id: "snooze:custom",
+              title: gt({ context: "custom snooze time" })`Custom…`,
+              attributes: { disabled: !props.canSnooze },
+            },
+          ],
+        },
     {
       id: GROUP_MENU_ACTION_IDS.rename,
       title: gt`Rename group`,
@@ -876,11 +959,34 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       attributes: { disabled: !props.canEdit, destructive: true },
     },
   ];
+  const run = (choice: ThreadGroupHeadingChoice) =>
+    runThreadGroupHeadingAction(heading, choice, props.actions, messages);
   const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
-    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.rename)
-      renameThreadGroup(heading.group, messages);
-    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.ungroup)
-      ungroupThreadGroup(heading.group, messages);
+    const { event } = nativeEvent;
+    if (event === GROUP_MENU_ACTION_IDS.rename) renameThreadGroup(heading.group, messages);
+    if (event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group, messages);
+    if (event === GROUP_MENU_ACTION_IDS.pin && props.canPin) run("pin");
+    if (event === GROUP_MENU_ACTION_IDS.settle && props.canSettle) run("settle");
+    if (event === GROUP_MENU_ACTION_IDS.wake && props.canSnooze) run("wake");
+    if (!props.canSnooze) return;
+    if (event === "snooze:custom") {
+      setCustomSnoozeOpen(true);
+      return;
+    }
+    const selection = resolveThreadListSnoozeMenuSelection({
+      event,
+      displayedPresets: props.snoozePresets ?? [],
+      now: new Date(),
+      presets: props.snoozePresetSettings,
+      t,
+    });
+    if (selection._tag === "selected") run({ snoozedUntil: selection.preset.snoozedUntil });
+    else if (selection._tag === "expired") {
+      Dialog.alert(
+        gt`Could not snooze group`,
+        gt`That snooze time has passed. Choose another time.`,
+      );
+    }
   };
   const accessibilityLabel = [
     heading.group.name,
@@ -989,6 +1095,12 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
           <SymbolView name="ellipsis" size={14} tintColorClassName={mutedTint} type="monochrome" />
         </View>
       </Menu>
+      {customSnoozeOpen ? (
+        <CustomSnoozeSheet
+          onClose={() => setCustomSnoozeOpen(false)}
+          onSnooze={(snoozedUntil) => run({ snoozedUntil })}
+        />
+      ) : null}
     </View>
   );
 });

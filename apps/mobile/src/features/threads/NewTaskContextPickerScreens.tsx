@@ -87,10 +87,13 @@ function EnvironmentPickerRow(props: {
         <Pressable
           accessibilityRole="radio"
           accessibilityLabel={`${props.title}, ${status}`}
-          accessibilityState={{ checked: props.selected }}
+          accessibilityState={{ checked: props.selected, disabled: props.disabled }}
           disabled={props.disabled}
           onPress={props.onPress}
-          className="min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3 active:bg-subtle"
+          className={cn(
+            "min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
+            props.disabled && "opacity-50",
+          )}
         >
           <EnvironmentMachineSymbol
             kind={resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)}
@@ -212,6 +215,7 @@ function PickerSurface(props: { readonly children: ReactNode }) {
 
 export function NewTaskEnvironmentPickerRouteScreen() {
   const t = useUiTranslation();
+  const gt = useGT();
   const flow = useNewTaskFlow();
   const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
@@ -226,8 +230,9 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           environmentId={environment.environmentId}
           pinned={environment.isPinned}
           isLast={index === environments.length - 1}
-          disabled={flow.switchingToEnvironmentId !== null}
+          disabled={flow.switchingToEnvironmentId !== null || flow.hasSecuredKeys}
           onPress={() => {
+            if (flow.hasSecuredKeys) return;
             void Haptics.selectionAsync();
             void flow.switchEnvironment(environment.environmentId).then((switched) => {
               if (switched) navigation.goBack();
@@ -257,6 +262,13 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           }}
           showsVerticalScrollIndicator={false}
         >
+          {flow.hasSecuredKeys ? (
+            <View className="rounded-xl bg-grouped-card px-4 py-3">
+              <Text textRole="footnote" className="text-foreground-muted">
+                {gt`Machine is locked while this draft contains saved secrets. Remove them to switch machines.`}
+              </Text>
+            </View>
+          ) : null}
           {pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">

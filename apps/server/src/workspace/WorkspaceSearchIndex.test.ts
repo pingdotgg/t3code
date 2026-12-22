@@ -581,7 +581,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
+      "Über alles\nÜBER?\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\néfoo\né\u00a0*foo\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
@@ -589,7 +589,12 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
 
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
-    yield* fileSystem.writeFileString(path.join(cwd, "src", "notes.rs"), "café");
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "src", "notes.rs"),
+      "café\nCAFÉ\nCafé au\nCafé  au\nfoo ÉCOLE/X\n",
+    );
+    yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
@@ -638,7 +643,17 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     ];
     expect(yield* search("ÉCOLE/X")).toEqual(school);
     expect(yield* search("école/x")).toEqual(school);
-    for (const query of ["src/ café", "café src/", "*.rs café"]) {
+    for (const query of [
+      "src/ café",
+      "src/ CAFÉ",
+      "café src/",
+      "CAFÉ src/",
+      "*.rs café",
+      "*.rs CAFÉ",
+      "!notes.md café",
+      "!notes.md CAFÉ",
+      "src/*.RS CAFÉ",
+    ]) {
       const result = yield* searchIndex.searchContents({
         query,
         limit: 10,
@@ -646,9 +661,37 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
         wholeWord: false,
         useRegex: false,
       });
-      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual([
-        ["src/notes.rs", 1],
-      ]);
+      expect({
+        query,
+        matches: result.matches.map(({ path, lineNumber }) => [path, lineNumber]),
+      }).toEqual({
+        query,
+        matches: [
+          ["src/notes.rs", 1],
+          ["src/notes.rs", 2],
+          ["src/notes.rs", 3],
+          ["src/notes.rs", 4],
+        ],
+      });
+    }
+    for (const [query, expected] of [
+      ["foo ÉCOLE/X", [["src/notes.rs", 5]]],
+      ["foo école/x", [["src/notes.rs", 5]]],
+      ["café  au", [["src/notes.rs", 4]]],
+      ["é\n*foo", []],
+      ["É\u00a0*FOO", [["notes.md", 10]]],
+      ["!élan", [["other.txt", 1]]],
+      ["élan !ÉLAN.TXT", [["other.txt", 1]]],
+      ["FUNCIÓN {A,B}", [["other.txt", 3]]],
+    ] as const) {
+      const result = yield* searchIndex.searchContents({
+        query,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      });
+      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual(expected);
     }
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

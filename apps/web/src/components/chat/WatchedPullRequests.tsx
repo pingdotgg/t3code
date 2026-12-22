@@ -201,7 +201,7 @@ export function WatchedPullRequests({
 }: {
   threadRef: ScopedThreadRef;
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(true);
@@ -277,7 +277,7 @@ export function WatchedPullRequests({
             pr={pr}
             showRepository={showRepository}
             onOpen={(event) => {
-              if (openLink(event, link.url)) onClose();
+              if (openLink(event, link.url)) onClose?.();
             }}
             onCancelAutoMerge={
               canOperate && link.watch?.autoMerge !== undefined

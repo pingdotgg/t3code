@@ -42,6 +42,7 @@ import {
   ComboboxTrigger,
 } from "../ui/combobox";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
+import { SidebarEnvironmentFilter, useEnvironmentFilterLabel } from "./SidebarEnvironmentFilter";
 import { SidebarScopeTrigger } from "./SidebarChrome";
 
 const ALL_PROJECTS_SCOPE_VALUE = "all";
@@ -70,6 +71,10 @@ function ProjectScopeRowIcon(props: {
 }
 
 export interface SidebarProjectScopeMenuProps {
+  readonly environments: readonly { environmentId: EnvironmentId; label: string }[];
+  readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly showEnvironmentFilterIndicator?: boolean;
+  readonly onChangeEnvironmentFilter: (next: ReadonlySet<EnvironmentId>) => void;
   readonly scopeGroups: readonly SidebarProjectSnapshot[];
   readonly scopedProjectGroups: readonly SidebarProjectSnapshot[];
   readonly projectScopeKeys: readonly string[];
@@ -89,6 +94,10 @@ export interface SidebarProjectScopeMenuProps {
  * list work out of `Sidebar` so opening or filtering never re-renders thread rows.
  */
 export function SidebarProjectScopeMenu({
+  environments,
+  excludedEnvironmentIds,
+  showEnvironmentFilterIndicator,
+  onChangeEnvironmentFilter,
   scopeGroups,
   scopedProjectGroups,
   projectScopeKeys,
@@ -105,6 +114,12 @@ export function SidebarProjectScopeMenu({
   const t = useUiTranslation();
   const gt = useGT();
   const privacyModeEnabled = usePrivacyModeEnabled();
+  const {
+    selected,
+    filtered,
+    label: environmentLabel,
+  } = useEnvironmentFilterLabel(environments, excludedEnvironmentIds);
+  const showEnvironmentFilter = environments.length > 1 || filtered;
   const [menuState, dispatchMenu] = useReducer(reduceSidebarProjectScopeMenuState, {
     open: false,
     query: "",
@@ -211,6 +226,11 @@ export function SidebarProjectScopeMenu({
     scopeGroups,
   };
 
+  const projectAriaLabel =
+    scopedProjectGroups.length > 0
+      ? gt`Projects: ${{ projects: scopedProjectNames }}`
+      : t("All projects");
+  const showIndicator = showEnvironmentFilterIndicator ?? filtered;
   return (
     <Combobox
       items={orderedKeys}
@@ -258,9 +278,9 @@ export function SidebarProjectScopeMenu({
         render={
           <SidebarScopeTrigger
             aria-label={
-              scopedProjectGroups.length > 0
-                ? gt`Projects: ${{ projects: scopedProjectNames }}`
-                : t("All projects")
+              showIndicator
+                ? gt`${{ projects: projectAriaLabel }} · ${{ environments: environmentLabel }}`
+                : projectAriaLabel
             }
             icon={
               selectedProject ? (
@@ -287,11 +307,15 @@ export function SidebarProjectScopeMenu({
             ) : (
               t("All projects")
             )}
+            {showIndicator ? (
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+            ) : null}
           </SidebarScopeTrigger>
         }
       />
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
       <ComboboxPopup
+        maxHeight={showEnvironmentFilter ? "available" : "default"}
         align="start"
         collisionAvoidance={{ side: "flip", align: "shift" }}
         className="w-[min(18rem,var(--available-width))] overflow-hidden"
@@ -431,6 +455,17 @@ export function SidebarProjectScopeMenu({
             );
           }}
         />
+        {showEnvironmentFilter ? (
+          <SidebarEnvironmentFilter
+            label={environmentLabel}
+            selectedCount={selected.length}
+            environments={environments}
+            excludedEnvironmentIds={excludedEnvironmentIds}
+            machineByEnvironmentId={environmentMachineById}
+            primaryEnvironmentId={primaryEnvironmentId}
+            onChange={onChangeEnvironmentFilter}
+          />
+        ) : null}
       </ComboboxPopup>
     </Combobox>
   );

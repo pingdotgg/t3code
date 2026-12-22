@@ -32,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -133,6 +134,7 @@ const withService = <A, E>(
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
+    readonly fileSystem?: (base: FileSystem.FileSystem) => FileSystem.FileSystem;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -206,7 +208,13 @@ const withService = <A, E>(
       layerProjection,
       layerThreads,
     );
-    const layerAll = SecretRequests.layer.pipe(Layer.provideMerge(layerDeps));
+    const layerAll = (
+      options.fileSystem
+        ? SecretRequests.layer.pipe(
+            Layer.provide(Layer.succeed(FileSystem.FileSystem, options.fileSystem(fs))),
+          )
+        : SecretRequests.layer
+    ).pipe(Layer.provideMerge(layerDeps));
 
     return yield* Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -492,6 +500,37 @@ it.effect(
         }),
       { resolver: layer },
     );
+  },
+);
+
+it.effect(
+  "a pasted secret can be read through a reference, and a locked provider writes nothing",
+  () => {
+    const { state, layer } = fakeVault();
+    state.unlocked = false;
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+      yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            const input = {
+              threadId,
+              requestNamespace: "composer",
+              requestKey: "key-1",
+              reference: { provider: vault, reference: "fake://github/token" },
+            };
+            const locked = yield* service.savePasted(input).pipe(Effect.flip);
+            assert.equal(locked.reason, "reference_unreadable");
+            assert.isFalse(yield* fs.exists(`${directory}/files`));
+
+            state.unlocked = true;
+            const file = yield* service.savePasted(input);
+            assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
+          }),
+        { directory, resolver: layer },
+      );
+    }).pipe(Effect.provide(NodeServices.layer));
   },
 );
 
@@ -807,5 +846,55 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS + 1);
     yield* withService(() => Effect.void, { directory });
     assert.isFalse(yield* fs.exists(file));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("sweepExpiredFiles skips transient NotFound errors and continues sweeping", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-sweep-test-" });
+    const filesDir = path.join(directory, "files");
+    yield* fs.makeDirectory(filesDir, { recursive: true });
+    const statGone = path.join(filesDir, `${"a".repeat(32)}.partial`);
+    const removeGone = path.join(filesDir, `${"b".repeat(32)}.partial`);
+    const expired = path.join(filesDir, "c".repeat(32));
+    for (const file of [statGone, removeGone, expired]) {
+      yield* fs.writeFileString(file, "x");
+    }
+    const { mtime } = yield* fs.stat(expired);
+    yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS + 1);
+    const notFound = (method: string, target: string) =>
+      PlatformError.systemError({
+        _tag: "NotFound",
+        module: "FileSystem",
+        method,
+        pathOrDescriptor: target,
+      });
+
+    yield* withService(() => Effect.void, {
+      directory,
+      fileSystem: (base) => ({
+        ...base,
+        readDirectory: (target, options) =>
+          target === filesDir
+            ? Effect.succeed([
+                path.basename(statGone),
+                path.basename(removeGone),
+                path.basename(expired),
+              ])
+            : base.readDirectory(target, options),
+        stat: (target) =>
+          target === statGone ? Effect.fail(notFound("stat", target)) : base.stat(target),
+        remove: (target, options) =>
+          target === removeGone
+            ? Effect.fail(notFound("remove", target))
+            : base.remove(target, options),
+      }),
+    });
+
+    assert.isFalse(yield* fs.exists(expired));
+    assert.isTrue(yield* fs.exists(statGone));
+    assert.isTrue(yield* fs.exists(removeGone));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

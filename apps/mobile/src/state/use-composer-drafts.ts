@@ -28,6 +28,7 @@ import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
@@ -2207,6 +2208,14 @@ export function retargetNewTaskDraft(
     ) {
       return current;
     }
+    if (
+      existing !== undefined &&
+      stamp !== undefined &&
+      stamp.environmentId !== project.environmentId &&
+      pastedSecretReferenceFiles(existing.text).length > 0
+    ) {
+      return current;
+    }
     const { workspaceSelection, botSupervision, ...retained } = normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
     const base = options?.keepWorktreeBase ? newWorktreeBase(workspaceSelection) : null;
@@ -2259,8 +2268,15 @@ export async function retargetSavedNewTaskDraft(
   signal?: AbortSignal,
 ): Promise<boolean> {
   await waitForComposerDraftsLoaded();
-  if (signal?.aborted || appAtomRegistry.get(composerDraftsAtom)[draftKey] === undefined)
+  const existing = appAtomRegistry.get(composerDraftsAtom)[draftKey];
+  if (signal?.aborted || existing === undefined) return false;
+  if (
+    existing.project !== undefined &&
+    existing.project.environmentId !== project.environmentId &&
+    pastedSecretReferenceFiles(existing.text).length > 0
+  ) {
     return false;
+  }
   retargetNewTaskDraft(draftKey, project);
   return true;
 }

@@ -58,6 +58,40 @@ export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
   active.push(...stay);
 }
 
+type Pinnable = Grouped & {
+  readonly archivedAt: string | null;
+  readonly pinnedAt?: string | null | undefined;
+};
+
+const NO_PIN_TARGETS: readonly never[] = [];
+
+/** Pinning promotes snoozed and settled threads, so those group headings do not offer it. */
+export function threadGroupPinnable(section: ThreadListSection) {
+  return section !== "snoozed" && section !== "settled";
+}
+
+/** Every unarchived pinned thread, by group. */
+export function pinnedThreadsByGroup<T extends Pinnable>(threads: readonly T[]) {
+  return threadGroups(
+    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
+  );
+}
+
+/**
+ * What a group heading's Pin group acts on: the threads under it. Under Pinned it unpins, and also
+ * reaches pinned members the list hides (other projects, snoozed, settled), since any of them would
+ * bring the group back to Pinned.
+ */
+export function threadGroupPinTargets<T extends Pinnable>(
+  heading: { readonly section: ThreadListSection; readonly groupId: string },
+  members: readonly T[],
+  pinnedByGroup: ReadonlyMap<string, readonly T[]>,
+): readonly T[] {
+  return heading.section === "pinned"
+    ? (pinnedByGroup.get(heading.groupId) ?? NO_PIN_TARGETS)
+    : members;
+}
+
 type GroupMember = Pick<
   EnvironmentThreadShell,
   | "environmentId"

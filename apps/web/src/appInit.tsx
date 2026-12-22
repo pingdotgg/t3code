@@ -44,8 +44,10 @@ import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLoca
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
   getClientSettings,
+  getClientSettingsHydrationStatusSnapshot,
   startModelPreferencesMigration,
   subscribeClientSettings,
+  subscribeClientSettingsHydration,
 } from "./hooks/useSettings";
 import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
@@ -164,11 +166,18 @@ function startDocumentTitle(router: AppRouter): void {
   let writeSeq = 0;
   const write = () => {
     const seq = ++writeSeq;
+    if (
+      getClientSettingsHydrationStatusSnapshot() === "pending" ||
+      getClientSettings().broadcastMode
+    ) {
+      if (document.title !== APP_DISPLAY_NAME) document.title = APP_DISPLAY_NAME;
+      return;
+    }
     void getMessages().then(
       (m) => {
         if (seq !== writeSeq) return;
         // GuestPage titles the tab after the shared thread.
-        if (onGuestPage) return;
+        if (onGuestPage || getClientSettings().broadcastMode) return;
         const thread =
           openThreadRef === null
             ? null
@@ -239,6 +248,7 @@ function startDocumentTitle(router: AppRouter): void {
   appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
+  subscribeClientSettingsHydration(write);
   subscribePrivacyMode(write);
   onLocaleChange(write);
   router.subscribe("onResolved", updateOpenThread);

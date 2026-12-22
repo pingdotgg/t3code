@@ -189,12 +189,17 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // context. Completion also treats a fence still being typed as code.
 function codeRanges(
   markdown: string,
-  mode: "fences" | "inline" | "completion" | "skills" = "fences",
+  mode: "fences" | "inline" | "completion" | "skills" | "display" = "fences",
 ) {
   const inline = mode !== "fences";
   const includeQuotes = mode === "skills";
   const ranges: Array<{ start: number; end: number }> = [];
-  if (!includeQuotes && !markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~"))
+  if (
+    mode !== "display" &&
+    !includeQuotes &&
+    !markdown.includes(inline ? "`" : "```") &&
+    !markdown.includes("~~~")
+  )
     return ranges;
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
@@ -202,13 +207,18 @@ function codeRanges(
     if (
       node.type === "code" ||
       (inline && node.type === "inlineCode") ||
-      (includeQuotes && node.type === "blockquote")
+      (includeQuotes && node.type === "blockquote") ||
+      (mode === "display" &&
+        (node.type === "link" ||
+          node.type === "linkReference" ||
+          node.type === "image" ||
+          node.type === "imageReference"))
     ) {
       const position = node.position;
       if (position?.start.offset === undefined || position.end.offset === undefined) return;
       const start = position.start.offset + sourceOffset;
       const end = position.end.offset + sourceOffset;
-      if (includeQuotes || node.type !== "code") {
+      if (includeQuotes || node.type !== "code" || mode === "display") {
         ranges.push({ start, end });
         return;
       }
@@ -241,6 +251,10 @@ function codeRanges(
 
 export function composerSkillLiteralRanges(markdown: string) {
   return codeRanges(markdown, "skills");
+}
+
+export function markdownLinkExclusionRanges(markdown: string) {
+  return codeRanges(markdown, "display");
 }
 
 /** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */

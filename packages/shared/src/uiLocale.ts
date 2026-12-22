@@ -6517,6 +6517,7 @@ const zhCN: Readonly<Record<string, string>> = {
   "{count} threads need approval": "{count} 个线程需要审批",
   "{count} threads need you": "{count} 个线程需要处理",
   "{items} and {last}": "{items} 和 {last}",
+  "{first}, {rest}": "{first}、{rest}",
   "Waiting · {label}": "等待中 · {label}",
   "Running · {label}": "运行中 · {label}",
   "Waiting on a {kind}": "正在等待一个{kind}",

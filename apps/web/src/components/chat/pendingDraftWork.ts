@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
+import { hasPendingKeys } from "./pendingKeys";
 import { toastManager } from "../ui/toast";
 import { invalidatePendingSubmit } from "./preparingComposerImages";
 
@@ -75,6 +76,13 @@ class PendingDraftWork {
 export const pendingDraftWork = new PendingDraftWork();
 
 export function notifyIfDraftWorkPending(draftKey: string, resolve: MessageResolver): boolean {
+  if (hasPendingKeys(draftKey)) {
+    toastManager.add({
+      type: "info",
+      title: resolve(msg("Secure or remove pending keys before sending.")),
+    });
+    return true;
+  }
   if (!pendingDraftWork.has(draftKey)) return false;
   toastManager.add(
     pendingDraftWork.readingSkillText(draftKey)
