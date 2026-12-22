@@ -2,6 +2,7 @@ import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 
 import { makeDynamicToolItem } from "../../testkit/PersistenceFixtures.ts";
 import { capToolItemForStorage } from "./toolItemStorage.ts";
@@ -25,7 +26,19 @@ describe("capToolItemForStorage", () => {
     });
     // Every later update of the item passes through here again.
     expect(capToolItemForStorage(capped)).toBe(capped);
-    expect(JSON.stringify({ ...capped, output: null }).length).toBeLessThan(70_000);
+    expect(JSON.stringify({ ...capped, output: null }).length).toBeLessThan(140_000);
+  });
+
+  it("keeps a long thread read parseable, because its row shows that thread's title", () => {
+    const text = JSON.stringify({
+      thread: { threadId: "thread:read", title: "Read" },
+      items: ["x".repeat(120_000)],
+    });
+    const item = tool({}, [{ type: "text", text }]);
+    expect(capToolItemForStorage(item)).toBe(item);
+    expect(
+      compactDynamicToolOutput([{ type: "text", text }], "t3_thread_read")?.thread?.title,
+    ).toBe("Read");
   });
 
   it("leaves an MCP app's call whole, because its frame receives it", () => {

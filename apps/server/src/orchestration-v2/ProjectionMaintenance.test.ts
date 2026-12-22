@@ -466,7 +466,7 @@ const ingest = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
   Effect.flatMap(EventSink.EventSinkV2, (sink) => sink.write({ events }));
 
 const pruneSteps = Effect.flatMap(ProjectionMaintenance.ProjectionMaintenanceV2, (maintenance) =>
-  maintenance.pruneSteps({ expire: true }),
+  maintenance.pruneSteps(),
 );
 
 const itemIds = (threadId: ThreadId) =>
@@ -514,6 +514,19 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
     yield* start("child", { lineage: lineage(false) });
     yield* start("side", { lineage: lineage(true) });
     yield* start("working", { lineage: lineage(false) });
+    yield* start("forked");
+    yield* ingest([
+      threadCreatedEvent(
+        "event:fork",
+        makeFixtureThread(ThreadId.make("thread:fork"), now, {
+          forkedFrom: {
+            type: "run",
+            threadId: ThreadId.make("thread:forked"),
+            runId: RunId.make("run:forked"),
+          },
+        }),
+      ),
+    ]);
     const working = ThreadId.make("thread:working");
     yield* ingest([
       runEvent(
@@ -524,7 +537,7 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
     ]);
     const all = ["read", "unnamed", "failed", "page", "recording", "answer"];
     const kept = all.slice(2);
-    const remaining = Effect.forEach(["child", "main", "side", "working"], (id) =>
+    const remaining = Effect.forEach(["child", "main", "side", "working", "forked"], (id) =>
       Effect.map(itemIds(ThreadId.make(`thread:${id}`)), (ids) =>
         ids.map((itemId) => itemId.slice(id.length + 1)),
       ),
@@ -532,14 +545,15 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
 
     yield* TestClock.adjust("47 hours");
     yield* pruneSteps;
-    assert.deepEqual(yield* remaining, [all, all, all, all]);
+    assert.deepEqual(yield* remaining, [all, all, all, all, all]);
     yield* TestClock.adjust("1 hour");
     assert.equal((yield* pruneSteps).deletedStepCount, 2);
-    assert.deepEqual(yield* remaining, [kept, all, all, all]);
+    assert.deepEqual(yield* remaining, [kept, all, all, all, all]);
     yield* TestClock.adjust("28 days");
     yield* pruneSteps;
-    // A file restore reads a side chat's steps, and a running thread is not idle.
-    assert.deepEqual(yield* remaining, [kept, kept, all, all]);
+    // A file restore reads a side chat's steps, a running thread is not idle, and a live fork shows
+    // its source's steps.
+    assert.deepEqual(yield* remaining, [kept, kept, all, all, all]);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -668,6 +682,41 @@ it.effect("clients see the same thread after finished step nodes are dropped", (
     assert.equal((yield* pruneSteps).deletedNodeCount, 1);
     assert.deepEqual(yield* read, before);
     assert.equal((yield* pruneSteps).deletedNodeCount, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a subagent that ended without an answer keeps its status", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:cancelled-child");
+    const root = NodeId.make("node:child-root");
+    const nodeId = NodeId.make("node:child-step");
+    const node = (id: NodeId, kind: "root_turn" | "tool_call") =>
+      nodeUpdatedEvent(
+        `event:${id}`,
+        makeNode(threadId, id, now, { rootNodeId: root, kind, status: "cancelled" }),
+      );
+    yield* ingest([
+      threadCreatedEvent("event:child", makeFixtureThread(threadId, now)),
+      node(root, "root_turn"),
+      node(nodeId, "tool_call"),
+      // Claude's child tools name neither a run nor a provider turn.
+      turnItemUpdatedEvent(
+        "event:child-item",
+        makeDynamicToolItem(threadId, TurnItemId.make("child-step"), now, {
+          nodeId,
+          status: "cancelled",
+        }),
+      ),
+    ]);
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const rootStatus = Effect.map(
+      projections.getThreadSnapshotWindow(threadId, { rowLimit: 75 }),
+      ({ projection }) => projection.nodes.find((entry) => entry.id === root)?.status,
+    );
+    assert.equal(yield* rootStatus, "cancelled");
+    assert.equal((yield* pruneSteps).deletedNodeCount, 1);
+    assert.equal(yield* rootStatus, "cancelled");
   }).pipe(Effect.provide(layerTest)),
 );
 

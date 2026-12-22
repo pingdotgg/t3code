@@ -70,7 +70,16 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                 OR json_type(thread.payload_json, '$.delegatedFrom') = 'object'
               THEN ${idleSince(SUBAGENT_IDLE_DAYS)} ELSE ${idleSince(THREAD_IDLE_DAYS)}
             END
-            AND NOT EXISTS (${unfinishedRun}) AS idle
+            AND NOT EXISTS (${unfinishedRun})
+            -- A live fork shows this thread's steps as its own history.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads AS fork
+              WHERE fork.deleted_at IS NULL
+                AND (CASE WHEN json_valid(fork.payload_json)
+                  THEN json_extract(fork.payload_json, '$.forkedFrom.type') END) = 'run'
+                AND (CASE WHEN json_valid(fork.payload_json)
+                  THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END) = thread.thread_id
+            ) AS idle
         FROM orchestration_v2_projection_threads AS thread
         WHERE thread.rowid > ${cursor}
         ORDER BY thread.rowid LIMIT ${THREAD_PAGE_SIZE}
@@ -214,43 +223,47 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
    * once the run is over: a steer can still start another attempt of a running one.
    */
   const deleteStepNodes = Effect.fnUntraced(function* (betweenPages: Effect.Effect<void>) {
+    const rebuilt = sql`
+      node.kind IN ('tool_call', 'assistant_message', 'reasoning')
+      AND node.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+          INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
+        WHERE item.node_id = node.node_id AND item.run_id IS node.run_id
+          AND item.status = node.status
+          AND item.type IN ${sql.in(STEP_NODE_ITEM_TYPES)}
+      )
+      AND (node.run_id IS NULL OR (
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs AS run
+          WHERE run.run_id = node.run_id
+            AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+        )
+        AND node.root_node_id = (
+          SELECT root_node_id FROM orchestration_v2_projection_run_attempts AS attempt
+          WHERE attempt.run_id = node.run_id
+          ORDER BY attempt.attempt_ordinal DESC LIMIT 1
+        )
+      ))`;
     let deleted = 0;
     for (let cursor = Number.MAX_SAFE_INTEGER; ;) {
-      const nodes = yield* sql<{ readonly row_id: number; readonly rebuilt: number }>`
-        SELECT node.rowid AS row_id,
-          node.kind IN ('tool_call', 'assistant_message', 'reasoning')
-          AND node.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-          AND EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_turn_items AS item
-              INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
-            WHERE item.node_id = node.node_id AND item.run_id IS node.run_id
-              AND item.status = node.status
-              AND item.type IN ${sql.in(STEP_NODE_ITEM_TYPES)}
-          )
-          AND (node.run_id IS NULL OR (
-            EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runs AS run
-              WHERE run.run_id = node.run_id
-                AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-            )
-            AND node.root_node_id = (
-              SELECT root_node_id FROM orchestration_v2_projection_run_attempts AS attempt
-              WHERE attempt.run_id = node.run_id
-              ORDER BY attempt.attempt_ordinal DESC LIMIT 1
-            )
-          )) AS rebuilt
+      const nodes = yield* sql<{
+        readonly row_id: number;
+        readonly node_id: string;
+        readonly rebuilt: number;
+      }>`
+        SELECT node.rowid AS row_id, node.node_id, ${rebuilt} AS rebuilt
         FROM orchestration_v2_projection_nodes AS node
         WHERE node.rowid < ${cursor}
         ORDER BY node.rowid DESC LIMIT ${NODE_PAGE_SIZE}
       `.pipe(NodeSqliteClient.readOnly);
-      const rebuilt = nodes.filter((node) => node.rebuilt === 1).map((node) => node.row_id);
+      const nodeIds = nodes.filter((node) => node.rebuilt === 1).map((node) => node.node_id);
       yield* Effect.yieldNow;
-      if (rebuilt.length > 0) {
-        // A late update can reopen a node, and its item is written with it.
+      if (nodeIds.length > 0) {
+        // Other writes ran since the read, and a new node can hold a deleted one's rowid.
         const rows = yield* sql`
-          DELETE FROM orchestration_v2_projection_nodes
-          WHERE rowid IN ${sql.in(rebuilt)}
-            AND status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+          DELETE FROM orchestration_v2_projection_nodes AS node
+          WHERE node.node_id IN ${sql.in(nodeIds)} AND ${rebuilt}
           RETURNING 1
         `;
         deleted += rows.length;

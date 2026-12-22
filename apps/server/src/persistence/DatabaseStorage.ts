@@ -26,7 +26,7 @@ const RECLAIM_PAGES_PER_PASS = 1024;
 const RECLAIM_BATCH_SIZE = 4;
 const COMPACTION_INTERVAL = Duration.hours(6);
 // Below this, old steps cost too little to delete.
-const MIN_BYTES_TO_EXPIRE_STEPS = 1024 ** 3;
+const MIN_BYTES_TO_PRUNE_STEPS = 1024 ** 3;
 
 export class DatabaseStorage extends Context.Service<
   DatabaseStorage,
@@ -177,10 +177,10 @@ const make = Effect.gen(function* () {
     const events = yield* maintenance.pruneEventStore(betweenPages);
     const { databaseBytes, reclaimableBytes } = yield* readPages;
     const { deleteOldToolCalls } = yield* settings.getSettings;
-    const steps = yield* maintenance.pruneSteps({
-      expire: deleteOldToolCalls && databaseBytes - reclaimableBytes >= MIN_BYTES_TO_EXPIRE_STEPS,
-      betweenPages,
-    });
+    const steps =
+      deleteOldToolCalls && databaseBytes - reclaimableBytes >= MIN_BYTES_TO_PRUNE_STEPS
+        ? yield* maintenance.pruneSteps({ betweenPages })
+        : { deletedStepCount: 0, expiredOutputCount: 0, deletedNodeCount: 0 };
     const result = { ...events, ...steps };
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);

@@ -13,10 +13,11 @@ type ToolItem = Extract<
   { readonly type: "command_execution" | "dynamic_tool" }
 >;
 
-/** Providers cut a result well below this before a model reads it. */
-const MAX_STORED_TEXT_LENGTH = 64 * 1024;
+/** `compactDynamicToolOutput` parses results up to this size, so a shorter one must stay valid JSON. */
+const MAX_STORED_TEXT_LENGTH = 128 * 1024;
 const MAX_EXPIRED_INPUT_LENGTH = 4 * 1024;
 const REMOVED_MARKER_LENGTH = 64;
+const MAX_DEPTH = 32;
 
 /** Keeps both ends: a command's verdict is last. The result fits `max`, so capping twice is a no-op. */
 function keepEnds(text: string, max: number): string {
@@ -28,15 +29,16 @@ function keepEnds(text: string, max: number): string {
 }
 
 /** Caps each string inside a tool value and keeps its JSON shape. Half an image is useless, so images stay whole. */
-function capStrings(value: unknown, max: number): unknown {
+function capStrings(value: unknown, max: number, depth = 0): unknown {
+  if (depth > MAX_DEPTH) return value;
   if (typeof value === "string") return keepEnds(value, max);
   if (Array.isArray(value)) {
-    const capped = value.map((entry) => capStrings(entry, max));
+    const capped = value.map((entry) => capStrings(entry, max, depth + 1));
     return capped.some((entry, index) => entry !== value[index]) ? capped : value;
   }
   if (!Predicate.isObject(value) || readToolOutputImage(value) !== null) return value;
   const entries = Object.entries(value);
-  const capped = entries.map(([key, entry]) => [key, capStrings(entry, max)] as const);
+  const capped = entries.map(([key, entry]) => [key, capStrings(entry, max, depth + 1)] as const);
   return capped.some(([, entry], index) => entry !== entries[index]![1])
     ? Object.fromEntries(capped)
     : value;
