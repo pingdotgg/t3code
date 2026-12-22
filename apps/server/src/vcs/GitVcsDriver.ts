@@ -131,14 +131,27 @@ export interface GitLocalStatusOptions {
   /** Guards that act on a clean tree must not use the relaxed drive-mount check. */
   readonly fullStatCheck?: boolean;
   /**
-   * Receives NUL-delimited config output holding every `HOSTING_CONFIG_KEYS` entry, in order.
+   * Receives config entries holding every `HOSTING_CONFIG_KEYS` match, in order, read before status.
    * Not called when that read fails or `GIT_CONFIG` redirects plain `git config`.
    */
-  readonly onHostingConfig?: (stdout: string) => void;
+  readonly onHostingConfig?: (entries: ReadonlyArray<GitConfigEntry>) => void;
 }
 
 /** Pattern for the config keys that name a branch's remote and the remotes' URLs. */
 export const HOSTING_CONFIG_KEYS = "branch\\..*\\.remote|remote\\..*\\.url";
+
+/** A key and its value; a key without a value has null. */
+export type GitConfigEntry = readonly [key: string, value: string | null];
+
+/** Parses the output of `git config --null --get-regexp`. */
+export const parseConfigEntries = (stdout: string): ReadonlyArray<GitConfigEntry> =>
+  stdout
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const newline = entry.indexOf("\n");
+      return newline === -1 ? [entry, null] : [entry.slice(0, newline), entry.slice(newline + 1)];
+    });
 
 export interface GitRemoteStatusDetails {
   isRepo: boolean;

@@ -379,11 +379,11 @@ interface SharedPrLookupGitReads {
   readonly remoteUrls: Map<string, RememberedPrLookupValue>;
 }
 
-/** Config output that a local status read together with its own settings. */
+/** Config that a local status read together with its own settings. */
 interface HostingConfigRead {
   readonly epoch: number;
   readonly readAtMs: number;
-  readonly stdout: string;
+  readonly entries: ReadonlyArray<GitVcsDriver.GitConfigEntry>;
 }
 
 const prLookupGitReads = Context.Reference<SharedPrLookupGitReads | null>(
@@ -1642,15 +1642,15 @@ export const make = Effect.gen(function* () {
       .statusDetailsLocal(cwd, {
         includeDivergence: false,
         includeBranchChanges,
-        onHostingConfig: (stdout) => {
-          hostingConfig = { epoch, readAtMs, stdout };
+        onHostingConfig: (entries) => {
+          hostingConfig = { epoch, readAtMs, entries };
         },
       })
       .pipe(
         Effect.catchIf(isNotGitRepositoryError, () => Effect.succeed(nonRepositoryStatusDetails)),
       );
     const hostingProvider = details.hasOriginRemote
-      ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch, hostingConfig)
+      ? yield* resolveHostingProviderForLocalStatus(cwd, details, hostingConfig)
       : null;
 
     return {
@@ -2173,7 +2173,7 @@ export const make = Effect.gen(function* () {
   });
   const resolveHostingProviderForLocalStatus = (
     cwd: string,
-    branch: string | null,
+    { branch, upstreamRef }: Pick<GitVcsDriver.GitStatusDetails, "branch" | "upstreamRef">,
     statusRead: HostingConfigRead | undefined,
   ) =>
     Effect.suspend(() => {
@@ -2186,12 +2186,24 @@ export const make = Effect.gen(function* () {
         configValues: new Map(),
         remoteUrls: new Map(),
       };
+      const branchRemoteIn = (entries: HostingConfigRead["entries"]) =>
+        trimAsciiWhitespace(
+          entries.findLast(([key]) => key === `branch.${branch}.remote`)?.[1] ?? "",
+        );
+      // The checkout can move to a branch configured after the config was read. The upstream that
+      // status saw then belongs to a remote this read does not name.
+      const matchesUpstream = ({ entries }: HostingConfigRead) => {
+        if (branch === null || upstreamRef === null) return true;
+        const remote = branchRemoteIn(entries);
+        return remote !== "" && upstreamRef.startsWith(`${remote}/`);
+      };
       const readHostingConfig = Effect.gen(function* () {
         const readAtMs = yield* Clock.currentTimeMillis;
         if (
           statusRead !== undefined &&
           statusRead.epoch === reads.epoch &&
-          readAtMs - statusRead.readAtMs < Duration.toMillis(LOCAL_STATUS_GIT_READS_HANDOFF_TTL)
+          readAtMs - statusRead.readAtMs < Duration.toMillis(LOCAL_STATUS_GIT_READS_HANDOFF_TTL) &&
+          matchesUpstream(statusRead)
         ) {
           return statusRead;
         }
@@ -2206,19 +2218,16 @@ export const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         // Exit 1 means no key matched; anything else falls back to the individual reads.
         if (result === null || result.exitCode > 1 || result.stdoutTruncated) return null;
-        return { readAtMs, stdout: result.stdout };
+        return { readAtMs, entries: GitVcsDriver.parseConfigEntries(result.stdout) };
       });
       // One config read answers both the branch's remote and that remote's URL.
       const preload = Effect.gen(function* () {
         const read = yield* readHostingConfig;
         if (read === null) return;
-        const { readAtMs } = read;
-        const entries = read.stdout.split("\0").map((entry) => entry.split(/\n([^]*)/, 2));
-        let remote = "";
+        const { readAtMs, entries } = read;
+        const remote = branch === null ? "" : branchRemoteIn(entries);
         if (branch !== null) {
-          const branchKey = `branch.${branch}.remote`;
-          remote = trimAsciiWhitespace(entries.findLast(([key]) => key === branchKey)?.[1] ?? "");
-          reads.configValues.set(branchKey, { readAtMs, value: remote || null });
+          reads.configValues.set(`branch.${branch}.remote`, { readAtMs, value: remote || null });
         }
         for (const name of new Set([remote || "origin", "origin"])) {
           const urlKey = `remote.${name}.url`;

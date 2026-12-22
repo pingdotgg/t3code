@@ -4945,7 +4945,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configEnv[key] = undefined;
       configRedirected = true;
     }
-    const readConfig = (extraKeys = "") =>
+    let readsHostingConfig = !configRedirected && options?.onHostingConfig !== undefined;
+    const readConfig = Effect.suspend(() =>
       executeGit(
         "GitVcsDriver.statusDetails.config",
         cwd,
@@ -4953,29 +4954,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "config",
           "--null",
           "--get-regexp",
-          `^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache)${extraKeys})$`,
+          `^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache)${readsHostingConfig ? `|${GitVcsDriver.HOSTING_CONFIG_KEYS}` : ""})$`,
         ],
-        { allowNonZeroExit: true, env: configEnv },
-      );
-    const onHostingConfig = configRedirected ? undefined : options?.onHostingConfig;
+        {
+          allowNonZeroExit: true,
+          env: configEnv,
+          ...(readsHostingConfig ? { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES } : {}),
+        },
+      ),
+    );
     const [configResult, paths] = yield* Effect.all(
       [
-        (onHostingConfig === undefined
-          ? readConfig()
-          : readConfig(`|${GitVcsDriver.HOSTING_CONFIG_KEYS}`).pipe(
-              Effect.tap(({ exitCode, stdout }) =>
-                Effect.sync(() => {
-                  // Exit 1 means no key matched.
-                  if (exitCode === 0 || exitCode === 1) onHostingConfig(stdout);
-                }),
-              ),
-              // Thousands of branches can exceed the output limit; status still needs its own keys.
-              Effect.catchIf(
-                (error) => error.outputLength !== undefined,
-                () => readConfig(),
-              ),
-            )
-        ).pipe(Effect.orElseSucceed(() => null)),
+        readConfig.pipe(
+          // Status still needs its own keys when the branch and remote entries are too large.
+          Effect.catchIf(
+            (error) => readsHostingConfig && error.outputLength !== undefined,
+            () => {
+              readsHostingConfig = false;
+              return readConfig;
+            },
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
         readPaths(
           "--path-format=absolute",
           "--git-path",
@@ -4994,18 +4994,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const configLookupOk =
       configResult !== null && (configResult.exitCode === 0 || configResult.exitCode === 1);
     const config = configResult?.exitCode === 0 ? configResult.stdout : "";
+    const configEntries = GitVcsDriver.parseConfigEntries(config);
+    if (configLookupOk && readsHostingConfig) options?.onHostingConfig?.(configEntries);
     // The last value of a key wins, as with `git config --get`. A valueless key reads as null and
     // an explicitly empty one as "", which Git treats as false.
     const configValues = new Map(
-      config
-        .split("\0")
-        .filter(Boolean)
-        .map((entry) => {
-          const newline = entry.indexOf("\n");
-          return newline === -1
-            ? [entry, null]
-            : [entry.slice(0, newline), entry.slice(newline + 1)];
-        }),
+      configEntries.filter(([key]) => !key.startsWith("branch.") && !key.startsWith("remote.")),
     );
     // Hidden untracked files could not be committed; `all` stays as configured.
     const untrackedFilesHidden = untrackedFilesHiddenByConfig(

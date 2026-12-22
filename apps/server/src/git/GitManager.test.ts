@@ -1017,13 +1017,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["remote", "add", "origin", "https://github.com/acme/app.git"]);
       yield* runGit(repoDir, ["remote", "add", "Fork.One", "https://gitlab.com/acme/app.git"]);
       yield* runGit(repoDir, ["checkout", "-b", "feature/Host"]);
-      let gateStatus = false;
-      const gate = {
-        matches: (args: ReadonlyArray<string>) => gateStatus && args.includes("status"),
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const { manager } = yield* makeManager({ gitSpawnGate: gate });
+      const { manager } = yield* makeManager();
       const host = Effect.gen(function* () {
         yield* manager.invalidateLocalStatus(repoDir);
         return (yield* manager.localStatus({ cwd: repoDir })).sourceControlProvider?.kind;
@@ -1037,14 +1031,35 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* host).toBe("github");
       yield* runGit(repoDir, ["checkout", "feature/Host"]);
 
-      // Config edited by a T3 action while status runs must not be answered from the older read.
-      gateStatus = true;
-      const inFlight = yield* Effect.forkChild(host);
-      yield* Deferred.await(gate.reached);
-      yield* runGit(repoDir, ["remote", "set-url", "Fork.One", "https://bitbucket.org/acme/app"]);
-      yield* manager.invalidateStatus(repoDir);
-      yield* Deferred.succeed(gate.release, undefined);
-      expect(yield* Fiber.join(inFlight)).toBe("bitbucket");
+      // Runs `edit` after status read the config and before it reads the checkout.
+      const hostAfter = Effect.fnUntraced(function* <E, R>(
+        edit: (current: typeof manager) => Effect.Effect<unknown, E, R>,
+      ) {
+        const gate = {
+          matches: (args: ReadonlyArray<string>) =>
+            args[0] === "config" && args.some((arg) => arg.includes("showuntrackedfiles")),
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        };
+        const { manager: gated } = yield* makeManager({ gitSpawnGate: gate });
+        const inFlight = yield* Effect.forkChild(gated.localStatus({ cwd: repoDir }));
+        yield* Deferred.await(gate.reached);
+        yield* edit(gated);
+        yield* Deferred.succeed(gate.release, undefined);
+        return (yield* Fiber.join(inFlight)).sourceControlProvider?.kind;
+      });
+      yield* runGit(repoDir, ["update-ref", "refs/remotes/Fork.One/topic", "HEAD"]);
+      expect(yield* hostAfter(() => runGit(repoDir, ["switch", "--track", "Fork.One/topic"]))).toBe(
+        "gitlab",
+      );
+      expect(
+        yield* hostAfter((current) =>
+          Effect.andThen(
+            runGit(repoDir, ["remote", "set-url", "Fork.One", "https://bitbucket.org/acme/app"]),
+            current.invalidateStatus(repoDir),
+          ),
+        ),
+      ).toBe("bitbucket");
     }),
   );
 
