@@ -6,10 +6,12 @@ import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { DESKTOP_WINDOW } from "../testkit/FakeDesktop.ts";
+import { initialMemoryIssues } from "../testkit/fixtures/SourceControl.ts";
 import { makePlayApp, PlayServers, type PlayAppOptions } from "../testkit/PlayApp.ts";
 
 /** The window shell App wires to the bridge, with its menu and link listeners kept to drive it. */
@@ -113,3 +115,45 @@ it.effect("a desktop webpage link opens in a new scratch thread's browser, as ap
     ),
   ),
 );
+
+it.effect("live times hold still while the desktop window is hidden, as apps/web", () => {
+  let setHidden: (hidden: boolean) => void = () => undefined;
+  const bridge: Partial<DesktopBridge> = {
+    ...desktopWindow().bridge,
+    onWindowHiddenStateChange: (listener) => {
+      setHidden = listener;
+      return () => undefined;
+    },
+  };
+  const issue = HtmlLocator.role("button", { name: /^#98 / });
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(issue).toHaveText(/just now$/);
+    yield* TestClock.adjust("2 minutes");
+    yield* play.expect(issue).toHaveText(/2m ago$/);
+    setHidden(true);
+    yield* TestClock.adjust("5 minutes");
+    yield* play.expect(issue).toHaveText(/2m ago$/);
+    // A return to view shows the time at once.
+    setHidden(false);
+    yield* play.expect(issue).toHaveText(/7m ago$/);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/issues",
+          desktop: bridge,
+          primary: {
+            // Updated as the Play starts.
+            issues: {
+              hosted: initialMemoryIssues().map(({ detail }) => ({
+                detail: { ...detail, updatedAt: "2026-01-01T00:00:00.000Z" },
+              })),
+            },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});

@@ -42,6 +42,7 @@ export const DESKTOP_WINDOW = {
   setTheme: () => Promise.resolve(),
   onWindowFullscreenStateChange: quiet,
   getWindowFullscreenState: () => false,
+  onWindowHiddenStateChange: quiet,
   onNotificationBadgeClear: quiet,
   onQuitShortcut: quiet,
   onTrackpadScrollBegin: quiet,
