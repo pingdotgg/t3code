@@ -49,35 +49,9 @@ class InvalidThreadCache extends Schema.TaggedError<InvalidThreadCache>()(
   {},
 ) {}
 
-// The forward-compatible item arrays validate every decoded row a second time after dropping
-// unknown tags. Rows that are all known decode in one pass; otherwise the original codec runs.
-const KnownItemsFirstProjection = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
-  ...fields,
-  turnItems: Schema.Union([Schema.Array(OrchestrationV2TurnItemJson), fields.turnItems]),
-  visibleTurnItems: Schema.Union([
-    Schema.Array(OrchestrationV2ProjectedTurnItemJson),
-    fields.visibleTurnItems,
-  ]),
-}));
-
 const decodeCompatible = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    Schema.Union([
-      StoredCompactThreadSnapshot.mapFields((fields) => ({
-        ...fields,
-        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-          ...snapshotFields,
-          projection: KnownItemsFirstProjection,
-        })),
-      })),
-      StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
-        ...fields,
-        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-          ...snapshotFields,
-          projection: KnownItemsFirstProjection,
-        })),
-      })),
-    ]),
+    Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
   ),
 );
 
