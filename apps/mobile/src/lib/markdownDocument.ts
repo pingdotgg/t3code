@@ -307,6 +307,7 @@ export function markdownHtmlContent(
     /** Where the source continues after `content`. */
     readonly following?: { text: string; index: number };
     readonly inTableCell?: boolean;
+    readonly inline?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
   } = {},
@@ -322,13 +323,49 @@ export function markdownHtmlContent(
   const append = (part: string) => {
     if (part) result.push(part);
   };
+  let headingStart: number | undefined;
+  const closeHeading = (closingBreak: string) => {
+    if (headingStart === undefined) return;
+    const body = result
+      .splice(headingStart + 1)
+      .join("")
+      .replace(/[ \t]*(?:\r\n?|\n)[ \t]*/g, " ")
+      .trim();
+    if (body) {
+      append(body);
+      append(closingBreak);
+    } else {
+      const stripped = result[headingStart]!.replace(/#{1,6} $/, "");
+      if (stripped) result[headingStart] = stripped;
+      else result.pop();
+    }
+    headingStart = undefined;
+  };
   let end = 0;
   for (const match of tags) {
     const text = content.slice(end, match.index);
     append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
-    let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
-    if (replacement === ")" && RUBY_TAG.test(match[0]))
-      replacement = readingEnd(content, match.index + match[0].length, options.following);
+    const rawTag = match[0];
+    end = match.index + rawTag.length;
+    const headingOpen =
+      !options.inTableCell && anchors.open === 0 && !/\/\s*>$/.test(rawTag)
+        ? /^<h([1-6])(?=[\s/>])/i.exec(rawTag)
+        : null;
+    if (headingOpen) {
+      closeHeading("\n\n");
+      headingStart =
+        result.push(
+          `${result.length > 0 || options.inline ? "\n\n" : ""}${"#".repeat(Number(headingOpen[1]))} `,
+        ) - 1;
+      continue;
+    }
+    if (headingStart !== undefined && /^<\/h[1-6][\s>]/i.test(rawTag)) {
+      closeHeading("\n\n");
+      continue;
+    }
+    let replacement = htmlTagMarkdown(rawTag, anchors, ruby, options);
+    if (replacement === ")" && RUBY_TAG.test(rawTag))
+      replacement = readingEnd(content, end, options.following);
     if (replacement === "[" && partsEndInBang(result))
       result[result.length - 1] = `${result.at(-1)!.slice(0, -1)}\\!`;
     append(
@@ -342,10 +379,10 @@ export function markdownHtmlContent(
           )
         : replacement,
     );
-    end = match.index + match[0].length;
   }
   const text = content.slice(end);
   append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
+  closeHeading("");
   return result.join("");
 }
 
@@ -394,7 +431,7 @@ function htmlTagMarkdown(
   // An HTML parser reads `</br>` as `<br>`.
   if (/^<\/?br[\s/>]/i.test(tag))
     return options.inTableCell ? cellBreak : anchors.open > 0 && anchors.lineEnd ? "\\\n" : "  \n";
-  if (/^<\/?(?:p|div|details)\b/i.test(tag)) return blockBreak;
+  if (/^<\/?(?:p|div|details|center)\b/i.test(tag)) return blockBreak;
   return "";
 }
 
@@ -459,6 +496,7 @@ export function markdownWithHtml(markdown: string): string {
         anchors,
         ruby,
         inTableCell,
+        inline: phrasing,
         following,
         tags: childTags.get(child),
       });
@@ -471,6 +509,85 @@ export function markdownWithHtml(markdown: string): string {
   };
   visit(parse(markdown), false, false);
   return applyMarkdownEdits(markdown, edits);
+}
+
+export type MarkdownTextAlign = "left" | "center" | "right";
+
+const MAY_HOLD_ALIGN = /<center\b|\balign\s*=/i;
+const ALIGN_TAG =
+  /^<(\/?)(center|div|p|h[1-6]|header|footer|section|article|figure|figcaption)(?=[\s/>])/i;
+
+function parseTextAlign(tag: string, name: string): MarkdownTextAlign | undefined {
+  if (name === "center") return "center";
+  const value = attribute(tag, "align")?.trim().toLowerCase();
+  return value === "left" || value === "center" || value === "right" ? value : undefined;
+}
+
+/** Splits top-level HTML alignment wrappers into segments so each keeps its native alignment. */
+export function splitMarkdownAlignment(markdown: string): ReadonlyArray<{
+  readonly markdown: string;
+  readonly align: MarkdownTextAlign | undefined;
+  readonly sourceOffset: number;
+}> {
+  if (!MAY_HOLD_ALIGN.test(markdown)) return [{ markdown, align: undefined, sourceOffset: 0 }];
+  const [bom] = splitLeadingBom(markdown);
+  const stack: Array<{ readonly tag: string; readonly align: MarkdownTextAlign | undefined }> = [];
+  let activeAlign: MarkdownTextAlign | undefined;
+  const segments: Array<{
+    markdown: string;
+    align: MarkdownTextAlign | undefined;
+    sourceOffset: number;
+  }> = [];
+  let cursor = 0;
+  const push = (end: number, align: MarkdownTextAlign | undefined) => {
+    const start = cursor;
+    const slice = markdown.slice(start, end);
+    cursor = end;
+    if (!slice.trim()) return;
+    const prev = segments.at(-1);
+    if (prev && prev.align === align) prev.markdown += `\n\n${slice}`;
+    else segments.push({ markdown: slice, align, sourceOffset: start });
+  };
+  const scan = (node: MarkdownNode, inline: boolean) => {
+    if (node.type !== "html") {
+      if (stack.length > 0 && node.type === "paragraph")
+        node.children.forEach((c) => scan(c, true));
+      return;
+    }
+    if (node.position?.start.offset === undefined) return;
+    const nodeStart = bom.length + node.position.start.offset;
+    for (const tag of markdownHtmlTags(node.value)) {
+      const match = ALIGN_TAG.exec(tag[0]);
+      if (!match) continue;
+      const closing = match[1] === "/";
+      const name = match[2]!.toLowerCase();
+      if (!closing && /\/\s*>$/.test(tag[0])) continue;
+      const tagStart = nodeStart + tag.index;
+      if (!closing) {
+        if (inline && stack.length === 0) continue;
+        const nextAlign = parseTextAlign(tag[0], name) ?? activeAlign;
+        if (nextAlign !== activeAlign) {
+          push(tagStart, activeAlign);
+          activeAlign = nextAlign;
+        }
+        stack.push({ tag: name, align: nextAlign });
+      } else if (stack.length > 0) {
+        const matchIndex = stack.findLastIndex((entry) => entry.tag === name);
+        if (matchIndex === -1) continue;
+        stack.length = matchIndex;
+        const nextAlign = stack.at(-1)?.align;
+        if (nextAlign !== activeAlign) {
+          push(tagStart + tag[0].length, activeAlign);
+          activeAlign = nextAlign;
+        }
+      }
+    }
+  };
+  for (const node of parse(markdown).children) scan(node, false);
+  push(markdown.length, activeAlign);
+  return segments.some((s) => s.align !== undefined)
+    ? segments
+    : [{ markdown, align: undefined, sourceOffset: 0 }];
 }
 
 /** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */
