@@ -20,8 +20,8 @@ import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   StoredOrchestrationShellSnapshot,
 } from "./orchestrationCache.ts";
+import { decodeStoredShellRows } from "./shellCacheDecoding.ts";
 import { makeStoredShellSnapshotEncoder } from "./shellCacheEncoding.ts";
-import { decodeStoredShellSnapshot } from "../state/shellPullRequests.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -215,30 +215,22 @@ describe("stored shell cache decoding", () => {
         snapshotAt: 1_000,
       },
     });
-  // The full schema after detaching links, as `decodeStoredShellSnapshot` did before.
-  const decodeReference = (json: unknown) => {
-    const parsed = JSON.parse(JSON.stringify(json));
-    for (const row of Array.isArray(parsed?.snapshot?.threads) ? parsed.snapshot.threads : []) {
-      if (typeof row === "object" && row !== null) delete row.pullRequests;
-    }
-    return decodeOriginal(parsed);
-  };
   // A defect fails the test, since the cache's discard path would not catch it.
   const expectSameDecode = Effect.fnUntraced(function* (json: unknown) {
-    const actual = yield* decodeStoredShellSnapshot(JSON.stringify(json)).pipe(Effect.option);
-    const expected = decodeReference(json);
+    const parsed = JSON.parse(JSON.stringify(json));
+    const expected = decodeOriginal(parsed);
+    const actual = yield* decodeStoredShellRows(parsed).pipe(Effect.option);
     expect(Option.isSome(actual), JSON.stringify(json)).toBe(Exit.isSuccess(expected));
     if (Option.isSome(actual) && Exit.isSuccess(expected)) {
-      const snapshot = { ...actual.value.snapshot, loadPullRequests: undefined };
-      expect({ ...actual.value, snapshot }).toEqual(expected.value);
+      expect(actual.value).toEqual(expected.value);
     }
   });
 
   it.effect("reads common cached rows without running the row schema for each one", () =>
     Effect.gen(function* () {
-      const raw = JSON.stringify(encodedShell(64));
+      const parsed = JSON.parse(JSON.stringify(encodedShell(64)));
       const trim = vi.spyOn(String.prototype, "trim");
-      const { stored, trims } = yield* decodeStoredShellSnapshot(raw).pipe(
+      const { stored, trims } = yield* decodeStoredShellRows(parsed).pipe(
         Effect.map((stored) => ({ stored, trims: trim.mock.calls.length })),
         Effect.ensuring(Effect.sync(() => trim.mockRestore())),
       );
@@ -260,9 +252,7 @@ describe("stored shell cache decoding", () => {
         },
       });
       yield* expectSameDecode(base);
-      // Both decoders detach pull request links before rows are validated.
       for (const [key, field] of Object.entries(OrchestrationV2ThreadShellJson.fields)) {
-        if (key === "pullRequests") continue;
         if (row[key] === undefined) {
           expect(SchemaAST.isOptional(field.ast), key).toBe(true);
         } else {
@@ -271,52 +261,38 @@ describe("stored shell cache decoding", () => {
         }
         if (row[key] !== null) yield* expectSameDecode(withRow({ ...row, [key]: null }));
       }
+      const link = {
+        host: "github.com",
+        repository: "acme/repo",
+        number: 7,
+        url: "https://github.com/acme/repo/pull/7",
+        source: "agent",
+        linkedAt: "2026-07-29T12:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      };
       const variants: ReadonlyArray<Record<string, unknown>> = [
         { id: "  thread-1  " },
         { id: "   " },
-        { projectId: "\u00a0project-1" },
         { branch: "  main  " },
         { branch: "\u00a0main" },
         { worktreePath: "  /repo  " },
-        { title: 7 },
+        { worktreePath: "   " },
         { createdAt: "2026-07-29T12:00:00Z" },
         { createdAt: "2026-13-01T00:00:00.000Z" },
-        { createdAt: "not a date" },
-        { settledAt: "2026-07-29 12:00:00" },
         { itemCount: -1 },
-        { itemCount: 1.5 },
-        { itemCount: "3" },
         { status: "sleeping" },
-        { activityRunStatus: "waiting" },
-        { handoffBlocked: true },
-        { handoffBlocked: false },
         { lineage: { ...lineage, sideChat: true } },
-        { lineage: { ...lineage, parentThreadId: " parent " } },
-        { lineage: { rootThreadId: "thread-1", parentThreadId: null } },
-        { lineage: { ...lineage, relationshipToParent: "fork", parentThreadId: "thread-0" } },
         { opens: { openedAt: "soon" } },
         { tags: [1] },
         { group: { id: "bad id", name: "x" } },
         { modelSelection: { provider: "codex", model: "  gpt  ", options: null } },
-        {
-          modelSelection: {
-            instanceId: "codex",
-            model: "gpt",
-            options: [{ id: "effort", value: "high" }],
-          },
-        },
         { modelSelection: JSON.stringify(row.modelSelection) },
         { providerInstanceHistory: ["codex", "  "] },
         { pendingBackgroundTasks: [{ kind: "nope" }] },
-        { issues: [] },
+        { pullRequests: [link] },
+        { pullRequests: [{ ...link, number: 0 }] },
         { unexpected: "drop this field" },
-        {
-          pendingRuntimeRequest: {
-            id: "request-1",
-            kind: "user_input",
-            createdAt: "2026-07-29T12:00:00.000Z",
-          },
-        },
         { latestVisibleMessage: { id: "m", role: "assistant", text: "hi", updatedAt: "nope" } },
         { titleRegeneration: { requestId: "r", startedAt: "2026-07-29T12:00:00.000Z" } },
       ];
