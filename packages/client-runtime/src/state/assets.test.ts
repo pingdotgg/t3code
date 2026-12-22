@@ -30,11 +30,13 @@ import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
   AssetUrlMinter,
+  assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
   retainShownAssetUrl,
+  reusablePageUrl,
 } from "./assets.ts";
 
 describe("project favicon URLs", () => {
@@ -234,6 +236,29 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
       }
     },
   };
+});
+
+describe("reusablePageUrl", () => {
+  const minted = (phoneCopy: boolean) => {
+    const state = assetUrlStateFromResult(
+      AsyncResult.success({
+        relativeUrl: "/api/assets/token/Chart.html",
+        expiresAt: 3_600_000,
+        ...(phoneCopy ? { phoneCopy: true as const } : {}),
+      }),
+      "http://localhost:3773",
+    );
+    return state._tag === "Success" ? state : null;
+  };
+
+  it("opens full screen on a page URL a narrow frame was given in place of a phone copy", () => {
+    // Asking again would need the environment's connection, which may be down while HTTP works.
+    expect(reusablePageUrl(minted(false), 0, 300_000)).toBe(
+      "http://localhost:3773/api/assets/token/Chart.html",
+    );
+    expect(reusablePageUrl(minted(true), 0, 300_000)).toBeNull();
+    expect(reusablePageUrl(minted(false), 3_400_000, 300_000)).toBeNull();
+  });
 });
 
 describe("asset URL requests", () => {

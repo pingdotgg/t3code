@@ -5,7 +5,7 @@ import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
-  htmlRenderOriginalImages,
+  htmlRenderOriginalImageIndex,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   isHtmlRenderPhoneWidth,
@@ -19,7 +19,11 @@ import { Platform, Pressable, View, type ColorValue } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import {
+  FilePreviewModal,
+  type FilePreviewItem,
+  type FilePreviewSource,
+} from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -82,18 +86,31 @@ function parseMessage(data: string): unknown {
   }
 }
 
-type ImageRequest = NonNullable<ReturnType<typeof readHtmlRenderImageRequest>>;
+interface PublishedPage {
+  readonly environmentId: EnvironmentId;
+  readonly attachmentId: string;
+}
 
+/** A frame showing a page's phone copy opens each compressed image as the published one. */
 function imagePreviewSource(
-  images: ImageRequest["images"],
-  index: number,
+  message: unknown,
+  page: PublishedPage | undefined,
 ): FilePreviewSource | null {
-  const gallery = images.map((image) => ({
-    kind: "image" as const,
-    uri: image.src,
-    name: image.name,
-  }));
-  const selected = gallery[index];
+  const request = readHtmlRenderImageRequest(message);
+  if (request === undefined) return null;
+  const gallery = request.images.map((image): FilePreviewItem => {
+    const embeddedImage = page === undefined ? undefined : htmlRenderOriginalImageIndex(image.src);
+    return page === undefined || embeddedImage === undefined
+      ? { kind: "image", uri: image.src, name: image.name }
+      : {
+          kind: "image",
+          name: image.name,
+          environmentId: page.environmentId,
+          resource: { _tag: "attachment", attachmentId: page.attachmentId, embeddedImage },
+          fallbackUri: image.src,
+        };
+  });
+  const selected = gallery[request.index];
   return selected ? { ...selected, gallery } : null;
 }
 
@@ -105,7 +122,7 @@ export function HtmlRenderWebView(props: {
   readonly nested: boolean;
   readonly onLoadError?: () => void;
   /** The published page, for a frame that may show its phone copy with compressed images. */
-  readonly originalPage?: () => Promise<string | null>;
+  readonly publishedPage?: PublishedPage;
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
@@ -189,12 +206,9 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
-          const request = readHtmlRenderImageRequest(message);
-          if (request !== undefined) {
-            const open = (images: ImageRequest["images"]) =>
-              setPreview(imagePreviewSource(images, request.index));
-            if (props.originalPage === undefined) open(request.images);
-            else void htmlRenderOriginalImages(request.images, props.originalPage).then(open);
+          const image = imagePreviewSource(message, props.publishedPage);
+          if (image !== null) {
+            setPreview(image);
             return;
           }
           const next = props.nested ? readOverflowMessage(message) : null;
@@ -235,14 +249,6 @@ export function ThreadHtmlRender(props: {
     : pageResource;
   const asset = useAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
-  // The image viewer shows images as published, never the phone copy's compressed ones.
-  const refreshPage = useRefreshAssetUrl(props.environmentId, pageResource);
-  const loadPublishedPage = async () => {
-    const url = await refreshPage();
-    if (url === null) return null;
-    const response = await fetch(url);
-    return response.ok ? response.text() : null;
-  };
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
   if (uri === null && asset._tag === "Success") setUri(asset.url);
@@ -300,7 +306,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             nested
             onLoadError={handleLoadError}
-            originalPage={loadPublishedPage}
+            publishedPage={{ environmentId: props.environmentId, attachmentId }}
           />
         ) : failed || asset._tag === "Failure" ? (
           <Pressable

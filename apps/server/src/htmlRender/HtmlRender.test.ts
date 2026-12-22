@@ -17,7 +17,7 @@ import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
 
-import { htmlRenderOriginalImages } from "@t3tools/shared/htmlRender";
+import { htmlRenderEmbeddedImages, htmlRenderOriginalImageIndex } from "@t3tools/shared/htmlRender";
 
 import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
 import { removeAttachmentFiles, resolveAttachmentPathById } from "../attachmentStore.ts";
@@ -605,11 +605,9 @@ describe("HtmlRender", () => {
         expect(copy.length).toBeLessThan(html.length / 2);
         // The image viewer finds the published image by the number in the copy's image.
         const [shownImage] = /data:image\/webp;[^"]+/.exec(copy)!;
-        expect(
-          yield* Effect.promise(() =>
-            htmlRenderOriginalImages([{ src: shownImage }], async () => html),
-          ),
-        ).toEqual([{ src: image }]);
+        expect(htmlRenderEmbeddedImages(html)[htmlRenderOriginalImageIndex(shownImage)!]).toBe(
+          image,
+        );
         // The unsized image sets the page's height, so a copy that resized it would lay out differently.
         const shown = yield* htmlRender.preview({ html, width: 360, localImages: false });
         const copyShown = yield* htmlRender.preview({ html: copy, width: 360, localImages: false });

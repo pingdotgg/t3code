@@ -11,7 +11,9 @@ import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { useAssetUrlRefresh } from "~/assets/assetUrls";
+import { type AssetUrlState, reusablePageUrl } from "@t3tools/client-runtime/state/assets";
+
+import { useAssetUrlMint } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -72,28 +74,20 @@ export function HtmlRenderFrame(props: {
   const resource = phoneCopy ? { ...pageResource, phoneCopy: true as const } : pageResource;
   // The frame keeps the first URL it loads, so later mints and widths do not reload the page.
   // It waits for the measured width, which decides whether the page's phone copy loads.
-  const [loaded, setLoaded] = useState<{
-    readonly src: string;
-    readonly expiresAt: number;
-    readonly phoneCopy: boolean;
-  } | null>(null);
+  // The answer says which file the server signed, whatever the frame asked for.
+  const [loaded, setLoaded] = useState<Extract<AssetUrlState, { _tag: "Success" }> | null>(null);
   const assetUrl = useLongLivedAssetUrl(
     loaded === null && width !== null ? props.environmentId : null,
     resource,
   );
   if (loaded === null && assetUrl._tag === "Success") {
-    setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt, phoneCopy });
+    setLoaded(assetUrl);
   }
-  const src = loaded?.src ?? null;
+  const src = loaded?.url ?? null;
   const failed = loaded === null && assetUrl._tag === "Failure";
   // Full screen and the image viewer show the page as published, never its phone copy.
-  const refresh = useAssetUrlRefresh(props.environmentId, pageResource);
-  const loadPublishedPage = async () => {
-    const url = await refresh();
-    if (url === null) return null;
-    const response = await fetch(url);
-    return response.ok ? response.text() : null;
-  };
+  const mint = useAssetUrlMint(props.environmentId);
+  const refresh = () => mint(pageResource);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
   const { onFullscreenChange } = props;
   // Tied to the viewer's lifetime: unmounting while expanded must still release
@@ -116,7 +110,11 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
-            originalPage={loaded?.phoneCopy ? loadPublishedPage : undefined}
+            originalImage={
+              loaded?.phoneCopy
+                ? (embeddedImage) => mint({ _tag: "attachment", attachmentId, embeddedImage })
+                : undefined
+            }
             onContentHeight={(height) => {
               rememberContentHeight(attachmentId, height);
               setContentHeight(height);
@@ -132,11 +130,8 @@ export function HtmlRenderFrame(props: {
                   variant="glass"
                   onClick={async () => {
                     const url =
-                      loaded !== null &&
-                      !loaded.phoneCopy &&
-                      loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                        ? src
-                        : await refresh().catch(() => null);
+                      reusablePageUrl(loaded, Date.now(), MIN_URL_LIFE_MS) ??
+                      (await refresh().catch(() => null));
                     if (url !== null) {
                       const fullscreenUrl = new URL(url, window.location.href);
                       fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");

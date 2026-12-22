@@ -56,6 +56,7 @@ export type AssetUrlState =
       readonly imageDimensions?: AssetImageDimensions;
       readonly fileRevision?: string;
       readonly mcpAppDocumentProof?: string;
+      readonly phoneCopy?: true;
     };
 
 export function blockedAssetUrlState(
@@ -102,10 +103,25 @@ export function assetUrlStateFromResult(
     ...(result.value.mcpAppDocumentProof !== undefined
       ? { mcpAppDocumentProof: result.value.mcpAppDocumentProof }
       : {}),
+    ...(result.value.phoneCopy ? { phoneCopy: true as const } : {}),
   };
 }
 
 type ResolvedAssetUrl = Extract<AssetUrlState, { readonly _tag: "Success" }>;
+
+/**
+ * The page URL a frame already holds, when full screen can open on it: it has life left and
+ * is for the published page. A phone copy's URL never is, so that frame mints the page's own.
+ */
+export function reusablePageUrl(
+  loaded: Pick<ResolvedAssetUrl, "url" | "expiresAt" | "phoneCopy"> | null,
+  now: number,
+  minLifeMs: number,
+): string | null {
+  return loaded !== null && !loaded.phoneCopy && loaded.expiresAt - now > minLifeMs
+    ? loaded.url
+    : null;
+}
 
 export interface ShownAssetUrl {
   readonly key: string;

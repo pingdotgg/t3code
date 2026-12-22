@@ -17,7 +17,7 @@ import {
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
-  htmlRenderOriginalImages,
+  htmlRenderOriginalImageIndex,
   htmlRenderResult,
   readHtmlRenderContentHeight,
   readHtmlRenderImageRequest,
@@ -359,8 +359,8 @@ export function HtmlRenderDocument(props: {
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
-  /** The published page, for a frame that may show its phone copy with compressed images. */
-  readonly originalPage?: (() => Promise<string | null>) | undefined;
+  /** A URL for a published image, for a frame showing the page's phone copy with compressed ones. */
+  readonly originalImage?: ((embeddedImage: number) => Promise<string | null>) | undefined;
 }) {
   const theme = useHtmlRenderTheme();
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
@@ -371,6 +371,7 @@ export function HtmlRenderDocument(props: {
   );
   const [loaded, setLoaded] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
+  const imageViewing = useRef(0);
   const [followHeight] = useState(htmlRenderHeightFollower);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
@@ -498,10 +499,34 @@ export function HtmlRenderDocument(props: {
     }
     const imageRequest = readHtmlRenderImageRequest(event.data);
     if (imageRequest !== undefined) {
-      const open = (images: typeof imageRequest.images) =>
-        setExpandedImage({ images: [...images], index: imageRequest.index });
-      if (props.originalPage === undefined) open(imageRequest.images);
-      else void htmlRenderOriginalImages(imageRequest.images, props.originalPage).then(open);
+      setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
+      const viewing = ++imageViewing.current;
+      const { originalImage } = props;
+      if (originalImage === undefined) return;
+      // The viewer opens on what the frame shows. Each published image replaces its compressed
+      // one once it has loaded, unless the viewer has closed or opened on something else.
+      imageRequest.images.forEach((image, at) => {
+        const embeddedImage = htmlRenderOriginalImageIndex(image.src);
+        if (embeddedImage === undefined) return;
+        void originalImage(embeddedImage)
+          .then(async (src) => {
+            if (src === null || imageViewing.current !== viewing) return;
+            const original = new Image();
+            original.src = src;
+            await original.decode();
+            setExpandedImage((current) =>
+              current === null || imageViewing.current !== viewing
+                ? current
+                : {
+                    ...current,
+                    images: current.images.map((shown, index) =>
+                      index === at ? { ...shown, src } : shown,
+                    ),
+                  },
+            );
+          })
+          .catch(() => undefined);
+      });
     }
   });
   // Attach at commit because a fast page may post its initial height before passive effects run.

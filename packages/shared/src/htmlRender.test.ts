@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   htmlRenderEmbeddedImages,
   htmlRenderFrameHeight,
-  htmlRenderOriginalImages,
+  htmlRenderOriginalImageIndex,
   htmlRenderPhoneImage,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
@@ -35,22 +35,12 @@ describe("replaceHtmlRenderImages", () => {
     ).toBe(page("data:image/webp;base64,x", "data:image/webp;base64,y"));
   });
 
-  it("gives an image viewer the published images in place of a phone copy's", async () => {
-    const shown = [
-      { src: htmlRenderPhoneImage(1, "data:image/webp;base64,y")!, name: "Second" },
-      { src: "https://example.com/a.png", name: "Remote" },
-    ];
-    expect(await htmlRenderOriginalImages(shown, async () => page(large, small))).toEqual([
-      { src: small, name: "Second" },
-      shown[1],
-    ]);
-    // Without the published page the viewer still opens, on what the frame shows.
-    expect(await htmlRenderOriginalImages(shown, () => Promise.reject(new Error("offline")))).toBe(
-      shown,
+  it("names the published image a phone copy's image stands for", () => {
+    const shown = htmlRenderPhoneImage(1, "data:image/webp;base64,y")!;
+    expect(htmlRenderEmbeddedImages(page(large, small))[htmlRenderOriginalImageIndex(shown)!]).toBe(
+      small,
     );
-    let loads = 0;
-    await htmlRenderOriginalImages([shown[1]!], async () => String(loads++));
-    expect(loads).toBe(0);
+    expect(htmlRenderOriginalImageIndex(small)).toBeUndefined();
   });
 });
 

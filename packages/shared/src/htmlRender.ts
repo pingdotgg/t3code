@@ -361,22 +361,10 @@ export const htmlRenderPhoneImage = (original: number, webp: string) =>
     ? `data:image/webp;t3-original=${original};base64,${webp.slice(PHONE_IMAGE_PREFIX.length)}`
     : null;
 
-/**
- * An image viewer's images as the agent published them. A frame showing a phone copy reports
- * that copy's compressed images, so `loadPage` fetches the published page for the ones it holds.
- */
-export async function htmlRenderOriginalImages<Image extends { readonly src: string }>(
-  images: ReadonlyArray<Image>,
-  loadPage: () => Promise<string | null>,
-): Promise<ReadonlyArray<Image>> {
-  if (!images.some((image) => PHONE_IMAGE.test(image.src))) return images;
-  const page = await loadPage().catch(() => null);
-  if (page === null) return images;
-  const originals = htmlRenderEmbeddedImages(page);
-  return images.map((image) => {
-    const original = originals[Number(PHONE_IMAGE.exec(image.src)?.[1] ?? -1)];
-    return original === undefined ? image : { ...image, src: original };
-  });
+/** Which published image a frame's image stands for, when the frame shows a phone copy. */
+export function htmlRenderOriginalImageIndex(src: string): number | undefined {
+  const index = PHONE_IMAGE.exec(src)?.[1];
+  return index === undefined ? undefined : Number(index);
 }
 
 // Wider frames show enough detail for the copy's compression to be visible.

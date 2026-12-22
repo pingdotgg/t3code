@@ -2063,10 +2063,14 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
             Effect.provide(shared),
           );
 
-        expect(yield* load((yield* issue(true)).relativeUrl)).toBe("page");
+        // The answer names the file signed, so a client knows a page URL when it holds one.
+        const fallback = yield* issue(true);
+        expect(fallback.phoneCopy).toBeUndefined();
+        expect(yield* load(fallback.relativeUrl)).toBe("page");
         yield* fs.writeFileString(copyPath, "copy");
         const page = yield* issue(false);
         const phone = yield* issue(true);
+        expect(phone.phoneCopy).toBe(true);
         expect(yield* load(page.relativeUrl)).toBe("page");
         expect(yield* load(phone.relativeUrl)).toBe("copy");
         // Full screen asks for the page's own URL: a phone URL never turns into the page.
@@ -2074,6 +2078,29 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         yield* fs.remove(copyPath);
         expect(yield* load(phone.relativeUrl)).toBe(404);
         expect(yield* load(page.relativeUrl)).toBe("page");
+
+        // The image viewer asks for one published image, not for the page that embeds it.
+        const png = Buffer.concat([
+          Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
+          Buffer.alloc(20_000),
+        ]);
+        yield* fs.writeFileString(
+          path.join(attachmentsDir, `${attachmentId}.html`),
+          `<img src="data:image/png;base64,${png.toString("base64")}">`,
+        );
+        const image = (embeddedImage: number) =>
+          issueAssetUrl({ resource: { ...resource, embeddedImage } }).pipe(
+            Effect.provide(shared),
+            Effect.flatMap(({ relativeUrl }) =>
+              Effect.promise(() => handler(new Request(`http://localhost${relativeUrl}`))),
+            ),
+          );
+        const first = yield* image(0);
+        expect(first.headers.get("content-type")).toBe("image/png");
+        expect(Buffer.from(yield* Effect.promise(() => first.arrayBuffer())).equals(png)).toBe(
+          true,
+        );
+        expect((yield* image(1)).status).toBe(404);
       }).pipe(Effect.provide(layerTest)),
     ),
   );

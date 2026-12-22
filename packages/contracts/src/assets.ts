@@ -52,6 +52,8 @@ export const AssetResource = Schema.Union([
     disposition: Schema.optionalKey(Schema.Literals(["inline", "attachment"])),
     /** Signs the URL for a published page's smaller phone copy when the server holds one. */
     phoneCopy: Schema.optionalKey(Schema.Literal(true)),
+    /** Signs the URL for one large image a published page embeds, by its place among them. */
+    embeddedImage: Schema.optionalKey(NonNegativeInt),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
     mcpAppDocumentId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
   }),
@@ -108,6 +110,8 @@ export const AssetCreateUrlResult = Schema.Struct({
   /** Changes only when the file's contents or identity change, unlike `relativeUrl`, which is re-signed on every mint. */
   fileRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   mcpAppDocumentProof: Schema.optionalKey(TrimmedNonEmptyString),
+  /** The URL is for the page's phone copy, which a `phoneCopy` request gets only where one exists. */
+  phoneCopy: Schema.optionalKey(Schema.Literal(true)),
 });
 export type AssetCreateUrlResult = typeof AssetCreateUrlResult.Type;
 

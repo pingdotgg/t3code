@@ -47,6 +47,7 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import { htmlRenderEmbeddedImages } from "@t3tools/shared/htmlRender";
 import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -162,6 +163,8 @@ const AssetClaimsSchema = Schema.Union([
     attachmentId: Schema.String,
     /** The URL is for the page's phone copy and for no other file. */
     phoneCopy: Schema.optionalKey(Schema.Literal(true)),
+    /** The URL is for one image the published page embeds, and not for the page. */
+    embeddedImage: Schema.optionalKey(Schema.Number),
     download: Schema.optionalKey(Schema.Boolean),
     fileName: Schema.optionalKey(Schema.String),
     mimeType: Schema.optionalKey(Schema.String),
@@ -241,6 +244,22 @@ export type ResolvedAsset =
       readonly repository?: string;
       readonly expiresAt: number;
     };
+
+// Browsers go by an image's bytes, not the type its data URL declares, and so does this.
+function embeddedImageAsset(image: string): ResolvedAsset {
+  const bytes = Buffer.from(image.slice(image.indexOf(",") + 1), "base64");
+  const head = bytes.toString("latin1", 0, 12);
+  const mimeType = head.startsWith("\x89PNG")
+    ? "image/png"
+    : head.startsWith("\xff\xd8")
+      ? "image/jpeg"
+      : head.startsWith("GIF8")
+        ? "image/gif"
+        : head.endsWith("WEBP")
+          ? "image/webp"
+          : "application/octet-stream";
+  return { kind: "bytes", bytes, mimeType };
+}
 
 function decodeClaims(encodedPayload: string): AssetClaims | null {
   try {
@@ -642,6 +661,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   let sourcePath: string | undefined;
   let imageDimensions: ImageDimensions | null = null;
   let fileRevision: string | undefined;
+  let phoneCopy = false;
 
   switch (input.resource._tag) {
     case "media-file": {
@@ -753,6 +773,20 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           resource: input.resource,
         });
       }
+      if (
+        input.resource.embeddedImage !== undefined &&
+        htmlPhoneCopyPath(attachmentPath) !== null
+      ) {
+        claims = {
+          version: 1,
+          kind: "attachment",
+          attachmentId: input.resource.attachmentId,
+          embeddedImage: input.resource.embeddedImage,
+          expiresAt,
+        };
+        fileName = "image";
+        break;
+      }
       const extension = parseAttachmentFileExtension(input.resource.attachmentId);
       const isGenericFile = extension !== null;
       const videoMimeType = input.resource.mimeType?.split(";", 1)[0]?.trim() ?? "";
@@ -777,7 +811,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         input.resource.phoneCopy && inlinePreviewMimeType === "text/html"
           ? htmlPhoneCopyPath(attachmentPath)
           : null;
-      const phoneCopy =
+      phoneCopy =
         phoneCopyPath !== null &&
         (yield* fileSystem.exists(phoneCopyPath).pipe(Effect.orElseSucceed(() => false)));
       claims = {
@@ -1016,6 +1050,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     ...(imageDimensions !== null ? { imageDimensions } : {}),
     ...(fileRevision !== undefined ? { fileRevision } : {}),
     ...(mcpAppDocumentProof !== undefined ? { mcpAppDocumentProof } : {}),
+    ...(phoneCopy ? { phoneCopy: true as const } : {}),
   };
 });
 
@@ -1057,6 +1092,13 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => Option.none()),
     );
     if (Option.isNone(info) || info.value.type !== "File") return null;
+    if (claims.embeddedImage !== undefined) {
+      const image = yield* fileSystem.readFileString(filePath).pipe(
+        Effect.map((page) => htmlRenderEmbeddedImages(page)[claims.embeddedImage ?? -1]),
+        Effect.orElseSucceed(() => undefined),
+      );
+      return image === undefined ? null : embeddedImageAsset(image);
+    }
     const mcpAppDocumentProof =
       claims.mcpAppDocumentId !== undefined
         ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
