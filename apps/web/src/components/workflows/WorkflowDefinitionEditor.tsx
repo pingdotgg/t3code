@@ -541,6 +541,7 @@ export default function WorkflowDefinitionEditor({
                 }}
               >
                 <Input
+                  dir="ltr"
                   autoFocus
                   size="sm"
                   aria-label={gt`File name`}

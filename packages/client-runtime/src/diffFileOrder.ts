@@ -107,10 +107,9 @@ function importedPaths(
       const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
-      // `.` or `..` that lands on the repository root can only mean its index file, and a required
-      // directory such as `./config/` never means `config.js` beside it.
-      const isDirectory =
-        resolvedPath === "" || (isRelativeRequire && DIRECTORY_REQUEST.test(specifier));
+      // `.` or `..` that lands on the repository root can only mean its index file, and a directory
+      // such as `.` or `./config/` never means `config.js` beside it.
+      const isDirectory = resolvedPath === "" || (isRelative && DIRECTORY_REQUEST.test(specifier));
       const indexPath = resolvedPath === "" ? "index" : `${resolvedPath}/index`;
       const modulePath = isDirectory ? indexPath : resolvedPath;
       // Node never loads a directory's extensionless `index`.
