@@ -188,6 +188,38 @@ describe("Spec: Provider Runtime Recovery", () => {
     },
   );
 
+  it.effect("shows a background approval where it was asked and closes it on restart", () => {
+    const t1 = Thread.ref("recovery-background-approval");
+    return story(
+      Story.runningTurn(t1, "clean up in the background"),
+      Story.when(Thread.queue(t1, "next")),
+      Story.when(Thread.queue(t1, "last")),
+      Story.emit(Provider.approvalRequest(t1, { id: "background", background: true })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "next"),
+      Story.projection(t1, (p) => {
+        assert.equal(p.runtimeRequests[0]?.status, "pending");
+        // Clients drop a new item that sorts before the history they loaded, and a queued run's
+        // place is still to come.
+        const order = p.turnItems.flatMap((item) =>
+          item.type === "user_message" || item.type === "approval_request" ? [item.type] : [],
+        );
+        assert.deepEqual(order, ["user_message", "approval_request", "user_message"]);
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "last"),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.reconcile("startup"),
+      Story.projection(t1, (p) => {
+        const card = p.turnItems.find((item) => item.type === "approval_request");
+        assert.equal(p.runtimeRequests[0]?.status, "expired");
+        assert.equal(card?.status, "cancelled");
+        assert.equal(p.nodes.find((node) => node.id === card?.nodeId)?.status, "cancelled");
+      }),
+    );
+  });
+
   it.effect("preserves async message-backed questions across startup and shutdown recovery", () => {
     const t1 = Thread.ref("recovery-async-question");
     return story(
