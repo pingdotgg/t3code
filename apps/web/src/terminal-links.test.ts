@@ -53,6 +53,8 @@ describe("extractTerminalLinks", () => {
     ["a.cs(3,7): error", "a.cs:3:7"],
     ["    at main (/repo/a.js:2:9)", "/repo/a.js:2:9"],
     ["    at file:///repo/a%20b.mjs:2:9", "file:///repo/a%20b.mjs#L2C9"],
+    ["    at f (file:///repo/(home)/a.mjs:2:9)", "file:///repo/(home)/a.mjs#L2C9"],
+    ["[file](file:///repo/report(1).pdf).", "file:///repo/report(1).pdf"],
     ['  File "main.py", line 12, in f', "main.py:12"],
     ["./run.sh: line 3: foo", "./run.sh:3"],
     ["run.sh: line 3: foo", "run.sh:3"],
