@@ -310,13 +310,28 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** The peer's descriptor when `url` answers as `environmentId`, or why it does not. */
+  const probeAs = Effect.fn("PeerLinks.probeAs")(function* (
+    url: string,
+    environmentId: EnvironmentId,
+  ) {
+    const descriptor = yield* probe(url);
+    if (descriptor.environmentId !== environmentId) {
+      return yield* new PeerLinkError({
+        reason: "unreachable",
+        message: `${url} answered as another environment, ${descriptor.label}.`,
+        answeredAs: descriptor.label,
+      });
+    }
+    return descriptor;
+  });
+
   /** Whether `url` answers as `environmentId`, counting any failure as no. */
   const answersAs = Effect.fn("PeerLinks.answersAs")(function* (
     url: string,
     environmentId: EnvironmentId,
   ) {
-    const found = yield* probe(url).pipe(Effect.option);
-    return Option.filter(found, (peer) => peer.environmentId === environmentId);
+    return yield* probeAs(url, environmentId).pipe(Effect.option);
   });
 
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
@@ -809,24 +824,36 @@ const make = Effect.gen(function* () {
       // The token goes only to an address that still answers as this peer,
       // so one that now answers as another machine never receives it. The
       // addresses race, so a silent one never delays one that answers.
-      const answered =
-        link.urls.length === 0
-          ? Option.none()
-          : yield* Effect.raceAll(
-              link.urls.map((url) =>
-                answersAs(url, environmentId).pipe(
-                  Effect.flatMap(Effect.fromOption),
-                  Effect.map((peer) => ({ url, peer })),
-                ),
-              ),
-            ).pipe(Effect.option);
-      if (Option.isNone(answered)) {
+      if (link.urls.length === 0) {
         return yield* new PeerLinkError({
           reason: "unreachable",
           message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
         });
       }
-      const { url, peer } = answered.value;
+      const raced = yield* Effect.raceAll(
+        link.urls.map((url, index) =>
+          probeAs(url, environmentId).pipe(
+            Effect.map((peer) => ({ url, peer })),
+            Effect.mapError((error) => ({ index, error })),
+          ),
+        ),
+      ).pipe(Effect.sandbox, Effect.result);
+      if (Result.isFailure(raced)) {
+        const failures = raced.failure.reasons
+          .flatMap((reason) => (Cause.isFailReason(reason) ? [reason.error] : []))
+          .sort((left, right) => left.index - right.index)
+          .map(({ error }) => error);
+        const reasons = failures.map((failure) => failure.message);
+        const answeredAs = failures.find((failure) => failure.answeredAs !== undefined)?.answeredAs;
+        return yield* new PeerLinkError({
+          reason: "unreachable",
+          message: `${link.label} did not answer at ${link.urls.join(", ")}.${
+            reasons.length === 0 ? "" : ` ${reasons.join(" ")}`
+          }`,
+          ...(answeredAs === undefined ? {} : { answeredAs }),
+        });
+      }
+      const { url, peer } = raced.success;
       // A link made before the peer had to fence linked work, or a peer moved
       // back to such a version, would carry work past those limits.
       if (!linkLimitsHold(peer)) {
