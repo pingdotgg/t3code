@@ -94,6 +94,7 @@ describe("chat math parsing", () => {
       ["inline", "]0,1) \\cup (1,2["],
       ["inline", "\\lbrack0,1) \\cup (1,2\\rbrack"],
     ]);
+    expect(formulas("$f[0](x) + [0,1[$")).toEqual([["inline", "f[0](x) + [0,1["]]);
   });
 
   it("only sends a `$` pair on one line, closed without a space, to the parser", () => {
