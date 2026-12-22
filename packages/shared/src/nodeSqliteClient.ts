@@ -33,8 +33,8 @@ export interface SqliteClientConfig {
   readonly filename: string;
   readonly readonly?: boolean | undefined;
   readonly spanAttributes?: Record<string, unknown> | undefined;
-  /** Ignored for in-memory databases, which cannot share a second connection. */
-  readonly readerWorker?: boolean | undefined;
+  /** Concurrent WAL readers, started on demand. In-memory databases cannot share connections. */
+  readonly readerWorkers?: number | undefined;
   /** Runs the writer and WAL checkpoints off the event loop. Ignored for in-memory databases. */
   readonly writerWorker?: boolean | undefined;
 }
@@ -247,7 +247,7 @@ parentPort.on("message", (request) => {
     parentPort.close();
     return;
   }
-  const { id, values, raw, safeIntegers, received, savepoints, batch } = request;
+  const { id, values, raw, safeIntegers, cancel, savepoints, batch } = request;
   let sql = request.sql;
   let operation = "open";
   let iterator;
@@ -260,10 +260,10 @@ parentPort.on("message", (request) => {
       atomic = true;
     }
     for (const savepoint of savepoints) db.exec(savepoint);
-    const canceled = () => workerData.readOnly && Atomics.load(received, 1);
+    const canceled = () => cancel && Atomics.load(cancel, 0);
     let rows = [];
     let bytes = 0;
-    let pendingBatch = false;
+    let batchAck;
     const counts = batch ? [] : undefined;
     for (const query of batch ?? [request]) {
       sql = query.sql;
@@ -296,13 +296,13 @@ parentPort.on("message", (request) => {
         }
         if (rows.length > 0 && (rows.length >= 16384 || bytes + rowBytes > 8 * 1024 * 1024)) {
           // Build the next batch during receipt, but allow only one unacknowledged message.
-          if (pendingBatch) Atomics.wait(received, 0, 0);
+          if (batchAck) Atomics.wait(batchAck, 0, 0);
           if (canceled()) break;
-          Atomics.store(received, 0, 0);
-          parentPort.postMessage({ id, rows, more: true });
+          batchAck ??= new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+          Atomics.store(batchAck, 0, 0);
+          parentPort.postMessage({ id, rows, batchAck });
           rows = [];
           bytes = 0;
-          pendingBatch = true;
         }
         rows.push(row);
         count++;
@@ -310,7 +310,7 @@ parentPort.on("message", (request) => {
       }
       counts?.push(count);
     }
-    if (pendingBatch) Atomics.wait(received, 0, 0);
+    if (batchAck) Atomics.wait(batchAck, 0, 0);
     if (atomic) {
       db.exec("COMMIT");
       atomic = false;
@@ -352,6 +352,7 @@ export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(fun
   sql: Client.SqlClient,
   use: (batch: Client.SqlClient["batch"]) => Effect.Effect<A, E, R>,
 ) {
+  yield* Effect.annotateCurrentSpan(ATTR_DB_SYSTEM_NAME, "sqlite");
   if (
     !workerClients.has(sql) ||
     (yield* ReadOnly) ||
@@ -402,7 +403,7 @@ type WorkerReply =
   | {
       readonly id: number;
       readonly rows: ReadonlyArray<any>;
-      readonly more?: boolean;
+      readonly batchAck?: Int32Array;
       readonly counts?: ReadonlyArray<number>;
     }
   | {
@@ -453,8 +454,6 @@ const quietRollback = (
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
 const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql);
 
-// WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
-const READER_POOL_SIZE = 4;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
@@ -472,7 +471,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     | {
         readonly worker: NodeWorkerThreads.Worker;
         readonly connection: Connection;
-        readonly started: Promise<WorkerStartup>;
+        starting: Promise<WorkerStartup> | undefined;
       }
     | undefined;
   let nextRequestId = 0;
@@ -501,7 +500,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       number,
       {
         readonly endsTransaction: boolean;
-        readonly received: Int32Array;
         readonly rows: Array<unknown>;
         readonly resume: (reply: WorkerReply) => void;
       }
@@ -528,10 +526,10 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
       const request = pending.get(reply.id);
       if (request === undefined) return;
-      if ("rows" in reply && reply.more) {
+      if ("rows" in reply && reply.batchAck) {
         for (const row of reply.rows) request.rows.push(row);
-        Atomics.store(request.received, 0, 1);
-        Atomics.notify(request.received, 0);
+        Atomics.store(reply.batchAck, 0, 1);
+        Atomics.notify(reply.batchAck, 0);
         return;
       }
       pending.delete(reply.id);
@@ -561,11 +559,13 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
         const reply = Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
           const id = nextRequestId++;
-          // A late batch acknowledgment in slot 0 must not clear the cancellation flag in slot 1.
-          const received = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+          // Writes always complete. Only reads need a shared cancellation flag.
+          const cancel =
+            options.role === "reader"
+              ? new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+              : undefined;
           pending.set(id, {
             endsTransaction,
-            received,
             rows: [],
             resume: (reply) => {
               if ("error" in reply)
@@ -590,7 +590,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             safeIntegers,
             ...input,
             cached,
-            received,
+            cancel,
             savepoints: [...pendingSavepoints],
           };
           try {
@@ -603,9 +603,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
-          if (options.role === "writer") return;
+          if (!cancel) return;
           return Effect.sync(() => {
-            Atomics.store(received, 1, 1);
+            Atomics.store(cancel, 0, 1);
           });
         });
         // A posted write runs to the end, as it did on the event loop; the caller and its lock
@@ -690,7 +690,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         return Stream.die(new UnsupportedNodeSqliteOperationError());
       },
     });
-    current = { worker, connection, started };
+    current = { worker, connection, starting: started };
     return current;
   };
 
@@ -725,7 +725,10 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     } catch (cause) {
       return Effect.fail(failed(cause, workerFailureMessages.open, "open"));
     }
-    const started = Effect.promise(() => entry.started);
+    // Only a new worker needs the startup timeout. Every later query can borrow it directly.
+    const starting = entry.starting;
+    if (!starting) return Effect.succeed(entry.connection);
+    const started = Effect.promise(() => starting);
     return Effect.flatMap(
       Effect.withFiber((fiber) => {
         const restore = Context.get(fiber.context, ReadOnly) ?? identity;
@@ -740,9 +743,11 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const outcome = Option.getOrUndefined(startup);
         if (outcome?.type === "ready") {
           // A late ready event must not hand out a worker retired by another acquire timeout.
-          return current === entry
-            ? Effect.succeed(entry.connection)
-            : Effect.fail(failedWith({ message: `${label} stopped while starting` }, "open"));
+          if (current !== entry) {
+            return Effect.fail(failedWith({ message: `${label} stopped while starting` }, "open"));
+          }
+          entry.starting = undefined;
+          return Effect.succeed(entry.connection);
         }
         retire(entry.worker);
         return Effect.fail(
@@ -1126,8 +1131,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
   }
   const readerPool = { unavailable: false };
   const readers =
-    options.readerWorker && isFileDatabase
-      ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
+    options.readerWorkers && isFileDatabase
+      ? yield* Effect.forEach(Array.from({ length: options.readerWorkers }), () =>
           Effect.map(
             Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
             ([acquire, lock]) => ({

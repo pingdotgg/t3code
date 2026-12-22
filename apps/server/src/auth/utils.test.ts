@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deriveAuthClientMetadata,
   isDirectRouteRequest,
+  isLoopbackPeerRequest,
   isTailscalePeerRequest,
   resolveSessionCookieName,
 } from "./utils.ts";
@@ -34,7 +35,14 @@ describe("deriveAuthClientMetadata", () => {
 
 describe("isDirectRouteRequest", () => {
   it.each([
-    { route: "this machine", peer: "127.0.0.1", headers: {}, direct: true },
+    { route: "this machine", peer: "127.0.0.1", headers: {}, direct: true, loopback: true },
+    { route: "local IPv6", peer: "::1", headers: {}, direct: true, loopback: true },
+    {
+      route: "a proxy with only a forwarded host",
+      peer: "127.0.0.1",
+      headers: { "x-forwarded-host": "proxy.example" },
+      direct: true,
+    },
     {
       route: "a tailnet peer",
       peer: "100.101.102.103",
@@ -95,12 +103,16 @@ describe("isDirectRouteRequest", () => {
       direct: false,
     },
     { route: "a public peer", peer: "203.0.113.7", headers: {}, direct: false },
-  ])("$route is direct: $direct", ({ peer, headers, direct, tailscalePeer = false }) => {
-    const request = { headers, source: { remoteAddress: peer } } as never;
-    expect(isDirectRouteRequest(request)).toBe(direct);
-    // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
-    expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
-  });
+  ])(
+    "$route is direct: $direct",
+    ({ peer, headers, direct, tailscalePeer = false, loopback = false }) => {
+      const request = { headers, source: { remoteAddress: peer } } as never;
+      expect(isDirectRouteRequest(request)).toBe(direct);
+      expect(isLoopbackPeerRequest(request)).toBe(loopback);
+      // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
+      expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
+    },
+  );
 });
 
 describe("session cookie isolation", () => {

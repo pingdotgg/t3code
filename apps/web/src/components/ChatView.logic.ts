@@ -73,6 +73,7 @@ import {
 } from "@t3tools/shared/codexArtifactTemplates";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  type ChatAttachment,
   type ChatMessage,
   isFileAttachment,
   isImageAttachment,
@@ -88,6 +89,8 @@ import {
   type DraftThreadState,
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
+import { MAX_IDLE_THREAD_SNAPSHOTS } from "@t3tools/client-runtime/state/threads";
+import { LRUCache } from "../lib/lruCache";
 import { threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
@@ -426,54 +429,44 @@ export function resolveDraftHeroState(input: {
 }
 
 /** Remounting or initially emptying LegendList flashes the chat pane, even for cached threads. */
-export type HeldThreadTimeline<T extends readonly unknown[]> = {
-  threadKey: string | null;
-  entries: T;
+type RememberedThreadTimeline = {
+  readonly anchor: WeakRef<object>;
+  readonly entries: WeakMap<object, readonly unknown[]>;
 };
 
-const MAX_REMEMBERED_THREAD_TIMELINES = 16;
+// The snapshot owns its rows. Let eviction or expiry release their rendered timeline too.
+const rememberedThreadTimelines = new LRUCache<RememberedThreadTimeline>(
+  MAX_IDLE_THREAD_SNAPSHOTS,
+  8_000,
+);
 
-let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
-let rememberedThreadTimelineOrder: string[] = [];
-
-function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown[]>): void {
-  if (held.threadKey === null) {
-    return;
-  }
-  rememberedThreadTimelines.set(held.threadKey, held);
-  rememberedThreadTimelineOrder = [
-    ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
-    held.threadKey,
-  ];
-  while (rememberedThreadTimelineOrder.length > MAX_REMEMBERED_THREAD_TIMELINES) {
-    const evicted = rememberedThreadTimelineOrder.shift();
-    if (evicted !== undefined) {
-      rememberedThreadTimelines.delete(evicted);
-    }
-  }
-}
-
-export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
-  held: HeldThreadTimeline<T>,
-): void {
+export function rememberReadyThreadTimeline(held: {
+  threadKey: string | null;
+  entries: readonly unknown[];
+  anchor: object;
+}): void {
   if (held.threadKey === null || held.entries.length === 0) {
     return;
   }
-  rememberThreadTimelineEntries(held);
+  rememberedThreadTimelines.set(
+    held.threadKey,
+    { anchor: new WeakRef(held.anchor), entries: new WeakMap([[held.anchor, held.entries]]) },
+    held.entries.length,
+  );
 }
 
 export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   threadKey: string | null,
 ): T | null {
-  if (threadKey === null) {
-    return null;
-  }
-  return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
+  if (threadKey === null) return null;
+  const held = rememberedThreadTimelines.peek(threadKey);
+  if (!held) return null;
+  const anchor = held.anchor.deref();
+  return anchor ? (held.entries.get(anchor) as T) : null;
 }
 
 export function resetHeldThreadTimeline(): void {
-  rememberedThreadTimelines = new Map();
-  rememberedThreadTimelineOrder = [];
+  rememberedThreadTimelines.clear();
 }
 
 export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input: {
@@ -770,14 +763,25 @@ export async function prepareRevertedMessageAttachments(input: {
   );
 }
 
+function blobPreviewUrl(attachment: ChatAttachment): string | undefined {
+  if (
+    (isImageAttachment(attachment) ||
+      (isFileAttachment(attachment) && isVideoAttachment(attachment))) &&
+    attachment.previewUrl?.startsWith("blob:")
+  ) {
+    return attachment.previewUrl;
+  }
+  return undefined;
+}
+
 export function timelineHasEphemeralPreviewUrls(
   entries: ReadonlyArray<Pick<TimelineEntry, "kind"> & { message?: ChatMessage }>,
 ): boolean {
   return entries.some(
     (entry) =>
       entry.kind === "message" &&
-      entry.message !== undefined &&
-      collectUserMessageBlobPreviewUrls(entry.message).length > 0,
+      entry.message?.role === "user" &&
+      entry.message.attachments?.some(blobPreviewUrl),
   );
 }
 
@@ -787,14 +791,8 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
   }
   const previewUrls: string[] = [];
   for (const attachment of message.attachments) {
-    if (
-      !isImageAttachment(attachment) &&
-      !(isFileAttachment(attachment) && isVideoAttachment(attachment))
-    ) {
-      continue;
-    }
-    if (!attachment.previewUrl || !attachment.previewUrl.startsWith("blob:")) continue;
-    previewUrls.push(attachment.previewUrl);
+    const url = blobPreviewUrl(attachment);
+    if (url) previewUrls.push(url);
   }
   return previewUrls;
 }
@@ -1160,18 +1158,6 @@ export function createLocalDispatchSnapshot(
     runtimeStatus: runtime?.status ?? null,
     runtimeUpdatedAt: runtime?.updatedAt ?? null,
   };
-}
-
-/** Projection messages can precede visible turn items by one event; evict optimistic rows only when
- * visible. */
-export function deriveCommittedServerUserMessageIds(
-  visibleTurnItems: ReadonlyArray<ThreadStructureRow>,
-): ReadonlySet<ChatMessage["id"]> {
-  return new Set(
-    visibleTurnItems.flatMap((row) =>
-      row.item.type === "user_message" ? [row.item.messageId] : [],
-    ),
-  );
 }
 
 /**

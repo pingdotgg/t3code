@@ -23,7 +23,7 @@ function syntaxTokenStyle(token: SyntaxToken): CSSProperties {
   };
 }
 
-/** Suspends during grammar loading; use plain text as the Suspense fallback. */
+/** Suspends while loading the shared highlighter; use plain text as the Suspense fallback. */
 export function HighlightedTokens({
   code,
   language,
@@ -38,8 +38,7 @@ export function HighlightedTokens({
   wordClassName?: string;
 }) {
   const themeName = useDiffThemeName(theme);
-  const highlighter = use(getSyntaxHighlighterPromise(language));
-  for (const script of embedded) use(getSyntaxHighlighterPromise(script.language));
+  const highlighter = use(getSyntaxHighlighterPromise());
   const tokenize = (text: string, lang: string) =>
     highlighter.codeToTokens(text, { lang, theme: themeName }).tokens;
   const lines = keyedLines(

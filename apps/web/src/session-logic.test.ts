@@ -1009,6 +1009,34 @@ describe("V2 session presentation", () => {
     ]);
     const input = { visibleTurnItems, optimisticMessages: [], attempts, nodes };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+    const extended = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      {
+        ...input,
+        nodes: [...nodes, node(NodeId.make("new-tool"), activeRootNodeId, activeRootNodeId)],
+      },
+      previous,
+    );
+    expect(extended.entries).toBe(previous.entries);
+
+    const missingParentId = NodeId.make("unresolved-parent");
+    const unresolved = {
+      ...input,
+      nodes: [node(supersededChildNodeId, missingParentId, missingParentId)],
+    };
+    const pending = deriveTimelineEntriesFromVisibleTurnItemsWithState(unresolved);
+    expect(pending.entries[0]?.attempt).toBeUndefined();
+    const linked = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      {
+        ...unresolved,
+        nodes: [
+          ...unresolved.nodes,
+          node(missingParentId, supersededRootNodeId, supersededRootNodeId),
+        ],
+      },
+      pending,
+    );
+    expect(linked.entries).toEqual(entries);
+
     const nextInput = {
       ...input,
       attempts: attempts.map((attempt) =>

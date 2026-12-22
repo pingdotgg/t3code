@@ -272,6 +272,9 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   );
   await using screen = await render(reply(true));
   await screen.rerender(reply(false));
+  const registered = () =>
+    [...CSS.highlights.keys()].filter((name) => name.startsWith("t3-read-aloud-"));
+  expect(registered()).toEqual([]);
   const reading = readAloudController.start("reply", markdown, {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
@@ -330,8 +333,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   readAloudController.stop();
   await reading;
   expect(marked()).toBe(false);
-  expect(painted("t3-read-aloud-word")).toEqual([]);
-  expect(painted("t3-read-aloud-block")).toEqual([]);
+  expect(registered()).toEqual([]);
 });
 
 it("reads from a clicked block or a selected point only while that reply is read", async () => {
@@ -807,6 +809,32 @@ describe("ChatMarkdown details", () => {
 });
 
 describe("ChatMarkdown streaming", () => {
+  it("keeps a selection in a closed code block when the rest of the reply arrives", async () => {
+    setup();
+    const block = ["```ts", "const selected = 42;", "```"].join("\n");
+    const message = (text: string, isStreaming: boolean) => (
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={text}
+        isStreaming={isStreaming}
+        streamingId="closed-fence"
+      />
+    );
+    await using screen = await render(message(block, true));
+    const code = () => screen.container.querySelector(".chat-markdown-shiki code");
+    await vi.waitFor(() => expect(code()?.textContent?.trim()).toBe("const selected = 42;"));
+    const range = document.createRange();
+    range.selectNodeContents(code()!);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const reply = block + "\n\nMore text";
+    await screen.rerender(message(reply, true));
+    expect(selection.toString().trim()).toBe("const selected = 42;");
+    await screen.rerender(message(reply, false));
+    expect(selection.toString().trim()).toBe("const selected = 42;");
+  });
+
   it("runs only a complete single-line shell block after a click", async () => {
     setup();
     const onRunShellCommand = vi.fn();
@@ -1034,7 +1062,7 @@ describe("ChatMarkdown model mentions", () => {
   it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {
     setup();
     await using screen = await renderText(
-      "Use model:codex/gpt-6.1 here.\n\n| Delegate | Score |\n| --- | --- |\n| model:codex/gpt-6.1 | 9.5/10 |",
+      "Use model:codex/gpt-6.1 here.\n\n| Delegate | Score |\n| :--- | ---: |\n| model:codex/gpt-6.1 | 9.5/10 |",
       { environmentId: EnvironmentId.make("models") },
     );
 
@@ -1042,6 +1070,10 @@ describe("ChatMarkdown model mentions", () => {
     const cell = screen.container.querySelector("td")!;
     expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
+    expect(screen.container.querySelector("th")!.style.textAlign).toBe("left");
+    expect(
+      screen.container.querySelector<HTMLTableCellElement>("td:last-child")!.style.textAlign,
+    ).toBe("right");
     expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
   });
 

@@ -44,6 +44,8 @@ const decodeNoticeUpdate = Schema.decodeUnknownOption(
 );
 
 export interface AcpClientOptions {
+  /** Set to false for handler-only clients. The raw notification stream will be empty. */
+  readonly rawNotifications?: boolean;
   readonly logIncoming?: boolean;
   readonly logOutgoing?: boolean;
   readonly logger?: (event: AcpProtocol.AcpProtocolLogEvent) => Effect.Effect<void, never>;
@@ -832,15 +834,15 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
   let sessionDeleteSupported = false;
   let advertisedClientCapabilities: AcpSchema.InitializeRequest["clientCapabilities"] | undefined;
 
-  const runNotificationHandlers = <A>(
+  const runNotificationHandlers = Effect.fnUntraced(function* <A>(
     registration: BufferedNotificationHandler<A>,
     notification: A,
-  ) =>
-    Effect.forEach(
-      registration.handlers,
-      (handler) => isolateNotificationHandler(handler(notification)),
-      { discard: true },
-    );
+  ) {
+    for (const handler of registration.handlers) {
+      const effect = handler(notification);
+      if (effect !== Effect.void) yield* isolateNotificationHandler(effect);
+    }
+  });
 
   const flushBufferedNotifications = <A>(registration: BufferedNotificationHandler<A>) =>
     Effect.suspend(() => {
@@ -879,15 +881,13 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                   ...(idle._meta === undefined ? {} : { _meta: idle._meta }),
                 }).pipe(Effect.asVoid);
               })
-            : Effect.void;
+            : undefined;
         if (notificationHandlers.sessionUpdate.handlers.length === 0) {
           notificationHandlers.sessionUpdate.pending.push(normalized);
-          return completePrompt;
+          return completePrompt ?? Effect.void;
         }
-        return Effect.all(
-          [completePrompt, runNotificationHandlers(notificationHandlers.sessionUpdate, normalized)],
-          { discard: true },
-        );
+        const notify = runNotificationHandlers(notificationHandlers.sessionUpdate, normalized);
+        return completePrompt ? Effect.andThen(completePrompt, notify) : notify;
       }
       case "ElicitationComplete": {
         if (notificationHandlers.elicitationComplete.handlers.length === 0) {
@@ -927,6 +927,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
 
   const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
     stdio: stdio,
+    rawNotifications: options.rawNotifications ?? true,
     ...(terminationError ? { terminationError } : {}),
     serverRequestMethods: new Set(AcpRpcs.CompatClientRpcs.requests.keys()),
     ...(options.logIncoming !== undefined ? { logIncoming: options.logIncoming } : {}),

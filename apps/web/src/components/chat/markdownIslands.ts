@@ -148,7 +148,12 @@ function renderContent(
 ): ReactNode {
   if (node.type === "text") return node.value;
   if (node.type !== "element") return null;
-  if (plan.islands.has(node)) {
+  // The table owns the scroll and copy controls. Its rows can still use static HTML.
+  const wrapper =
+    node.tagName === "table" && typeof options.components.table === "function"
+      ? options.components.table
+      : undefined;
+  if (plan.islands.has(node) && !wrapper) {
     return createElement(
       ReactFragment,
       { key },
@@ -157,9 +162,10 @@ function renderContent(
   }
   const element = options.staticElement(node);
   const props: Record<string, unknown> = { ...shallowProps(element, options.components), key };
+  if (wrapper) props.node = node;
   if (plan.ancestors.has(node)) {
     return createElement(
-      element.tagName,
+      wrapper ?? element.tagName,
       props,
       ...element.children.map((child, index) => renderContent(child, index, options, plan)),
     );
@@ -167,7 +173,7 @@ function renderContent(
   if (element.children.length > 0 && !VOID_ELEMENTS.has(element.tagName)) {
     props.dangerouslySetInnerHTML = { __html: innerHtml(node, options) };
   }
-  return createElement(element.tagName, props);
+  return createElement(wrapper ?? element.tagName, props);
 }
 
 /**
@@ -195,7 +201,7 @@ export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions
       if (island) {
         plan.islands.add(child);
         below = true;
-        continue;
+        if (child.tagName !== "table") continue;
       }
       if (visit(child)) {
         plan.ancestors.add(child);

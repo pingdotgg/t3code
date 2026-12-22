@@ -26,7 +26,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   applyShellStreamWireOptions,
+  batchLiveShellEvents,
   bufferShellLiveStream,
+  projectLiveShellEvent,
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
@@ -55,6 +57,22 @@ const emptyShellSnapshot = {
 describe("subagent shell events", () => {
   const stored = (threadId: string, type: string, itemType = "command_execution") =>
     ({ event: { threadId, type, payload: { type: itemType } } }) as ApplicationStoredEvent;
+
+  it.effect(
+    "flushes pending transcript progress with a user wait or command and drains the tail",
+    () =>
+      Effect.gen(function* () {
+        const message = projectLiveShellEvent(stored("a", "message.updated"));
+        const tool = projectLiveShellEvent(stored("b", "turn-item.updated"));
+        const waiting = projectLiveShellEvent(stored("a", "turn-item.updated", "secret_request"));
+        const command = projectLiveShellEvent(stored("b", "thread.unpinned"));
+        const batches = yield* Stream.make(message, tool, waiting, message, command, tool).pipe(
+          batchLiveShellEvents,
+          Stream.runCollect,
+        );
+        expect(batches).toEqual([[message, tool, waiting], [message, command], [tool]]);
+      }),
+  );
 
   it("keeps regular threads and subagent state changes while omitting subagent transcript updates", () => {
     const subagents = new Set(["child"]);

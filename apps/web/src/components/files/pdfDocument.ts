@@ -2,6 +2,7 @@ import { getDocument, GlobalWorkerOptions, PDFWorker } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import fallbackUrl from "pdfjs-dist/wasm/openjpeg_nowasm_fallback.js?url";
 import { base64Bytes } from "../../lib/base64";
+import { createSharedWorker } from "../../lib/sharedWorker";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -51,19 +52,37 @@ export class BinaryDataFactory {
 }
 
 // Without a shared worker, pdf.js starts a worker and recompiles its 1.3 MB script for every document.
-let worker: PDFWorker | undefined;
+const pdfWorker = createSharedWorker(
+  () => new PDFWorker(),
+  (worker) => worker.destroy(),
+);
 
 export function openPdf(bytes: ArrayBuffer) {
-  worker ??= new PDFWorker();
-  return getDocument({
-    worker,
-    data: new Uint8Array(bytes),
-    useSystemFonts: true,
-    useWorkerFetch: false,
-    BinaryDataFactory,
-    // PDF.js imports JavaScript decoders directly, bypassing BinaryDataFactory.
-    wasmUrl: new URL(".", new URL(fallbackUrl, window.location.href)).href,
-    canvasMaxAreaInBytes: 32 * 1024 * 1024,
-    useWasm: true,
-  });
+  const worker = pdfWorker.acquire();
+  try {
+    return getDocument({
+      worker,
+      data: new Uint8Array(bytes),
+      useSystemFonts: true,
+      useWorkerFetch: false,
+      BinaryDataFactory,
+      // PDF.js imports JavaScript decoders directly, bypassing BinaryDataFactory.
+      wasmUrl: new URL(".", new URL(fallbackUrl, window.location.href)).href,
+      canvasMaxAreaInBytes: 32 * 1024 * 1024,
+      useWasm: true,
+    });
+  } catch (error) {
+    pdfWorker.release();
+    throw error;
+  }
+}
+
+export async function closePdf(task: ReturnType<typeof openPdf> | undefined) {
+  // A timed-out load can also be torn down when the viewer unmounts.
+  if (!task || task.destroyed) return;
+  try {
+    await task.destroy();
+  } finally {
+    pdfWorker.release();
+  }
 }

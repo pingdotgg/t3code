@@ -31,6 +31,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
+import * as Sink from "effect/Sink";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -650,6 +652,38 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
         ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
       };
 }
+
+// Subscribers receive the same committed object. Share the compact identity, so
+// neither slow consumers nor reads waiting on SQLite keep transcript bodies alive.
+type LiveShellEvent = ShellApplicationEvent & { readonly transcriptOnly: boolean };
+const liveShellEvents = new WeakMap<ApplicationStoredEvent, LiveShellEvent>();
+export const projectLiveShellEvent = (stored: ApplicationStoredEvent) => {
+  const existing = liveShellEvents.get(stored);
+  if (existing) return existing;
+  const compact = {
+    ...toShellApplicationEvent(stored),
+    transcriptOnly: !("aggregateKind" in stored) && isSubagentTranscriptEvent(stored.event),
+  };
+  liveShellEvents.set(stored, compact);
+  return compact;
+};
+
+// The focused chat already receives the transcript. Share one sidebar read across
+// bursts, flushing in sequence as soon as a command, user wait or run change arrives.
+export const batchLiveShellEvents = <E, R>(stream: Stream.Stream<LiveShellEvent, E, R>) =>
+  stream.pipe(
+    Stream.aggregateWithin(
+      Sink.fold<LiveShellEvent[], LiveShellEvent>(
+        () => [],
+        (batch) => batch.length < SHELL_EVENT_BATCH_SIZE && batch.at(-1)?.transcriptOnly === true,
+        (batch, event) => {
+          batch.push(event);
+          return Effect.succeed(batch);
+        },
+      ),
+      Schedule.spaced("250 millis"),
+    ),
+  );
 
 export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
   events: ReadonlyArray<A>,

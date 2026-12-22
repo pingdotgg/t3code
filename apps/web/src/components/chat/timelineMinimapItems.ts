@@ -28,40 +28,27 @@ export function deriveTimelineMinimapItems(
   rows: ReadonlyArray<MessagesTimelineRow>,
 ): TimelineMinimapItem[] {
   const items: TimelineMinimapItem[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
+  let assistantText: string | null = null;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index];
-    if (row?.kind !== "message" || row.message.role !== "user") {
-      continue;
-    }
-
-    items.push({
-      id: row.id,
-      rowIndex: index,
-      userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
-      assistantText: resolveFinalAssistantTextForTurn(rows, index),
-    });
-  }
-  return items;
-}
-
-function resolveFinalAssistantTextForTurn(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-  userRowIndex: number,
-) {
-  let finalAssistantText: string | null = null;
-  for (let index = userRowIndex + 1; index < rows.length; index += 1) {
-    const row = rows[index];
-    if (row?.kind !== "message") {
-      continue;
-    }
+    if (row?.kind !== "message") continue;
     if (row.message.role === "user") {
-      break;
-    }
-    if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
-      finalAssistantText = row.message.text;
+      items.push({
+        id: row.id,
+        rowIndex: index,
+        userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
+        assistantText,
+      });
+      assistantText = null;
+    } else if (
+      assistantText === null &&
+      row.message.role === "assistant" &&
+      /\S/.test(row.message.text)
+    ) {
+      assistantText = row.message.text;
     }
   }
-  return finalAssistantText;
+  return items.reverse();
 }
 
 // Elements whose children run together; every other element is separated by a space.

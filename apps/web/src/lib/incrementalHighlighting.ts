@@ -58,12 +58,13 @@ export function createIncrementalHighlightedDocument(
   highlighter: DiffsHighlighter,
   language: string,
   theme: DiffsThemeNames,
+  mode: "stream" | "shared" = "stream",
 ) {
   const options = { lang: language, theme };
   let shell: TokensResult | undefined;
   let tokenizer: ReturnType<DiffsHighlighter["createStreamTokenizer"]> | undefined;
   let previous = "";
-  const completedLines: ReturnType<typeof renderTokenLines> = [];
+  let completedLines: ReturnType<typeof renderTokenLines> = [];
 
   function dispose() {
     tokenizer?.dispose();
@@ -79,10 +80,22 @@ export function createIncrementalHighlightedDocument(
         dispose();
         return highlightCodeToHast(highlighter, code, language, theme);
       }
-      // A streaming fence ends its open line with a newline the next chunk moves past, so the
-      // tokenizer takes the text before it and a throwaway clone renders the newline.
+      // Markdown adds a newline to the open line. The next chunk can extend that line.
       const input = code.endsWith("\n") ? code.slice(0, -1) : code;
       if (!input.startsWith(previous)) dispose();
+
+      // Creating and cloning a Highlights stream for each block is costly on WebKit.
+      // The shared lexer reads the provisional newline directly and reuses finished lines.
+      if (mode === "shared" && highlighter.name === "highlights") {
+        const result = highlighter.codeToTokens(code, options);
+        const lines = completedLines.concat(
+          renderTokenLines(result.tokens.slice(completedLines.length), {}),
+        );
+        completedLines = lines.slice(0, input === code ? -1 : -2);
+        previous = input;
+        return highlightedDocument(result, lines);
+      }
+
       // Created on first use so an unknown language throws inside the caller's fallback.
       shell ??= highlighter.codeToTokens("", options);
       tokenizer ??= highlighter.createStreamTokenizer(options);

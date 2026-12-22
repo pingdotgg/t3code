@@ -8,6 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -76,6 +77,7 @@ export interface AcpPatchedProtocolOptions {
   readonly stdio: AcpStdio;
   readonly terminationError?: Effect.Effect<AcpError.AcpError>;
   readonly serverRequestMethods: ReadonlySet<string>;
+  readonly rawNotifications?: boolean;
   readonly logIncoming?: boolean;
   readonly logOutgoing?: boolean;
   readonly logger?: (event: AcpProtocolLogEvent) => Effect.Effect<void, never>;
@@ -229,9 +231,17 @@ const sessionUpdateUnion = Schema.Union([
 ]);
 type DecodeSessionUpdate = (
   payload: unknown,
-) => Effect.Effect<typeof sessionUpdateUnion.Type, Schema.SchemaError>;
+) => Result.Result<typeof sessionUpdateUnion.Type, Schema.SchemaError>;
 const decodeSessionUpdateFully: DecodeSessionUpdate =
-  Schema.decodeUnknownEffect(sessionUpdateUnion);
+  Schema.decodeUnknownResult(sessionUpdateUnion);
+
+// A narrowed union reports fewer alternatives. Failures keep the full union's error.
+const withFullSessionUpdateError =
+  (decode: DecodeSessionUpdate): DecodeSessionUpdate =>
+  (payload) => {
+    const decoded = decode(payload);
+    return Result.isSuccess(decoded) ? decoded : decodeSessionUpdateFully(payload);
+  };
 
 // Effect's union narrows only on top-level literals, so every streamed chunk used to fail each
 // member before it. Each kind gets the union of only the members that can accept it, in the same
@@ -241,7 +251,7 @@ const makeSessionUpdateKindDecoder = (kind: string | undefined): DecodeSessionUp
   const v2Variants =
     (kind === undefined ? undefined : v2SessionUpdateVariants.byKind.get(kind)) ??
     v2SessionUpdateVariants.catchAll;
-  const decode = Schema.decodeUnknownExit(
+  const decode = Schema.decodeUnknownResult(
     Schema.Union([
       ...sessionUpdateExtensions
         .filter((extension) => kind !== undefined && extension.kinds.includes(kind))
@@ -254,12 +264,8 @@ const makeSessionUpdateKindDecoder = (kind: string | undefined): DecodeSessionUp
       }),
       AcpSchemaV1.SessionNotification,
     ]),
-  ) as (payload: unknown) => Exit.Exit<typeof sessionUpdateUnion.Type, Schema.SchemaError>;
-  // A narrowed union reports fewer alternatives; failures keep the full union's error.
-  return (payload) => {
-    const decoded = decode(payload);
-    return Exit.isSuccess(decoded) ? decoded : decodeSessionUpdateFully(payload);
-  };
+  ) as DecodeSessionUpdate;
+  return withFullSessionUpdateError(decode);
 };
 const sessionUpdateKindDecoders = new Map(
   [
@@ -268,18 +274,30 @@ const sessionUpdateKindDecoders = new Map(
   ].map((kind) => [kind, makeSessionUpdateKindDecoder(kind)]),
 );
 const decodeCustomSessionUpdate = makeSessionUpdateKindDecoder(undefined);
-const decodeSessionUpdate: DecodeSessionUpdate = (payload) => {
+const decodeV1SessionUpdate = withFullSessionUpdateError(
+  Schema.decodeUnknownResult(AcpSchemaV1.SessionNotification),
+);
+const sessionUpdateDecoder = (payload: unknown): DecodeSessionUpdate => {
   const update =
     typeof payload === "object" && payload !== null && "update" in payload
       ? payload.update
       : undefined;
-  const kind =
-    typeof update === "object" && update !== null && "sessionUpdate" in update
-      ? update.sessionUpdate
-      : undefined;
-  if (typeof kind !== "string") return decodeSessionUpdateFully(payload);
-  return (sessionUpdateKindDecoders.get(kind) ?? decodeCustomSessionUpdate)(payload);
+  if (typeof update !== "object" || update === null || !("sessionUpdate" in update)) {
+    return decodeSessionUpdateFully;
+  }
+  const kind = update.sessionUpdate;
+  if (typeof kind !== "string") return decodeSessionUpdateFully;
+  // A v2 chunk requires messageId. Avoid constructing a v2 parse error for every v1 token.
+  if (
+    (kind === "agent_message_chunk" || kind === "agent_thought_chunk") &&
+    !("messageId" in update)
+  ) {
+    return decodeV1SessionUpdate;
+  }
+  return sessionUpdateKindDecoders.get(kind) ?? decodeCustomSessionUpdate;
 };
+const decodeSessionUpdate: DecodeSessionUpdate = (payload) =>
+  sessionUpdateDecoder(payload)(payload);
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
@@ -307,9 +325,10 @@ const makeStrictNdJsonRpcParser = () => {
         buffer += chunk;
         return [];
       }
-      const lines = (buffer + chunk.slice(0, lastNewline)).split("\n");
+      const lines = buffer + chunk.slice(0, lastNewline);
       buffer = chunk.slice(lastNewline + 1);
-      return lines.flatMap((line) => (line.trim() === "" ? [] : decodeLine(line)));
+      if (!lines.includes("\n")) return lines.trim() === "" ? [] : decodeLine(lines);
+      return lines.split("\n").flatMap((line) => (line.trim() === "" ? [] : decodeLine(line)));
     },
     // A truncated final line is left to the exit status, which explains a crash better.
     end: (): ReadonlyArray<AcpDecodedWireMessage> => {
@@ -424,13 +443,16 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const parser = makeStrictNdJsonRpcParser();
   const serverQueue = yield* Queue.unbounded<RpcMessage.FromClientEncoded>();
   const clientQueue = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
-  const rawNotifications = yield* Queue.unbounded<AcpBufferedRawNotification, Cause.Done<void>>();
+  const rawNotifications =
+    options.rawNotifications === false
+      ? undefined
+      : yield* Queue.unbounded<AcpBufferedRawNotification, Cause.Done<void>>();
   // JSON length of the notifications still in the queue. `incoming` takes one
   // at a time, so a slow reader holds at most one outside this budget.
   let rawNotificationsJsonLength = 0;
   // Raw readers finish with the connection: termination ends the queue, and so
   // does closing the scope, which interrupts the reader before it terminates.
-  yield* Effect.addFinalizer(() => Queue.end(rawNotifications));
+  if (rawNotifications) yield* Effect.addFinalizer(() => Queue.end(rawNotifications));
   const disconnects = yield* Queue.unbounded<number>();
   const outgoing = yield* Queue.unbounded<AcpOutgoingWrite, AcpError.AcpError | Cause.Done<void>>();
   const outgoingWriterState = yield* Ref.make<AcpOutgoingWriterState>({
@@ -607,32 +629,35 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   // Offer first so an ended queue rejects the notification without evicting the
   // backlog readers are still draining. Offer and eviction share one sync block,
   // so readers never see more than the limits allow.
-  const bufferRawNotification = (notification: AcpIncomingNotification, lineLength: number) =>
+  const bufferRawNotification = (
+    queue: Queue.Queue<AcpBufferedRawNotification, Cause.Done<void>>,
+    notification: AcpIncomingNotification,
+    lineLength: number,
+  ) =>
     Effect.sync(() => {
-      if (!Queue.offerUnsafe(rawNotifications, { notification, lineLength })) return;
+      if (!Queue.offerUnsafe(queue, { notification, lineLength })) return;
       rawNotificationsJsonLength += lineLength;
       while (
-        Queue.sizeUnsafe(rawNotifications) > MAX_BUFFERED_RAW_NOTIFICATIONS ||
-        (Queue.sizeUnsafe(rawNotifications) > 1 &&
+        Queue.sizeUnsafe(queue) > MAX_BUFFERED_RAW_NOTIFICATIONS ||
+        (Queue.sizeUnsafe(queue) > 1 &&
           rawNotificationsJsonLength > MAX_BUFFERED_RAW_NOTIFICATION_JSON_LENGTH)
       ) {
-        const dropped = Queue.takeUnsafe(rawNotifications);
+        const dropped = Queue.takeUnsafe(queue);
         if (dropped === undefined || Exit.isFailure(dropped)) break;
         rawNotificationsJsonLength -= dropped.value.lineLength;
       }
     });
 
-  const dispatchNotification = (notification: AcpIncomingNotification, lineLength: number) =>
-    bufferRawNotification(notification, lineLength).pipe(
-      Effect.andThen(
-        // A failing or dying handler must not stop the reader, or every later
-        // message on the connection goes unanswered.
-        options.onNotification
-          ? isolateNotificationHandler(options.onNotification(notification))
-          : Effect.void,
-      ),
-      Effect.asVoid,
-    );
+  const dispatchNotification = (notification: AcpIncomingNotification, lineLength: number) => {
+    // A failing or dying handler must not stop the reader, or every later
+    // message on the connection goes unanswered.
+    const notify = options.onNotification
+      ? isolateNotificationHandler(options.onNotification(notification))
+      : Effect.void;
+    return rawNotifications
+      ? Effect.andThen(bufferRawNotification(rawNotifications, notification, lineLength), notify)
+      : notify;
+  };
 
   const emitClientProtocolError = (error: AcpError.AcpError) =>
     Queue.offer(clientQueue, {
@@ -668,7 +693,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         return [
           Effect.gen(function* () {
             yield* Queue.offer(disconnects, 0);
-            yield* Queue.end(rawNotifications);
+            if (rawNotifications) yield* Queue.end(rawNotifications);
             const classified = yield* Effect.exit(restore(classify));
             const error = Exit.isSuccess(classified) ? classified.value : fallback;
             yield* Deferred.fail(terminationFailure, error);
@@ -797,19 +822,21 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const handleRequestEncoded = (message: RpcMessage.RequestEncoded, lineLength: number) => {
     if (message.id === "") {
       if (message.tag === CLIENT_METHODS.session_update) {
-        return decodeSessionUpdate(message.payload).pipe(
-          Effect.matchEffect({
-            onFailure: dropUndecodableNotification(CLIENT_METHODS.session_update, message.payload),
-            onSuccess: (params) =>
-              dispatchNotification(
-                {
-                  _tag: "SessionUpdate",
-                  method: CLIENT_METHODS.session_update,
-                  params: options.transformSessionUpdate?.(params) ?? params,
-                },
-                lineLength,
-              ),
-          }),
+        const decoded = decodeSessionUpdate(message.payload);
+        if (Result.isFailure(decoded)) {
+          return dropUndecodableNotification(
+            CLIENT_METHODS.session_update,
+            message.payload,
+          )(decoded.failure);
+        }
+        const params = decoded.success;
+        return dispatchNotification(
+          {
+            _tag: "SessionUpdate",
+            method: CLIENT_METHODS.session_update,
+            params: options.transformSessionUpdate?.(params) ?? params,
+          },
+          lineLength,
         );
       }
       if (
@@ -940,49 +967,39 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     }
   };
 
-  yield* options.stdio.stdin.pipe(
-    Stream.runForEach((data) =>
-      (options.logIncoming
-        ? logProtocol({
-            direction: "incoming",
-            stage: "raw",
-            payload: typeof data === "string" ? data : new TextDecoder().decode(data),
-          })
-        : Effect.void
-      ).pipe(
-        Effect.flatMap(() =>
-          Effect.try({
-            try: () => parser.decode(data),
-            catch: (cause) =>
-              new AcpError.AcpProtocolParseError({
-                operation: "decode-wire-message",
-                cause,
-              }),
-          }),
-        ),
-        Effect.tap((decoded) =>
-          options.logIncoming
-            ? logProtocol({
-                direction: "incoming",
-                stage: "decoded",
-                payload: decoded.map(({ message }) => message),
-              })
-            : Effect.void,
-        ),
-        Effect.tapErrorTag("AcpProtocolParseError", (error) =>
-          logProtocol({
-            direction: "incoming",
-            stage: "decode_failed",
-            payload: decodeFailureDiagnostics(error),
-          }),
-        ),
-        Effect.flatMap((decoded) =>
-          Effect.forEach(decoded, routeDecodedMessage, {
-            discard: true,
-          }),
-        ),
+  const readInput = Effect.fnUntraced(function* (data: Uint8Array) {
+    if (options.logIncoming) {
+      yield* logProtocol({
+        direction: "incoming",
+        stage: "raw",
+        payload: typeof data === "string" ? data : new TextDecoder().decode(data),
+      });
+    }
+    const decoded = yield* Effect.try({
+      try: () => parser.decode(data),
+      catch: (cause) =>
+        new AcpError.AcpProtocolParseError({ operation: "decode-wire-message", cause }),
+    }).pipe(
+      Effect.tapError((error) =>
+        logProtocol({
+          direction: "incoming",
+          stage: "decode_failed",
+          payload: decodeFailureDiagnostics(error),
+        }),
       ),
-    ),
+    );
+    if (options.logIncoming) {
+      yield* logProtocol({
+        direction: "incoming",
+        stage: "decoded",
+        payload: decoded.map(({ message }) => message),
+      });
+    }
+    for (const message of decoded) yield* routeDecodedMessage(message);
+  });
+
+  yield* options.stdio.stdin.pipe(
+    Stream.runForEach(readInput),
     Effect.andThen(
       Effect.suspend(() => Effect.forEach(parser.end(), routeDecodedMessage, { discard: true })),
     ),
@@ -1238,6 +1255,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     clientProtocol,
     serverProtocol,
     get incoming() {
+      if (!rawNotifications) return Stream.empty;
       return Stream.fromPull(
         Effect.succeed(
           Queue.take(rawNotifications).pipe(

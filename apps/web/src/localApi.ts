@@ -13,12 +13,15 @@ import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientP
 
 let cachedApi: LocalApi | undefined;
 
+export function getNativeFolderPicker() {
+  return window.desktopBridge?.pickFolder ?? window.tauriBridge?.pickFolder;
+}
+
 export function createLocalApi(): LocalApi {
   return {
     dialogs: {
       pickFolder: async (options) => {
-        if (!window.desktopBridge) return null;
-        return window.desktopBridge.pickFolder(options);
+        return getNativeFolderPicker()?.(options) ?? null;
       },
       confirm: async (message, options?: ConfirmDialogOptions) => {
         return requestConfirmDialog(message, options) ?? false;

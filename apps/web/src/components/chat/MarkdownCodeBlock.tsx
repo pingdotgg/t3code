@@ -3,6 +3,7 @@ import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
 import React, { use, useEffect, useState, type ReactNode } from "react";
 
+import { isTauri } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import type { DiffThemeName } from "../../lib/diffRendering";
@@ -12,7 +13,7 @@ import {
 } from "../../lib/incrementalHighlighting";
 import { LRUCache } from "../../lib/lruCache";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
-import { cn } from "../../lib/utils";
+import { cn, isWindowsPlatform } from "../../lib/utils";
 import {
   hasSpecificPierreIconForFileName,
   syntheticFileNameForLanguageId,
@@ -29,8 +30,8 @@ import {
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
-const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 50 * 1024 * 1024;
+const MAX_HIGHLIGHT_CACHE_ENTRIES = 256;
+const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 16 * 1024 * 1024;
 
 const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_ENTRIES,
@@ -286,11 +287,21 @@ export function SuspenseShikiCodeBlock({
   const [hasStreamed, setHasStreamed] = useState(isStreaming);
   if (isStreaming && !hasStreamed) setHasStreamed(true);
   const language = highlighterLanguageOf(extractFenceLanguage(className));
-  const cacheKey = createHighlightCacheKey(code, language, themeName);
+  if (/^(?:text|txt|plain|plaintext)$/i.test(language)) {
+    // Keep completed lines as separate text nodes so appends preserve a selection.
+    return (
+      <div className="chat-markdown-shiki">
+        <pre tabIndex={0}>
+          <code>{hasStreamed ? code.split(/(?<=\n)/) : code}</code>
+        </pre>
+      </div>
+    );
+  }
+  const cacheKey = isStreaming ? null : createHighlightCacheKey(code, language, themeName);
   // Once lines are mounted individually, keep that renderer when streaming
   // finishes so switching to cached HTML cannot clear an existing selection.
   const cachedHighlightedHtml =
-    !isStreaming && !hasStreamed ? highlightedCodeCache.get(cacheKey) : null;
+    cacheKey !== null && !hasStreamed ? highlightedCodeCache.get(cacheKey) : null;
 
   if (cachedHighlightedHtml != null) {
     return (
@@ -307,7 +318,6 @@ export function SuspenseShikiCodeBlock({
       language={language}
       themeName={themeName}
       cacheKey={cacheKey}
-      isStreaming={isStreaming}
       preserveLines={isStreaming || hasStreamed}
     />
   );
@@ -317,8 +327,7 @@ interface UncachedShikiCodeBlockProps {
   code: string;
   language: string;
   themeName: DiffThemeName;
-  cacheKey: string;
-  isStreaming: boolean;
+  cacheKey: string | null;
   preserveLines: boolean;
 }
 
@@ -327,12 +336,16 @@ function UncachedShikiCodeBlock({
   language,
   themeName,
   cacheKey,
-  isStreaming,
   preserveLines,
 }: UncachedShikiCodeBlockProps) {
-  const highlighter = use(getSyntaxHighlighterPromise(language));
+  const highlighter = use(getSyntaxHighlighterPromise());
   const incrementalHighlight = preserveLines
-    ? createIncrementalHighlightedDocument(highlighter, language, themeName)
+    ? createIncrementalHighlightedDocument(
+        highlighter,
+        language,
+        themeName,
+        isTauri && !isWindowsPlatform(navigator.platform) ? "shared" : "stream",
+      )
     : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
   useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
@@ -354,7 +367,7 @@ function UncachedShikiCodeBlock({
       }
     })();
     // A finished block is cached for the next mount; a streaming one is still changing.
-    if (!isStreaming) {
+    if (cacheKey !== null) {
       const highlightedHtml = typeof result === "string" ? result : toHtml(result);
       highlightedCodeCache.set(
         cacheKey,

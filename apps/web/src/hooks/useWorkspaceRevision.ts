@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 
 interface WorkspaceVisit {
   readonly threadKey: string | null;
@@ -65,4 +65,28 @@ export function useWorkspaceRevision(input: WorkspaceVisitInput): WorkspaceRevis
   const current = advanceWorkspaceVisit(visit, input, instanceId);
   if (current !== visit) setVisit(current);
   return workspaceRevisionOf(current, input.mutationId);
+}
+
+/** Every tool can write files. While only the Changes total is visible, let one Git
+ * preview cover a burst of tools, without delaying the Diff panel or the final count. */
+export function useChangesPreviewRevision(
+  threadKey: string | null,
+  revision: string | null,
+  coalesce: boolean,
+) {
+  const [published, setPublished] = useState({ threadKey, revision });
+  const sameThread = published.threadKey === threadKey;
+  const changed = published.revision !== revision;
+  const pending = coalesce && sameThread && changed;
+  if (!sameThread || (!coalesce && changed)) setPublished({ threadKey, revision });
+
+  const flush = useEffectEvent(() => setPublished({ threadKey, revision }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the first mutation starts a timer that publishes the latest revision
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => flush(), 1_000);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+
+  return pending ? published.revision : revision;
 }

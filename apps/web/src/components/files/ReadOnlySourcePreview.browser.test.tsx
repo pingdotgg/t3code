@@ -31,7 +31,7 @@ function copiedText(target: Element) {
 describe("ReadOnlySourcePreview", () => {
   it("opens a find field on mod+f after a click in the file, as the editable view does", async () => {
     const source = 'export const needle = "findme";\n';
-    await getSyntaxHighlighterPromise("typescript");
+    await getSyntaxHighlighterPromise();
     await using screen = await render(
       <>
         <p>Surrounding workspace chrome</p>
@@ -85,10 +85,12 @@ describe("ReadOnlySourcePreview", () => {
     await vi.waitFor(() =>
       expect(screen.container.querySelector("[data-search-panel]")).toBeNull(),
     );
+    expect(CSS.highlights.has("diffs-search-match")).toBe(false);
+    expect(CSS.highlights.has("diffs-search-current")).toBe(false);
   });
 
   it("updates rendered text and search matches when text changes without remounting", async () => {
-    await getSyntaxHighlighterPromise("typescript");
+    await getSyntaxHighlighterPromise();
     await using screen = await render(
       <div className="flex h-100 flex-col">
         <ReadOnlySourcePreview name="stream.ts" text={"const first = 1;\n"} />
@@ -121,7 +123,7 @@ describe("ReadOnlySourcePreview", () => {
 
   it("copies the whole file after Select All, wherever the preview is scrolled", async () => {
     // File paints nothing until the shared highlighter has loaded; once it has, mount renders synchronously.
-    await getSyntaxHighlighterPromise("text");
+    await getSyntaxHighlighterPromise();
     await using screen = await render(
       <>
         <p>Surrounding workspace chrome</p>
@@ -179,7 +181,7 @@ describe("ReadOnlySourcePreview", () => {
   it("shows a floating Quote button for highlighted lines and emits the exact line range", async () => {
     const source = "line 1\nline 2\nline 3\nline 4\n";
     const onQuoteSelection = vi.fn();
-    await getSyntaxHighlighterPromise("text");
+    await getSyntaxHighlighterPromise();
     await using screen = await render(
       <div className="flex h-100 flex-col">
         <ReadOnlySourcePreview
@@ -229,7 +231,7 @@ describe("ReadOnlySourcePreview", () => {
   it("selects, copies, and quotes a read-only source preview rendered in a pop-out window", async () => {
     const source = `${Array.from({ length: 80 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
     const onQuoteSelection = vi.fn();
-    await getSyntaxHighlighterPromise("text");
+    await getSyntaxHighlighterPromise();
 
     const frame = document.createElement("iframe");
     document.body.append(frame);

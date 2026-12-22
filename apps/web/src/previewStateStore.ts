@@ -65,7 +65,6 @@ const emptyPreviewStateAtom = Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW
 
 export const previewStateAtom = Atom.family((threadKey: string) =>
   Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW_STATE).pipe(
-    Atom.keepAlive,
     Atom.withLabel(`preview:thread:${threadKey}`),
   ),
 );
@@ -90,15 +89,22 @@ const activePreviewSessionsAtom = Atom.make((get) => {
   return byThreadKey;
 }).pipe(Atom.withLabel("preview:active-sessions"));
 
-/**
- * Every thread whose preview state has been written. Panel tabs and the mini
- * player follow those threads' states from a store this one cannot import
- * (rightPanelStore -> closedViewStore -> lib/utils -> composerDraftStore ->
- * previewStateStore is a cycle), so they subscribe through this index.
- */
-export const previewThreadRefsAtom = Atom.make<ReadonlyMap<string, ScopedThreadRef>>(
-  new Map(),
-).pipe(Atom.keepAlive, Atom.withLabel("preview:thread-refs"));
+type PreviewListener = (
+  ref: ScopedThreadRef,
+  next: ThreadPreviewState,
+  before: ThreadPreviewState,
+) => void;
+
+const previewListeners = new Set<PreviewListener>();
+const watchedPreviews = new Map<string, () => void>();
+
+/** Panel and history stores subscribe here because importing them would create a cycle. */
+export function subscribePreviewChanges(listener: PreviewListener): () => void {
+  previewListeners.add(listener);
+  return () => {
+    previewListeners.delete(listener);
+  };
+}
 
 function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): void {
   const active = Object.keys(state.sessions).length > 0;
@@ -116,17 +122,23 @@ function updateThreadPreviewState(
   update: (current: ThreadPreviewState) => ThreadPreviewState,
 ): void {
   const threadKey = scopedThreadKey(ref);
-  // Indexed before the write so a new thread's subscribers see this change.
-  appAtomRegistry.update(previewThreadRefsAtom, (refs) =>
-    refs.has(threadKey) ? refs : new Map(refs).set(threadKey, ref),
-  );
+  const current = readThreadPreviewState(ref);
+  const next = update(current);
+  if (next === current) return;
+
   const atom = previewStateAtom(threadKey);
-  let nextState = appAtomRegistry.get(atom);
-  const changed = appAtomRegistry.modify(atom, (current) => {
-    nextState = update(current);
-    return [nextState !== current, nextState];
-  });
-  if (changed) syncActivePreviewThread(threadKey, nextState);
+  // One subscription keeps a written preview alive, even while its panel is closed.
+  if (!watchedPreviews.has(threadKey)) {
+    let previous = current;
+    const stop = appAtomRegistry.subscribe(atom, (state) => {
+      const before = previous;
+      previous = state;
+      for (const listener of previewListeners) listener(ref, state, before);
+    });
+    watchedPreviews.set(threadKey, stop);
+  }
+  appAtomRegistry.set(atom, next);
+  if (next.sessions !== current.sessions) syncActivePreviewThread(threadKey, next);
 }
 
 const dedupeRecentUrls = (existing: string[], url: string): string[] => {
@@ -182,7 +194,10 @@ export function readActivePreviewSessions(): Record<string, ThreadPreviewState> 
 }
 
 export function readThreadPreviewState(ref: ScopedThreadRef): ThreadPreviewState {
-  return appAtomRegistry.get(previewStateAtom(scopedThreadKey(ref)));
+  const key = scopedThreadKey(ref);
+  return watchedPreviews.has(key)
+    ? appAtomRegistry.get(previewStateAtom(key))
+    : EMPTY_THREAD_PREVIEW_STATE;
 }
 
 export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEvent): void {
@@ -569,19 +584,22 @@ export function isPreviewSupportedInRuntime(): boolean {
   return Boolean(window.desktopBridge?.preview);
 }
 
+function releasePreview(threadKey: string): void {
+  const stop = watchedPreviews.get(threadKey);
+  if (!stop) return;
+  appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE);
+  syncActivePreviewThread(threadKey, EMPTY_THREAD_PREVIEW_STATE);
+  stop();
+  watchedPreviews.delete(threadKey);
+}
+
 /** Releases desktop-host pages as well as local session state. */
 export function clearThreadPreviewState(ref: ScopedThreadRef): void {
-  updateThreadPreviewState(ref, (current) =>
-    Object.keys(current.sessions).length === 0 ? current : EMPTY_THREAD_PREVIEW_STATE,
-  );
+  releasePreview(scopedThreadKey(ref));
 }
 
 export function resetPreviewStateForTests(): void {
-  for (const threadKey of appAtomRegistry.get(previewThreadRefsAtom).keys()) {
-    appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE);
-  }
-  appAtomRegistry.set(previewThreadRefsAtom, new Map());
-  appAtomRegistry.set(activePreviewThreadKeysAtom, { keys: new Set<string>() });
+  for (const threadKey of watchedPreviews.keys()) releasePreview(threadKey);
 }
 
 export const __testing = {

@@ -81,7 +81,7 @@ function SyntaxTokens({
   readonly language: "json" | "typescript" | "html";
 }) {
   const diffThemeName = useDiffThemeName(useRenderedAppearance());
-  const highlighter = use(getSyntaxHighlighterPromise(language));
+  const highlighter = use(getSyntaxHighlighterPromise());
   const { tokens } = highlighter.codeToTokens(text, {
     lang: language,
     theme: diffThemeName,

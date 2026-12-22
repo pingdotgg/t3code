@@ -284,6 +284,8 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && windows,
       });
+      // Tauri sends a native notification without a browser handle to track or close.
+      if (typeof notification.addEventListener !== "function") return;
       trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
         notification.close();

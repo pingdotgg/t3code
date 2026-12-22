@@ -354,6 +354,33 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.restoreAllMocks();
   });
 
+  it("repaints the last complete frame when a discarded canvas reopens mid-update", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("before");
+    harness.flushFrame();
+    const width = harness.canvas.width;
+    surface.setVisible(false);
+    vi.advanceTimersByTime(10_000);
+    expect(harness.canvas.width).toBe(0);
+    surface.write("\x1b[?2026h\r\x1b[2Kafter");
+    harness.paint.mockClear();
+    harness.snapshot.mockClear();
+    surface.setVisible(true);
+    expect(harness.canvas.width).toBe(width);
+    const drawn = () =>
+      harness.paint.mock.calls
+        .flatMap(([op, args]) => (op === "fillText" ? [args[0]] : []))
+        .join("");
+    expect(drawn()).toContain("before");
+    expect(drawn()).not.toContain("after");
+    expect(harness.snapshot).not.toHaveBeenCalled();
+    harness.paint.mockClear();
+    surface.write("\x1b[?2026l");
+    harness.flushFrame();
+    expect(drawn()).toContain("after");
+  });
+
   it("exposes rendered text for browse mode without leaking concealed cells", async () => {
     const harness = createHarness();
     const surface = await harness.create();

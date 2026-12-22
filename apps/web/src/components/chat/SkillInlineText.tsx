@@ -79,17 +79,21 @@ export function renderSkillInlineMarkdownChildren(
   threadRef: ScopedThreadRef | undefined,
   environmentId: EnvironmentId | null,
 ): ReactNode {
+  const inlineText = (text: string) =>
+    (skills.length > 0 && /\p{Sc}/u.test(text)) || text.includes("model:") ? (
+      <SkillInlineText
+        text={text}
+        skills={skills}
+        threadRef={threadRef}
+        environmentId={environmentId}
+      />
+    ) : (
+      text
+    );
+  if (typeof children === "string") return inlineText(children);
+
   return Children.map(children, (child) => {
-    if (typeof child === "string") {
-      return (
-        <SkillInlineText
-          text={child}
-          skills={skills}
-          threadRef={threadRef}
-          environmentId={environmentId}
-        />
-      );
-    }
+    if (typeof child === "string") return inlineText(child);
     if (!isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(child)) {
       return child;
     }

@@ -1309,8 +1309,13 @@ it.effect("resolves a branch's base once while its refs and branch config are un
       yield* git(cwd, ["add", "."]);
       yield* git(cwd, ["commit", "-m", "feature"]);
       const lookups = () => {
-        const count = spawnedArgs.filter((args) =>
-          args.includes("branch.feature/x.t3-merge-base-ref"),
+        assert.isFalse(
+          spawnedArgs.some((args) =>
+            args.some((arg) => arg.startsWith("branch.feature/x.") && arg.includes("merge-base")),
+          ),
+        );
+        const count = spawnedArgs.filter(
+          (args) => args.includes("show-ref") && args.includes("refs/heads/main"),
         ).length;
         spawnedArgs.length = 0;
         return count;
@@ -2112,14 +2117,14 @@ it.effect("matches an ASCII query against accented and differently cased branche
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
     yield* initRepoWithCommit(cwd);
-    yield* git(cwd, ["branch", "Feature/Cafe-menu"]);
+    yield* git(cwd, ["branch", "feature/Cafe-menu"]);
     yield* git(cwd, ["branch", "feature/café"]);
     yield* git(cwd, ["branch", "other"]);
     const driver = yield* GitVcsDriver.GitVcsDriver;
     const list = yield* driver.listRefs({ cwd, refresh: true, query: "FEATURE/CAFE" });
     assert.sameMembers(
       list.refs.map((ref) => ref.name),
-      ["Feature/Cafe-menu", "feature/café"],
+      ["feature/Cafe-menu", "feature/café"],
     );
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );

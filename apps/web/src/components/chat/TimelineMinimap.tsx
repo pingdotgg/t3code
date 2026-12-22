@@ -19,7 +19,7 @@ import {
   resolveTimelineMinimapMarkIndex,
   resolveTimelineMinimapNavigationInteractive,
   resolveTimelineMinimapTopPercent,
-  TIMELINE_MINIMAP_MIN_ITEMS,
+  type resolveTimelineMinimapRange,
 } from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
@@ -51,24 +51,23 @@ export function TimelineMinimap({
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
   items,
-  stripMap,
   onSelect,
 }: {
   scrollNode: HTMLElement;
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
   ref: Ref<{
-    setCurrentIndex(index: number | null): void;
-    setAtEnd(atEnd: boolean): void;
+    update(range: ReturnType<typeof resolveTimelineMinimapRange>, atEnd: boolean): void;
     step(direction: "previous" | "next"): boolean;
   }>;
   items: ReadonlyArray<TimelineMinimapItem>;
-  stripMap: Map<string, HTMLSpanElement>;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
+  const [firstVisible, setFirstVisible] = useState(0);
+  const [lastVisible, setLastVisible] = useState(-1);
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
   const [atEnd, setAtEnd] = useState(false);
 
@@ -127,8 +126,12 @@ export function TimelineMinimap({
     setFocus(null);
   }
   useImperativeHandle(ref, () => ({
-    setCurrentIndex,
-    setAtEnd,
+    update(range, atEnd) {
+      setFirstVisible(range.first);
+      setLastVisible(range.last);
+      setCurrentIndex(range.current);
+      setAtEnd(atEnd);
+    },
     step: (direction) => {
       const item = direction === "previous" ? previousItem : nextItem;
       if (item) onSelect(item);
@@ -139,10 +142,9 @@ export function TimelineMinimap({
   // A rail too short for every item groups neighbours onto one strip; the pointer and
   // keyboard still resolve single items.
   const markCount = resolveTimelineMinimapMarkCount(items.length, railHeight);
-  const marks: TimelineMinimapItem[][] = Array.from({ length: markCount }, () => []);
-  for (const [index, item] of items.entries()) {
-    marks[resolveTimelineMinimapMarkIndex(index, items.length, markCount)]?.push(item);
-  }
+  const firstMark = resolveTimelineMinimapMarkIndex(firstVisible, items.length, markCount);
+  const lastMark =
+    lastVisible < 0 ? -1 : resolveTimelineMinimapMarkIndex(lastVisible, items.length, markCount);
   const activeMarkIndex =
     resolvedActiveIndex === null
       ? null
@@ -169,10 +171,6 @@ export function TimelineMinimap({
       return Math.max(0, Math.min(items.length - 1, base + delta));
     });
   };
-
-  if (items.length < TIMELINE_MINIMAP_MIN_ITEMS) {
-    return null;
-  }
 
   const railControl = trackControl("rail");
   const hitArea = (
@@ -328,7 +326,7 @@ export function TimelineMinimap({
               focusVisible={focus?.control === direction && focus.visible}
             />
           ))}
-          {marks.map((markItems, index) => {
+          {Array.from({ length: markCount }, (_, index) => {
             const top = `${resolveTimelineMinimapTopPercent(index, markCount)}%`;
             const activeDistance =
               activeMarkIndex === null ? null : Math.abs(index - activeMarkIndex);
@@ -350,18 +348,9 @@ export function TimelineMinimap({
                         ? "scale-x-[0.417]"
                         : "scale-x-[0.333]",
                 )}
-                data-in-view="false"
+                data-in-view={index >= firstMark && index <= lastMark}
                 data-minimap-strip
-                key={markItems[0]?.id ?? index}
-                ref={(node) => {
-                  if (!node) return;
-                  for (const item of markItems) stripMap.set(item.id, node);
-                  return () => {
-                    for (const item of markItems) {
-                      if (stripMap.get(item.id) === node) stripMap.delete(item.id);
-                    }
-                  };
-                }}
+                key={index}
                 style={{ top }}
               />
             );

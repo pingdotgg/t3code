@@ -40,6 +40,9 @@ const BuildArch = Schema.Literals(["arm64", "x64"]);
 type BuildPlatform = typeof BuildPlatform.Type;
 type BuildArch = typeof BuildArch.Type;
 
+const decodeBuildPlatform = Schema.decodeUnknownEffect(BuildPlatform);
+const decodeBuildArch = Schema.decodeUnknownEffect(BuildArch);
+
 const WorkspaceConfig = Schema.Struct({
   catalog: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   overrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -602,7 +605,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly platform: BuildPlatform;
   readonly arch: BuildArch;
   readonly version: string;
-  readonly outputDir: string;
+  readonly outputDir: string | null;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
@@ -683,6 +686,13 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     yield* fs.chmod(executablePath, 0o755);
   }
 
+  if (input.outputDir === null) {
+    const runtime = path.join(repoRoot, "apps/desktop-tauri/runtime");
+    yield* fs.remove(runtime, { recursive: true, force: true });
+    yield* fs.copy(contentDir, runtime);
+    return runtime;
+  }
+
   yield* fs.makeDirectory(input.outputDir, { recursive: true });
   const archivePath = path.join(
     input.outputDir,
@@ -749,6 +759,33 @@ const command = Command.make(
 ).pipe(
   Command.withDescription("Package the t3 single-executable into a per-platform archive."),
   Command.withSubcommands([
+    Command.make("stage-tauri", {}, () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const host = yield* HostProcess.Platform;
+        const platform = yield* decodeBuildPlatform(
+          host === "win32" ? "win" : host === "darwin" ? "mac" : host,
+        );
+        const arch = yield* decodeBuildArch(yield* HostProcess.Architecture);
+        const monitor = yield* fs.makeTempDirectoryScoped({ prefix: "t3-monitor-" });
+        const target = path.join(monitor, `${host}-${arch}`);
+        const binary = host === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
+        yield* fs.makeDirectory(target);
+        yield* fs.copyFile(
+          path.join(yield* RepoRoot, "native/resource-monitor/target/release", binary),
+          path.join(target, binary),
+        );
+        return yield* buildCliArchive({
+          platform,
+          arch,
+          version: serverPackageJson.version,
+          outputDir: null,
+          resourceMonitorDir: Option.some(monitor),
+          notarySubmissionFile: Option.none(),
+        });
+      }).pipe(Effect.scoped),
+    ),
     Command.make(
       "await-notarization",
       { submissionFile: Flag.String("submission-file") },

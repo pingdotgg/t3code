@@ -212,6 +212,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  /* Keep the variable references so inactive desktop windows can stop these loops. */
+  --animate-skeleton: skeleton 2.4s infinite;
+  /* Duty-cycled indicator animations: long holds with stepped ramps, so the
+     compositor updates discrete frames instead of every vsync. */
+  --animate-status-pulse: status-pulse 2s infinite;
+  --animate-status-ping: status-ping 2s infinite;
 }
 
 @theme inline {
@@ -260,11 +266,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       transparent calc(var(--chat-composer-attachment-overlap) + 10px)
     );
   --color-zinc-25: oklch(99.2% 0 0);
-  --animate-skeleton: skeleton 2.4s infinite;
-  /* Duty-cycled indicator animations: long holds with stepped ramps, so the
-     compositor updates discrete frames instead of every vsync. */
-  --animate-status-pulse: status-pulse 2s infinite;
-  --animate-status-ping: status-ping 2s infinite;
   /* Stash pulses hold a highlight for 1.2s; the row then eases back over 200ms, the count snaps.
      The row alternates two identical keyframes so each stash restarts it without a remount. */
   --animate-stash-pulse-row: stash-pulse-row 1400ms;
@@ -707,14 +708,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background-repeat: no-repeat;
     background-clip: text;
     animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
+    animation-play-state: var(--inactive-animation-state, var(--visible-animation-state, paused));
   }
 }
 
 @utility visible-animate-spin {
   animation: var(--animate-spin);
-  animation-play-state: var(--visible-animation-state, paused);
-  will-change: var(--visible-animation-will-change, auto);
+  animation-play-state: var(--inactive-animation-state, var(--visible-animation-state, paused));
+  will-change: var(--inactive-animation-will-change, var(--visible-animation-will-change, auto));
 }
 
 @keyframes live-activity-focus {
@@ -766,8 +767,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
   mask-repeat: no-repeat;
   animation: live-activity-focus 2.2s steps(30) infinite;
-  animation-play-state: var(--visible-animation-state, paused);
-  will-change: var(--visible-animation-will-change, auto);
+  animation-play-state: var(--inactive-animation-state, var(--visible-animation-state, paused));
+  will-change: var(--inactive-animation-will-change, var(--visible-animation-will-change, auto));
 
   @media (prefers-reduced-motion: reduce), (forced-colors: active) {
     animation: none;
@@ -779,8 +780,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @utility live-activity-focus-counter {
   width: 100%;
   animation: live-activity-focus-counter 2.2s steps(30) infinite;
-  animation-play-state: var(--visible-animation-state, paused);
-  will-change: var(--visible-animation-will-change, auto);
+  animation-play-state: var(--inactive-animation-state, var(--visible-animation-state, paused));
+  will-change: var(--inactive-animation-will-change, var(--visible-animation-will-change, auto));
 
   @media (prefers-reduced-motion: reduce), (forced-colors: active) {
     animation: none;
@@ -791,6 +792,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @utility live-activity-focus-aligned {
   width: calc(100% - var(--live-activity-focus-width) - var(--live-activity-focus-width));
   margin-inline-start: var(--live-activity-focus-width);
+}
+
+/* A visible desktop window can keep drawing progress effects behind another app. */
+:root[data-tauri-inactive] {
+  --animate-pulse: none;
+  --animate-status-ping: none;
+  --animate-status-pulse: none;
+  --animate-skeleton: none;
+  --inactive-animation-state: paused;
+  --inactive-animation-will-change: auto;
 }
 
 @property --assistant-citation-highlight-opacity {

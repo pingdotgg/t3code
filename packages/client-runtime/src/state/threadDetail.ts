@@ -1,4 +1,5 @@
 import type {
+  MessageId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadProjection,
   ScopedThreadRef,
@@ -183,6 +184,28 @@ function toThreadStructureVisibleTurnItem(
 /** Whether the structure kept every field of this row: true for all but streamed items. */
 export function isCompleteTurnItemRow(row: ThreadStructureVisibleTurnItem): row is VisibleTurnItem {
   return row.item.type !== "assistant_message" && row.item.type !== "reasoning";
+}
+
+// Most structural updates are tool calls. Read the history once for the composer
+// and leave the full work log to the timeline.
+export function deriveConversationRows(rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) {
+  const prompts: VisibleTurnItem[] = [];
+  const compactions: VisibleTurnItem[] = [];
+  const userMessageIds = new Set<MessageId>();
+  let hasDeferredTurnWork = false;
+  for (const row of rows) {
+    if (row.item.deferredWork?.deferredTurn === true) hasDeferredTurnWork = true;
+    if (!isCompleteTurnItemRow(row)) continue;
+    if (row.item.type === "user_message") {
+      prompts.push(row);
+      userMessageIds.add(row.item.messageId);
+    } else if (row.item.type === "user_input_request") {
+      prompts.push(row);
+    } else if (row.item.type === "compaction") {
+      compactions.push(row);
+    }
+  }
+  return { prompts, compactions, userMessageIds, hasDeferredTurnWork };
 }
 
 // The open thread is marked visited several times while a reply streams. Visit

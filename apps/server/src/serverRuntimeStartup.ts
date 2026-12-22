@@ -423,6 +423,9 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
     Effect.withSpan(`server.startup.${phase}`, { attributes: { "startup.phase": phase } }),
   );
 
+const issueStartupPairingUrl = (target: string) =>
+  Effect.flatMap(EnvironmentAuth.EnvironmentAuth, (auth) => auth.issueStartupPairingUrl(target));
+
 /**
  * Web mode prints the one-time pairing URL; the browser opens on the pairing page without it,
  * because another OS account can read the launcher's command line.
@@ -432,8 +435,7 @@ export const openStartupBrowser = Effect.gen(function* () {
   const target =
     serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
   if (serverConfig.mode !== "desktop") {
-    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    yield* announceStartupPairingUrl(yield* serverAuth.issueStartupPairingUrl(target));
+    yield* announceStartupPairingUrl(yield* issueStartupPairingUrl(target));
   }
   yield* runStartupPhase("browser.open", maybeOpenBrowser(target));
 });
@@ -557,6 +559,23 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   );
 
   const startup = Effect.gen(function* () {
+    // The Tauri host waits for stdout before navigating. Prepare its one-time URL alongside
+    // recovery, but only hand it to the host once commands are ready.
+    const tauriPairing =
+      ServerConfig.isTauriBuild &&
+      serverConfig.mode === "web" &&
+      serverConfig.noBrowser &&
+      serverConfig.startupPresentation === "browser" &&
+      serverConfig.host === "127.0.0.1" &&
+      !serverConfig.devUrl
+        ? yield* Effect.forkScoped(
+            Deferred.await(httpListening).pipe(
+              Effect.andThen(
+                issueStartupPairingUrl(resolveLocalOrigin(serverConfig.host, serverConfig.port)),
+              ),
+            ),
+          )
+        : undefined;
     yield* Effect.logDebug("startup phase: starting keybindings runtime");
     yield* runStartupPhase(
       "keybindings.start",
@@ -711,7 +730,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
               : {}),
           });
           yield* runStartupPhase("headless.output", Console.log(output));
-        } else {
+        } else if (!tauriPairing) {
           yield* Effect.logDebug("startup phase: browser open check");
           yield* openStartupBrowser;
         }
@@ -747,6 +766,9 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     yield* options?.activate ?? Effect.void;
     yield* Effect.logDebug("Accepting commands");
     yield* commandGate.signalCommandReady;
+    if (tauriPairing) {
+      yield* announceStartupPairingUrl(yield* Fiber.join(tauriPairing));
+    }
     yield* Effect.logDebug("startup phase: publishing ready event");
     yield* runStartupPhase(
       "ready.publish",

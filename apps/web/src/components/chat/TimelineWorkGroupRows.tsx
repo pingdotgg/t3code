@@ -17,6 +17,7 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
+import { isTauri } from "../../env";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -575,7 +576,9 @@ function LiveActivityRow({
   active?: boolean;
   shimmer?: boolean;
 }) {
-  const animated = active && !failed;
+  // Animating a gradient clipped to text repaints the label for the entire command in WebKit.
+  const live = active && !failed;
+  const animated = live && !isTauri;
   const showShimmer = animated && shimmer;
   return (
     <div
@@ -590,6 +593,7 @@ function LiveActivityRow({
         toolIcon={toolIcon}
         failed={failed}
         announceFailure={failed}
+        highlighted={live && isTauri}
         active={animated && !shimmer}
       />
       {showShimmer ? (

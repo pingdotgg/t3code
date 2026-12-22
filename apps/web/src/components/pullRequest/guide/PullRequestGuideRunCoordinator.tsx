@@ -150,7 +150,7 @@ function watchGuideRun(
       return;
     try {
       const notification = new Notification(title, { body, tag: `guide:${runKey}`, silent: true });
-      notification.addEventListener("click", () => {
+      notification.addEventListener?.("click", () => {
         notification.close();
         window.focus();
         open();

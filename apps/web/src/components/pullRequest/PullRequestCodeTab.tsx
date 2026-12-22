@@ -155,7 +155,8 @@ import { PullRequestDiffUnavailableState } from "./PullRequestDiffUnavailableSta
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { hasCutLines } from "@t3tools/shared/diffCutLines";
 import pullRequestCodeTabCss from "./pullRequestCodeTab.css?inline";
-import { markCutLineNotes } from "./cutLineNotes";
+import { markCutLineNotes, pruneCutLineNotes } from "./cutLineNotes";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
@@ -485,8 +486,6 @@ function PullRequestCodeTab({
   const fixFindingLabel = requestedFixFindingLabel ?? gt`Fix in a thread`;
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
-  // Initialize the shared tokenizer and workers while the diff request is still pending.
-  const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
   const settings = useClientSettings((settings) => ({
     diffFilesCollapsed: settings.diffFilesCollapsed,
     diffIgnoreWhitespace: settings.diffIgnoreWhitespace,
@@ -763,6 +762,12 @@ function PullRequestCodeTab({
       if (hasCutLines(data.patch)) cutFiles.add(file);
     } else withheldStatuses.set(path, "empty");
   });
+  const notesDocument = useOwnerWindow().document;
+  const hasCutFiles = cutFiles.size > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release CSS highlight ranges when the diff that owns them unmounts.
+  useEffect(() => {
+    if (hasCutFiles) return () => pruneCutLineNotes(notesDocument);
+  }, [hasCutFiles, notesDocument]);
   // A withheld patch opens on first load and keeps its choice when its fold key changes.
   const rekeyed = [...withheldFiles].flatMap(([path, file]) => {
     const key = buildFileDiffFoldKey(file);
@@ -1043,6 +1048,9 @@ function PullRequestCodeTab({
   const collapsedFileKeys = new Set(
     items.filter((item) => item.collapsed === true).map((item) => item.id),
   );
+  const workerPoolReady = useDiffWorkerPoolReady(
+    useDiffWorkerPool(items.length > 0 || nextCursor !== null),
+  );
   const allFilesCollapsed = areAllDiffFilesCollapsed(fileKeys, collapsedFileKeys);
 
   // Do not re-arm the visible sentinel after failure; it would retry indefinitely.
@@ -1300,7 +1308,7 @@ function PullRequestCodeTab({
         "data-cut-lines",
         "fileDiff" in instance && cutFiles.has(instance.fileDiff),
       );
-      if (withheldFiles.size > 0) markCutLineNotes(fileContainer);
+      if (hasCutFiles) markCutLineNotes(fileContainer);
     },
     onItemCollapsedChange: (
       _item: CodeViewItem<ReviewAnnotationGroup>,

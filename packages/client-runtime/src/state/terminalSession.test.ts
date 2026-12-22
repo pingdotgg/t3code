@@ -382,6 +382,25 @@ describe("terminal session reducers", () => {
     expect(next.lifecycleVersion).toBe(0);
   });
 
+  it("trims split surrogate halves by the bytes charged before compaction", () => {
+    let state = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
+      type: "snapshot",
+      snapshot: { ...BASE_SNAPSHOT, history: "" },
+    });
+    const tail = "x".repeat(1_023);
+    for (const data of ["\ud83d", "\ude00", ...tail, "abcdef"]) {
+      state = applyTerminalAttachStreamEvent(
+        state,
+        { type: "output", threadId: TARGET.threadId, terminalId: TARGET.terminalId, data },
+        tail.length + 6,
+      );
+    }
+    expect(readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR)).toMatchObject({
+      type: "reset",
+      data: tail + "abcdef",
+    });
+  });
+
   it("appends every unread character across a compaction boundary", () => {
     let state = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
       type: "snapshot",

@@ -443,7 +443,9 @@ export function AppSidebarLayout({
     panelAnimationsActive,
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
-  const isMacosDesktop = macosDesktopBridge() !== null;
+  const isMacosDesktop =
+    macosDesktopBridge() !== null ||
+    (window.tauriBridge !== undefined && isMacPlatform(navigator.platform));
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);

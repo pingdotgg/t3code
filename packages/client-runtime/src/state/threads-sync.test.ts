@@ -62,7 +62,7 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import { MAX_IDLE_THREAD_SNAPSHOTS, THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -2224,6 +2224,41 @@ describe("EnvironmentThreads", () => {
       );
       expect(advanced.history.latestLocalTurnOrdinal).toBe(22);
       expect(advanced.history.historyCursor).toBe("wm-cursor");
+    }),
+  );
+
+  it.effect("evicts the least recently closed thread without dropping a warm return", () =>
+    Effect.gen(function* () {
+      const reads = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        loadCached: Ref.update(reads, (count) => count + 1).pipe(
+          Effect.as(
+            Option.some({
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+              projection: BASE_PROJECTION,
+            }),
+          ),
+        ),
+      });
+      const threads = yield* harness.threads;
+      const visit = (index: number) =>
+        threads
+          .changes({
+            environmentId: TARGET.environmentId,
+            threadId: ThreadId.make(`thread:${index}`),
+          })
+          .pipe(
+            Stream.filter((value) => value.status === "live"),
+            Stream.runHead,
+          );
+      for (let i = 0; i < MAX_IDLE_THREAD_SNAPSHOTS; i++) yield* visit(i);
+      yield* visit(0);
+      yield* visit(MAX_IDLE_THREAD_SNAPSHOTS);
+      const before = yield* Ref.get(reads);
+      yield* visit(0);
+      expect(yield* Ref.get(reads)).toBe(before);
+      yield* visit(1);
+      expect(yield* Ref.get(reads)).toBe(before + 1);
     }),
   );
 

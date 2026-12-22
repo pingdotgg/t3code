@@ -111,13 +111,10 @@ import {
   type PreviewAnnotationPayload,
   ProviderInstanceId,
   type ServerProvider,
-  type OrchestrationV2ProjectedTurnItem,
   type ScopedThreadRef,
   type ThreadContextRecord,
   type ThreadId,
-  ProviderInteractionMode,
   resolveIdleCompaction,
-  RuntimeMode,
 } from "@t3tools/contracts";
 import {
   canResumeThread,
@@ -150,6 +147,7 @@ import { HandoffRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
+  deriveConversationRows,
   isCompleteTurnItemRow,
   resolveThreadSyncPhase,
   shouldShowLoadEarlierControl,
@@ -193,7 +191,6 @@ import { shallow } from "zustand/vanilla/shallow";
 import { useShallow } from "zustand/react/shallow";
 import {
   isAtomCommandInterrupted,
-  mapAtomCommandResult,
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -212,7 +209,7 @@ import {
   type TimelineEntry,
 } from "../session-logic";
 import { type LegendListRef } from "@legendapp/list/react";
-import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
+import { useChangesPreviewRevision, useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
 import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
@@ -443,7 +440,6 @@ import {
 } from "./chat/draftHeroTransition";
 import {
   buildLocalDraftThread,
-  deriveCommittedServerUserMessageIds,
   deriveTimelineWorking,
   dismissBranchMismatchForSession,
   shouldRenderPreviewMiniPlayer,
@@ -489,7 +485,11 @@ import {
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
-import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
+import {
+  draftFanoutSelectionsAtom,
+  draftSendState,
+  type PersistThreadSettingsForNextTurn,
+} from "./chat/chatViewSend";
 import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
@@ -760,16 +760,14 @@ export default function ChatView(props: ChatViewProps) {
       { signal },
     );
   };
-  const hasDeferredTurnWork = serverVisibleTurnItems.some(
-    (row) => row.item.deferredWork?.deferredTurn === true,
-  );
+  const conversation = deriveConversationRows(serverVisibleTurnItems);
   const threadHistoryControls = (() => {
     const historyGaps = serverThreadHistory.gaps ?? [];
     if (
       routeThreadDetailRef === null ||
       (!shouldShowLoadEarlierControl(serverThreadHistory) &&
         historyGaps.length === 0 &&
-        !hasDeferredTurnWork)
+        !conversation.hasDeferredTurnWork)
     ) {
       return undefined;
     }
@@ -796,16 +794,6 @@ export default function ChatView(props: ChatViewProps) {
         }),
     };
   })() as MessagesTimelineHistoryControls | undefined;
-  const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
-  // Queued messages have no turn item until starting, so cancellation must retire their optimistic rows
-  // separately.
-  const serverAcknowledgedUserMessageIds = (() => {
-    const ids = new Set(committedServerMessageIds);
-    for (const message of serverProjection?.messages ?? []) {
-      if (message.role === "user") ids.add(message.id);
-    }
-    return ids;
-  })();
   const settings = useEnvironmentSettings(environmentId);
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
@@ -890,6 +878,16 @@ export default function ChatView(props: ChatViewProps) {
   const [heldOptimisticUserMessages, setHeldOptimisticUserMessages] = useState(() =>
     emptyOptimisticUserMessages(threadId),
   );
+  // Queued messages have no turn item until starting, so cancellation must retire their optimistic rows
+  // separately.
+  const serverAcknowledgedUserMessageIds = (() => {
+    if (heldOptimisticUserMessages.messages.length === 0) return conversation.userMessageIds;
+    const ids = new Set(conversation.userMessageIds);
+    for (const message of serverProjection?.messages ?? []) {
+      if (message.role === "user") ids.add(message.id);
+    }
+    return ids;
+  })();
   // Acknowledged messages leave the timeline in the same render the server's copy enters it.
   const optimisticState = reconcileOptimisticUserMessages(
     heldOptimisticUserMessages,
@@ -1288,7 +1286,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadId = activeThread?.id ?? null;
   // Turn items can lag projection hydration; keep the environment locked through that gap.
   const activeMessageCount = isServerThread
-    ? Math.max(committedServerMessageIds.size, serverProjection?.messages.length ?? 0)
+    ? Math.max(conversation.userMessageIds.size, serverProjection?.messages.length ?? 0)
     : 0;
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: activeThread?.environmentId ?? null,
@@ -1843,7 +1841,7 @@ export default function ChatView(props: ChatViewProps) {
     threadError,
   });
   const optimisticCompactionMessage = optimisticUserMessages.at(-1);
-  const latestServerUserItem = serverVisibleTurnItems.findLast(
+  const latestServerUserItem = conversation.prompts.findLast(
     (row) => row.item.type === "user_message",
   )?.item;
   const compactRequestIsActive =
@@ -1855,7 +1853,7 @@ export default function ChatView(props: ChatViewProps) {
       latestServerUserItem.attachments.length === 0 &&
       latestServerUserItem.runId === activeActivityRun?.runId &&
       !isLatestRunSettled(activeActivityRun, activeRuntime));
-  const compactionSettled = serverVisibleTurnItems.some(
+  const compactionSettled = conversation.compactions.some(
     ({ item }) =>
       item.type === "compaction" &&
       item.runId === activeActivityRun?.runId &&
@@ -1864,7 +1862,7 @@ export default function ChatView(props: ChatViewProps) {
         item.status === "interrupted" ||
         item.status === "cancelled"),
   );
-  const compactionRunning = serverVisibleTurnItems.some(
+  const compactionRunning = conversation.compactions.some(
     ({ item }) =>
       item.type === "compaction" &&
       item.runId !== null &&
@@ -1887,7 +1885,7 @@ export default function ChatView(props: ChatViewProps) {
     runlessWorkStartedAt,
   });
   const activeContextWindow = deriveLatestContextWindowSnapshot(
-    serverVisibleTurnItems ?? [],
+    conversation.compactions,
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
@@ -1990,13 +1988,9 @@ export default function ChatView(props: ChatViewProps) {
     timelineAnchorMessageId !== null || anchoredTimelineMessages.length > 0;
   // ThreadTimeline derives the full work log. ChatView only needs work rows for scroll
   // anchoring and feedback placement; otherwise keep user messages and question cards (for answer folding).
-  const serverTimelineRows = serverVisibleTurnItems.filter(
-    (row): row is OrchestrationV2ProjectedTurnItem =>
-      isCompleteTurnItemRow(row) &&
-      (needsChatViewWorkEntries ||
-        row.item.type === "user_message" ||
-        row.item.type === "user_input_request"),
-  );
+  const serverTimelineRows = needsChatViewWorkEntries
+    ? serverVisibleTurnItems.filter(isCompleteTurnItemRow)
+    : conversation.prompts;
   const serverTimelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...timelineEntriesInput,
     visibleTurnItems: serverTimelineRows,
@@ -2096,6 +2090,11 @@ export default function ChatView(props: ChatViewProps) {
       !threadRuntimeIsActive(serverThreadShell?.runtime),
     mutationId: workspaceMutationId,
   });
+  const changesPreviewRevision = useChangesPreviewRevision(
+    activeThreadKey,
+    workspaceRevision.revision,
+    phase === "running" && !diffOpen && !workspaceRevision.pending,
+  );
   // Keyed by environment and checkout so threads sharing a checkout do not resubscribe status.
   const gitStatusRevision =
     workspaceRevision.revision === null || gitStatusCwd === null
@@ -2593,70 +2592,51 @@ export default function ChatView(props: ChatViewProps) {
     terminalLabelsById: activeTerminalLabelsById,
   });
   const closeRightPanelSurfaceStable = closeRightPanelSurface;
-  const persistThreadSettingsForNextTurn = async (input: {
-    threadId: ThreadId;
-    createdAt: string;
-    branch?: string;
-    runtimeMode: RuntimeMode;
-    interactionMode: ProviderInteractionMode;
-  }): Promise<AtomCommandResult<void, unknown>> => {
-    if (!serverThread) {
-      return AsyncResult.success(undefined);
-    }
-
-    let result: AtomCommandResult<void, unknown> = AsyncResult.success(undefined);
+  const persistThreadSettingsForNextTurn: PersistThreadSettingsForNextTurn = (input) => {
+    if (!serverThread) return;
     const metadataUpdate = resolveThreadMetadataUpdateForNextTurn({
       currentModelSelection: serverThread.modelSelection,
       currentBranch: serverThread.branch,
       ...(input.branch ? { nextBranch: input.branch } : {}),
     });
-    if (metadataUpdate) {
-      result = mapAtomCommandResult(
-        await updateThreadMetadata({
-          environmentId,
-          input: {
-            threadId: input.threadId,
-            ...metadataUpdate,
-          },
-        }),
-        () => undefined,
-      );
-      if (result._tag === "Failure") {
-        return result;
-      }
-    }
+    const runtimeChanged = input.runtimeMode !== serverThread.runtimeMode;
+    const interactionChanged = input.interactionMode !== serverThread.interactionMode;
+    // Awaiting an empty update lets React render the optimistic message before the RPC leaves.
+    if (!metadataUpdate && !runtimeChanged && !interactionChanged) return;
 
-    if (input.runtimeMode !== serverThread.runtimeMode) {
-      result = mapAtomCommandResult(
-        await setThreadRuntimeMode({
+    const persistChanges = async (): Promise<AtomCommandResult<void, unknown>> => {
+      if (metadataUpdate) {
+        const result = await updateThreadMetadata({
+          environmentId,
+          input: { threadId: input.threadId, ...metadataUpdate },
+        });
+        if (result._tag === "Failure") return AsyncResult.failure(result.cause);
+      }
+      if (runtimeChanged) {
+        const result = await setThreadRuntimeMode({
           environmentId,
           input: {
             threadId: input.threadId,
             runtimeMode: input.runtimeMode,
             createdAt: input.createdAt,
           },
-        }),
-        () => undefined,
-      );
-      if (result._tag === "Failure") {
-        return result;
+        });
+        if (result._tag === "Failure") return AsyncResult.failure(result.cause);
       }
-    }
-
-    if (input.interactionMode !== serverThread.interactionMode) {
-      result = mapAtomCommandResult(
-        await setThreadInteractionMode({
+      if (interactionChanged) {
+        const result = await setThreadInteractionMode({
           environmentId,
           input: {
             threadId: input.threadId,
             interactionMode: input.interactionMode,
             createdAt: input.createdAt,
           },
-        }),
-        () => undefined,
-      );
-    }
-    return result;
+        });
+        if (result._tag === "Failure") return AsyncResult.failure(result.cause);
+      }
+      return AsyncResult.success(undefined);
+    };
+    return persistChanges();
   };
 
   const {
@@ -2687,6 +2667,11 @@ export default function ChatView(props: ChatViewProps) {
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
+  });
+
+  const attachComposerOverlay = useStableCallback((overlay: HTMLDivElement | null) => {
+    setComposerOverlayElement(overlay);
+    attachFollowComposerOverlay(overlay);
   });
 
   useFocusComposerOnThreadOpen(
@@ -3046,7 +3031,7 @@ export default function ChatView(props: ChatViewProps) {
     persistThreadSettingsForNextTurn,
   });
   const activeThreadHasCompactableConversation = hasCompactableConversation({
-    visibleTurnItems: serverVisibleTurnItems,
+    visibleTurnItems: conversation.prompts,
     hasMoreHistory: serverThreadHistory.hasMoreHistory,
     latestUserMessageAt: serverThread?.latestUserMessageAt ?? null,
   });
@@ -4060,7 +4045,7 @@ export default function ChatView(props: ChatViewProps) {
       keybindings={keybindings}
       previewScripts={activeProject ? activeProjectScripts : undefined}
       workspaceMutationId={filesMutationId}
-      workspaceRevision={workspaceRevision.revision}
+      workspaceRevision={changesPreviewRevision}
       getShortcutContext={getShortcutContextStable}
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
@@ -4160,7 +4145,9 @@ export default function ChatView(props: ChatViewProps) {
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
-  const content = (
+  // Inlining this tree into ChatView makes WebKit allocate hundreds of MiB
+  // compiling one large function during a busy turn.
+  const renderConversation = () => (
     <div
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
@@ -4419,10 +4406,7 @@ export default function ChatView(props: ChatViewProps) {
                 2,
                 showProviderSubagentBar ? "Subagent" : undefined,
               )}
-              ref={(overlay: HTMLDivElement | null) => {
-                setComposerOverlayElement(overlay);
-                attachFollowComposerOverlay(overlay);
-              }}
+              ref={attachComposerOverlay}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
               className={cn(
@@ -4811,7 +4795,7 @@ export default function ChatView(props: ChatViewProps) {
                     )
                   }
                   gitCwd={gitCwd}
-                  workspaceMutationId={workspaceRevision.revision}
+                  workspaceMutationId={changesPreviewRevision}
                   isGitRepo={isGitRepo}
                   offersWorkspaceModes={workspaceModesOffered}
                   envLocked={workspaceLocked}
@@ -4998,7 +4982,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      {renderConversation()}
     </FileMetadataThreadProvider>
   );
 }

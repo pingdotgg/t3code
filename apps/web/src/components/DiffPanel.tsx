@@ -678,7 +678,6 @@ export default function DiffPanel({
       branchDiffPreview.data !== null ? branchDiffPreview.dataUpdatedAt : null,
       branchDiffPreview.error === null,
     ) ?? 0;
-  const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
   const branchDiffPreviewIsPending = useEnvironmentQueryRefresh(branchDiffPreviewAtom).isPending;
   const branchCommitsQuery = useEnvironmentQuery(
     visible && scopeMenuOpen && isGitRepo && canReadFiles && activeThread && gitCwd
@@ -855,6 +854,8 @@ export default function DiffPanel({
           },
           messages,
         );
+  const hasDiffFiles = lazySource !== null || renderablePatch?.kind === "files";
+  const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool(hasDiffFiles));
   const recordedToolCallFileCount =
     toolCallSelection && toolCallItem?.type === "file_change"
       ? (toolCallItem.changes?.length ?? 0)
@@ -2018,9 +2019,9 @@ export default function DiffPanel({
                   {gt`Show test files`}
                 </InlineButton>
               </div>
-            ) : (lazySource || renderablePatch?.kind === "files") && !workerPoolReady ? (
+            ) : hasDiffFiles && !workerPoolReady ? (
               <DiffPanelLoadingState label={selectedPatchLoadingLabel} />
-            ) : lazySource || renderablePatch?.kind === "files" ? (
+            ) : hasDiffFiles ? (
               <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div
                   className="min-h-0 min-w-0 flex-1"

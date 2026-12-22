@@ -104,6 +104,7 @@ const buildCmd = Command.make(
 const buildExeCmd = Command.make(
   "build-exe",
   {
+    tauri: Flag.Boolean("tauri").pipe(Flag.withDefault(false)),
     verbose: Flag.Boolean("verbose").pipe(Flag.withDefault(false)),
     target: Flag.String("target").pipe(
       Flag.withDescription(
@@ -130,6 +131,7 @@ const buildExeCmd = Command.make(
             env: {
               ...process.env,
               T3CODE_PACK_EXE: packMode,
+              T3CODE_PACK_TAURI: config.tauri ? "1" : "0",
               T3CODE_CLI_ASSET_DIR: cliAssetDir,
               T3CODE_PACK_EXE_TARGET: target ?? "",
             },

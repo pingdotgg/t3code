@@ -10,6 +10,11 @@ import { HEADER_IMAGE_EXTENSIONS, readImageDimensionsFromHeader } from "./MediaF
 // Later images in a reply that embeds more size themselves as their asset URLs arrive.
 const MESSAGE_MEDIA_SIZES_MAX = 32;
 
+// Most replies need neither the chat parser nor a time-limited file read.
+export function mayEmbedImages(markdown: string): boolean {
+  return /!\[|<img\b/i.test(markdown);
+}
+
 /**
  * Reads the pixel sizes of the local images a finished message embeds, resolving relative paths
  * the way clients do. Missing or unreadable files are left out.
@@ -20,8 +25,6 @@ export const readMessageMediaSizes = Effect.fn("MessageMediaSizes.read")(functio
 ) {
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
-  // Most replies embed no image; only those pay for the chat pipeline's parse.
-  if (!/!\[|<img\b/i.test(markdown)) return undefined;
   const { chatMarkdownImageSources } = yield* Effect.promise(
     () => import("@t3tools/shared/markdownPipeline"),
   );

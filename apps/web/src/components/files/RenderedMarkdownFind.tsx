@@ -136,15 +136,22 @@ function fileFindHighlights(doc: Document) {
   const view = doc.defaultView;
   const highlights = view?.CSS.highlights;
   if (!highlights || !view?.Highlight) return null;
-  const register = (name: string, priority: number) => {
-    const existing = highlights.get(name);
-    if (existing) return existing;
-    const highlight = new view.Highlight();
-    highlight.priority = priority;
-    highlights.set(name, highlight);
-    return highlight;
-  };
-  return { all: register("t3-file-find", 0), active: register("t3-file-find-active", 1) };
+  const group = (name: string, priority: number) => ({
+    add(range: Range) {
+      let highlight = highlights.get(name);
+      if (!highlight) {
+        highlight = new view.Highlight();
+        highlight.priority = priority;
+        highlights.set(name, highlight);
+      }
+      highlight.add(range);
+    },
+    delete(range: Range) {
+      const highlight = highlights.get(name);
+      if (highlight?.delete(range) && highlight.size === 0) highlights.delete(name);
+    },
+  });
+  return { all: group("t3-file-find", 0), active: group("t3-file-find-active", 1) };
 }
 
 /** Scrolls every scroller around a match, such as the list and a wide code block, to show it. */

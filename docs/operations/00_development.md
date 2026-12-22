@@ -94,6 +94,14 @@ vp run dist:desktop:win
 
 Run `vp run dist:desktop:artifact --help` for `--arch`, `--signed`, and `--keep-stage`.
 
+### Tauri 2 desktop
+
+With the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) installed, run `vp run dev:tauri` to build the web client and launch it with a local server. Development state lives in `.t3/tauri`. Restart after editing the web client.
+
+For a local macOS build, use Rust 1.95 or newer for the resource monitor and run `vp run build:tauri --bundles app`. The ad hoc signed app is under `apps/desktop-tauri/target/release/bundle/macos/`. It bundles the standalone T3 CLI and stores its data in the platform application data directory for `com.krugerlucas.t3code.tauri`. It does not import your Electron profile.
+
+The Tauri client uses web pairing over loopback. Keep Electron available for workflows that require its native bridge, including SSH management, WSL, Snap Shot and desktop browser automation.
+
 ### Linux AppImage prerequisites
 
 Build on Linux (the browser-secret helper links against `libsecret`). Install Rust stable (`rustup`), C/C++ build tools, `libsecret` dev headers, `pkg-config`, ImageMagick, and Electron runtime libs (`gtk3`, `nss`, `alsa`, `gbm`):

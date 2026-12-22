@@ -375,11 +375,14 @@ interface TimelineEndState {
 // Streaming can briefly unset isAtEnd; re-arm near the content bottom.
 const TIMELINE_FOLLOW_REARM_THRESHOLD_PX = 40;
 
-export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boolean | undefined {
+export function resolveTimelineIsAtEnd(
+  state: TimelineEndState | undefined,
+  scrollLength = state?.scrollLength,
+): boolean | undefined {
   if (!state) {
     return undefined;
   }
-  const { contentLength, scroll, scrollLength } = state;
+  const { contentLength, scroll } = state;
   if (contentLength === undefined || scroll === undefined || scrollLength === undefined) {
     return state.isAtEnd;
   }
@@ -405,7 +408,7 @@ const TIMELINE_MINIMAP_MIN_MARK_SPACING = 5;
 
 /** Strips that fit the measured rail; past that, neighbouring items share one. */
 export function resolveTimelineMinimapMarkCount(itemCount: number, railHeight: number): number {
-  if (railHeight <= 0) return itemCount;
+  if (railHeight <= 0) return 0;
   const capacity = Math.floor(railHeight / TIMELINE_MINIMAP_MIN_MARK_SPACING) + 1;
   return Math.min(itemCount, Math.max(2, capacity));
 }
@@ -437,69 +440,58 @@ export function resolveTimelineMinimapIndexFromPointer(input: {
   return Math.max(0, Math.min(input.itemCount - 1, Math.round(progress * (input.itemCount - 1))));
 }
 
-/** Recheck the rendered buffer: LegendList's unbuffered range can lag during scrolling. */
-export function resolveTimelineMinimapVisibleRange(state: {
-  readonly startBuffered: number | null | undefined;
-  readonly endBuffered: number | null | undefined;
-  readonly scroll: number;
-  readonly scrollLength: number;
-  readonly positionAtIndex: (index: number) => number | undefined;
-  readonly sizeAtIndex: (index: number) => number | undefined;
-}) {
+/** LegendList's unbuffered range can lag during scrolling. Read the buffer once for both
+ * the painted strips and the navigation target, which skips the inset above a jump. */
+export function resolveTimelineMinimapRange(
+  state: {
+    readonly startBuffered: number | null | undefined;
+    readonly endBuffered: number | null | undefined;
+    readonly scrollLength: number;
+    readonly positionAtIndex: (index: number) => number | undefined;
+    readonly sizeAtIndex: (index: number) => number | undefined;
+  },
+  scroll: number,
+  items: ReadonlyArray<{ readonly rowIndex: number }>,
+) {
   let start: number | null = null;
+  let current: number | null = null;
   let end: number | null = null;
-  if (state.startBuffered == null || state.endBuffered == null || state.startBuffered < 0) {
-    return { start, end };
-  }
-  const bottom = state.scroll + state.scrollLength;
-  for (let index = state.startBuffered; index <= state.endBuffered; index += 1) {
+  const bottom = scroll + state.scrollLength;
+  // One extra pixel absorbs scroll rounding so Next never retargets the same message.
+  const inset = scroll + TIMELINE_MINIMAP_TARGET_OFFSET + 1;
+  const { startBuffered, endBuffered } = state;
+  if (startBuffered == null || startBuffered < 0 || endBuffered == null)
+    return { first: 0, last: -1, current: null };
+  for (let index = startBuffered; index <= endBuffered; index += 1) {
     const top = state.positionAtIndex(index);
+    if (top == null || !Number.isFinite(top) || top >= bottom) continue;
     const height = state.sizeAtIndex(index);
-    if (
-      top != null &&
-      Number.isFinite(top) &&
-      top < bottom &&
-      top + Math.max(1, height != null && Number.isFinite(height) ? height : 1) > state.scroll
-    ) {
-      start ??= index;
-      end = index;
-    }
+    const rowBottom = top + Math.max(1, height != null && Number.isFinite(height) ? height : 1);
+    if (rowBottom <= scroll) continue;
+    start ??= index;
+    if (rowBottom > inset) current ??= index;
+    end = index;
   }
-  return { start, end };
-}
+  if (start === null || end === null) return { first: 0, last: -1, current: null };
 
-/** A turn spans its user message up to the next one, so a long reply keeps its strip lit. */
-export function isTimelineMinimapTurnVisible(
-  turnStartRowIndex: number,
-  nextTurnStartRowIndex: number | undefined,
-  visibleStart: number | null | undefined,
-  visibleEnd: number | null | undefined,
-): boolean {
-  return (
-    visibleStart != null &&
-    visibleEnd != null &&
-    turnStartRowIndex <= visibleEnd &&
-    (nextTurnStartRowIndex === undefined || nextTurnStartRowIndex > visibleStart)
-  );
-}
-
-export function resolveTimelineMinimapCurrentIndex(input: {
-  readonly visibleStart: number | null | undefined;
-  readonly visibleEnd: number | null | undefined;
-  readonly rowIndices: ReadonlyArray<number>;
-}): number | null {
-  const { rowIndices, visibleStart, visibleEnd } = input;
-  if (visibleStart == null || visibleEnd == null) return null;
-  // The turn starts are sorted. Prefer the first visible user message.
+  // A turn covers all rows up to the next prompt. Seek the first visible turn,
+  // then visit only prompts in the viewport, even with thousands of turns loaded.
   let low = 0;
-  let high = rowIndices.length;
+  let high = items.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if (rowIndices[middle]! < visibleStart) low = middle + 1;
+    if (items[middle]!.rowIndex <= start) low = middle + 1;
     else high = middle;
   }
-  if (low < rowIndices.length && rowIndices[low]! <= visibleEnd) return low;
-  return low > 0 ? low - 1 : null;
+  const first = Math.max(0, low - 1);
+  let last = first - 1;
+  let active: number | null = null;
+  for (let i = first; i < items.length && items[i]!.rowIndex <= end; i++) {
+    last = i;
+    // Prefer the first visible prompt after the inset, otherwise its preceding turn.
+    if (current !== null && (active === null || items[active]!.rowIndex < current)) active = i;
+  }
+  return { first, last, current: active };
 }
 
 export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): boolean {

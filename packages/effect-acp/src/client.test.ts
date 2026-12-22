@@ -185,60 +185,68 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
-  it.effect("retains only transformed session updates in raw notifications and handlers", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const delivered = yield* Deferred.make<import("./compat.ts").SessionNotification>();
-      const imageData = "A".repeat(1_048_576);
-      const normalized = {
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Image data omitted." },
-        },
-      } satisfies import("./compat.ts").SessionNotification;
-      let transformCalls = 0;
-      const acp = yield* AcpClient.make(stdio, {
-        transformSessionUpdate: (notification) => {
-          if (
-            notification.update.sessionUpdate !== "agent_message_chunk" ||
-            notification.update.content.type !== "image"
-          ) {
-            return notification;
-          }
-          assert.equal(notification.update.content.data, imageData);
-          transformCalls += 1;
-          return normalized;
-        },
-      });
-      yield* acp.handleSessionUpdate((notification) =>
-        Deferred.succeed(delivered, notification).pipe(Effect.asVoid),
-      );
-
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(SessionUpdateNotification, {
-          jsonrpc: "2.0",
-          method: "session/update",
-          params: {
-            sessionId: "session-1",
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "image", data: imageData, mimeType: "image/png" },
-            },
+  it.effect.each([true, false])(
+    "delivers transformed updates once with raw notifications set to %s",
+    (rawNotifications) =>
+      Effect.gen(function* () {
+        const { stdio, input } = yield* makeInMemoryStdio();
+        const delivered = yield* Deferred.make<import("./compat.ts").SessionNotification>();
+        const imageData = "A".repeat(1_048_576);
+        const normalized = {
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Image data omitted." },
           },
-        }),
-      );
+        } satisfies import("./compat.ts").SessionNotification;
+        let transformCalls = 0;
+        const acp = yield* AcpClient.make(stdio, {
+          rawNotifications,
+          transformSessionUpdate: (notification) => {
+            if (
+              notification.update.sessionUpdate !== "agent_message_chunk" ||
+              notification.update.content.type !== "image"
+            ) {
+              return notification;
+            }
+            assert.equal(notification.update.content.data, imageData);
+            transformCalls += 1;
+            return normalized;
+          },
+        });
+        yield* acp.handleSessionUpdate((notification) =>
+          Deferred.succeed(delivered, notification).pipe(Effect.asVoid),
+        );
 
-      assert.strictEqual(yield* Deferred.await(delivered), normalized);
-      const [retained] = yield* acp.raw.notifications.pipe(Stream.take(1), Stream.runCollect);
-      assert.deepEqual(retained, {
-        _tag: "SessionUpdate",
-        method: "session/update",
-        params: normalized,
-      });
-      assert.equal(transformCalls, 1);
-    }),
+        yield* Queue.offer(
+          input,
+          yield* encodeJsonl(SessionUpdateNotification, {
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: "session-1",
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "image", data: imageData, mimeType: "image/png" },
+              },
+            },
+          }),
+        );
+
+        assert.strictEqual(yield* Deferred.await(delivered), normalized);
+        const [retained] = yield* acp.raw.notifications.pipe(Stream.take(1), Stream.runCollect);
+        assert.deepEqual(
+          retained,
+          rawNotifications
+            ? {
+                _tag: "SessionUpdate",
+                method: "session/update",
+                params: normalized,
+              }
+            : undefined,
+        );
+        assert.equal(transformCalls, 1);
+      }),
   );
 
   it.effect("reports idle child termination and rejects later requests and notifications", () =>

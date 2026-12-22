@@ -645,8 +645,7 @@ it.effect("thread resume skips unknown types, synchronizes, and receives the liv
   resumeSkipsUnknownTypes("thread"),
 );
 
-// Shell updates batch through `Stream.groupedWithin`, whose window needs real time to close.
-it.live("shell resume skips unknown types, synchronizes, and receives the live tail", () =>
+it.effect("shell resume skips unknown types, synchronizes, and receives the live tail", () =>
   resumeSkipsUnknownTypes("shell"),
 );
 

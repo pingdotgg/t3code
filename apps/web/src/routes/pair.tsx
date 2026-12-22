@@ -1,4 +1,4 @@
-import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import {
   HostedPairingRouteSurface,
@@ -31,7 +31,6 @@ export const Route = createFileRoute("/pair")({
 });
 
 function PairRouteView() {
-  const router = useRouter();
   const { authGateState } = Route.useRouteContext();
 
   if (!authGateState) {
@@ -47,9 +46,7 @@ function PairRouteView() {
       auth={authGateState.auth}
       onAuthenticated={() => {
         // Recreate the connection so WebSocket and cached scopes use the new pairing cookie.
-        router.history.replace("/");
-        router.history.flush();
-        window.location.reload();
+        window.location.replace("/");
       }}
       {...(authGateState.errorMessage ? { initialErrorMessage: authGateState.errorMessage } : {})}
     />

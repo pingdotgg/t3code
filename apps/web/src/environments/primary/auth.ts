@@ -334,7 +334,9 @@ function isTransportError(error: unknown): boolean {
 
 async function bootstrapServerAuth(urlCredential: string | null): Promise<ServerAuthGateState> {
   const currentSession = await fetchSessionState();
-  if (currentSession.authenticated && !urlCredential) {
+  // The Tauri launcher supplies a fresh fallback credential on every start.
+  const localLaunch = window.tauriBridge !== undefined && window.location.pathname === "/";
+  if (currentSession.authenticated && (!urlCredential || localLaunch)) {
     return { status: "authenticated" };
   }
 
@@ -377,13 +379,16 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   stripPairingTokenFromUrl();
 }
 
+export function isExplicitPairingPage(): boolean {
+  return (
+    window.location.pathname.replace(/\/+$/, "") === "/pair" &&
+    (explicitPairingRequested || peekPairingTokenFromUrl() !== null)
+  );
+}
+
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
-  if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
-    explicitPairingRequested = false;
-  } else if (peekPairingTokenFromUrl()) {
-    explicitPairingRequested = true;
-  }
+  explicitPairingRequested = isExplicitPairingPage();
   if (explicitPairingRequested) {
     const currentSession = await fetchSessionState();
     return { status: "requires-auth", auth: currentSession.auth };

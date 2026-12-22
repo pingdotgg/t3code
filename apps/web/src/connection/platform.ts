@@ -45,6 +45,7 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import { APP_VERSION } from "../branding";
+import { isExplicitPairingPage } from "../environments/primary/auth";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import {
@@ -887,6 +888,8 @@ const layerPlatformConnectionSource = Layer.effect(
 
     return PlatformConnectionSource.PlatformConnectionSource.of({
       registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
+        // Explicit pairing replaces the cookie and the document. Do not open a socket with the old grant.
+        Stream.dropWhile(isExplicitPairingPage),
         Stream.mapEffect(() => buildPlatformRegistrations),
       ),
     });

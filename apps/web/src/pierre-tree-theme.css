@@ -36,6 +36,7 @@ svg[data-icon-name="t3-tree-icon-loading"] {
 @media (prefers-reduced-motion: no-preference) {
   svg[data-icon-name="t3-tree-icon-loading"] {
     animation: t3-tree-spin 1s linear infinite;
+    animation-play-state: var(--inactive-animation-state, running);
   }
 }
 @keyframes t3-tree-spin {

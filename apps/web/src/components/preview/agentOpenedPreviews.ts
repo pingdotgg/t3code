@@ -23,8 +23,7 @@ import {
 } from "../../previewMiniPlayerStore";
 import {
   previewNavStatus,
-  previewStateAtom,
-  previewThreadRefsAtom,
+  subscribePreviewChanges,
   setActivePreviewTab,
   type ThreadPreviewState,
 } from "../../previewStateStore";
@@ -170,29 +169,6 @@ function freshlyRevealedServerTabs(
     const before = previous.sessions[session.tabId];
     const requested = session.revealRequest;
     return requested ? before?.revealRequest?.id !== requested.id : before === undefined;
-  });
-}
-
-function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void {
-  const atom = previewStateAtom(threadKey);
-  let previous = appAtomRegistry.get(atom);
-  return appAtomRegistry.subscribe(atom, (next) => {
-    const before = previous;
-    previous = next;
-    // Reveals run first so a revealed tab floats before it gains a panel tab.
-    const revealed = freshlyRevealedServerTabs(before, next);
-    if (revealed.length > 0) {
-      revealServerTabs(threadRef, revealed, {
-        autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
-      });
-    }
-    if (
-      before.sessions !== next.sessions ||
-      before.listLoaded !== next.listLoaded ||
-      before.closingTabIds !== next.closingTabIds
-    ) {
-      followPreviewSessions(threadRef, next, before);
-    }
   });
 }
 
@@ -508,14 +484,21 @@ export function startEnvironmentDeviceWatches(deps: {
  * in a background thread can open either.
  */
 export function startAgentOpenedPreviews(): () => void {
-  const followed = new Map<string, () => void>();
-  const followNewThreads = (refs: ReadonlyMap<string, ScopedThreadRef>) => {
-    for (const [threadKey, threadRef] of refs) {
-      if (!followed.has(threadKey)) followed.set(threadKey, followThread(threadKey, threadRef));
+  const stopPreviews = subscribePreviewChanges((threadRef, next, before) => {
+    // Reveals run first so a revealed tab floats before it gains a panel tab.
+    const revealed = freshlyRevealedServerTabs(before, next);
+    if (revealed.length > 0) {
+      revealServerTabs(threadRef, revealed, {
+        autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
+      });
     }
-  };
-  const stopIndex = appAtomRegistry.subscribe(previewThreadRefsAtom, followNewThreads, {
-    immediate: true,
+    if (
+      before.sessions !== next.sessions ||
+      before.listLoaded !== next.listLoaded ||
+      before.closingTabIds !== next.closingTabIds
+    ) {
+      followPreviewSessions(threadRef, next, before);
+    }
   });
   const stopDeviceWatches = startEnvironmentDeviceWatches({
     registry: appAtomRegistry,
@@ -524,8 +507,7 @@ export function startAgentOpenedPreviews(): () => void {
     watchEnvironment: watchEnvironmentDevices,
   });
   return () => {
-    stopIndex();
+    stopPreviews();
     stopDeviceWatches();
-    for (const stop of followed.values()) stop();
   };
 }

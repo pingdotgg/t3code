@@ -1,17 +1,11 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import {
-  type EnvironmentId,
-  type ProviderInteractionMode,
-  type RunId,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type RunId, type RuntimeMode } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { useState } from "react";
 import { newMessageId } from "~/lib/utils";
@@ -20,7 +14,7 @@ import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { makeThreadErrorSetter } from "../ChatView.logic";
-import { draftSendState } from "./chatViewSend";
+import { draftSendState, type PersistThreadSettingsForNextTurn } from "./chatViewSend";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 
@@ -39,13 +33,7 @@ interface ComposerResumeInput {
   readonly runtimeMode: RuntimeMode;
   readonly localCheckoutBranchMismatch: { readonly currentBranch: string } | null;
   readonly composerRef: ComposerHandleRef;
-  readonly persistThreadSettingsForNextTurn: (input: {
-    threadId: EnvironmentThreadShell["id"];
-    createdAt: string;
-    branch?: string;
-    runtimeMode: RuntimeMode;
-    interactionMode: ProviderInteractionMode;
-  }) => Promise<AtomCommandResult<void, unknown>>;
+  readonly persistThreadSettingsForNextTurn: PersistThreadSettingsForNextTurn;
   readonly clearUsageLimitsFor: ReturnType<typeof useUsageLimitsPanel>["clearFor"];
   readonly scrollToEnd: ReturnType<typeof useTimelineFollow>["scrollToEnd"];
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
@@ -115,7 +103,7 @@ export function useComposerResume(input: ComposerResumeInput) {
       // threads it holds the other thread's model.
       const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
       const createdAt = new Date().toISOString();
-      const settingsResult = await persistThreadSettingsForNextTurn({
+      const settings = persistThreadSettingsForNextTurn({
         threadId,
         createdAt,
         ...(localCheckoutBranchMismatch
@@ -124,7 +112,8 @@ export function useComposerResume(input: ComposerResumeInput) {
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
       });
-      if (settingsResult._tag === "Failure") return settingsResult;
+      const settingsResult = settings && (await settings);
+      if (settingsResult?._tag === "Failure") return settingsResult;
       const turnResult = await startThreadTurn({
         environmentId,
         input: {

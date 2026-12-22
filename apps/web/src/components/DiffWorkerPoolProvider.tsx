@@ -4,8 +4,10 @@ import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isTauri } from "../env";
 import { getRenderedAppearance, subscribeRenderedAppearance } from "../hooks/useTheme";
 import { resolveDiffThemeName } from "../lib/diffRendering";
+import { createSharedWorker } from "../lib/sharedWorker";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 import { subscribeToThemeSyntax } from "../themePalette";
 
@@ -19,20 +21,21 @@ export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("Diff
   }
 }
 
-const DIFF_WORKER_IDLE_TTL_MS = 120_000;
 function resolveDiffWorkerPoolSize() {
+  // The virtualized diff usually needs one file at a time. Each worker loads its own highlighter.
+  if (isTauri) return 2;
   const cores =
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
   return Math.max(2, Math.min(6, Math.floor(cores / 2)));
 }
-let sharedWorkerPool:
-  | {
-      readonly pool: WorkerPoolManager;
-      readonly unsubscribeTheme: () => void;
-      consumers: number;
-      idleTimer: ReturnType<typeof setTimeout> | undefined;
-    }
-  | undefined;
+
+const sharedWorkerPool = createSharedWorker(
+  () => createDiffWorkerPool(resolveDiffWorkerPoolSize()),
+  ({ pool, unsubscribeTheme }) => {
+    unsubscribeTheme();
+    pool.terminate();
+  },
+);
 
 function applyDiffWorkerTheme(pool: WorkerPoolManager) {
   const themeName = resolveDiffThemeName(getRenderedAppearance());
@@ -63,7 +66,7 @@ function createDiffWorkerPool(poolSize: number) {
         }
       },
       poolSize,
-      totalASTLRUCacheSize: 240,
+      totalASTLRUCacheSize: isTauri ? 96 : 240,
     },
     {
       theme: themeName,
@@ -80,17 +83,7 @@ function createDiffWorkerPool(poolSize: number) {
       unsubscribeAppearance();
       unsubscribeSyntax();
     },
-    consumers: 0,
-    idleTimer: undefined,
   };
-}
-
-function acquireDiffWorkerPool(poolSize: number) {
-  const entry = (sharedWorkerPool ??= createDiffWorkerPool(poolSize));
-  clearTimeout(entry.idleTimer);
-  entry.idleTimer = undefined;
-  entry.consumers += 1;
-  return entry;
 }
 
 // Plain-text views do not queue a highlight task that could retry a blank first render.
@@ -135,24 +128,17 @@ export function useDiffWorkerPoolReady(workerPool: WorkerPoolManager | undefined
 // the shared pool on every render.
 function subscribeSharedWorkerPool(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
-  const entry = acquireDiffWorkerPool(resolveDiffWorkerPoolSize());
+  sharedWorkerPool.acquire();
   onStoreChange();
-  return () => {
-    entry.consumers -= 1;
-    if (entry.consumers !== 0) return;
-    entry.idleTimer = setTimeout(() => {
-      entry.idleTimer = undefined;
-      entry.unsubscribeTheme();
-      entry.pool.terminate();
-      if (sharedWorkerPool === entry) sharedWorkerPool = undefined;
-    }, DIFF_WORKER_IDLE_TTL_MS);
-  };
+  return sharedWorkerPool.release;
 }
 
-export function useDiffWorkerPool() {
+const noSubscription = () => () => {};
+
+export function useDiffWorkerPool(enabled = true) {
   return useSyncExternalStore(
-    subscribeSharedWorkerPool,
-    () => sharedWorkerPool?.pool,
+    enabled ? subscribeSharedWorkerPool : noSubscription,
+    () => (enabled ? sharedWorkerPool.current?.pool : undefined),
     () => undefined,
   );
 }

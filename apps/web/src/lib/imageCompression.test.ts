@@ -369,7 +369,10 @@ describe("attachment max edge", () => {
 
     expect(result.ok && result.recompressed).toBe(true);
     expect(result.ok && result.imageSize).toEqual({ width: 3200, height: 2400 });
-    expect(canvases).toEqual([{ width: 3200, height: 2400 }]);
+    expect(canvases).toEqual([
+      { width: 1, height: 1 },
+      { width: 3200, height: 2400 },
+    ]);
   });
 
   it("keeps shrinking down to 2000px fallback dimensions when resize is disabled and larger encodings exceed budget", async () => {
@@ -382,6 +385,7 @@ describe("attachment max edge", () => {
     expect(result.ok && result.recompressed).toBe(true);
     expect(result.ok && result.imageSize).toEqual({ width: 2000, height: 1500 });
     expect(canvases).toEqual([
+      { width: 1, height: 1 },
       { width: 8000, height: 6000 },
       { width: 6000, height: 4500 },
       { width: 4400, height: 3300 },

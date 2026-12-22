@@ -30,7 +30,7 @@ import {
 import { readBoundedDocument } from "./readBoundedDocument";
 import { previewErrorText } from "./previewFailureMessages";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
-import { openPdf } from "./pdfDocument";
+import { closePdf, openPdf } from "./pdfDocument";
 import {
   currentPdfPage,
   pdfFindIncludes,
@@ -358,7 +358,7 @@ export default function PdfViewer(props: {
       setTimeout(() => {
         setError(readMessages()(msg("This PDF took too long to load. Try again.")));
         controller.abort();
-        void task?.destroy();
+        void closePdf(task);
       }, 30_000);
     let timeout = allowLargeFile ? undefined : startTimeout();
     void readBoundedDocument(src, controller.signal, allowLargeFile ? Infinity : 50 * 1024 * 1024, {
@@ -407,6 +407,7 @@ export default function PdfViewer(props: {
       })
       .catch((cause: unknown) => {
         if (!disposed && !controller.signal.aborted) {
+          void closePdf(task);
           setDownloadTooLarge(previewDownloadFailure(cause));
           setError(
             previewErrorText(cause, readMessages()(msg("Unable to open PDF.")), readMessages()),
@@ -419,7 +420,7 @@ export default function PdfViewer(props: {
       submitPassword.current = null;
       controller.abort();
       clearTimeout(timeout);
-      void task?.destroy();
+      void closePdf(task);
     };
   }, [src, revision, initialPage, savedPosition, allowLargeFile]);
   const retry = () => {

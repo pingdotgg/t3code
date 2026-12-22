@@ -44,6 +44,7 @@ const DEFAULT_TERMINAL_FONT_FAMILY =
 const CONTENT_PADDING = 4;
 const MIN_SCROLLBAR_THUMB_HEIGHT = 18;
 const CURSOR_BLINK_INTERVAL_MS = 500;
+const HIDDEN_CANVAS_RELEASE_MS = 2_000;
 const TERMINAL_LINK_HOVER_DELAY_MS = 250;
 /** End an unterminated synchronized update instead of freezing the last frame. */
 const SYNCHRONIZED_OUTPUT_RENDER_TIMEOUT_MS = 500;
@@ -703,6 +704,7 @@ export class GhosttyTerminalSurface {
     source: { text: string; start: { x: number; y: number } } | null;
   } | null = null;
   private frame = 0;
+  private canvasReleaseTimer: number | null = null;
   private synchronizedRenderTimer: number | null = null;
   private cursorTimer: number | null = null;
   private compositionInputToSuppress: string | null = null;
@@ -980,9 +982,22 @@ export class GhosttyTerminalSurface {
       this.linkRowStability = [];
       this.cancelRender();
       this.setSelectionAutoscroll(0);
+      // Let the closing animation and quick tab switches keep their canvas.
+      this.canvasReleaseTimer = window.setTimeout(() => {
+        this.canvasReleaseTimer = null;
+        this.canvas.width = 0;
+        this.findCache = null;
+      }, HIDDEN_CANVAS_RELEASE_MS);
       return;
     }
+    this.cancelCanvasRelease();
     this.fit();
+  }
+
+  private cancelCanvasRelease(): void {
+    if (this.canvasReleaseTimer === null) return;
+    window.clearTimeout(this.canvasReleaseTimer);
+    this.canvasReleaseTimer = null;
   }
 
   write(data: string): void {
@@ -1396,6 +1411,8 @@ export class GhosttyTerminalSurface {
       window.clearTimeout(this.compositionSuppressionTimer);
     }
     this.removeEvents();
+    this.cancelCanvasRelease();
+    this.canvas.width = 0;
     this.findCache = null;
     this.core.dispose();
     if (
@@ -2568,7 +2585,8 @@ export class GhosttyTerminalSurface {
       this.cancelRender();
       return;
     }
-    if (this.deferSynchronizedRender()) return;
+    const deferred = this.deferSynchronizedRender();
+    if (deferred && this.canvas.width !== 0) return;
     const canvasConfiguration = this.pendingCanvasConfiguration;
     if (canvasConfiguration !== null) {
       this.pendingCanvasConfiguration = null;
@@ -2577,6 +2595,12 @@ export class GhosttyTerminalSurface {
       this.context.setTransform(canvasConfiguration.ratio, 0, 0, canvasConfiguration.ratio, 0, 0);
       this.canvasConfigured = true;
       this.canvasDevicePixelRatio = canvasConfiguration.ratio;
+    }
+    // A hidden terminal can start synchronized output after releasing its canvas.
+    // Restore the last complete frame without consuming the partial update.
+    if (deferred) {
+      if (this.snapshot) this.paint(this.snapshot, true);
+      return;
     }
     const previousBackground = this.snapshot?.background;
     this.snapshot = this.core.snapshot();
@@ -2602,23 +2626,7 @@ export class GhosttyTerminalSurface {
     }
     this.updateLinkRowStability(geometryChanged);
     this.refreshHoveredLink();
-    renderGhosttySnapshot({
-      context: this.context,
-      snapshot: this.snapshot,
-      metrics: this.metrics,
-      fontSize: this.fontSize,
-      fontFamily: this.fontFamily,
-      padding: CONTENT_PADDING,
-      originY: this.originY,
-      forceFull: this.forceFullRender,
-      cursorOn: this.cursorOn,
-      previousCursorY: this.renderedCursorY,
-      focused: this.focused,
-      hoveredLinkRange: this.hoveredLink?.range ?? null,
-      ...(this.theme.selectionBackground !== undefined
-        ? { selectionBackground: this.theme.selectionBackground }
-        : {}),
-    });
+    this.paint(this.snapshot, this.forceFullRender);
     const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
     if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     this.positionInput();
@@ -2634,6 +2642,26 @@ export class GhosttyTerminalSurface {
     }
     this.forceFullRender = false;
     this.scheduleCursorBlink();
+  }
+
+  private paint(snapshot: GhosttySnapshot, forceFull: boolean): void {
+    renderGhosttySnapshot({
+      context: this.context,
+      snapshot,
+      metrics: this.metrics,
+      fontSize: this.fontSize,
+      fontFamily: this.fontFamily,
+      padding: CONTENT_PADDING,
+      originY: this.originY,
+      forceFull,
+      cursorOn: this.cursorOn,
+      previousCursorY: this.renderedCursorY,
+      focused: this.focused,
+      hoveredLinkRange: this.hoveredLink?.range ?? null,
+      ...(this.theme.selectionBackground !== undefined
+        ? { selectionBackground: this.theme.selectionBackground }
+        : {}),
+    });
   }
 
   private scheduleCursorBlink(): void {

@@ -419,6 +419,27 @@ index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940
  function areTokensEqual(a, b) {
  	if (a === b) return true;
  	if (a.length !== b.length) return false;
+diff --git a/dist/search/SearchHighlighter.js b/dist/search/SearchHighlighter.js
+--- a/dist/search/SearchHighlighter.js
++++ b/dist/search/SearchHighlighter.js
+@@ -32,0 +33 @@
++				registry: view.CSS.highlights,
+@@ -37,2 +37,0 @@
+-			view.CSS.highlights.set("diffs-search-match", highlights.match);
+-			view.CSS.highlights.set("diffs-search-current", highlights.current);
+@@ -44 +43,6 @@
+-		for (const { range, highlight } of this.ranges) highlight.delete(range);
++		// WebKit resolves even empty registered highlights on every text paint in the document.
++		const { registry, current } = this.highlights;
++		for (const { range, highlight } of this.ranges) {
++			highlight.delete(range);
++			if (highlight.size === 0) registry.delete(highlight === current ? "diffs-search-current" : "diffs-search-match");
++		}
+@@ -77 +81,3 @@
+-				const highlight = match.current ? this.highlights.current : this.highlights.match;
++				const { registry, current, match: other } = this.highlights;
++				const highlight = match.current ? current : other;
++				if (highlight.size === 0) registry.set(match.current ? "diffs-search-current" : "diffs-search-match", highlight);
 diff --git a/dist/utils/parsePatchFiles.js b/dist/utils/parsePatchFiles.js
 index 48568bd6f669ba4826de17ba03caad466e1f0000..9c45bcd30c4423e9f28513cb5782d1518be3cff5 100644
 --- a/dist/utils/parsePatchFiles.js

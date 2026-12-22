@@ -128,7 +128,7 @@ export function composerCodeBlockHighlight(options: {
                   );
                   const signature = blockSignature(node, theme);
                   // Cache failure as plain text to clear retained colors.
-                  const highlighter = await getSyntaxHighlighterPromise(language).catch(() => null);
+                  const highlighter = await getSyntaxHighlighterPromise().catch(() => null);
                   // An older request must not bypass the debounce if its text returns.
                   if (disposed || live !== signatures || cache.has(signature)) return;
                   cache.set(signature, {

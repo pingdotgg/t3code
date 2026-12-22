@@ -2,6 +2,7 @@ import { Dialog as CommandDialogPrimitive } from "@base-ui/react/dialog";
 import { SearchIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type * as React from "react";
+import { isTauri } from "~/env";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import {
@@ -17,6 +18,7 @@ import {
 } from "~/components/ui/autocomplete";
 import {
   DIALOG_BACKDROP_CLASS,
+  DIALOG_BACKDROP_LAYOUT_CLASS,
   DIALOG_POPUP_CLASS,
   DIALOG_POPUP_LAYOUT_CLASS,
   DIALOG_SURFACE_CLASS,
@@ -39,7 +41,11 @@ function CommandDialogTrigger(props: CommandDialogPrimitive.Trigger.Props) {
 function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.Backdrop.Props) {
   return (
     <CommandDialogPrimitive.Backdrop
-      className={cn(DIALOG_BACKDROP_CLASS, "data-ending-style:pointer-events-none", className)}
+      className={cn(
+        isTauri ? ["dialog-backdrop", DIALOG_BACKDROP_LAYOUT_CLASS] : DIALOG_BACKDROP_CLASS,
+        "data-ending-style:pointer-events-none",
+        className,
+      )}
       data-slot="command-dialog-backdrop"
       {...props}
     />
@@ -135,7 +141,7 @@ function CommandDialogPopup({
           finalFocus={resolveFinalFocus}
           ref={popupRef}
           className={cn(
-            DIALOG_POPUP_CLASS,
+            isTauri ? [DIALOG_SURFACE_CLASS, DIALOG_POPUP_LAYOUT_CLASS] : DIALOG_POPUP_CLASS,
             COMMAND_POPUP_CLASS,
             "data-ending-style:pointer-events-none",
             className,

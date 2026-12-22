@@ -1,10 +1,5 @@
 import "@t3tools/client-runtime/highlighting-extensions";
-import {
-  getSharedHighlighter,
-  type DiffsHighlighter,
-  type HighlighterTypes,
-  type SupportedLanguages,
-} from "@pierre/diffs";
+import { getSharedHighlighter, type DiffsHighlighter, type HighlighterTypes } from "@pierre/diffs";
 
 import { DIFF_THEME_NAMES } from "./diffRendering";
 
@@ -15,24 +10,17 @@ import { DIFF_THEME_NAMES } from "./diffRendering";
  */
 export const PREFERRED_HIGHLIGHTER: HighlighterTypes = "highlights";
 
-const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
+// Highlights bundles all lexers and falls back to plain text for unknown names.
+// One promise lets every code block share the same Suspense boundary work.
+let highlighterPromise: Promise<DiffsHighlighter> | undefined;
 
-export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHighlighter> {
-  const cached = highlighterPromiseCache.get(language);
-  if (cached) return cached;
-
-  const promise = getSharedHighlighter({
-    // Both palettes, so switching appearance never needs a new highlighter.
+export function getSyntaxHighlighterPromise(): Promise<DiffsHighlighter> {
+  return (highlighterPromise ??= getSharedHighlighter({
     themes: Object.values(DIFF_THEME_NAMES),
-    langs: [language as SupportedLanguages],
+    langs: [],
     preferredHighlighter: PREFERRED_HIGHLIGHTER,
   }).catch((error) => {
-    if (language === "text") {
-      highlighterPromiseCache.delete(language);
-      throw error;
-    }
-    return getSyntaxHighlighterPromise("text");
-  });
-  highlighterPromiseCache.set(language, promise);
-  return promise;
+    highlighterPromise = undefined;
+    throw error;
+  }));
 }

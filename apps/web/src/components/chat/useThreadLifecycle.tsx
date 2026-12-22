@@ -1,3 +1,4 @@
+import type { PersistThreadSettingsForNextTurn } from "./chatViewSend";
 import { type M, msg, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -26,7 +27,6 @@ import {
   type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
-  ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
 import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
@@ -147,13 +147,7 @@ interface ThreadLifecycleInput {
   readonly beginLocalDispatch: LocalDispatchState["beginLocalDispatch"];
   readonly resetLocalDispatch: LocalDispatchState["resetLocalDispatch"];
   readonly scrollToEnd: (animated?: boolean) => void;
-  readonly persistThreadSettingsForNextTurn: (input: {
-    threadId: ThreadId;
-    createdAt: string;
-    branch?: string;
-    runtimeMode: RuntimeMode;
-    interactionMode: ProviderInteractionMode;
-  }) => Promise<AtomCommandResult<void, unknown>>;
+  readonly persistThreadSettingsForNextTurn: PersistThreadSettingsForNextTurn;
 }
 
 /**
@@ -588,15 +582,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     ]);
     scrollToEnd();
     // Commands settle into a result, so this always runs.
-    const settingsResult = await persistThreadSettingsForNextTurn({
+    const settings = persistThreadSettingsForNextTurn({
       threadId,
       createdAt,
       ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
       runtimeMode,
       interactionMode: DEFAULT_INTERACTION_MODE,
     });
+    const settingsResult = settings && (await settings);
     const result =
-      settingsResult._tag === "Failure"
+      settingsResult?._tag === "Failure"
         ? settingsResult
         : await startThreadTurn({
             environmentId,

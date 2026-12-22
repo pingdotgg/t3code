@@ -22,6 +22,7 @@ import {
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,
   shiftedBracketKey,
+  shortcutModifierKey,
   shortcutKeyFromEvent as sharedShortcutKeyFromEvent,
 } from "@t3tools/shared/keybindings";
 import { isElectron } from "./env";
@@ -150,46 +151,33 @@ export function effectiveShortcutsForCommand(
   command: KeybindingCommand,
   options?: ShortcutMatchOptions,
 ): KeybindingShortcut[] {
-  // Only bindings for the same key at or after the command's first rule can claim or shadow it.
-  let singleKey: string | null = null;
-  let boundKeys: Set<string> | null = null;
-  let firstCommandIndex = -1;
-  for (let index = 0; index < keybindings.length; index += 1) {
-    const binding = keybindings[index];
-    if (!binding || binding.command !== command) continue;
-    if (firstCommandIndex === -1) firstCommandIndex = index;
-    const key = binding.shortcut.key;
-    if (singleKey === null) {
-      singleKey = key;
-    } else if (singleKey !== key) {
-      boundKeys ??= new Set([singleKey]);
-      boundKeys.add(key);
-    }
-  }
-  if (singleKey === null) return [];
+  const { byCommand, byKey } = bindingIndexes(keybindings);
+  const indexes = byCommand.get(command);
+  if (!indexes) return [];
 
-  const platform = resolvePlatform(options);
+  const isMac = isMacPlatform(resolvePlatform(options));
   const context = resolveContext(options);
-  const claimedShortcuts = new Set<string>();
   const effective: KeybindingShortcut[] = [];
-
-  for (let index = keybindings.length - 1; index >= firstCommandIndex; index -= 1) {
-    const binding = keybindings[index];
-    if (!binding) continue;
-    const key = binding.shortcut.key;
-    if (boundKeys === null ? key !== singleKey : !boundKeys.has(key)) continue;
+  for (const index of indexes) {
+    const binding = keybindings[index]!;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
 
     const shortcut = shortcutForContext(binding, context);
-    const conflictKey = shortcutConflictKey(shortcut, platform);
-    if (claimedShortcuts.has(conflictKey)) {
-      continue;
+    // A later rule on this key wins only when both the context and modifiers match.
+    let shadowed = false;
+    for (const later of byKey.get(binding.shortcut.key)!) {
+      if (later <= index) break;
+      const rule = keybindings[later]!;
+      if (
+        matchesWhenClause(rule.whenAst, context) &&
+        shortcutModifierKey(shortcutForContext(rule, context), isMac) ===
+          shortcutModifierKey(shortcut, isMac)
+      ) {
+        shadowed = true;
+        break;
+      }
     }
-
-    claimedShortcuts.add(conflictKey);
-    if (binding.command === command) {
-      effective.push(shortcut);
-    }
+    if (!shadowed) effective.push(shortcut);
   }
 
   return effective;
@@ -229,25 +217,32 @@ export function resolveShortcutCommand(
   return match(false, !isDottedI) ?? (isDottedI ? match(true, true) : null);
 }
 
-const bindingIndexesByKeyCache = new WeakMap<
+const bindingIndexCache = new WeakMap<
   ResolvedKeybindingsConfig,
-  ReadonlyMap<string, readonly number[]>
+  { byKey: Map<string, number[]>; byCommand: Map<KeybindingCommand, number[]> }
 >();
 
-function bindingIndexesByKey(
-  keybindings: ResolvedKeybindingsConfig,
-): ReadonlyMap<string, readonly number[]> {
-  let indexesByKey = bindingIndexesByKeyCache.get(keybindings);
-  if (indexesByKey) return indexesByKey;
-  const built = new Map<string, number[]>();
-  keybindings.forEach((binding, index) => {
-    const indexes = built.get(binding.shortcut.key);
-    if (indexes) indexes.push(index);
-    else built.set(binding.shortcut.key, [index]);
-  });
-  indexesByKey = built;
-  bindingIndexesByKeyCache.set(keybindings, indexesByKey);
-  return indexesByKey;
+function bindingIndexes(keybindings: ResolvedKeybindingsConfig) {
+  const cached = bindingIndexCache.get(keybindings);
+  if (cached) return cached;
+  const byKey = new Map<string, number[]>();
+  const byCommand = new Map<KeybindingCommand, number[]>();
+  // Both lookups use last-rule-first precedence. Labels re-evaluate the current
+  // context rather than caching a shortcut that can change with focus.
+  for (let index = keybindings.length - 1; index >= 0; index--) {
+    const binding = keybindings[index];
+    if (!binding) continue;
+    const { key } = binding.shortcut;
+    const keys = byKey.get(key);
+    if (keys) keys.push(index);
+    else byKey.set(key, [index]);
+    const commands = byCommand.get(binding.command);
+    if (commands) commands.push(index);
+    else byCommand.set(binding.command, [index]);
+  }
+  const indexes = { byKey, byCommand };
+  bindingIndexCache.set(keybindings, indexes);
+  return indexes;
 }
 
 const SHORTCUT_SYMBOL_KEYS: ReadonlySet<string> = new Set(Object.values(EVENT_CODE_SHORTCUT_KEYS));
@@ -265,10 +260,10 @@ function matchShortcutCommand(
     options?.keyboardLayoutMap ?? getKeyboardLayoutMap(),
     allowDottedIFallback,
   );
-  const indexesByKey = bindingIndexesByKey(keybindings);
+  const { byKey } = bindingIndexes(keybindings);
   const candidates: number[] = [];
   for (const key of keys) {
-    const indexes = indexesByKey.get(key);
+    const indexes = byKey.get(key);
     if (indexes) candidates.push(...indexes);
   }
   if (candidates.length === 0) return null;
@@ -403,9 +398,8 @@ export function shortcutContextForCommand(
   command: KeybindingCommand,
   options?: ShortcutMatchOptions,
 ): Partial<ShortcutMatchContext> {
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-    const rule = keybindings[index];
-    if (rule?.command !== command) continue;
+  for (const index of bindingIndexes(keybindings).byCommand.get(command) ?? []) {
+    const rule = keybindings[index]!;
     const context: Partial<ShortcutMatchContext> = { ...options?.context };
     const collect = (node: KeybindingWhenNode | undefined): void => {
       if (node?.type === "and") {

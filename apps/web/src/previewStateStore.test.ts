@@ -13,6 +13,7 @@ import {
   applyPreviewServerEvent as applyPreviewServerEventImpl,
   applyPreviewServerSnapshot,
   beginPreviewSessionClose,
+  clearThreadPreviewState,
   previewStateAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
@@ -283,6 +284,19 @@ describe("previewStateStore (single-tab)", () => {
       [olderTab.tabId]: olderTab,
       [snapshot.tabId]: snapshot,
     });
+  });
+
+  it("forgets a deleted thread's history and revision even after the last tab closed", () => {
+    const snapshot = makeSnapshot();
+    reconcilePreviewServerSessions(ref, { sessions: [snapshot], serverEpoch, revision: 2 });
+    reconcilePreviewServerSessions(ref, { sessions: [], serverEpoch, revision: 3 });
+    expect(readThreadPreviewState(ref).recentlySeenUrls).toContain("http://localhost:5173/");
+
+    clearThreadPreviewState(ref);
+    expect(readThreadPreviewState(ref)).toBe(__testing.EMPTY_THREAD_PREVIEW_STATE);
+
+    reconcilePreviewServerSessions(ref, { sessions: [snapshot], serverEpoch, revision: 1 });
+    expect(readThreadPreviewState(ref).snapshot).toEqual(snapshot);
   });
 
   it("accepts a lower revision from a newly restarted server", () => {

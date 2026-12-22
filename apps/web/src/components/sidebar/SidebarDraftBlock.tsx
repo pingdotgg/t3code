@@ -37,6 +37,7 @@ import {
   JUMP_HINT_SLOT_CLASS_NAME,
   JumpHintBadge,
   sidebarCardHeightRem,
+  sidebarTitleLayout,
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
@@ -46,24 +47,18 @@ import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayou
  * draft's own two lines (header and preview).
  */
 function draftCardHeightRem(layout: SidebarRowLayout): number {
-  const titleLine =
-    (["top", "middle", "bottom"] as const).find((line) =>
-      layout[line].some((token) => token.id === "title"),
-    ) ?? "middle";
+  const { titleLine, wraps, grows } = sidebarTitleLayout(layout);
   const lines = resolveSidebarRowLines({
     lines: layout,
     titleLine,
     keepLines: layout.keepLines,
     hasContent: () => true,
   });
-  const titleWraps = (["top", "middle", "bottom"] as const).some((line) =>
-    layout[line].some((token) => token.id === "title" && token.form === "wrap"),
-  );
   const threadCardHeight = sidebarCardHeightRem({
     middleFolds: lines.middle === null,
     bottomFolds: lines.bottom === null,
     titleLine,
-    reservesWrappedTitle: titleWraps && (titleLine === "top" || layout.keepLines.length > 0),
+    reservesWrappedTitle: wraps && !grows,
   });
   return Math.max(threadCardHeight, 60 / 16);
 }

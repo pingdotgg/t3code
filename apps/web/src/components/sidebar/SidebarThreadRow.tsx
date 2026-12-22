@@ -80,6 +80,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { useRightPanelStore } from "../../rightPanelStore";
+import { isTauri } from "../../env";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
@@ -596,6 +597,17 @@ type SortableThreadRowBag = Pick<
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
+export function sidebarTitleLayout(layout: SidebarRowLayout) {
+  const titleLine =
+    (["top", "middle", "bottom"] as const).find((line) =>
+      layout[line].some((token) => token.id === "title"),
+    ) ?? "middle";
+  const wraps = layout[titleLine].some((token) => token.id === "title" && token.form === "wrap");
+  // Hover controls narrow the top line, so it always reserves room for a wrapped title.
+  const grows = wraps && titleLine !== "top" && layout.keepLines.length === 0;
+  return { titleLine, wraps, grows };
+}
+
 /** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
 export function sidebarCardHeightRem(input: {
   middleFolds: boolean;
@@ -877,6 +889,7 @@ export function ThreadTopStatusLabel(props: {
 }
 
 type SidebarThreadRowProps = {
+  deferCard?: boolean | undefined;
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
@@ -1018,22 +1031,209 @@ const NO_INTENT_PREFETCH = {
   onPointerDown: undefined,
 } as const;
 
+function rowActivation(props: SidebarThreadRowProps) {
+  const { thread, isRenaming, onThreadClick, onThreadActivate, onStartRename, onContextMenu } =
+    props;
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const handleClick = (event: ReactMouseEvent) => {
+    onThreadClick(event, threadRef);
+  };
+  const handleContextMenu = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+  };
+  const handleKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.target !== event.currentTarget) return;
+    if (
+      event.key === "F2" &&
+      !isRenaming &&
+      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      event.preventDefault();
+      onStartRename(threadRef, thread.title);
+      return;
+    }
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    onThreadActivate(threadRef);
+  };
+  const handleDoubleClick = (event: ReactMouseEvent) => {
+    if (
+      !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
+      isRenaming ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    if ((event.target as HTMLElement).closest("button, a, input")) return;
+    event.preventDefault();
+    onStartRename(threadRef, thread.title);
+  };
+  return { handleClick, handleContextMenu, handleKeyDown, handleDoubleClick };
+}
+
+function sortableItemProps(props: SidebarThreadRowProps) {
+  const sortable = props.sortable;
+  return sortable
+    ? {
+        ref: sortable.setNodeRef,
+        style: {
+          transform: props.followsGroupDrag
+            ? `translate3d(0, var(${SIDEBAR_GROUP_DRAG_OFFSET}, 0px), 0)`
+            : CSS.Translate.toString(sortable.transform),
+          transition: props.followsGroupDrag ? "none" : sortable.transition,
+          // A zero-height boundary also makes dnd-kit scale the source to
+          // zero. Only projected peers use scaleY as a visibility sentinel.
+          visibility:
+            !sortable.isDragging && !props.followsGroupDrag && sortable.transform?.scaleY === 0
+              ? ("hidden" as const)
+              : undefined,
+        },
+        ...sortable.listeners,
+      }
+    : { style: undefined };
+}
+
+function useRowPresentation(props: SidebarThreadRowProps, threadKey: string) {
+  const { thread } = props;
+  const gt = useGT();
+  const pendingSync = useAtomValue(
+    threadEnvironment.pendingSyncAtom(thread.environmentId),
+    (threads) => threads.has(thread.id),
+  );
+  const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
+  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
+  const { isUnread, status, isWoke, topStatus } = resolveSidebarThreadStatus(
+    thread,
+    lastVisitedAt,
+    props.wokeAt,
+    gt,
+  );
+  const accessibility = resolveSidebarRowAccessibility({
+    title: thread.title,
+    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
+    projectDisplayName: props.projectDisplayName,
+    isActive: props.isActive,
+  });
+
+  return { pendingSync, isUnread, status, isWoke, topStatus, accessibility };
+}
+
+function fixedCardHeightRem(props: SidebarThreadRowProps): number | null {
+  const { layout } = props;
+  const { titleLine, wraps, grows } = sidebarTitleLayout(layout);
+  if (grows) return null;
+  // A line carrying only optional badges can change height as the row comes into view.
+  for (const line of ["middle", "bottom"] as const) {
+    if (line === titleLine || layout.keepLines.includes(line) || layout[line].length === 0) {
+      continue;
+    }
+    if (
+      !layout[line].some(
+        ({ id }) => id === "time" || (id === "environment" && props.environmentLabel !== null),
+      )
+    ) {
+      return null;
+    }
+  }
+  return sidebarCardHeightRem({
+    middleFolds: layout.middle.length === 0,
+    bottomFolds: layout.bottom.length === 0,
+    titleLine,
+    reservesWrappedTitle: wraps,
+  });
+}
+
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
+  const lease = useSidebarRowSubscriptionLease(props.isActive);
+  const [focused, setFocused] = useState(false);
+  const height =
+    props.deferCard &&
+    !lease.leaseLiveStatus &&
+    !focused &&
+    !props.isRenaming &&
+    !props.sortable?.isDragging &&
+    props.sweepAction === null
+      ? fixedCardHeightRem(props)
+      : null;
+  if (height === null) {
+    return (
+      <MountedThreadRow
+        props={props}
+        lease={lease}
+        onFocusChange={props.deferCard ? setFocused : undefined}
+      />
+    );
+  }
+  return <OffscreenCard props={props} height={height} rowRef={lease.rowRef} />;
+});
+
+function OffscreenCard({
+  props,
+  height,
+  rowRef,
+}: {
+  props: SidebarThreadRowProps;
+  height: number;
+  rowRef: ReturnType<typeof useSidebarRowSubscriptionLease>["rowRef"];
+}) {
+  const { thread } = props;
+  const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const { accessibility } = useRowPresentation(props, threadKey);
+  const { handleClick, handleContextMenu, handleKeyDown, handleDoubleClick } = rowActivation(props);
+  return (
+    <li
+      data-thread-item={threadKey}
+      data-sidebar-section={props.section}
+      {...sortableItemProps(props)}
+      className="list-none py-0.5"
+    >
+      <div
+        ref={rowRef}
+        role="button"
+        tabIndex={0}
+        data-sidebar-row={threadKey}
+        data-sidebar-parent={props.navigationParent}
+        aria-label={accessibility.label}
+        aria-busy={thread.titleRegeneration != null || undefined}
+        data-testid="sidebar-row-card"
+        className="flex items-center px-2.5 text-sm text-sidebar-foreground"
+        style={{ height: `${height}rem` }}
+        onClick={handleClick}
+        onContextMenu={handleContextMenu}
+        onDoubleClick={handleDoubleClick}
+        onKeyDown={handleKeyDown}
+      >
+        <span className="truncate">{thread.title}</span>
+      </div>
+    </li>
+  );
+}
+
+function MountedThreadRow({
+  props,
+  lease,
+  onFocusChange,
+}: {
+  props: SidebarThreadRowProps;
+  onFocusChange: ((focused: boolean) => void) | undefined;
+  lease: ReturnType<typeof useSidebarRowSubscriptionLease>;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const {
     isRenaming,
     onCancelRename,
     onCommitRename,
-    onContextMenu,
     onFileDropThreads,
     onRenameTitleChange,
     onSettle,
     onActionSweepStart,
     onSnooze,
-    onStartRename,
     onThreadActivate,
-    onThreadClick,
     onUnsettle,
     onUnsnooze,
     onUnpin,
@@ -1051,13 +1251,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     thread.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const pendingSync = useAtomValue(
-    threadEnvironment.pendingSyncAtom(thread.environmentId),
-    (threads) => threads.has(thread.id),
+  const { leaseLiveStatus: leased, rowRef: leaseRowRef } = lease;
+  const { pendingSync, isUnread, status, isWoke, topStatus, accessibility } = useRowPresentation(
+    props,
+    threadKey,
   );
-  const { leaseLiveStatus: leased, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(
-    props.isActive,
-  );
+  const { handleClick, handleContextMenu, handleKeyDown, handleDoubleClick } = rowActivation(props);
+  const sortable = props.sortable;
+  const sortableRootProps = sortableItemProps(props);
   // A preview row draws from its thread alone: its sample checkouts and links don't exist.
   const leaseLiveStatus = leased && !props.preview;
   const { revealRef } = props;
@@ -1071,8 +1272,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     };
   };
   const isRegeneratingTitle = thread.titleRegeneration != null;
-  const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
-  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
   const openPrLink = useOpenPrLink();
   const runningTerminalIds = useThreadRunningTerminalIds({
@@ -1122,12 +1321,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const { isUnread, status, isWoke, topStatus } = resolveSidebarThreadStatus(
-    thread,
-    lastVisitedAt,
-    props.wokeAt,
-    gt,
-  );
   const shouldRecede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -1180,45 +1373,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
-  const handleClick = (event: ReactMouseEvent) => {
-    onThreadClick(event, threadRef);
-  };
   const wokeAt = isWoke ? props.wokeAt : null;
   const handleDismissWoke = wokeAt === null ? null : () => onAcknowledgeWoke(threadRef, wokeAt);
-  const handleContextMenu = (event: ReactMouseEvent) => {
-    event.preventDefault();
-    onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
-  };
-  const handleKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.target !== event.currentTarget) return;
-    if (
-      event.key === "F2" &&
-      !isRenaming &&
-      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
-    ) {
-      event.preventDefault();
-      onStartRename(threadRef, thread.title);
-      return;
-    }
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    onThreadActivate(threadRef);
-  };
-  const handleDoubleClick = (event: ReactMouseEvent) => {
-    if (
-      !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
-      isRenaming ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
-      return;
-    }
-    if ((event.target as HTMLElement).closest("button, a, input")) return;
-    event.preventDefault();
-    onStartRename(threadRef, thread.title);
-  };
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const fileDropHandlers = onFileDropThreads
     ? makeWorkspaceFileDropHandlers({
@@ -1325,25 +1481,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
-  const sortable = props.sortable;
-  const sortableRootProps = sortable
-    ? {
-        ref: sortable.setNodeRef,
-        style: {
-          transform: props.followsGroupDrag
-            ? `translate3d(0, var(${SIDEBAR_GROUP_DRAG_OFFSET}, 0px), 0)`
-            : CSS.Translate.toString(sortable.transform),
-          transition: props.followsGroupDrag ? "none" : sortable.transition,
-          // A zero-height boundary also makes dnd-kit scale the source to
-          // zero. Only projected peers use scaleY as a visibility sentinel.
-          visibility:
-            !sortable.isDragging && !props.followsGroupDrag && sortable.transform?.scaleY === 0
-              ? ("hidden" as const)
-              : undefined,
-        },
-        ...sortable.listeners,
-      }
-    : { style: undefined };
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -1359,27 +1496,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
-  const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
-    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
-    projectDisplayName: props.projectDisplayName,
-    isActive: props.isActive,
-  });
-
   // A spacer on the title's line takes the free space, so the title keeps its natural width.
+  const { titleLine, wraps, grows } = sidebarTitleLayout(props.layout);
   const titleStretches =
-    variant !== "card" ||
-    !(["top", "middle", "bottom"] as const).some(
-      (line) =>
-        props.layout[line].some((token) => token.id === "title") &&
-        props.layout[line].some((token) => token.id === "spacer"),
-    );
-  // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
-  const titleWraps =
-    variant === "card" &&
-    (["top", "middle", "bottom"] as const).some((line) =>
-      props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
-    );
+    variant !== "card" || !props.layout[titleLine].some((token) => token.id === "spacer");
+  const titleWraps = variant === "card" && wraps;
+  const titleGrows = variant === "card" && grows;
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1753,13 +1875,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       .filter((item) => item.node !== null)
       .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
   };
-  const titleLine =
-    (["top", "middle", "bottom"] as const).find((line) =>
-      props.layout[line].some((token) => token.id === "title"),
-    ) ?? "middle";
-  // Under Fit, a wrapped title takes a second line only when it needs one. Same height reserves it,
-  // and so does the top line, where hover controls narrow the title and would make it rewrap.
-  const titleGrows = titleWraps && titleLine !== "top" && props.layout.keepLines.length === 0;
   const inFolderVariant = variant !== "card" && variant !== "slim";
   // Folder and outline rows sit under a heading and draw the title themselves: the title's line
   // keeps its other items, and every other line joins one line under it.
@@ -2172,10 +2287,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       data-sidebar-section={props.section}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
+      onFocusCapture={onFocusChange && (() => onFocusChange(true))}
+      onBlurCapture={onFocusChange && (() => onFocusChange(false))}
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto]",
+        "list-none py-0.5",
+        // WebKit stalls on fast scrolls when it skips card layout as rows mount and unmount.
+        !isTauri && "[content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-5",
       )}
@@ -2354,7 +2473,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </ThreadHoverCardTrigger>
     </li>
   );
-});
+}
 
 const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });

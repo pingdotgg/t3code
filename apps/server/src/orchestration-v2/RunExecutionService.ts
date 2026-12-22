@@ -56,7 +56,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+import { mayEmbedImages, readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -1866,7 +1866,8 @@ export const layer: Layer.Layer<
             event.type === "message.updated" &&
             event.message.role === "assistant" &&
             !event.message.streaming &&
-            event.message.mediaSizes === undefined
+            event.message.mediaSizes === undefined &&
+            mayEmbedImages(event.message.text)
           ) {
             const mediaSizes = yield* readMediaSizes(event.message.text, input.checkpointScope.cwd);
             return mediaSizes === undefined
@@ -1877,7 +1878,8 @@ export const layer: Layer.Layer<
             event.type === "turn_item.updated" &&
             event.turnItem.type === "assistant_message" &&
             !event.turnItem.streaming &&
-            event.turnItem.mediaSizes === undefined
+            event.turnItem.mediaSizes === undefined &&
+            mayEmbedImages(event.turnItem.text)
           ) {
             const mediaSizes = yield* readMediaSizes(
               event.turnItem.text,

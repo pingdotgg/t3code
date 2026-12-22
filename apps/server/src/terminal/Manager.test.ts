@@ -428,6 +428,13 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
   }
 });
 
+it("keeps the parser state when a bounded snapshot cuts through a multi-chunk OSC", () => {
+  const text = "log ".repeat(20_000) + "\u001b]0;" + "x".repeat(60_000) + "\u0007你好";
+  const history = new TerminalManager.BoundedTerminalHistory(5_000, text);
+  expect(retainedTerminalHistory(history.valueForSnapshot(16), 16)).toBe("你好");
+  expect(history.value()).toBe(text);
+});
+
 it("resends a stripped query without the controls history already ran", () => {
   const omitted: string[] = [];
   expect(TerminalManager.sanitizeTerminalHistoryChunk("", "a\u001b[6\nnb", omitted)).toEqual({

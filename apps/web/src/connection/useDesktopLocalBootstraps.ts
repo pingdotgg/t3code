@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { DesktopEnvironmentBootstrap } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { isElectron } from "../env";
 import { readDesktopSecondaryBootstraps } from "./desktopLocal";
 
 const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2_000;
@@ -13,6 +14,7 @@ const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2_000;
  * nothing changed, so an unchanged poll notifies no one.
  */
 const desktopLocalBootstrapsAtom = Atom.make((get) => {
+  if (!isElectron) return readDesktopSecondaryBootstraps();
   const interval = setInterval(
     () => get.setSelf(readDesktopSecondaryBootstraps()),
     DESKTOP_LOCAL_BOOTSTRAP_POLL_MS,

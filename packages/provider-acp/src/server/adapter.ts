@@ -126,6 +126,7 @@ import {
   type AcpPermissionRequest,
   type AcpPlanUpdate,
   type AcpAgentTerminalState,
+  type AcpAgentTerminalUpdate,
   type AcpSessionModeState,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
@@ -300,6 +301,7 @@ export interface AcpAdapterRuntimeInput {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly resumeSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
+  readonly projectSessionEvents?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
   readonly clientCapabilities: EffectAcpSchema.InitializeRequest["clientCapabilities"];
   readonly clientInfo: AcpSessionRuntime.AcpSessionRuntimeOptions["clientInfo"];
@@ -4172,6 +4174,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : { processEnvironment: mcpContext.processEnvironment }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: flavor.interruptPromptOnCancel ?? false,
+            projectSessionEvents: flavor.onSessionEvent !== undefined,
             clientCapabilities: {
               fs: {
                 readTextFile: flavor.clientFileSystem !== undefined,
@@ -4650,7 +4653,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const segment = textStreamFor(context, kind).current;
           if (segment === null) return;
           if (!segment.emitted) return yield* emitTextSegment(context, kind, false);
-          if (segment.dirty) return;
           segment.dirty = true;
           yield* emitTextSegment(context, kind, false, segment).pipe(
             Effect.delay(ACP_TEXT_FLUSH_INTERVAL),
@@ -4788,9 +4790,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const applySteerBoundaryUpdate = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           notification: EffectAcpSchema.SessionNotification,
+          boundary: AcpPromptSteerBoundary,
         ) {
-          const boundary = context.steerBoundary;
-          if (boundary === undefined) return;
           const update = notification.update;
           const isKnownToolCall =
             (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
@@ -4923,7 +4924,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           if (text.length === 0) return;
           for (const other of ["user", "reasoning", "assistant"] as const) {
-            if (other !== kind) yield* closeTextStream(context, other);
+            if (other !== kind && textStreamFor(context, other).current !== null) {
+              yield* closeTextStream(context, other);
+            }
           }
           const stream = textStreamFor(context, kind);
           const sourceMessageId = messageId || null;
@@ -4943,7 +4946,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             segment.sourceMessageId = sourceMessageId;
           }
           segment.text += text;
-          yield* publishTextSegment(context, kind);
+          if (!segment.dirty) yield* publishTextSegment(context, kind);
         });
 
         const replaceText = Effect.fnUntraced(function* (
@@ -4953,7 +4956,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           messageId: string,
         ) {
           for (const other of ["user", "reasoning", "assistant"] as const) {
-            if (other !== kind) yield* closeTextStream(context, other);
+            if (other !== kind && textStreamFor(context, other).current !== null) {
+              yield* closeTextStream(context, other);
+            }
           }
           let segment = textStreamFor(context, kind).current;
           if (segment?.sourceMessageId !== messageId) {
@@ -4961,7 +4966,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             segment = yield* openTextSegment(context, kind, messageId);
           }
           segment.text = text;
-          yield* publishTextSegment(context, kind);
+          if (!segment.dirty) yield* publishTextSegment(context, kind);
         });
 
         const emitSubagentAssistant = Effect.fnUntraced(function* (
@@ -6349,8 +6354,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           notification: EffectAcpSchema.SessionNotification,
           context: ActiveAcpTurn | null,
         ): Effect.fn.Return<boolean> {
-          if (!followsAgentWorkState || flavor.extractSubagentSessionEvent === undefined)
-            return false;
+          if (!flavor.extractSubagentSessionEvent) return false;
           const root = yield* Ref.get(activeSessionId);
           const extracted = flavor.extractSubagentSessionEvent(notification);
           // A message delegates only to an announced child, from its announced parent. Agents
@@ -7995,16 +7999,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Output and replays for a detached command land on its row, not in the wake buffer.
         const projectDetachedBackgroundCommand = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
-          active: ActiveAcpTurn | null,
+          toolCallId: string,
         ) {
-          const update = notification.update;
-          if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
-            return false;
-          }
-          if (active?.finalized === false && active.tools.has(update.toolCallId)) return false;
           if (notification.sessionId !== (yield* Ref.get(activeSessionId))) return false;
           const owner = [...(yield* Ref.get(detachedBackgroundCommands)).values()].find(
-            (turn) => turn.tools.get(update.toolCallId)?.backgroundCommandTaskId !== undefined,
+            (turn) => turn.tools.get(toolCallId)?.backgroundCommandTaskId !== undefined,
           );
           if (owner === undefined) return false;
           for (const event of parseSessionUpdateEvent(notification).events) {
@@ -8211,23 +8210,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) => Effect.Effect<boolean> = () => Effect.succeed(false);
 
         const projectAgentTerminalUpdate = Effect.fnUntraced(function* (
-          notification: EffectAcpSchema.SessionNotification,
+          sessionId: string,
+          update: AcpAgentTerminalUpdate,
           context: ActiveAcpTurn | null,
         ) {
-          const update = notification.update;
-          if (
-            update.sessionUpdate !== "terminal_update" &&
-            update.sessionUpdate !== "terminal_output_chunk"
-          ) {
-            return false;
-          }
-          const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
+          const terminalKey = sessionScopedId(sessionId, update.terminalId);
           const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
           agentTerminalsById.set(terminalKey, next);
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
-            yield* refreshSettledBackgroundRoster(notification.sessionId);
+            yield* refreshSettledBackgroundRoster(sessionId);
           }
-          if (context === null || notification.sessionId !== context.nativeThreadId) return true;
+          if (context === null || sessionId !== context.nativeThreadId) return;
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)
@@ -8265,7 +8258,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             );
           }
-          return true;
         });
 
         const idleErrorFailure = (error: EffectAcpSchema.PromptResponse["error"]) =>
@@ -8484,24 +8476,35 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (yield* Ref.get(stoppedRunQuarantine))
           )
             return;
-          yield* projectExtractedContextUsage(notification, true);
-          if (yield* projectAgentTerminalUpdate(notification, context)) return;
-          if (yield* projectDetachedBackgroundCommand(notification, context)) return;
+          if (flavor.extractContextUsage) yield* projectExtractedContextUsage(notification, true);
           if (
-            context !== null &&
-            (yield* projectDetachedUnawaitedTool(notification, context)).projected
+            update.sessionUpdate === "terminal_update" ||
+            update.sessionUpdate === "terminal_output_chunk"
           ) {
-            // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
-            if (
-              context.finalized &&
-              context.finalizedStatus === "completed" &&
-              postSettleContinuationEnabled &&
-              (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
-              acpPostSettleContinuationOfferEvidence(notification, flavor)
-            ) {
-              yield* offerContinuationRun(notification.sessionId);
-            }
+            yield* projectAgentTerminalUpdate(notification.sessionId, update, context);
             return;
+          }
+          if (
+            (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+            (context === null || context.finalized || !context.tools.has(update.toolCallId))
+          ) {
+            if (yield* projectDetachedBackgroundCommand(notification, update.toolCallId)) return;
+            if (
+              context !== null &&
+              (yield* projectDetachedUnawaitedTool(notification, context)).projected
+            ) {
+              // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
+              if (
+                context.finalized &&
+                context.finalizedStatus === "completed" &&
+                postSettleContinuationEnabled &&
+                (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
+                acpPostSettleContinuationOfferEvidence(notification, flavor)
+              ) {
+                yield* offerContinuationRun(notification.sessionId);
+              }
+              return;
+            }
           }
           if (flavor.replyEndsWithUsageUpdate === true) {
             if (context === null) {
@@ -8543,9 +8546,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (
               context !== null &&
               !context.finalized &&
-              context.nativeThreadId === notification.sessionId
+              context.nativeThreadId === notification.sessionId &&
+              context.steerBoundary !== undefined
             ) {
-              yield* applySteerBoundaryUpdate(context, notification);
+              yield* applySteerBoundaryUpdate(context, notification, context.steerBoundary);
             }
             const stateEvent = parseSessionUpdateEvent(notification).events.find(
               (event) => event._tag === "UsageUpdated" || event._tag === "SessionInfoUpdated",
@@ -8573,7 +8577,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* publishProviderThreadState(notification.sessionId, context);
             return;
           }
-          if (yield* followNativeChild(notification, context)) return;
+          if (followsAgentWorkState && (yield* followNativeChild(notification, context))) return;
           if (
             followsAgentWorkState &&
             !(yield* Ref.get(stoppedRunQuarantine)) &&
@@ -8809,6 +8813,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return;
           }
           if (
+            context.providerRetry !== undefined &&
             update.sessionUpdate !== "tool_call_update" &&
             update.sessionUpdate !== "plan" &&
             update.sessionUpdate !== "plan_update" &&
@@ -8817,7 +8822,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             yield* emitProviderRetry(context, "completed");
           }
-          yield* applySteerBoundaryUpdate(context, notification);
+          if (context.steerBoundary !== undefined)
+            yield* applySteerBoundaryUpdate(context, notification, context.steerBoundary);
           if (
             context.outgoingPrompt !== undefined &&
             (update.sessionUpdate === "user_message" ||
@@ -9794,9 +9800,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // that arrive before they would honor a cancel.
         const markPromptStarted = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
+          promptStarts: NonNullable<AcpAdapterFlavor["cancelAfterPromptStarts"]>["isStart"],
         ) {
-          const promptStarts = flavor.cancelAfterPromptStarts?.isStart;
-          if (promptStarts === undefined) return;
           const context = yield* Ref.get(activeTurn);
           if (context === null || context.nativeThreadId !== notification.sessionId) return;
           if (!(yield* Deferred.isDone(context.promptDispatched))) return;
@@ -9877,7 +9882,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (injectedSteerId !== undefined) {
                 yield* Deferred.succeed(steerInjection(injectedSteerId), undefined);
               }
-              yield* markPromptStarted(rawNotification);
+              if (flavor.cancelAfterPromptStarts) {
+                yield* markPromptStarted(rawNotification, flavor.cancelAfterPromptStarts.isStart);
+              }
               const embedded = embeddedTerminalIdsFromSessionUpdate(rawNotification);
               if (embedded !== undefined) {
                 rememberEmbeddedTerminals({

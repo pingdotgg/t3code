@@ -559,7 +559,23 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
+    worker: {
+      format: "es",
+      plugins: () => [wholeCjkFontsOnlyPlugin()],
+      // WebKit runs the diff worker entry twice if the lazy highlighter imports it for shared code.
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: "diff-worker-handlers",
+                test: /@pierre[/\\]diffs[/\\]dist[/\\]worker[/\\]workerHandlers-/,
+              },
+            ],
+          },
+        },
+      },
+    },
     test: {
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),

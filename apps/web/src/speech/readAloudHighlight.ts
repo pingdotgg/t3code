@@ -120,15 +120,12 @@ export function readAloudHighlightRoot(id: string) {
       // Thread find paints over read aloud where they overlap.
       highlights.block.priority = -2;
       highlights.word.priority = -1;
-      CSS.highlights.set(BLOCK_HIGHLIGHT, highlights.block);
-      CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
-      CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
       readAloudController.subscribeHighlight(paint);
       readAloudController.subscribe(markReading);
       markReading();
     }
     roots.set(id, element);
-    paint();
+    if (readAloudController.getHighlight()?.id === id) paint();
     return () => {
       if (roots.get(id) === element) roots.delete(id);
     };
@@ -168,10 +165,20 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
 /** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
 function markReading() {
   const { status } = readAloudController.getSnapshot();
-  document.documentElement.toggleAttribute(
-    HIGHLIGHT_MARKER,
-    status !== "idle" && status !== "error",
-  );
+  const active = status !== "idle" && status !== "error";
+  const root = document.documentElement;
+  if (!highlights || active === root.hasAttribute(HIGHLIGHT_MARKER)) return;
+  root.toggleAttribute(HIGHLIGHT_MARKER, active);
+  // Even an empty registered highlight makes WebKit resolve its style on every text paint.
+  if (active) {
+    CSS.highlights.set(BLOCK_HIGHLIGHT, highlights.block);
+    CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
+    CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
+  } else {
+    CSS.highlights.delete(BLOCK_HIGHLIGHT);
+    CSS.highlights.delete(WORD_HIGHLIGHT);
+    CSS.highlights.delete(HOVER_HIGHLIGHT);
+  }
 }
 
 function paint() {

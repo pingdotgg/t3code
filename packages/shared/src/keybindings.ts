@@ -530,18 +530,18 @@ function groupByCommand(
 }
 
 // Group by modifiers only: resolveEventKeys can match one event to distinct key strings (e.g. "ü"/"[", "!"/"1").
-function shortcutModifierKey(shortcut: KeybindingShortcut, isMac: boolean): string {
+export function shortcutModifierKey(shortcut: KeybindingShortcut, isMac: boolean): number {
   const meta = shortcut.metaKey || (isMac && shortcut.modKey);
   const ctrl = shortcut.ctrlKey || (!isMac && shortcut.modKey);
-  return `${meta ? 1 : 0}|${ctrl ? 1 : 0}|${shortcut.shiftKey ? 1 : 0}|${shortcut.altKey ? 1 : 0}`;
+  return (meta ? 1 : 0) | (ctrl ? 2 : 0) | (shortcut.shiftKey ? 4 : 0) | (shortcut.altKey ? 8 : 0);
 }
 
 function groupByShortcutModifiers(
   bindings: ReadonlyArray<ResolvedKeybindingRule>,
   isMac: boolean,
   composerRequiresModifier: boolean,
-): Map<string, Array<ResolvedKeybindingRule>> {
-  const grouped = new Map<string, Array<ResolvedKeybindingRule>>();
+): Map<number, Array<ResolvedKeybindingRule>> {
+  const grouped = new Map<number, Array<ResolvedKeybindingRule>>();
   for (const binding of bindings) {
     const modifiers = shortcutModifierKey(
       resolveShortcutForComposerModifier(binding, composerRequiresModifier),
@@ -557,9 +557,9 @@ function groupByShortcutModifiers(
   return grouped;
 }
 
-function sameGroupedRules(
-  left: ReadonlyMap<string, ReadonlyArray<ResolvedKeybindingRule>>,
-  right: ReadonlyMap<string, ReadonlyArray<ResolvedKeybindingRule>>,
+function sameGroupedRules<Key>(
+  left: ReadonlyMap<Key, ReadonlyArray<ResolvedKeybindingRule>>,
+  right: ReadonlyMap<Key, ReadonlyArray<ResolvedKeybindingRule>>,
 ): boolean {
   if (left.size !== right.size) return false;
   for (const [key, leftEntries] of left) {
