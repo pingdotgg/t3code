@@ -1425,9 +1425,15 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
                   words: [],
                 };
               }
-              // An IME can place the caret inside the text it is still converting.
+              // An IME can place its caret inside the insertion. With repeated text, ProseMirror
+              // can attribute a deletion to the identical suffix, which hasn't actually changed.
               const insertedTo =
-                range.insertedTo === null ? right : tr.mapping.map(range.insertedTo);
+                range.insertedTo === null
+                  ? right
+                  : Math.min(
+                      tr.mapping.map(range.insertedTo),
+                      range.insertedTo + tr.doc.content.size - tr.before.content.size,
+                    );
               return { ...range, from, to, insertedTo: insertedTo > to ? insertedTo : null };
             });
           },
@@ -1606,12 +1612,14 @@ function attachVoiceLivePreview(
     const ranges = voiceLivePreviewPluginKey.getState(editor.state);
     const last = ranges?.at(-1);
     const { anchors, recording, setAnchors } = readVoicePreview(ownerKey);
+    // A composition can still change after Stop or blur. Keep updating its one pending split.
+    const pendingSplit = ranges && anchors.length > ranges.length;
     const inserted = last?.insertedTo;
     const continuedTyping =
       transaction.docChanged &&
       last &&
       ((selection.$head.parentOffset === 0 && !selection.$head.sameParent(doc.resolve(last.to))) ||
-        (recording && inserted != null)) &&
+        ((recording || pendingSplit) && inserted != null)) &&
       !isPasteTransaction(transaction) &&
       !isHistoryTransaction(transaction);
     const moved =
@@ -1619,7 +1627,7 @@ function attachVoiceLivePreview(
         (editor.view.composing && inserted != null)) &&
       (continuedTyping ||
         (!transaction.docChanged && transaction.selectionSet && !editor.view.composing)) &&
-      editor.view.hasFocus();
+      (editor.view.hasFocus() || pendingSplit);
     if (!moved && (!transaction.docChanged || !ranges)) return;
     if (!anchors.length || !setAnchors) return;
     const draft = voiceDraft(editor.state);
@@ -1638,8 +1646,7 @@ function attachVoiceLivePreview(
         edited: range.edited,
       };
     });
-    // Until composition ends, all preedit updates share a single unrendered split.
-    if (ranges && next.length > ranges.length) next.pop();
+    if (pendingSplit) next.pop();
     if (moved || last?.edited) {
       const offset = offsetAt(inserted ?? selection.head);
       const words = ranges
