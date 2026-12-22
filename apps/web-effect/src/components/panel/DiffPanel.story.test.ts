@@ -180,6 +180,8 @@ it("a lazy diff reads the first patches, then the next ones as the list nears it
     path,
     previousPath: null,
     reviewChangeType: "",
+    additions: 1,
+    deletions: 0,
   });
   const paths = () =>
     (argsOf(s, "patches") as ReadonlyArray<{ readonly path: string }>).map(({ path }) => path);
