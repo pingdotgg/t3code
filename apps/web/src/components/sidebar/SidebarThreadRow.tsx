@@ -2356,7 +2356,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
 });
 
-const scrollHighlightedResultIntoView = (node: HTMLElement | null) => {
+const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });
 };
 
@@ -2375,7 +2375,6 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   isRouteActive: boolean;
   resultId: string;
   resultIndex: number;
-  resultCount: number;
   searchMatch: EnvironmentThreadSearchMatch | null;
   searchQuery: string;
   /** The query `searchMatch` was found for, which lags `searchQuery` while a search runs. */
@@ -2464,9 +2463,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     addFolders: () => {},
   });
   return (
-    <div
+    <li
       ref={props.scrollIntoView ? scrollHighlightedResultIntoView : undefined}
       role="presentation"
+      className="list-none"
       {...fileDropHandlers}
     >
       <ThreadHoverCardTrigger
@@ -2496,9 +2496,6 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             role="option"
             tabIndex={-1}
             aria-selected={props.isHighlighted}
-            // Only the rows near the viewport are mounted, so each says where it is in the whole list.
-            aria-posinset={props.resultIndex + 1}
-            aria-setsize={props.resultCount}
             aria-current={accessibility.current}
             aria-describedby={`${props.resultId}-pr`}
             aria-label={accessibility.label}
@@ -2591,6 +2588,6 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           ) : null}
         </span>
       </ThreadHoverCardTrigger>
-    </div>
+    </li>
   );
 });

@@ -703,100 +703,53 @@ describe("sidebar render isolation", () => {
     await expect.element(row(2)).toHaveAttribute("aria-current", "page");
   });
 
-  it("only re-renders the search results near the viewport whose content changes", async () => {
-    // Keep visibility subscriptions fixed while counting query and highlight renders.
+  it("only re-renders the search results whose highlight changes", async () => {
+    // Keep visibility subscriptions fixed while counting highlight-driven renders.
     using _observer = stubGlobal("IntersectionObserver", undefined);
-    using fixture = searchFixture(80);
-    await using screen = await render(fixture.ui);
-    const search = screen.getByRole("combobox", { name: "Search threads" });
-    const result = (index: number) =>
-      screen
-        .getByRole("listbox", { name: "Thread search results" })
-        .getByRole("option", { name: `Thread ${index}, active`, exact: true });
-    await userEvent.fill(search, "Thr");
-    await expect.element(result(0)).toHaveAttribute("aria-selected", "true");
-
-    const rendersOf = (from: number, to: number) => {
-      const ids = new Set(fixture.threads.slice(from, to).map((thread) => thread.id));
-      return vi
-        .mocked(useThreadRunningTerminalIds)
-        .mock.calls.filter(([ref]) => ref.threadId !== null && ids.has(ref.threadId)).length;
-    };
-    vi.mocked(useThreadRunningTerminalIds).mockClear();
-    await userEvent.fill(search, "Thread");
-    await vi.waitFor(() => expect(rendersOf(0, 1)).toBeGreaterThan(0));
-    // The title limit lists the first 50 threads, and the viewport holds about 20.
-    expect(rendersOf(40, 50), "redundant offscreen search result renders while typing").toBe(0);
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const threads = Array.from({ length: 6 }, (_, index) => threadShell(activeProject.id, index));
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "Thread");
+    const results = screen
+      .getByRole("listbox", { name: "Thread search results" })
+      .getByRole("option");
+    await expect.element(results).toHaveLength(6);
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
 
     vi.mocked(useThreadRunningTerminalIds).mockClear();
     await userEvent.keyboard("{ArrowDown}");
-    await expect.element(result(1)).toHaveAttribute("aria-selected", "true");
-    await userEvent.hover(result(2));
-    await expect.element(result(2)).toHaveAttribute("aria-selected", "true");
+    await expect.element(results.nth(1)).toHaveAttribute("aria-selected", "true");
+    await userEvent.hover(results.nth(2));
+    await expect.element(results.nth(2)).toHaveAttribute("aria-selected", "true");
+    const untouched = new Set(threads.slice(3).map((thread) => thread.id));
     expect(
-      rendersOf(3, 50),
+      vi
+        .mocked(useThreadRunningTerminalIds)
+        .mock.calls.filter(([ref]) => ref.threadId !== null && untouched.has(ref.threadId)).length,
       "redundant search result renders while the highlight moved between other rows",
     ).toBe(0);
-  });
 
-  it("keeps the highlighted search result mounted and scrolls to it from the keyboard", async () => {
-    using fixture = searchFixture(80);
-    await using screen = await render(fixture.ui);
-    const search = screen.getByRole("combobox", { name: "Search threads" });
-    const active = () =>
-      document.getElementById(search.element().getAttribute("aria-activedescendant") ?? "");
-    const expectActiveInView = (position: number) =>
-      vi.waitFor(() => {
-        const row = active();
-        expect(row?.getAttribute("aria-posinset")).toBe(String(position));
-        const box = row!.getBoundingClientRect();
-        const view = row!.closest('[data-slot="scroll-area-viewport"]')!.getBoundingClientRect();
-        expect(box.top).toBeGreaterThanOrEqual(view.top - 1);
-        expect(box.bottom).toBeLessThanOrEqual(view.bottom + 1);
-      });
-    await userEvent.fill(search, "Thread");
-    await expectActiveInView(1);
-    await userEvent.keyboard("{ArrowUp}");
-    await expectActiveInView(50);
-    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
-    await expectActiveInView(48);
-
-    const viewport = active()!.closest('[data-slot="scroll-area-viewport"]')!;
-    viewport.scrollTop = 0;
-    await expect
-      .element(screen.getByRole("option", { name: "Thread 0, active", exact: true }))
-      .toBeInViewport();
-    expect(active()?.getAttribute("aria-posinset")).toBe("48");
-    expect(viewport.scrollTop).toBe(0);
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
-    await expectActiveInView(1);
+    vi.mocked(useQuietThreadShells).mockClear();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(results.nth(3)).toHaveAttribute("aria-selected", "true");
+    expect(useQuietThreadShells, "sidebar renders while the highlight moved").toHaveBeenCalledTimes(
+      0,
+    );
   });
 });
-
-/** Mocks `count` equally ranked threads, with the app's styles so the sidebar scrolls. */
-function searchFixture(count: number) {
-  const stack = new DisposableStack();
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  stack.defer(() => style.remove());
-  const activeProject = project("active");
-  const threads = Array.from({ length: count }, (_, index) => threadShell(activeProject.id, index));
-  vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
-  vi.mocked(useProjects).mockReturnValue([activeProject]);
-  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-  stack.defer(() => {
-    vi.mocked(useNowMinute).mockReset();
-    vi.mocked(useProjects).mockReset();
-    vi.mocked(useQuietThreadShells).mockReset();
-  });
-  const ui = (
-    <SidebarProvider className="h-svh">
-      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-    </SidebarProvider>
-  );
-  return { threads, ui, [Symbol.dispose]: () => stack.dispose() };
-}
 
 describe("sidebar settle sweep", () => {
   // regression: #53960 dragging off the Settle button into the chat pane settled every row the cursor's y crossed
