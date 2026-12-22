@@ -82,6 +82,11 @@ export class Connection implements Socket.WebSocketLike {
   ): void {
     const entries = this.#listeners.get(type) ?? [];
     if (entries.some((entry) => entry.listener === listener)) return;
+    // A socket opened before JS started can report "open" before its caller listens.
+    if (type === "open" && this.readyState === Connection.OPEN) {
+      queueMicrotask(() => listener({ type: "open" }));
+      return;
+    }
     entries.push({ listener, once: options?.once === true });
     this.#listeners.set(type, entries);
   }

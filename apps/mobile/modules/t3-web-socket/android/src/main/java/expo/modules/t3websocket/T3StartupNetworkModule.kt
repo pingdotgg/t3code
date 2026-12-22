@@ -10,11 +10,11 @@ class T3StartupNetworkModule : Module() {
     Name("T3StartupNetwork")
 
     Function("takePrefetchedGetSync") { url: String ->
-      T3StartupPrefetch.takeIfReady(url)?.toRecord()
+      T3StartupPrefetch.takeIfReady(url)
     }
 
     AsyncFunction("takePrefetchedGet") { url: String, promise: Promise ->
-      T3StartupPrefetch.take(url) { response -> promise.resolve(response?.toRecord()) }
+      T3StartupPrefetch.take(url) { response -> promise.resolve(response) }
     }
   }
 }

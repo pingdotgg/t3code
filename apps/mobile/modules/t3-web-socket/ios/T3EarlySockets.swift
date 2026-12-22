@@ -14,6 +14,7 @@ final class T3EarlySockets {
 
   private struct Pending {
     let url: String
+    let environmentId: String
     let authorization: String
     let task: URLSessionWebSocketTask
   }
@@ -24,15 +25,21 @@ final class T3EarlySockets {
   private var dialed: [String] = []
   private var pending: [Pending] = []
 
-  private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
-
-  func start() {
+  /// The descriptors to fetch before the last launch's sockets can open.
+  func start() -> [String] {
     lock.withLock {
-      guard startedAt == nil else { return }
-      startedAt = now
+      guard startedAt == nil else { return [] }
+      startedAt = T3StartupPrefetch.now
       saved = (UserDefaults.standard.stringArray(forKey: Self.urlsKey) ?? []).compactMap(URL.init(string:))
       // This launch records its own list.
       UserDefaults.standard.removeObject(forKey: Self.urlsKey)
+      return saved.compactMap { url in
+        var descriptor = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        descriptor?.scheme = url.scheme == "wss" ? "https" : "http"
+        descriptor?.path = "/.well-known/t3/environment"
+        descriptor?.query = nil
+        return descriptor?.string
+      }
     }
   }
 
@@ -51,19 +58,22 @@ final class T3EarlySockets {
   private func open(_ url: URL, environmentId: String) {
     guard let request = T3SavedConnection.upgradeRequest(url: url, environmentId: environmentId) else { return }
     let task = lock.withLock { () -> URLSessionWebSocketTask? in
-      // JS dialed first.
-      guard !dialed.contains(url.absoluteString) else { return nil }
+      // JS dialed first, or another route to this environment answered first.
+      guard !dialed.contains(url.absoluteString), !pending.contains(where: { $0.environmentId == environmentId })
+      else { return nil }
       let task = T3SocketSession.shared.makeTask(with: request)
       pending.append(
         Pending(
           url: url.absoluteString,
+          environmentId: environmentId,
           authorization: request.value(forHTTPHeaderField: "authorization") ?? "",
           task: task
         ))
+      // Before the lock opens: `claim` passes over a task that is not running, and nothing would close it.
+      task.resume()
       return task
     }
     guard let task else { return }
-    task.resume()
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.claimWindow) { [weak self] in
       guard let self else { return }
       let unclaimed = self.lock.withLock { () -> Bool in
@@ -82,14 +92,17 @@ final class T3EarlySockets {
     else { return nil }
     return lock.withLock {
       let url = url.absoluteString
-      if let startedAt, now - startedAt < Self.claimWindow, dialed.count < Self.maxUrls, !dialed.contains(url) {
+      // JS runs first only in a background launch, and has connected by the time a scene does.
+      let startedAt = self.startedAt ?? T3StartupPrefetch.now
+      self.startedAt = startedAt
+      if T3StartupPrefetch.now - startedAt < Self.claimWindow, dialed.count < Self.maxUrls, !dialed.contains(url) {
         dialed.append(url)
         UserDefaults.standard.set(dialed, forKey: Self.urlsKey)
       }
       guard let index = pending.firstIndex(where: { $0.url == url && $0.authorization == authorization })
       else { return nil }
       let task = pending.remove(at: index).task
-      return task.state == .running ? task : nil
+      return task.state == .running && task.closeCode == .invalid ? task : nil
     }
   }
 }

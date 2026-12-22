@@ -9,10 +9,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
-internal class PrefetchedResponse(val status: Int, val body: String, val contentType: String) {
-  fun toRecord(): Map<String, Any> = mapOf("status" to status, "body" to body, "contentType" to contentType)
-}
-
 /**
  * Fetches `/.well-known/t3/environment` while the app starts, for the descriptor URLs JS asked
  * for early in the last launch, so JS does not wait a round trip for them. The URLs hold no
@@ -26,11 +22,13 @@ internal object T3StartupPrefetch {
   private const val RESPONSE_TTL_MS = 5_000L
   private const val REMEMBER_WINDOW_MS = 10_000L
 
-  private class Entry(val startedAtMs: Long, val response: CompletableFuture<PrefetchedResponse?>)
+  private class Entry(val startedAtMs: Long, val response: CompletableFuture<String?>)
 
   private val entries = ConcurrentHashMap<String, Entry>()
   private val requested = LinkedHashSet<String>()
+
   @Volatile private var preferences: SharedPreferences? = null
+
   @Volatile private var startedAtMs = 0L
   private val executor = Executors.newCachedThreadPool { runnable ->
     Thread(runnable, "t3-startup-prefetch").apply { isDaemon = true }
@@ -50,7 +48,7 @@ internal object T3StartupPrefetch {
     }
   }
 
-  fun takeIfReady(url: String): PrefetchedResponse? {
+  fun takeIfReady(url: String): String? {
     remember(url)
     val entry = entries[url] ?: return null
     if (isExpired(entry)) {
@@ -61,7 +59,7 @@ internal object T3StartupPrefetch {
     return entry.response.getNow(null)
   }
 
-  fun take(url: String, callback: (PrefetchedResponse?) -> Unit) {
+  fun take(url: String, callback: (String?) -> Unit) {
     val entry = entries.remove(url)
     if (entry == null || isExpired(entry)) {
       callback(null)
@@ -71,7 +69,8 @@ internal object T3StartupPrefetch {
     entry.response.whenComplete { response, _ -> callback(response) }
   }
 
-  private fun isExpired(entry: Entry) = SystemClock.elapsedRealtime() - entry.startedAtMs > RESPONSE_TTL_MS
+  private fun isExpired(entry: Entry) =
+    SystemClock.elapsedRealtime() - entry.startedAtMs > RESPONSE_TTL_MS
 
   private fun remember(url: String) {
     val prefs = preferences ?: return
@@ -84,7 +83,7 @@ internal object T3StartupPrefetch {
   }
 
   private fun fetch(url: String) {
-    val response = CompletableFuture<PrefetchedResponse?>()
+    val response = CompletableFuture<String?>()
     entries[url] = Entry(SystemClock.elapsedRealtime(), response)
     executor.execute {
       val result = runCatching {
@@ -93,13 +92,12 @@ internal object T3StartupPrefetch {
           connection.connectTimeout = TIMEOUT_MS
           connection.readTimeout = TIMEOUT_MS
           connection.setRequestProperty("Cache-Control", "no-cache")
-          val status = connection.responseCode
-          val stream = if (status >= 400) connection.errorStream else connection.inputStream
-          PrefetchedResponse(
-            status = status,
-            body = stream?.bufferedReader()?.use { it.readText() }.orEmpty(),
-            contentType = connection.contentType ?: "application/json",
-          )
+          // JS asks again after any failure.
+          if (connection.responseCode == HttpURLConnection.HTTP_OK) {
+            connection.inputStream.bufferedReader().use { it.readText() }
+          } else {
+            null
+          }
         } finally {
           connection.disconnect()
         }

@@ -2,14 +2,6 @@ import ExpoModulesCore
 import Foundation
 import UIKit
 
-struct T3PrefetchedResponse {
-  let status: Int
-  let body: String
-  let contentType: String
-
-  var record: [String: Any] { ["status": status, "body": body, "contentType": contentType] }
-}
-
 /// Fetches `/.well-known/t3/environment` while the app starts, for the descriptor URLs JS asked
 /// for early in the last launch, so JS does not wait a round trip for them. The URLs hold no
 /// secret, and an environment JS stops asking for drops out after one launch.
@@ -24,8 +16,8 @@ final class T3StartupPrefetch {
   private final class Entry {
     let startedAt: TimeInterval
     var done = false
-    var response: T3PrefetchedResponse?
-    var waiters: [(T3PrefetchedResponse?) -> Void] = []
+    var response: String?
+    var waiters: [(String?) -> Void] = []
 
     init(startedAt: TimeInterval) {
       self.startedAt = startedAt
@@ -39,37 +31,39 @@ final class T3StartupPrefetch {
   private let session: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = 3
+    configuration.timeoutIntervalForResource = 5
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     return URLSession(configuration: configuration)
   }()
 
-  private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+  /// Keeps counting while the device sleeps, which `systemUptime` does not.
+  static var now: TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000 }
 
   func start() {
     let started = lock.withLock { () -> [(String, Entry)] in
       guard startedAt == nil else { return [] }
-      let startedAt = now
+      let startedAt = Self.now
       self.startedAt = startedAt
-      let urls = UserDefaults.standard.stringArray(forKey: Self.urlsKey) ?? []
+      let saved = UserDefaults.standard.stringArray(forKey: Self.urlsKey) ?? []
       // This launch records its own list.
       UserDefaults.standard.removeObject(forKey: Self.urlsKey)
-      return urls.prefix(Self.maxUrls).map { url in
+      // Early sockets wait for these too, on addresses whose answers JS reads for itself.
+      return Set(saved + T3EarlySockets.shared.start()).map { url in
         let entry = Entry(startedAt: startedAt)
         entries[url] = entry
         return (url, entry)
       }
     }
-    T3EarlySockets.shared.start()
     for (url, entry) in started {
       fetch(url, entry)
     }
   }
 
-  func takeIfReady(url: String) -> T3PrefetchedResponse? {
+  func takeIfReady(url: String) -> String? {
     remember(url)
     return lock.withLock {
       guard let entry = entries[url] else { return nil }
-      if now - entry.startedAt > Self.responseTtl {
+      if Self.now - entry.startedAt > Self.responseTtl {
         entries[url] = nil
         return nil
       }
@@ -79,10 +73,10 @@ final class T3StartupPrefetch {
     }
   }
 
-  func take(url: String) async -> T3PrefetchedResponse? {
+  func take(url: String) async -> String? {
     await withCheckedContinuation { continuation in
-      let ready = lock.withLock { () -> T3PrefetchedResponse?? in
-        guard let entry = entries.removeValue(forKey: url), now - entry.startedAt <= Self.responseTtl
+      let ready = lock.withLock { () -> String?? in
+        guard let entry = entries.removeValue(forKey: url), Self.now - entry.startedAt <= Self.responseTtl
         else { return .some(nil) }
         if entry.done { return .some(entry.response) }
         // The request's own timeout finishes the entry.
@@ -97,7 +91,10 @@ final class T3StartupPrefetch {
 
   private func remember(_ url: String) {
     lock.withLock {
-      guard let startedAt, now - startedAt < Self.rememberWindow,
+      // JS runs first only in a background launch, and has connected by the time a scene does.
+      let startedAt = self.startedAt ?? Self.now
+      self.startedAt = startedAt
+      guard Self.now - startedAt < Self.rememberWindow,
         url.hasPrefix("http://") || url.hasPrefix("https://"),
         requested.count < Self.maxUrls, !requested.contains(url)
       else { return }
@@ -112,22 +109,18 @@ final class T3StartupPrefetch {
       return
     }
     session.dataTask(with: requestUrl) { [weak self] data, response, _ in
-      let result = (response as? HTTPURLResponse).map { http in
-        T3PrefetchedResponse(
-          status: http.statusCode,
-          body: String(decoding: data ?? Data(), as: UTF8.self),
-          contentType: http.value(forHTTPHeaderField: "Content-Type") ?? "application/json"
-        )
+      // JS asks again after any failure.
+      guard (response as? HTTPURLResponse)?.statusCode == 200, let data else {
+        self?.finish(entry, nil)
+        return
       }
-      self?.finish(entry, result)
-      if result?.status == 200, let data {
-        T3EarlySockets.shared.hostAnswered(requestUrl, descriptor: data)
-      }
+      self?.finish(entry, String(decoding: data, as: UTF8.self))
+      T3EarlySockets.shared.hostAnswered(requestUrl, descriptor: data)
     }.resume()
   }
 
-  private func finish(_ entry: Entry, _ response: T3PrefetchedResponse?) {
-    let waiters = lock.withLock { () -> [(T3PrefetchedResponse?) -> Void] in
+  private func finish(_ entry: Entry, _ response: String?) {
+    let waiters = lock.withLock { () -> [(String?) -> Void] in
       entry.done = true
       entry.response = response
       defer { entry.waiters = [] }

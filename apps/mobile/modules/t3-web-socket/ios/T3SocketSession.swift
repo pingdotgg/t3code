@@ -10,15 +10,19 @@ final class T3SocketSession: NSObject, URLSessionWebSocketDelegate {
     queue.maxConcurrentOperationCount = 1
     return queue
   }()
-  private lazy var session: URLSession = {
-    let configuration = URLSessionConfiguration.default
-    // Dev clients register URLProtocol classes that intercept the upgrade and drop the socket.
-    configuration.protocolClasses = []
-    return URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
-  }()
+  // Made in `init`: native and JS can dial at once, and a lazy property is not thread-safe.
+  private var session: URLSession!
   // Both are touched only on `queue`.
   private weak var module: T3WebSocketModule?
   private var openTasks = Set<Int>()
+
+  private override init() {
+    super.init()
+    let configuration = URLSessionConfiguration.default
+    // Dev clients register URLProtocol classes that intercept the upgrade and drop the socket.
+    configuration.protocolClasses = []
+    session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
+  }
 
   func makeTask(with request: URLRequest) -> URLSessionWebSocketTask {
     let task = session.webSocketTask(with: request)
