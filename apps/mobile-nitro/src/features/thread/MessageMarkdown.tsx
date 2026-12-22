@@ -1096,9 +1096,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       }
       if (resolved.kind === "direct-image") {
         const resource = resolved.tapResource ?? resolved.forgeResource;
-        // An upload inside of text opens alone, as on main, so it asks for no other one.
-        const page = resolved.tapResource ? "" : href;
-        openImageInPreview(navigation, threadRef.environmentId, gallery, page, {
+        openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
           title: resolved.title,
           ...(resource ? { resource } : { uri: resolved.uri }),
         });

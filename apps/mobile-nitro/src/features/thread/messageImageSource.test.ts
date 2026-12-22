@@ -224,14 +224,14 @@ describe("buildMessageImageGallery", () => {
     expect(gallery.indexByUrl.get("https://example.com/after.png")).toBe(1);
   });
 
-  it("shows an upload in full, unless the chat already shows it without a tap", () => {
+  it("leaves out an upload, unless the chat shows it without a tap", () => {
     const url = "https://github.com/user-attachments/assets/a";
     const full = { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: baseContext.workspaceRoot, url };
     const free = { ...full, repository: FREE_MEDIA_REPOSITORY };
     const freeKey = directImageKey({ ...baseContext, uri: url }, free);
     const pages = (hasLoaded: (key: string) => boolean) =>
       buildMessageImageGallery([{ alt: "Upload", url }], baseContext, hasLoaded).items;
-    expect(pages(() => false)).toEqual([{ title: "Upload", resource: full }]);
+    expect(pages(() => false)).toEqual([]);
     expect(pages((key) => key === freeKey)).toEqual([{ title: "Upload", resource: free }]);
   });
 });

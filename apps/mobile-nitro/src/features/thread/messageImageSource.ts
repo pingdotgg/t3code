@@ -221,12 +221,15 @@ export function buildMessageImageGallery(
     if (indexByUrl.has(image.url)) continue;
     const resolved = resolveMessageMedia(image.url, image.alt, context);
     if (resolved.kind === "direct-image") {
-      const { title, uri, forgeResource, tapResource } = resolved;
-      // In full, unless the chat already shows it without a tap.
-      const isShown = hasLoaded(directImageKey({ ...context, uri }, forgeResource));
-      const resource = isShown ? forgeResource : (tapResource ?? forgeResource);
+      const { uri, forgeResource, tapResource } = resolved;
+      // An upload that waits for a tap is no page: the viewer would ask GitHub's API for it.
+      if (tapResource && !hasLoaded(directImageKey({ ...context, uri }, forgeResource))) continue;
       indexByUrl.set(image.url, items.length);
-      items.push(resource ? { title, resource } : { title, url: uri });
+      items.push(
+        resolved.forgeResource
+          ? { title: resolved.title, resource: resolved.forgeResource }
+          : { title: resolved.title, url: resolved.uri },
+      );
     } else if (resolved.kind === "environment-image") {
       indexByUrl.set(image.url, items.length);
       items.push({ title: resolved.title, resource: resolved.resource });
