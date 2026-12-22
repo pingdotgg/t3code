@@ -119,7 +119,51 @@ describe("CodexAdapter context usage", () => {
   });
 });
 
-describe("CodexAdapter restart steer receipts", () => {
+describe("CodexAdapter steer receipts", () => {
+  it("acknowledges a delegated completion without replacing the last prompt for Tab", () => {
+    const threadId = ThreadId.make("parent");
+    const runId = RunId.make("run");
+    const messageId = MessageId.make("completion");
+    const followUp = AdapterHarness.turnMessage("Use the smaller change.", {
+      messageId: MessageId.make("follow-up"),
+    });
+    const turn: Parameters<typeof recordCodexSteers>[0] = {
+      subagent: null,
+      input: { threadId, runId, message: AdapterHarness.turnMessage("Work.") },
+      lastRecordedSteer: followUp,
+      pendingSteers: new Map([
+        [
+          messageId,
+          {
+            update: {
+              type: "steer.updated",
+              driver: CODEX_DRIVER_KIND,
+              threadId,
+              runId,
+              messageId,
+              status: "pending",
+            },
+            message: {
+              ...AdapterHarness.turnMessage("Task finished.", {
+                messageId,
+                createdBy: "agent",
+                creationSource: "server",
+              }),
+              delegatedCompletion: {
+                parentRunId: runId,
+                generation: 1,
+                taskIds: [NodeId.make("task")],
+              },
+            },
+          },
+        ],
+      ]),
+    };
+    assert.equal(recordCodexSteers(turn, messageId)[0]?.status, "completed");
+    assert.equal(turn.lastRecordedSteer, followUp);
+    assert.deepEqual(recordCodexSteers(turn, messageId), []);
+  });
+
   it("only the replacement prompt's own receipt consumes its pending steers, once", () => {
     const messageId = MessageId.make("replacement");
     const carriedSteerMessageIds = [MessageId.make("one"), MessageId.make("two")];
@@ -2118,6 +2162,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.include(receipt, '"cached_input_tokens":11264');
       assert.notInclude(receipt, "add tests for subtract");
 
+      yield* thread.turn("Task finished.", { createdBy: "agent", creationSource: "server" });
       yield* thread.turn("Check CI.", { scheduledTaskId: ScheduledTaskId.make("check-ci") });
       yield* thread.turn("/compact");
       yield* Ref.set(enabled, false);

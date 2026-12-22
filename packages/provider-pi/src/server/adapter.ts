@@ -2986,7 +2986,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               // without it, and an accepted steer can follow an initial prompt handled locally.
               if (disposition !== "handled") {
                 responseTurn.hasModelPrompt = true;
-                if (pendingPrompt?.steer !== undefined)
+                if (
+                  pendingPrompt?.steer !== undefined &&
+                  pendingPrompt.steer.delegatedCompletion === undefined
+                )
                   responseTurn.lastAcceptedSteer = pendingPrompt.steer;
               } else if (pendingPrompt?.kind === "turn_start")
                 responseTurn.promptMayBeCommandOnly = true;
