@@ -116,11 +116,13 @@ export const buildSshHostSpecEffect = (
 
 export function baseSshArgs(
   target: DesktopSshEnvironmentTarget,
-  input?: { readonly batchMode?: "yes" | "no" },
+  { liveAskpass }: SshAuthOptions = {},
 ): string[] {
   return [
     "-o",
-    `BatchMode=${input?.batchMode ?? "no"}`,
+    `BatchMode=${liveAskpass === undefined || liveAskpass.batchMode ? "yes" : "no"}`,
+    // The helper repeats a remembered answer, so let ssh try it only once.
+    ...(liveAskpass?.cache.size ? ["-o", "NumberOfPasswordPrompts=1"] : []),
     "-o",
     "ConnectTimeout=10",
     // T3 always supplies its own remote command or only forwards ports, so a host
@@ -261,7 +263,10 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
         : yield* acquireLiveSshAskpass(input.liveAskpass).pipe(
             Effect.provideService(Scope.Scope, commandScope),
           );
-    return yield* buildSshChildEnvironment(liveAskpassEnv === undefined ? {} : { liveAskpassEnv });
+    return yield* buildSshChildEnvironment({
+      ...(liveAskpassEnv === undefined ? {} : { liveAskpassEnv }),
+      ...(input.liveAskpass?.client === undefined ? {} : { client: input.liveAskpass.client }),
+    });
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -275,9 +280,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ),
   );
   const args = [
-    ...baseSshArgs(target, {
-      batchMode: input.liveAskpass === undefined ? "yes" : "no",
-    }),
+    ...baseSshArgs(target, input),
     // Cold installs need a long command budget; a lost connection must fail sooner.
     "-o",
     "ServerAliveInterval=15",

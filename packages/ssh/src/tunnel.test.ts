@@ -107,6 +107,11 @@ const testNetService = NetService.NetService.of({
 const askFrom = Effect.fnUntraced(
   function* (command: ChildProcess.Command, prompt: string, promptMode = "") {
     const env = command._tag === "StandardCommand" ? command.options.env : undefined;
+    for (let i = 1; i <= Number(env?.T3_SSH_ASKPASS_CACHED); i++) {
+      if (env?.[`T3_SSH_ASKPASS_PROMPT_${i}`] === prompt) {
+        return String(env[`T3_SSH_ASKPASS_ANSWER_${i}`]);
+      }
+    }
     const response = yield* HttpClientRequest.post(String(env?.T3_SSH_ASKPASS_URL)).pipe(
       HttpClientRequest.bearerToken(String(env?.T3_SSH_ASKPASS_TOKEN)),
       HttpClientRequest.bodyJsonUnsafe({ prompt, promptMode }),
@@ -1907,6 +1912,8 @@ describe("ssh prompts", () => {
         Effect.gen(function* () {
           const args = commandArgs(command);
           if (args.includes("-G")) return makeSuccessfulProcess("");
+          if (args.includes("BatchMode=yes"))
+            return failedProcess("Permission denied (publickey).\n");
           const answers = [yield* askFrom(command, passphrase), yield* askFrom(command, pin)];
           received.push(answers);
           if (answers[0] !== valid) return failedProcess("Permission denied (publickey).\n");
@@ -1937,6 +1944,28 @@ describe("ssh prompts", () => {
         yield* manager.closeAllTunnels;
         assert.deepEqual(received.at(-1), ["answer-5", null]);
         assert.deepEqual(asked, [passphrase, pin, pin, pin, passphrase, pin]);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("reconnects with a key that needs no secret instead of asking for another's", () =>
+    Effect.gen(function* () {
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const args = commandArgs(command);
+          if (args.includes("-G")) return makeSuccessfulProcess("");
+          // The first identity is encrypted and the second is not. ssh skips the first in batch
+          // mode only.
+          if (!args.includes("BatchMode=yes")) yield* askFrom(command, passphrase);
+          return args.includes("-N")
+            ? makeRunningProcess(() => undefined)
+            : makeSuccessfulProcess('{"remotePort":3773,"credential":"pair-token"}\n');
+        }),
+      );
+      const layer = promptLayer(spawner, () => Effect.die("asked for a passphrase"));
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        yield* manager.ensureEnvironment(target, { issuePairingToken: true });
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
@@ -1979,6 +2008,8 @@ describe("ssh prompts", () => {
           const args = commandArgs(command);
           if (args.includes("-G")) return makeSuccessfulProcess("");
           if (!args.includes("-N")) return makeSuccessfulProcess('{"remotePort":3773}\n');
+          if (args.includes("BatchMode=yes"))
+            return failedProcess("Permission denied (publickey).\n");
           yield* askFrom(command, pin).pipe(
             Effect.andThen(Deferred.succeed(signedIn, undefined)),
             Effect.forkDetach,

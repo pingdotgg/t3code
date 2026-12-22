@@ -20,6 +20,7 @@ import {
   buildSshChildEnvironment,
   classifyAskpassPrompt,
   isSshAuthFailure,
+  prepareSshAskpassClient,
   type SshPasswordRequest,
 } from "./auth.ts";
 
@@ -66,7 +67,7 @@ describe("ssh auth", () => {
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
       const env = yield* buildSshChildEnvironment({
         liveAskpassEnv: { T3_SSH_ASKPASS_TOKEN: "token" },
-        askpassDirectory: directory,
+        client: Effect.succeed(yield* prepareSshAskpassClient(directory)),
         baseEnv: {},
       });
 
@@ -128,11 +129,14 @@ describe("ssh auth", () => {
             });
           }),
         );
-        const env = yield* buildSshChildEnvironment({
-          liveAskpassEnv: { T3_SSH_ASKPASS_TOKEN: "token" },
-          askpassDirectory: dir,
-          baseEnv: {},
-        }).pipe(
+        const env = yield* prepareSshAskpassClient(dir).pipe(
+          Effect.flatMap((client) =>
+            buildSshChildEnvironment({
+              liveAskpassEnv: { T3_SSH_ASKPASS_TOKEN: "token" },
+              client: Effect.succeed(client),
+              baseEnv: {},
+            }),
+          ),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(
             HostProcess.ExecutablePath,
@@ -200,11 +204,12 @@ describe("ssh auth", () => {
       const noticeClosed = yield* Deferred.make<void>();
       const passphrase = "Enter passphrase for key '/id_sk': ";
       const pin = "Enter PIN for ED25519-SK key /id_sk: ";
-      const cache = new Map([[passphrase.trim(), "stale"]]);
+      const cache = new Map([["it's $HOME's password: ", 'a "$b" `c`']]);
       const liveAskpassEnv = yield* acquireLiveSshAskpass({
         destination: "devbox",
         username: "julius",
         cache,
+        batchMode: false,
         promptService: {
           isAvailable: true,
           request: (request) => {
@@ -218,7 +223,10 @@ describe("ssh auth", () => {
           },
         },
       });
-      const env = yield* buildSshChildEnvironment({ askpassDirectory: directory, liveAskpassEnv });
+      const env = yield* buildSshChildEnvironment({
+        client: Effect.succeed(yield* prepareSshAskpassClient(directory)),
+        liveAskpassEnv,
+      });
       const isWindows = (yield* HostProcess.Platform) === "win32";
       const execPath = yield* HostProcess.ExecutablePath;
       const spawnHelper = (prompt: string, extraEnv: NodeJS.ProcessEnv = {}) =>
@@ -239,12 +247,12 @@ describe("ssh auth", () => {
           ),
         );
 
-      assert.deepEqual(yield* ask(passphrase), ["stale\n", 0]);
-      // ssh asks again because the cached answer was wrong.
+      assert.deepEqual(yield* ask("it's $HOME's password: "), ['a "$b" `c`\n', 0]);
       assert.deepEqual(yield* ask(passphrase), ["answer-1\n", 0]);
       assert.deepEqual(yield* ask(pin), ["answer-2\n", 0]);
       assert.deepEqual(yield* ask(pin), ["answer-3\n", 0]);
-      assert.deepEqual([...cache], [[passphrase.trim(), "answer-1"]]);
+      assert.equal(cache.get(passphrase), "answer-1");
+      assert.isFalse(cache.has(pin));
       assert.deepEqual(
         requests.map((request) => request.cacheable),
         [true, false, false],

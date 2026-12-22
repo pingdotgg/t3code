@@ -181,6 +181,7 @@ function sshRunnerLogFields(runner: RemoteT3RunnerOptions | undefined) {
 
 interface SshAuthOperationInput<T> {
   readonly key: string;
+  readonly askpassClient: SshAuth.LiveSshAskpassConfig["client"];
   readonly target: DesktopSshEnvironmentTarget;
   readonly operation: (
     authOptions: SshAuth.SshAuthOptions,
@@ -1806,9 +1807,10 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   const childEnvironment = yield* Effect.gen(function* () {
     const liveAskpassEnv =
       liveAskpass === undefined ? undefined : yield* SshAuth.acquireLiveSshAskpass(liveAskpass);
-    return yield* SshAuth.buildSshChildEnvironment(
-      liveAskpassEnv === undefined ? {} : { liveAskpassEnv },
-    );
+    return yield* SshAuth.buildSshChildEnvironment({
+      ...(liveAskpassEnv === undefined ? {} : { liveAskpassEnv }),
+      ...(liveAskpass?.client === undefined ? {} : { client: liveAskpass.client }),
+    });
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -1823,9 +1825,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   );
   const remoteForwardTarget = `${input.remoteHost === "::1" ? "[::1]" : input.remoteHost}:${input.remotePort}`;
   const directArgs = [
-    ...baseSshArgs(input.resolvedTarget, {
-      batchMode: liveAskpass === undefined ? "yes" : "no",
-    }),
+    ...baseSshArgs(input.resolvedTarget, input.authOptions),
     "-o",
     "ExitOnForwardFailure=yes",
     "-o",
@@ -1854,7 +1854,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           // A mux client with -N exits once the master takes the forward, so hold a session
           // open on stdin to keep a process whose exit means the tunnel is gone.
           args: [
-            ...baseSshArgs(input.resolvedTarget, { batchMode: "yes" }),
+            ...baseSshArgs(input.resolvedTarget),
             ...controlMasterArgs(controlPath),
             "-o",
             "ExitOnForwardFailure=yes",
@@ -2167,10 +2167,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
     const hostSpec = yield* buildSshHostSpecEffect(input.target);
     const cache = authSecrets.get(input.key) ?? new Map<string, string>();
+    // Try the logins that need no secret first: with a second key that works, the user is not
+    // asked for the passphrase of the first.
+    const batchMode = !retried && cache.size === 0;
     authSecrets.set(input.key, cache);
     const openPrompts = yield* SubscriptionRef.make(0);
     const cancelled = yield* Deferred.make<never, SshPasswordPromptError>();
-    let replayedCache = false;
 
     const request = Effect.fn("ssh/tunnel.requestSshPrompt")(
       function* (prompt: SshAuth.SshPasswordRequest) {
@@ -2202,10 +2204,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           username: input.target.username,
           cache,
           promptService: { isAvailable: true, request },
+          batchMode,
           openPrompts,
-          onCacheReplay: () => {
-            replayedCache = true;
-          },
+          ...(input.askpassClient === undefined ? {} : { client: input.askpassClient }),
         },
       })
       .pipe(
@@ -2216,11 +2217,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
               ...sshTargetLogFields(input.target),
               key: input.key,
               retried,
-              replayedCache,
+              batchMode,
               cause: error,
             });
             authSecrets.delete(input.key);
-            if (retried || !replayedCache || SshAuth.isSshAgentSigningFailure(error)) {
+            if (retried || SshAuth.isSshAgentSigningFailure(error)) {
               return yield* error;
             }
             return yield* runWithSshAuth(input, true);
@@ -2235,6 +2236,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
     readonly runner?: RemoteT3RunnerOptions;
+    readonly askpassClient: SshAuth.LiveSshAskpassConfig["client"];
   }): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logDebug("ssh.environment.tunnel.create.start", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -2244,6 +2246,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const launcherId = yield* resolveLauncherId;
     const remoteLaunch = yield* runWithSshAuth({
       key: input.key,
+      askpassClient: input.askpassClient,
       target: input.resolvedTarget,
       operation: (authOptions) =>
         launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
@@ -2265,8 +2268,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       remotePort,
     });
     const entryScope = yield* Scope.make("sequential");
+    let lookedForControlPath = false;
     const tunnelEntry = yield* runWithSshAuth({
       key: input.key,
+      askpassClient: input.askpassClient,
       target: input.resolvedTarget,
       operation: Effect.fnUntraced(function* (authOptions) {
         const start = (controlPath: string | null, startAuthOptions = authOptions) =>
@@ -2284,7 +2289,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             scope: entryScope,
           });
         // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
-        // ControlMaster already has. Look for one before the login asks the user anything.
+        // ControlMaster already has. Look for one before the login asks for a secret.
         const context = yield* Effect.context<
           ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
         >();
@@ -2292,7 +2297,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         const { liveAskpass } = authOptions;
         const promptService = liveAskpass?.promptService;
         const request = Effect.fnUntraced(function* (prompt: SshAuth.SshPasswordRequest) {
-          if (prompt.attempt === 1) {
+          if (prompt.kind === "secret" && !lookedForControlPath) {
+            lookedForControlPath = true;
             const controlPath = yield* findLiveControlPath(input.resolvedTarget);
             if (controlPath !== null) {
               yield* Deferred.succeed(liveControlPath, controlPath);
@@ -2306,14 +2312,15 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? {}
             : { liveAskpass: { ...liveAskpass, promptService: { isAvailable: true, request } } };
         const started = yield* start(null, directAuthOptions).pipe(
-          Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
-            findLiveControlPath(input.resolvedTarget).pipe(
+          Effect.catchIf(SshAuth.isSshAuthFailure, (error) => {
+            lookedForControlPath = true;
+            return findLiveControlPath(input.resolvedTarget).pipe(
               Effect.filterOrFail(
                 (controlPath) => controlPath !== null,
                 () => error,
               ),
-            ),
-          ),
+            );
+          }),
           Effect.raceFirst(Deferred.await(liveControlPath)),
         );
         return typeof started === "string" ? yield* start(started) : started;
@@ -2364,6 +2371,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
                   username: tunnelEntry.target.username,
                   cache: targetCache,
                   promptService: null,
+                  batchMode: false,
                 },
               }
             : {},
@@ -2394,7 +2402,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const ensureTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry")(function* (
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
-    runner?: RemoteT3RunnerOptions,
+    runner: RemoteT3RunnerOptions | undefined,
+    askpassClient: SshAuth.LiveSshAskpassConfig["client"],
   ): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const entry = tunnels.get(key) ?? null;
 
@@ -2475,6 +2484,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     return yield* createTunnelEntry({
       key,
       resolvedTarget,
+      askpassClient,
       ...(runner === undefined ? {} : { runner }),
     }).pipe(
       Effect.tapError((cause) =>
@@ -2499,6 +2509,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...sshTargetLogFields(target),
       issuePairingToken: requestOptions?.issuePairingToken === true,
     });
+    // Ready by the time ssh has resolved the target, so no login waits for it.
+    const askpassClient = Fiber.join(yield* Effect.forkDetach(SshAuth.prepareSshAskpassClient()));
     const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
@@ -2525,7 +2537,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
             : undefined;
         const previous = tunnels.get(key);
-        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
+        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner, askpassClient);
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {
@@ -2542,6 +2554,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ? yield* runWithSshAuth({
               key,
               target: entry.target,
+              askpassClient,
               operation: (authOptions) =>
                 issueRemotePairingToken(entry.target, authOptions, runner),
             }).pipe(
@@ -2608,6 +2621,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         yield* runWithSshAuth({
           key,
           target: resolvedTarget,
+          askpassClient: undefined,
           operation: (authOptions) => stopRemoteServer(resolvedTarget, authOptions, launcherId),
         });
         yield* Effect.logInfo("ssh.environment.disconnect.succeeded", {

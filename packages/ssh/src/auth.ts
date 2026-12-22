@@ -84,9 +84,12 @@ export interface LiveSshAskpassConfig {
   readonly cache: Map<string, string>;
   /** Null answers from the cache only. */
   readonly promptService: SshPasswordPromptShape | null;
+  /** Skip every login that needs a secret. ssh still announces a touch in batch mode. */
+  readonly batchMode: boolean;
+  /** The helper files, when a caller already prepares them. */
+  readonly client?: Effect.Effect<SshAskpassClient, PlatformError.PlatformError>;
   /** How many prompts wait for the user. Deadlines pause meanwhile. */
   readonly openPrompts?: SubscriptionRef.SubscriptionRef<number>;
-  readonly onCacheReplay?: () => void;
 }
 
 /** Without `liveAskpass`, ssh runs in batch mode and fails instead of asking. */
@@ -117,7 +120,7 @@ export class SshPasswordPrompt extends Context.Service<SshPasswordPrompt, SshPas
 
 export interface SshChildEnvironmentOptions {
   readonly baseEnv?: NodeJS.ProcessEnv;
-  readonly askpassDirectory?: string;
+  readonly client?: Effect.Effect<SshAskpassClient, PlatformError.PlatformError>;
   readonly liveAskpassEnv?: Readonly<Record<string, string>>;
 }
 
@@ -171,7 +174,6 @@ export const acquireLiveSshAskpass = Effect.fn("ssh/auth.acquireLiveSshAskpass")
 ): Effect.fn.Return<Readonly<Record<string, string>>, SshAskpassServerError, Scope.Scope> {
   const token = NodeCrypto.randomBytes(32).toString("hex");
   const expectedAuthHeader = Buffer.from(`Bearer ${token}`, "utf8");
-  const usedKeys = new Set<string>();
   let cancelled = false;
   let attempt = 0;
 
@@ -188,21 +190,10 @@ export const acquireLiveSshAskpass = Effect.fn("ssh/auth.acquireLiveSshAskpass")
     if (kind === "reject") {
       return { status: 403 };
     }
-    const cacheable = kind === "cacheable-secret";
-    const cacheKey = request.prompt.trim();
-    if (usedKeys.has(cacheKey)) {
-      // ssh repeats a prompt when the answer was wrong.
-      config.cache.delete(cacheKey);
-    }
-    const cached = cacheable ? config.cache.get(cacheKey) : undefined;
-    if (cached !== undefined) {
-      usedKeys.add(cacheKey);
-      config.onCacheReplay?.();
-      return { status: 200, secret: cached };
-    }
-    if (config.promptService === null) {
+    if (config.promptService === null || (config.batchMode && kind !== "notice")) {
       return { status: 403 };
     }
+    const cacheable = kind === "cacheable-secret";
     attempt += 1;
     const secret = yield* config.promptService
       .request({
@@ -221,11 +212,8 @@ export const acquireLiveSshAskpass = Effect.fn("ssh/auth.acquireLiveSshAskpass")
     if (kind === "notice") {
       return { status: 204 };
     }
-    if (cacheable) {
-      usedKeys.add(cacheKey);
-      if (secret !== "") {
-        config.cache.set(cacheKey, secret);
-      }
+    if (cacheable && secret !== "") {
+      config.cache.set(request.prompt, secret);
     }
     return { status: 200, secret };
   });
@@ -284,6 +272,14 @@ export const acquireLiveSshAskpass = Effect.fn("ssh/auth.acquireLiveSshAskpass")
   return {
     T3_SSH_ASKPASS_URL: `http://127.0.0.1:${port}/askpass`,
     T3_SSH_ASKPASS_TOKEN: token,
+    // The helper prints these itself, so a remembered answer needs no Node process on POSIX.
+    T3_SSH_ASKPASS_CACHED: String(config.cache.size),
+    ...Object.fromEntries(
+      [...config.cache].flatMap(([prompt, secret], index) => [
+        [`T3_SSH_ASKPASS_PROMPT_${index + 1}`, prompt],
+        [`T3_SSH_ASKPASS_ANSWER_${index + 1}`, secret],
+      ]),
+    ),
   };
 });
 
@@ -312,7 +308,17 @@ function joinSshAskpassPath(
 }
 
 const ASKPASS_POSIX_SCRIPT = `#!/bin/sh
-# ssh runs this through SSH_ASKPASS. It hands the prompt to ssh-askpass.cjs.
+# ssh runs this through SSH_ASKPASS. It hands a prompt without a remembered answer to
+# ssh-askpass.cjs.
+i=1
+while [ "$i" -le "\${T3_SSH_ASKPASS_CACHED:-0}" ]; do
+  eval "prompt=\\$T3_SSH_ASKPASS_PROMPT_$i answer=\\$T3_SSH_ASKPASS_ANSWER_$i"
+  if [ "$1" = "$prompt" ]; then
+    printf '%s\\n' "$answer"
+    exit 0
+  fi
+  i=$((i + 1))
+done
 export ELECTRON_RUN_AS_NODE=1
 exec "$T3_SSH_ASKPASS_EXEC" "$T3_SSH_ASKPASS_SCRIPT" "$@"
 `;
@@ -321,8 +327,16 @@ exec "$T3_SSH_ASKPASS_EXEC" "$T3_SSH_ASKPASS_SCRIPT" "$@"
 const ASKPASS_NODE_SCRIPT = `"use strict";
 const http = require("node:http");
 
+const prompt = process.argv.slice(2).join(" ");
+for (let i = 1; i <= Number(process.env.T3_SSH_ASKPASS_CACHED); i++) {
+  if (process.env["T3_SSH_ASKPASS_PROMPT_" + i] === prompt) {
+    process.stdout.write(process.env["T3_SSH_ASKPASS_ANSWER_" + i] + "\\n");
+    return;
+  }
+}
+
 const payload = JSON.stringify({
-  prompt: process.argv.slice(2).join(" "),
+  prompt,
   promptMode: process.env.SSH_ASKPASS_PROMPT || "",
 });
 const fail = () => process.exit(1);
@@ -461,7 +475,7 @@ const win32OpenSshBySpawner = new WeakMap<
 >();
 
 // Anything that does not identify as Win32-OpenSSH gets the shell helper. A client that cannot
-// start it fails to authenticate. Every connect asks, so the answer is kept.
+// start it fails to authenticate. Every connect needs to know, so the answer is kept.
 const isWin32OpenSsh = Effect.fn("ssh/auth.isWin32OpenSsh")(
   function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -478,6 +492,31 @@ const isWin32OpenSsh = Effect.fn("ssh/auth.isWin32OpenSsh")(
   Effect.scoped,
   Effect.orElseSucceed(() => false),
 );
+
+export interface SshAskpassClient {
+  readonly helperPath: string;
+  readonly isWin32OpenSsh: boolean;
+}
+
+export const prepareSshAskpassClient = Effect.fn("ssh/auth.prepareSshAskpassClient")(function* (
+  directory?: string,
+): Effect.fn.Return<
+  SshAskpassClient,
+  PlatformError.PlatformError,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> {
+  const platform = yield* HostProcess.Platform;
+  return yield* Effect.all(
+    {
+      helperPath:
+        directory === undefined
+          ? ensureDefaultSshAskpassHelpers()
+          : ensureSshAskpassHelpers({ directory }),
+      isWin32OpenSsh: platform === "win32" ? isWin32OpenSsh() : Effect.succeed(false),
+    },
+    { concurrency: "unbounded" },
+  );
+});
 
 export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnvironment")(function* (
   input: SshChildEnvironmentOptions = {},
@@ -501,10 +540,8 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
         Effect.orElseSucceed(() => Option.none<string>()),
         Effect.map(Option.getOrUndefined),
       );
-  const helperPath =
-    input.askpassDirectory === undefined
-      ? yield* ensureDefaultSshAskpassHelpers()
-      : yield* ensureSshAskpassHelpers({ directory: input.askpassDirectory });
+  const client = yield* input.client ?? prepareSshAskpassClient();
+  const { helperPath } = client;
 
   if (platform === "win32") {
     const env = {
@@ -516,7 +553,7 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
     };
     // Win32-OpenSSH uses a value that starts with a quote as the command line as written; an
     // unquoted one is split after a lower-case ".exe" only.
-    return (yield* isWin32OpenSsh())
+    return client.isWin32OpenSsh
       ? { ...env, SSH_ASKPASS: `"${execPath}" "${helperPath}"`, ELECTRON_RUN_AS_NODE: "1" }
       : { ...env, SSH_ASKPASS: helperPath.replace(/\.cjs$/u, ".sh") };
   }
