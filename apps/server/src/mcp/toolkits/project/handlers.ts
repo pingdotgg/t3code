@@ -16,9 +16,7 @@ import {
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
 import type { Tool } from "effect/ai";
-import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -29,6 +27,7 @@ import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
+import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -59,6 +58,7 @@ import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
+  launchCommandId,
   loadCaller,
   newCommandId,
   readCaller,
@@ -202,18 +202,6 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
   return { type: "worktree" as const, baseRef: branch };
 });
 
-/** A fixed-length id, so a long key fits in the scratch folder name derived from it. */
-const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
-  namespace: string,
-  key: string,
-) {
-  const crypto = yield* Digest.Digest;
-  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- a JSON pair keeps the caller apart from the key.
-  const bytes = new TextEncoder().encode(JSON.stringify([namespace, key]));
-  const digest = yield* crypto.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable));
-  return CommandId.make(`mcp:launch:${Hex.encode(digest)}`);
-});
-
 const access = Effect.gen(function* () {
   yield* readCaller();
   return yield* Project.ProjectService;
@@ -247,7 +235,7 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
 /**
- * For `notifyOnCompletion`: queues one message to the caller once the launch's first run and the
+ * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
  * work it delegated end. Best effort and detached from the tool call: a restart, a lost link or
  * any error drops it. Stable ids make a launch retry's second notice a replay.
  */
@@ -313,7 +301,13 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
       messageId: MessageId.make(`message:launch-notice:${key}`),
       text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with t3_thread_read threadId ${launched.threadId}${where}.`,
       notification: {
-        source: { kind: "system" },
+        source: { kind: "system", launchedThreadId: launched.threadId },
+        threads: [
+          {
+            threadId: launched.threadId,
+            ...(environmentId === undefined ? {} : { environmentId }),
+          },
+        ],
         outcome:
           status === "completed" || status === "failed"
             ? status
@@ -338,6 +332,27 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
+      if (input.reviewPullRequest !== undefined && !scope.capabilities.has("pull-requests")) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "A review thread requires pull request access.",
+        });
+      }
+      const reviewPullRequest =
+        input.reviewPullRequest === undefined
+          ? undefined
+          : yield* resolveTarget({ url: input.reviewPullRequest }, undefined).pipe(
+              Effect.tapError((cause) =>
+                Effect.logDebug("Invalid review pull request URL", { cause }),
+              ),
+              Effect.mapError(
+                () =>
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: "Pass a recognized pull request URL in reviewPullRequest.",
+                  }),
+              ),
+            );
       // A retry with the same key replays the first launch: the ids derive
       // from the caller and the key, and the launch service replays a
       // command it already accepted.
@@ -625,10 +640,12 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      const launchedFrom = McpInvocationContext.callerThread(scope);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
         projectId,
+        ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
         title: firstLineTitle(input.title) ?? input.title,
         ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
         ...(input.generateTitle === true ? {} : { titleRenamed: true }),
@@ -659,6 +676,7 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        ...(launchedFrom === undefined ? {} : { launchedFrom }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
@@ -775,9 +793,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "Every message needs a createdAt that is a date.",
           });
+        const handoffs = yield* HandoffImport.HandoffImport;
+        const uploadOwner = McpInvocationContext.pendingUploadOwner(scope);
+        const { projectId, workspace: scratch } = yield* handoffs.destination(input, uploadOwner);
         const projects = yield* access;
         const project = yield* projects
-          .getById(input.projectId)
+          .getById(projectId)
           .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
         if (project === undefined)
           return yield* new OrchestratorMcpFailure({
@@ -824,25 +845,26 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
         const imports = yield* ThreadImportService.ThreadImportService;
-        const handoffs = yield* HandoffImport.HandoffImport;
         const bundle = input.bundle;
         const workspace =
           bundle === undefined
-            ? undefined
-            : handoffs.applyBundle({
-                projectId: input.projectId,
-                repoRoot: project.workspaceRoot,
-                handoffId: input.source.handoffId,
-                fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
-                bundle,
-                subagentBranches: input.subagentBranches,
-                uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
-              });
+            ? scratch
+            : () =>
+                handoffs.applyBundle({
+                  projectId,
+                  repoRoot: project.workspaceRoot,
+                  handoffId: input.source.handoffId,
+                  fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
+                  bundle,
+                  subagentBranches: input.subagentBranches,
+                  uploadOwner,
+                });
         // A moved thread keeps its group only where Thread groups is on.
         const { group, ...moved } = input;
         return yield* imports
           .importThread({
             ...moved,
+            projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,
@@ -851,17 +873,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(workspace === undefined ? {} : { workspace }),
           })
           .pipe(
-            Effect.mapError((error) =>
-              error._tag === "OrchestratorMcpFailure"
-                ? error
-                : new OrchestratorMcpFailure({
-                    code:
-                      error._tag === "ThreadImportProjectMismatchError" ||
-                      error._tag === "ThreadImportOtherLinkError"
-                        ? "invalid_request"
-                        : "orchestration_error",
-                    message: error.message,
-                  }),
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  // Only workspace preparation runs after the locked lookup found no imported thread.
+                  code:
+                    error._tag === "OrchestratorMcpFailure"
+                      ? "thread_not_found"
+                      : "orchestration_error",
+                  message: error.message,
+                }),
             ),
           );
       }),

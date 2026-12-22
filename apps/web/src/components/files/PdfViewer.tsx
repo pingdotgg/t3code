@@ -33,6 +33,7 @@ import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
 import {
   currentPdfPage,
+  foldPdfPageText,
   pdfFindIncludes,
   pdfFindMatchRuns,
   pdfPageOffsets,
@@ -317,7 +318,10 @@ export default function PdfViewer(props: {
   const [match, setMatch] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
-  const findText = useRef<{ pdf: PDFDocumentProxy; pages: string[] } | null>(null);
+  const findText = useRef<{
+    pdf: PDFDocumentProxy;
+    pages: { extractedLength: number; folded: string }[];
+  } | null>(null);
   const zoomAnchor = useRef<{
     page: number;
     offset: number;
@@ -648,9 +652,13 @@ export default function PdfViewer(props: {
           const pageSize = page.getViewport({ scale: 1 });
           sizes.push(pageSize.height / pageSize.width);
           if (cancelled) return;
-          const text = pages[index] ?? pdfPageText((await page.getTextContent()).items);
-          if (cancelled) return;
-          size += text.length;
+          let text = pages[index];
+          if (!text) {
+            const extracted = pdfPageText((await page.getTextContent()).items);
+            if (cancelled) return;
+            text = { extractedLength: extracted.length, folded: foldPdfPageText(extracted) };
+          }
+          size += text.extractedLength;
           if (size > MAX_FIND_TEXT)
             throw new Error(
               readMessages()(
@@ -658,7 +666,7 @@ export default function PdfViewer(props: {
               ),
             );
           pages[index] = text;
-          if (!pdfFindIncludes(text, query)) continue;
+          if (!pdfFindIncludes(text.folded, query)) continue;
           found.push(index);
           if (found.length > 1) continue;
           // Pages up to the first hit are measured, so its jump lands before the scan finishes.
@@ -685,9 +693,9 @@ export default function PdfViewer(props: {
       clearTimeout(timer);
     };
   }, [pdf, query]);
-  const nextMatch = () => {
+  const moveMatch = (direction: -1 | 1) => {
     if (!matches.length) return;
-    const next = (match + 1) % matches.length;
+    const next = (match + direction + matches.length) % matches.length;
     setMatch(next);
     showPage(matches[next]!);
   };
@@ -806,7 +814,7 @@ export default function PdfViewer(props: {
                     return;
                   event.preventDefault();
                   event.stopPropagation();
-                  nextMatch();
+                  moveMatch(event.shiftKey ? -1 : 1);
                 }}
               />
               <InputGroupAddon align="inline-end" inset="pill">
@@ -823,7 +831,7 @@ export default function PdfViewer(props: {
                     variant="ghost"
                     aria-label={gt`Next matching page`}
                     disabled={!matches.length}
-                    onClick={nextMatch}
+                    onClick={() => moveMatch(1)}
                   >
                     <ChevronDownIcon />
                   </Button>

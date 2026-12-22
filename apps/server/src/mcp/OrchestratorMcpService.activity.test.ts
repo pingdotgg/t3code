@@ -19,6 +19,10 @@ import {
   type ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -181,7 +185,10 @@ function makeTimelineRow(input: {
   readonly sourceItemId: TurnItemId;
   readonly runId: RunId;
   readonly title: string | null;
-  readonly content: string | { readonly input: string; readonly output: string };
+  readonly content:
+    | string
+    | { readonly input: string; readonly output: string }
+    | { readonly messageId: MessageId; readonly text: string };
 }): OrchestrationV2ThreadProjection["visibleTurnItems"][number] {
   return {
     position: input.position,
@@ -200,7 +207,16 @@ function makeTimelineRow(input: {
       ordinal: input.position,
       ...(typeof input.content === "string"
         ? { type: "reasoning" as const, text: input.content, streaming: false }
-        : { type: "command_execution" as const, ...input.content }),
+        : "input" in input.content
+          ? { type: "command_execution" as const, ...input.content }
+          : {
+              type: "user_message" as const,
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              inputIntent: "turn_start" as const,
+              attachments: [],
+              ...input.content,
+            }),
       status: "completed",
       title: input.title,
       startedAt: now,
@@ -569,8 +585,24 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       }),
   );
 
-  it.effect("readThread keeps pages compact without splitting an emoji across pages", () =>
+  it.effect("readThread preserves emoji and pages the user reply before quoted excerpts", () =>
     Effect.gen(function* () {
+      const replyId = TurnItemId.make("reply");
+      const quotes = ["春", "夏", "秋"].map((season) => {
+        const text = season.repeat(200);
+        return serializeAssistantCitation({
+          version: 1,
+          environmentId,
+          threadId: parentThreadId,
+          messageId: MessageId.make(`answer-${season}`),
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+        });
+      });
+      const reply = `読む順番は${quotes.join("、")}です。冬も追加してください。`;
       const text = "a😀bc";
       const itemId = TurnItemId.make("turn-item-mcp-reasoning");
       const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
@@ -633,6 +665,15 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             escaped: "/api/hooks/task-2/example".replaceAll("/", "\\/"),
             encoded: "/api/hooks/task-3/%41bc%44?test=1",
           },
+        }),
+        makeTimelineRow({
+          position: 13,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: replyId,
+          runId: activeRunId,
+          title: null,
+          content: { messageId: MessageId.make("reply"), text: reply },
         }),
       ];
 
@@ -739,6 +780,20 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           runLimit: 4,
         });
         expect(explicit.recentRuns.map((run) => run.ordinal)).toEqual([6, 5, 4, 3]);
+
+        const read = { threadId: parentThreadId, itemId: replyId, maxCharsPerItem: 1_500 };
+        const page = (yield* service.readThread(makeScope(), read)).items[0]!;
+        expect(page.text).toContain("冬も追加してください。\n\n<assistant_citations>");
+        expect(page.text).not.toContain("t3-citation://");
+        expect(page.textTruncated).toBe(true);
+        const rest = yield* service.readThread(makeScope(), {
+          ...read,
+          textOffset: page.nextTextOffset!,
+        });
+        expect(rest.items[0]?.textTruncated).toBe(false);
+        expect([page.text, rest.items[0]?.text].join("")).toBe(
+          expandAssistantCitationsForProvider(reply),
+        );
 
         const webhookTool = yield* service.readThread(makeScope(), {
           threadId: parentThreadId,
@@ -957,6 +1012,40 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  it.effect("readThread names where a moved thread continues", () => {
+    const movedTo = {
+      environmentId: EnvironmentId.make("environment-destination"),
+      label: "Destination",
+      threadId: ThreadId.make("thread:import:moved"),
+    };
+    const shell: OrchestrationV2ThreadShell = {
+      ...makeShell({ threadId: childThreadId, title: "Moved", status: "completed" }),
+      handoff: { state: "departed", handoffId: "handoff:moved", ...movedTo },
+    };
+    const projection = makeProjection(shell);
+    const moved = { ...projection, thread: { ...projection.thread, handoff: shell.handoff } };
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const read = yield* service.readThread(
+        { ...makeScope(), thread: undefined },
+        { threadId: childThreadId },
+      );
+      const encoded = yield* encodeThreadRead(read);
+      expect(encoded.thread.movedTo).toEqual(movedTo);
+    }).pipe(
+      Effect.provide(
+        layerService({
+          getThreadRecords: () => Effect.succeed(moved),
+          getProjectThreadRecords: () => Effect.succeed(moved),
+          getThreadShell: () => Effect.succeed(shell),
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          getRunCount: () => Effect.succeed(0),
+        }),
+      ),
+    );
+  });
 
   it.effect("readThread and sendToThread reach threads in other projects", () =>
     Effect.gen(function* () {
