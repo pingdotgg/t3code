@@ -2311,38 +2311,49 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       localPort,
       remotePort,
     });
-    const entryScope = yield* Scope.make("sequential");
-    const tunnelEntry = yield* runWithSshAuth({
+    const startTunnelAttempt = Effect.fn("ssh/tunnel.ensureTunnelEntry.create.attempt")(function* (
+      controlPath: string | null,
+      authOptions: SshAuth.SshAuthOptions,
+    ) {
+      const attemptScope = yield* Scope.make("sequential");
+      return yield* startSshTunnel({
+        key: input.key,
+        resolvedTarget: input.resolvedTarget,
+        remotePort,
+        remoteHost: remoteLaunch.remoteHost,
+        localPort,
+        httpBaseUrl,
+        wsBaseUrl,
+        authOptions,
+        controlPath,
+        remoteServerKind: remoteLaunch.remoteServerKind,
+        scope: attemptScope,
+      }).pipe(Effect.onError(() => Scope.close(attemptScope, Exit.void).pipe(Effect.ignore)));
+    });
+    const startDirectTunnel = runWithSshAuth({
       key: input.key,
       target: input.resolvedTarget,
-      operation: (authOptions) => {
-        const start = (controlPath: string | null) =>
-          startSshTunnel({
-            key: input.key,
-            resolvedTarget: input.resolvedTarget,
-            remotePort,
-            remoteHost: remoteLaunch.remoteHost,
-            localPort,
-            httpBaseUrl,
-            wsBaseUrl,
-            authOptions,
-            controlPath,
-            remoteServerKind: remoteLaunch.remoteServerKind,
-            scope: entryScope,
-          });
-        // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
-        // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
-        return start(null).pipe(
-          Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
-            findLiveControlPath(input.resolvedTarget).pipe(
-              Effect.flatMap((controlPath) =>
-                controlPath === null ? Effect.fail(error) : start(controlPath),
-              ),
-            ),
-          ),
+      operation: (authOptions) => startTunnelAttempt(null, authOptions),
+    });
+    // Reuse an already-live ControlMaster before attempting a fresh direct login, which avoids
+    // redundant second-factor prompts and hardware-key stalls. Fall back to a direct tunnel if
+    // the mux client fails to establish the forward.
+    const liveControlPath = yield* findLiveControlPath(input.resolvedTarget);
+    const tunnelEntry = yield* liveControlPath === null
+      ? startDirectTunnel
+      : startTunnelAttempt(liveControlPath, {
+          batchMode: "yes",
+          interactiveAuth: false,
+        }).pipe(
+          Effect.catchTags({
+            SshCommandError: (cause) =>
+              Effect.logWarning("ssh.tunnel.controlMaster.fallback", {
+                ...sshTargetLogFields(input.resolvedTarget),
+                controlPath: liveControlPath,
+                cause,
+              }).pipe(Effect.andThen(startDirectTunnel)),
+          }),
         );
-      },
-    }).pipe(Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)));
     tunnels.set(input.key, tunnelEntry);
     preferredPorts.set(input.key, localPort);
     const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -2350,7 +2361,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const fileSystemService = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     yield* Scope.addFinalizer(
-      entryScope,
+      tunnelEntry.scope,
       Effect.gen(function* () {
         const pending = pendingClaims.get(tunnelEntry);
         if (pending !== undefined) {
