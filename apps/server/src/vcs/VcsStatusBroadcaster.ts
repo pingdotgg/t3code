@@ -37,6 +37,7 @@ import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability"
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -233,6 +234,17 @@ interface ActiveRemotePoller {
   readonly demandCwds: Ref.Ref<ReadonlyMap<string, number>>;
 }
 
+// What one HEAD watch has seen, and how much of it a finished reconcile has covered.
+interface WatchProgress {
+  readonly indexPath: string;
+  /** Counts events that can move HEAD or refs. An index write alone does not count. */
+  refSignals: number;
+  reconciledRefSignals: number;
+  reconciledIndex: string | null;
+  /** Survives retries, because publishing a new branch clears the cached remote. */
+  remoteOwed: boolean;
+}
+
 export class VcsAutoPullPolicy extends Context.Reference<{
   readonly isEnabled: (cwd: string) => Effect.Effect<boolean, never>;
 }>("t3/vcs/VcsAutoPullPolicy", {
@@ -412,6 +424,11 @@ export const make = Effect.gen(function* () {
     Scope.close(scope, Exit.void),
   );
   const detailedSubscribers = new Map<string, number>();
+  // The last index swap made by a status read whose result subscribers have or will load.
+  const coveredIndexRefreshes = new Map<
+    string,
+    GitVcsDriver.GitIndexRefresh & { readonly published: boolean }
+  >();
   const branches = new Map<
     string,
     {
@@ -573,6 +590,10 @@ export const make = Effect.gen(function* () {
       }
       if (options?.publish && localChanged) {
         yield* publishChange(cwd, { _tag: "localUpdated", local });
+      }
+      const indexRefresh = GitManager.localStatusIndexRefreshes.get(local);
+      if (indexRefresh && detailedSubscribers.has(cwd)) {
+        coveredIndexRefreshes.set(cwd, { ...indexRefresh, published: options?.publish === true });
       }
       return local;
     },
@@ -746,22 +767,27 @@ export const make = Effect.gen(function* () {
   const readRemoteStatus = Effect.fn("VcsStatusBroadcaster.readRemoteStatus")(function* (
     cwd: string,
     options?: Parameters<GitWorkflowService.GitWorkflowService["Service"]["remoteStatus"]>[1],
-    readPollInputs = false,
+    /** `details` reads only the upstream details, and never fetches. */
+    pollRead?: "inputs" | "details",
   ) {
     const branch = yield* workflow.currentBranch(cwd);
     // GitManager's remote TTL cache is keyed by cwd, not the checked-out branch.
     yield* workflow.invalidateRemoteStatus(cwd);
     const previousRemote = (yield* getCachedStatus(cwd))?.remote;
     const { statusDetails, ...remoteOptions } = options ?? {};
-    const poll = readPollInputs
-      ? yield* workflow.readStatusPoll(cwd, branch, remoteOptions.refreshUpstream !== false)
-      : null;
-    const details = poll?.details ?? statusDetails;
+    const poll =
+      pollRead === "inputs"
+        ? yield* workflow.readStatusPoll(cwd, branch, remoteOptions.refreshUpstream !== false)
+        : null;
+    const details =
+      pollRead === "details"
+        ? yield* workflow.readStatusPollDetails(cwd, branch)
+        : (poll?.details ?? statusDetails);
     const remote = yield* workflow.remoteStatus(
       { cwd },
       {
         ...remoteOptions,
-        ...(readPollInputs ? { refreshUpstream: false } : {}),
+        ...(pollRead ? { refreshUpstream: false } : {}),
         ...(details?.branch === branch ? { statusDetails: details } : {}),
       },
     );
@@ -856,6 +882,8 @@ export const make = Effect.gen(function* () {
       readonly policyCwds?: ReadonlyArray<string>;
       /** Git inputs seen before this poller's last full local read. */
       readonly inputsAtLocalRead?: Ref.Ref<string | null>;
+      /** For the HEAD watch, which may have read local status just before this. */
+      readonly watch?: { readonly localRead: boolean };
     },
   ) {
     return yield* withRemoteWriteLock(
@@ -866,7 +894,11 @@ export const make = Effect.gen(function* () {
           remote: remoteRead,
           inputStamp,
           refreshedLocal,
-        } = yield* readRemoteStatus(cwd, options, inputsAtLocalRead !== undefined);
+        } = yield* readRemoteStatus(
+          cwd,
+          options,
+          inputsAtLocalRead !== undefined ? "inputs" : options?.watch ? "details" : undefined,
+        );
         const refreshedStatus =
           options?.refreshUpstream === false
             ? null
@@ -877,7 +909,7 @@ export const make = Effect.gen(function* () {
         }
         // Base refs and merge bases can move without changing divergence counts.
         if (inputsAtLocalRead === undefined) {
-          if (!refreshedLocal) yield* refreshLocalStatusCore(cwd);
+          if (!refreshedLocal && !options?.watch?.localRead) yield* refreshLocalStatusCore(cwd);
         } else if (inputStamp === null || inputStamp !== (yield* Ref.get(inputsAtLocalRead))) {
           yield* Ref.set(inputsAtLocalRead, null);
           if (!refreshedLocal) yield* refreshLocalStatusCore(cwd);
@@ -1297,14 +1329,57 @@ export const make = Effect.gen(function* () {
     yield* publishBranch(cwd, { refName, isRepo }, observation);
   });
 
-  const reconcileCheckedOutRef = Effect.fn("VcsStatusBroadcaster.reconcileCheckedOutRef")(
-    function* (cwd: string) {
-      if (!detailedSubscribers.has(cwd)) return;
-      if ((yield* getCachedStatus(cwd))?.remote) {
-        yield* refreshRemoteStatus(cwd, { refreshUpstream: false });
-      } else {
-        yield* refreshLocalStatusCore(cwd);
+  // Saving refreshed stat data replaces the index and wakes the watch, though the read that did it
+  // is current. The chain of stamps proves nobody else wrote the index since the last reconcile.
+  const takeCoveredIndexRefresh = Effect.fn("VcsStatusBroadcaster.takeCoveredIndexRefresh")(
+    function* (cwd: string, progress: WatchProgress) {
+      const index = yield* workflow.readIndexStamp(cwd, progress.indexPath);
+      const refresh = coveredIndexRefreshes.get(cwd);
+      if (index === null || refresh?.to !== index || refresh.from !== progress.reconciledIndex) {
+        return null;
       }
+      progress.reconciledIndex = index;
+      return refresh;
+    },
+  );
+
+  const reconcileCheckedOutRef = Effect.fn("VcsStatusBroadcaster.reconcileCheckedOutRef")(
+    function* (cwd: string, progress: WatchProgress) {
+      const { refSignals } = progress;
+      if (!detailedSubscribers.has(cwd)) {
+        // The next subscriber loads a fresh snapshot, so only later writes are left to cover.
+        progress.reconciledIndex = yield* workflow.readIndexStamp(cwd, progress.indexPath);
+        progress.reconciledRefSignals = refSignals;
+        return;
+      }
+      const indexOnly = refSignals === progress.reconciledRefSignals;
+      // The lock waits for a read that swapped the index but has not finished yet.
+      const covered = indexOnly
+        ? yield* localRefreshLocks.withLock(cwd, takeCoveredIndexRefresh(cwd, progress))
+        : null;
+      // A first snapshot can carry a remote cached before anyone watched its refs.
+      if (!covered?.published && (yield* getCachedStatus(cwd))?.remote) progress.remoteOwed = true;
+      if (covered) {
+        if (progress.remoteOwed) {
+          yield* refreshRemoteStatus(cwd, { refreshUpstream: false, watch: { localRead: true } });
+          progress.remoteOwed = false;
+        }
+        return;
+      }
+      const index = yield* workflow.readIndexStamp(cwd, progress.indexPath);
+      const readLocal = refreshLocalStatusCore(cwd).pipe(Effect.as(true));
+      if (progress.remoteOwed) {
+        // Staging changes only local totals, so they do not wait for the remote read. That read
+        // goes first when Git may still hold index.lock, which fails a local read: after a ref
+        // moves, or when `git add && git commit` already took the lock again.
+        const localRead = indexOnly && (yield* readLocal.pipe(Effect.orElseSucceed(() => false)));
+        yield* refreshRemoteStatus(cwd, { refreshUpstream: false, watch: { localRead } });
+      } else {
+        yield* readLocal;
+      }
+      progress.remoteOwed = false;
+      progress.reconciledRefSignals = refSignals;
+      progress.reconciledIndex = index;
     },
   );
 
@@ -1395,6 +1470,15 @@ export const make = Effect.gen(function* () {
       );
       if (common && common !== headReftable && (yield* isDir(common))) reftableDirs.push(common);
     }
+    const indexPath = path.join(headDirectory, "index");
+    const progress: WatchProgress = {
+      indexPath,
+      refSignals: 0,
+      reconciledRefSignals: 0,
+      // Read before the watch starts, so a write in between cannot pass as already covered.
+      reconciledIndex: yield* workflow.readIndexStamp(cwd, indexPath),
+      remoteOwed: false,
+    };
     const readyDirs = new Set<string>();
     const markReady = (dir: string) => {
       readyDirs.add(dir);
@@ -1460,8 +1544,11 @@ export const make = Effect.gen(function* () {
             ? Stream.merge(headEvents, Stream.fromEffect(Deferred.await(watching)))
             : headEvents,
         // On arrival: the cache keeps the old branch until reads below land, and they can retry.
-        Stream.tap(() =>
+        Stream.tap((event) =>
           Effect.sync(() => {
+            const indexWrite =
+              event && event._tag !== "Remove" && path.basename(event.path) === "index";
+            if (!indexWrite) progress.refSignals += 1;
             branchConfirmedUnder.delete(cwd);
             headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
           }),
@@ -1478,7 +1565,7 @@ export const make = Effect.gen(function* () {
         Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
         // Detailed status waits behind its own reads; the branch keeps up on the stage above.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd))),
+        Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd, progress))),
       );
   });
 
@@ -1556,8 +1643,10 @@ export const make = Effect.gen(function* () {
           () =>
             Effect.sync(() => {
               const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
-              if (remaining === 0) detailedSubscribers.delete(cwd);
-              else detailedSubscribers.set(cwd, remaining);
+              if (remaining === 0) {
+                detailedSubscribers.delete(cwd);
+                coveredIndexRefreshes.delete(cwd);
+              } else detailedSubscribers.set(cwd, remaining);
             }).pipe(Effect.andThen(trimCachedStatuses)),
         );
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);

@@ -6549,9 +6549,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
-        yield* driver.statusDetailsLocal(cwd);
+        const status = yield* driver.statusDetailsLocal(cwd);
 
         assert.deepStrictEqual(staleAtRead, ["", ""]);
+        assert.isDefined(status.indexRefresh);
+        assert.strictEqual(
+          yield* driver.readIndexStamp(cwd, path.join(cwd, ".git", "index")),
+          status.indexRefresh?.to,
+        );
       }),
     );
 
@@ -7371,6 +7376,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               behindCount: behind,
               aheadOfDefaultCount: aheadOfBase,
             });
+            assert.deepStrictEqual(
+              yield* driver.readStatusPollDetails(linked, branch),
+              poll.details,
+            );
             return poll.inputStamp;
           });
 
@@ -7449,6 +7458,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.isNotNull(advanced);
           assert.notEqual(advanced?.inputStamp, local?.inputStamp);
           assert.equal(advanced?.details.aheadCount, 0);
+          assert.deepStrictEqual(
+            yield* driver.readStatusPollDetails(localWorktree, "local-feature"),
+            advanced?.details,
+          );
         }),
     );
 

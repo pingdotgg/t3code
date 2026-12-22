@@ -200,6 +200,12 @@ export interface GitCreatePullRequestResult {
   readonly notDrafted?: string;
 }
 
+// Internal to the server, so it stays off the status clients receive.
+export const localStatusIndexRefreshes = new WeakMap<
+  VcsStatusLocalResult,
+  GitVcsDriver.GitIndexRefresh
+>();
+
 export class GitManager extends Context.Service<
   GitManager,
   {
@@ -1638,7 +1644,7 @@ export const make = Effect.gen(function* () {
       ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch)
       : null;
 
-    return {
+    const local: VcsStatusLocalResult = {
       isRepo: details.isRepo,
       ...(hostingProvider ? { sourceControlProvider: hostingProvider } : {}),
       hasPrimaryRemote: details.hasOriginRemote,
@@ -1648,7 +1654,9 @@ export const make = Effect.gen(function* () {
       hasWorkingTreeChanges: details.hasWorkingTreeChanges,
       workingTree: details.workingTree,
       ...(details.branchChanges ? { branchChanges: details.branchChanges } : {}),
-    } satisfies VcsStatusLocalResult;
+    };
+    if (details.indexRefresh) localStatusIndexRefreshes.set(local, details.indexRefresh);
+    return local;
   });
   const makeLocalStatusResultCache = (includeBranchChanges: boolean) =>
     Cache.makeWith((cwd: string) => readLocalStatus(cwd, includeBranchChanges), {

@@ -106,6 +106,12 @@ export class GitNothingToCommitError extends Schema.TaggedError<GitNothingToComm
   }
 }
 
+/** Stamps of `.git/index` around a swap that saved only refreshed stat data. */
+export interface GitIndexRefresh {
+  readonly from: string;
+  readonly to: string;
+}
+
 export interface GitStatusDetails {
   isRepo: boolean;
   sourceControlProvider?: VcsStatusResult["sourceControlProvider"];
@@ -121,6 +127,8 @@ export interface GitStatusDetails {
   aheadCount: number;
   behindCount: number;
   aheadOfDefaultCount: number;
+  /** Set when this read swapped the index before reading status from it. */
+  indexRefresh?: GitIndexRefresh;
 }
 
 export interface GitLocalStatusOptions {
@@ -442,6 +450,10 @@ export class GitVcsDriver extends Context.Service<
     readonly status: (input: VcsStatusInput) => Effect.Effect<VcsStatusResult, GitCommandError>;
     readonly readNonDefaultBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly readCurrentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
+    /** The checked-out branch without starting Git, or undefined when only Git can tell. */
+    readonly readCurrentBranchFromMetadata: (cwd: string) => Effect.Effect<string | undefined>;
+    /** Changes whenever the index file is written or replaced; null when it cannot be read. */
+    readonly readIndexStamp: (cwd: string, indexPath: string) => Effect.Effect<string | null>;
     readonly statusDetails: (
       cwd: string,
       options?: Pick<GitLocalStatusOptions, "includeNumstat">,
@@ -467,6 +479,11 @@ export class GitVcsDriver extends Context.Service<
       /** Changes whenever the repository's refs may have moved, including by a background fetch. */
       readonly refsGeneration: number;
     } | null>;
+    /** Only the details of `readStatusPoll`, without a fetch or the reads its stamp needs. */
+    readonly readStatusPollDetails: (
+      cwd: string,
+      branch: string | null,
+    ) => Effect.Effect<GitRemoteStatusDetails | null>;
     /** Branch-picker digest input, including worktree paths. */
     readonly readRefSnapshot: (cwd: string, refs?: string) => Effect.Effect<string | null>;
     readonly prepareCommitContext: (

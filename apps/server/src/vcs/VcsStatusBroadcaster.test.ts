@@ -5,6 +5,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -93,6 +94,8 @@ function makeTestWorkflowService(
     invalidateRemoteStatus: () => Effect.void,
     readStatusRefreshRefs: () => Effect.succeed(null),
     readStatusPoll: () => Effect.succeed(null),
+    readStatusPollDetails: () => Effect.succeed(null),
+    readIndexStamp: () => Effect.succeed(null),
     readRefSnapshot: () => Effect.succeed(null),
     invalidateStatus: () => Effect.void,
     headPath: () => Effect.succeed(null),
@@ -161,6 +164,8 @@ function layerTestFor(state: {
   remoteInvalidationCalls: number;
   remoteStatusRefreshUpstreamValues?: Array<boolean | undefined>;
   localStatusBranchChanges?: Array<boolean>;
+  readIndexStamp?: Effect.Effect<string>;
+  swapIndex?: () => GitVcsDriver.GitIndexRefresh | undefined;
   refSnapshot?: string | null;
   worktreeStamp?: string | null;
   recheckPollStamp?: Effect.Effect<string | null>;
@@ -215,9 +220,10 @@ function layerTestFor(state: {
                   ),
                 );
               }
-              return (state.beforeLocalStatus ?? Effect.void).pipe(
-                Effect.as(includeBranchChanges ? state.currentLocalStatus : withoutBranchChanges),
-              );
+              const local = includeBranchChanges ? state.currentLocalStatus : withoutBranchChanges;
+              const indexRefresh = state.swapIndex?.();
+              if (indexRefresh) GitManager.localStatusIndexRefreshes.set(local, indexRefresh);
+              return (state.beforeLocalStatus ?? Effect.void).pipe(Effect.as(local));
             }),
           repositoryRoot: () =>
             Effect.sync(() => (state.currentLocalStatus.isRepo ? "/repo" : null)),
@@ -250,6 +256,7 @@ function layerTestFor(state: {
                     },
                   },
             ),
+          readIndexStamp: () => state.readIndexStamp ?? Effect.succeed(null),
           readRefSnapshot: (_cwd, refs) =>
             Effect.sync(() => {
               state.digestReads?.push(refs);
@@ -325,6 +332,66 @@ function layerTestFor(state: {
   );
 }
 
+// GitWorkflowService over real repositories, with only the forge lookups left out.
+const layerGitWorkflow = Effect.fnUntraced(function* (cwds: ReadonlyArray<string>) {
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  const vcsDriver = yield* GitVcsDriver.makeVcsDriver.pipe(Effect.provide(VcsProcess.layer));
+  const repositories = new Map(
+    yield* Effect.forEach(cwds, (path) =>
+      vcsDriver
+        .detectRepository(path)
+        .pipe(Effect.map((repository) => [path, repository] as const)),
+    ),
+  );
+  const resolve = ({ cwd }: VcsDriverRegistry.VcsDriverResolveInput) =>
+    Effect.succeed({
+      kind: "git" as const,
+      repository: repositories.get(cwd)!,
+      driver: vcsDriver,
+    });
+  return GitWorkflowService.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        VcsDriverRegistry.VcsDriverRegistry,
+        VcsDriverRegistry.VcsDriverRegistry.of({
+          get: () => Effect.succeed(vcsDriver),
+          resolve,
+          detect: resolve,
+        }),
+      ),
+    ),
+    Layer.provide(
+      Layer.succeed(
+        GitManager.GitManager,
+        makeTestGitManager({
+          localStatus: ({ cwd }) =>
+            driver.statusDetailsLocal(cwd).pipe(
+              Effect.map((details) => ({
+                ...baseLocalStatus,
+                refName: details.branch,
+                isDefaultRef: details.branch === "main",
+                hasWorkingTreeChanges: details.hasWorkingTreeChanges,
+                workingTree: details.workingTree,
+              })),
+            ),
+          remoteStatus: ({ cwd }, options) =>
+            (options?.statusDetails
+              ? Effect.succeed(options.statusDetails)
+              : driver.statusDetailsRemote(cwd, { refreshUpstream: false })
+            ).pipe(
+              Effect.map(({ hasUpstream, aheadCount, behindCount }) => ({
+                ...baseRemoteStatus,
+                hasUpstream,
+                aheadCount,
+                behindCount,
+              })),
+            ),
+        }),
+      ),
+    ),
+  );
+});
+
 function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => boolean) {
   return Layer.succeed(
     BackgroundPolicy.BackgroundPolicy,
@@ -356,6 +423,14 @@ function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => b
     }),
   );
 }
+
+const watchedByQueue = (events: Queue.Queue<FileSystem.WatchEvent>) =>
+  FileSystem.makeNoop({
+    realPath: (target) => Effect.succeed(target),
+    exists: () => Effect.succeed(true),
+    watch: (_target, options) =>
+      Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+  });
 
 describe("VcsStatusBroadcaster", () => {
   it.effect("does not replay an older status over the initial snapshot while connecting", () => {
@@ -933,57 +1008,8 @@ describe("VcsStatusBroadcaster", () => {
             return yield* driver.pullCurrentBranch(pullCwd);
           }),
       });
-      const vcsDriver = yield* GitVcsDriver.makeVcsDriver.pipe(Effect.provide(VcsProcess.layer));
-      const repositories = new Map(
-        yield* Effect.forEach([cwd, nested, sibling], (path) =>
-          vcsDriver
-            .detectRepository(path)
-            .pipe(Effect.map((repository) => [path, repository] as const)),
-        ),
-      );
-      const resolve = ({ cwd }: VcsDriverRegistry.VcsDriverResolveInput) =>
-        Effect.succeed({
-          kind: "git" as const,
-          repository: repositories.get(cwd)!,
-          driver: vcsDriver,
-        });
-      const layerWorkflow = GitWorkflowService.layer.pipe(
+      const layerWorkflow = (yield* layerGitWorkflow([cwd, nested, sibling])).pipe(
         Layer.provide(driverLayerGated),
-        Layer.provide(
-          Layer.succeed(
-            VcsDriverRegistry.VcsDriverRegistry,
-            VcsDriverRegistry.VcsDriverRegistry.of({
-              get: () => Effect.succeed(vcsDriver),
-              resolve,
-              detect: resolve,
-            }),
-          ),
-        ),
-        Layer.provide(
-          Layer.succeed(
-            GitManager.GitManager,
-            makeTestGitManager({
-              localStatus: ({ cwd }) =>
-                driver.statusDetailsLocal(cwd).pipe(
-                  Effect.map((details) => ({
-                    ...baseLocalStatus,
-                    refName: details.branch,
-                    isDefaultRef: details.branch === "main",
-                    hasWorkingTreeChanges: details.hasWorkingTreeChanges,
-                  })),
-                ),
-              remoteStatus: ({ cwd }) =>
-                driver.statusDetailsRemote(cwd, { refreshUpstream: false }).pipe(
-                  Effect.map(({ hasUpstream, aheadCount, behindCount }) => ({
-                    ...baseRemoteStatus,
-                    hasUpstream,
-                    aheadCount,
-                    behindCount,
-                  })),
-                ),
-            }),
-          ),
-        ),
         // Keep the manual call synchronous through checkout lookup so forkChild reaches the lock.
         Layer.provide(
           Layer.succeed(FileSystem.FileSystem, {
@@ -1676,12 +1702,7 @@ describe("VcsStatusBroadcaster", () => {
         localInvalidationCalls: 0,
         remoteInvalidationCalls: 0,
         headPath,
-        fileSystem: FileSystem.makeNoop({
-          realPath: (target) => Effect.succeed(target),
-          exists: () => Effect.succeed(true),
-          watch: (_target, options) =>
-            Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
-        }),
+        fileSystem: watchedByQueue(events),
         failLocalStatus: false,
         onLocalStatusFailure: Deferred.succeed(failed, undefined).pipe(Effect.asVoid),
       };
@@ -1722,6 +1743,210 @@ describe("VcsStatusBroadcaster", () => {
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }),
   );
+
+  const indexWritten = { _tag: "Update", path: "index" } as const;
+  const withInsertions = (insertions: number, refName = "main"): VcsStatusLocalResult => ({
+    ...baseLocalStatus,
+    refName,
+    hasWorkingTreeChanges: true,
+    workingTree: { files: [], insertions, deletions: 0 },
+  });
+
+  it.effect("an index write publishes totals first and still owes the remote after a failure", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const remoteError = new GitManagerError({
+        operation: "VcsStatusBroadcaster.test",
+        cwd: "/repo",
+        detail: "remote read failed",
+      });
+      const state: Parameters<typeof layerTestFor>[0] = {
+        ...newState(),
+        currentLocalStatus: withInsertions(1),
+        currentRemoteStatus: baseRemoteStatus,
+        headPath: "/repo/.git/HEAD",
+        fileSystem: watchedByQueue(events),
+      };
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* broadcaster.getStatus({ cwd: "/repo" });
+        const next = yield* Stream.toPull(
+          broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+        );
+        yield* next;
+
+        // A checkout seen only through its index write clears the remote, then must replace it.
+        const remoteEntered = yield* Deferred.make<void>();
+        state.beforeRemoteStatus = Deferred.succeed(remoteEntered, undefined).pipe(
+          Effect.andThen(Effect.fail(remoteError)),
+        );
+        state.currentLocalStatus = withInsertions(2, "repro");
+        state.currentRemoteStatus = remoteStatusWithPr;
+        yield* Queue.offer(events, indexWritten);
+        const published = [...(yield* next)];
+        while (published.length < 2) published.push(...(yield* next));
+        assert.deepStrictEqual(published, [
+          { _tag: "remoteUpdated", remote: null },
+          { _tag: "localUpdated", local: state.currentLocalStatus },
+        ]);
+
+        yield* Deferred.await(remoteEntered);
+        state.beforeRemoteStatus = Effect.void;
+        yield* TestClock.adjust(Duration.seconds(30));
+        assert.deepStrictEqual(yield* next, [
+          { _tag: "remoteUpdated", remote: remoteStatusWithPr },
+        ]);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
+  it.effect("skips the local read only for index writes its own status reads made", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const stampReads = yield* Queue.unbounded<string>();
+      let index = "a";
+      let swap: GitVcsDriver.GitIndexRefresh | undefined;
+      const state: Parameters<typeof layerTestFor>[0] = {
+        ...newState(),
+        currentLocalStatus: withInsertions(1),
+        currentRemoteStatus: baseRemoteStatus,
+        headPath: "/repo/.git/HEAD",
+        fileSystem: watchedByQueue(events),
+        readIndexStamp: Effect.suspend(() => Queue.offer(stampReads, index).pipe(Effect.as(index))),
+        swapIndex: () => {
+          const swapped = swap;
+          swap = undefined;
+          if (swapped) index = swapped.to;
+          return swapped;
+        },
+      };
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* broadcaster.getStatus({ cwd: "/repo" });
+
+        // The first snapshot already has the totals, but its cached remote predates the watch.
+        swap = { from: "a", to: "b" };
+        state.currentRemoteStatus = remoteStatusWithPr;
+        const next = yield* Stream.toPull(
+          broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+        );
+        yield* next;
+        const snapshotReads = state.localStatusCalls;
+        yield* Queue.offer(events, indexWritten);
+        assert.deepStrictEqual(yield* next, [
+          { _tag: "remoteUpdated", remote: remoteStatusWithPr },
+        ]);
+        assert.strictEqual(state.localStatusCalls, snapshotReads);
+
+        const refreshSwappingIndex = Effect.fnUntraced(function* (
+          insertions: number,
+          from: string,
+          to: string,
+        ) {
+          state.currentLocalStatus = withInsertions(insertions);
+          swap = { from, to };
+          yield* broadcaster.refreshLocalStatus("/repo");
+          yield* next;
+        });
+        const reconcileExternalWrite = Effect.fnUntraced(function* (
+          insertions: number,
+          reads = state.localStatusCalls,
+        ) {
+          state.currentLocalStatus = withInsertions(insertions);
+          yield* Queue.offer(events, indexWritten);
+          assert.deepStrictEqual(yield* next, [
+            { _tag: "localUpdated", local: state.currentLocalStatus },
+          ]);
+          assert.strictEqual(state.localStatusCalls, reads + 1);
+        });
+
+        yield* refreshSwappingIndex(2, "b", "c");
+        const readsBeforeSelfWrite = state.localStatusCalls;
+        yield* Queue.clear(stampReads);
+        yield* Queue.offer(events, indexWritten);
+        assert.strictEqual(yield* Queue.take(stampReads), "c");
+        index = "d";
+        yield* reconcileExternalWrite(3, readsBeforeSelfWrite);
+
+        // `git add` right after the swap, then one right before it.
+        yield* refreshSwappingIndex(4, "d", "e");
+        index = "f";
+        yield* reconcileExternalWrite(5);
+        yield* refreshSwappingIndex(6, "added", "g");
+        yield* reconcileExternalWrite(7);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
+  it.effect("git add starts no processes to look up the branch", () => {
+    const commands: Array<ChildProcess.StandardCommand["args"]> = [];
+    const layerCountedSpawner = Layer.effect(
+      ChildProcessSpawner.ChildProcessSpawner,
+      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+        ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) commands.push(command.args);
+          return spawner.spawn(command);
+        }),
+      ),
+    ).pipe(Layer.provideMerge(NodeServices.layer));
+    const layerDriver = GitVcsDriver.layer.pipe(
+      Layer.provide(VcsProcess.layer),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-index-write-" })),
+      Layer.provideMerge(Layer.merge(layerCountedSpawner, NodeCrypto.layer)),
+    );
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const git = (...args: string[]) =>
+        driver.execute({ operation: "indexWrite.test.git", cwd, args });
+      yield* git("init", "-b", "main");
+      yield* git("config", "user.name", "Test");
+      yield* git("config", "user.email", "test@example.com");
+      yield* git("commit", "--allow-empty", "-m", "base");
+      yield* git("remote", "add", "origin", cwd);
+      yield* git("update-ref", "refs/remotes/origin/main", "HEAD");
+      yield* git("switch", "-c", "feature");
+      yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "one\n");
+      yield* git("add", ".");
+      yield* git("commit", "-m", "feature");
+      yield* git("update-ref", "refs/remotes/origin/feature", "HEAD");
+      yield* git("branch", "--set-upstream-to=origin/feature");
+
+      const layerBroadcaster = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(yield* layerGitWorkflow([cwd])),
+        Layer.provide(layerBackgroundPolicy(() => true)),
+      );
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* broadcaster.getStatus({ cwd });
+        const next = yield* Stream.toPull(broadcaster.streamStatus({ cwd, includeRemote: false }));
+        yield* next;
+
+        // The upstream moves on its own, so the add must still pick up its new divergence.
+        yield* git("update-ref", "refs/remotes/origin/feature", "main");
+        yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "one\ntwo\n");
+        commands.length = 0;
+        yield* git("add", "tracked.txt");
+        const published: Array<VcsStatusStreamEvent> = [];
+        while (published.length < 2) published.push(...(yield* next));
+        assert.strictEqual(
+          commands.filter((args) => args.includes("symbolic-ref")).length,
+          0,
+          "redundant branch lookup processes after one git add",
+        );
+        assert.deepStrictEqual(
+          published.map((event) =>
+            event._tag === "localUpdated"
+              ? event.local.workingTree.insertions
+              : event._tag === "remoteUpdated" && event.remote?.aheadCount,
+          ),
+          [1, 1],
+        );
+      }).pipe(Effect.provide(layerBroadcaster), Effect.scoped);
+    }).pipe(Effect.provide(layerDriver));
+  });
 
   it.effect("subscribers share one HEAD watch and branch check until the last leaves", () =>
     Effect.gen(function* () {
