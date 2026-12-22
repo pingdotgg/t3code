@@ -11,6 +11,7 @@ import {
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
+  type ServerConfig,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
@@ -80,6 +81,10 @@ const OFFLINE_QUERY_FAILURE = new ConnectionTransientError({
   detail: "Relay is unavailable.",
 });
 
+const CONFIG_WITHOUT_CAPABILITIES = {
+  environment: { capabilities: {} },
+} as unknown as ServerConfig;
+
 function queryConnectionState(
   overrides: Partial<SupervisorConnectionState> = {},
 ): SupervisorConnectionState {
@@ -124,7 +129,14 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
 ) {
   const supervisorState = yield* SubscriptionRef.make(initialState ?? queryConnectionState());
   const supervisorSession = yield* SubscriptionRef.make(
-    Option.some(rpcSession ?? QUERY_RPC_SESSION),
+    Option.some(
+      rpcSession
+        ? {
+            ...rpcSession,
+            initialConfig: rpcSession.initialConfig ?? Effect.succeed(CONFIG_WITHOUT_CAPABILITIES),
+          }
+        : QUERY_RPC_SESSION,
+    ),
   );
   const streamGeneration = yield* SubscriptionRef.make(0);
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -637,6 +649,87 @@ it.effect(
       yield* readEnvironmentQuery(registry, preview);
       yield* readEnvironmentQuery(registry, patch);
       expect(patchReads).toBe(2);
+    }),
+);
+
+it.effect(
+  "reads files asked for together in one request, except long ones, renames and those it leaves out",
+  () =>
+    Effect.gen(function* () {
+      const PATHS = ["a.ts", "huge.ts", "long.ts", "moved.ts", "y.ts", "z.ts"];
+      const previousPath = (path: string) => (path === "moved.ts" ? "old.ts" : null);
+      const reads: Array<string | ReadonlyArray<string>> = [];
+      const rpcSession = {
+        initialConfig: Effect.succeed({
+          environment: { capabilities: { reviewFileGroups: true } },
+        } as unknown as ServerConfig),
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: ({ cwd, file, files }: ReviewDiffPreviewInput) =>
+            Effect.sync(() => {
+              const source = (paths: ReadonlyArray<string>) => ({
+                id: "working-tree",
+                kind: "working-tree" as const,
+                title: "Uncommitted",
+                baseRef: "HEAD",
+                headRef: null,
+                diff: `diff-${paths[0]}`,
+                diffHash: paths.join(),
+                truncated: false,
+                files: paths.map((path) => ({
+                  path,
+                  previousPath: previousPath(path),
+                  additions: path === "long.ts" ? 9_000 : 1,
+                  deletions: 0,
+                })),
+              });
+              if (file) reads.push(file.path);
+              if (files) reads.push(files.map(({ path }) => path));
+              return {
+                cwd,
+                generatedAt: DateTime.makeUnsafe(0),
+                sources: file
+                  ? [source([file.path])]
+                  : files
+                    ? // The server leaves out a file that passes the group's output limit.
+                      files.flatMap(({ path }) => (path === "huge.ts" ? [] : [source([path])]))
+                    : [source(PATHS)],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const preview = { cwd: "/project", metadataOnly: true };
+      const { environmentId } = QUERY_ENVIRONMENT;
+      const listed = yield* mountEnvironmentQuery(
+        review.diffPreview({ environmentId, input: preview }),
+      );
+      yield* readEnvironmentQuery(listed, review.diffPreview({ environmentId, input: preview }));
+      const patches = PATHS.map((path) =>
+        review.diffFilePatch({
+          environmentId,
+          input: {
+            request: {
+              cwd: "/project",
+              file: { sourceKind: "working-tree", path, previousPath: previousPath(path) },
+            },
+            cacheKey: "scope",
+            preview,
+          },
+        }),
+      );
+      for (const patch of patches) listed.mount(patch);
+      const settled = yield* Effect.forEach(patches, (patch) =>
+        readEnvironmentQuery(listed, patch),
+      );
+      expect(settled.map(({ diff }) => diff)).toEqual(PATHS.map((path) => `diff-${path}`));
+      expect(reads.map(String).toSorted()).toEqual([
+        "a.ts,huge.ts",
+        "huge.ts",
+        "long.ts",
+        "moved.ts",
+        "y.ts,z.ts",
+      ]);
     }),
 );
 

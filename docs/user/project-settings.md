@@ -148,7 +148,8 @@ optional, and an empty prefix adds nothing. Invalid characters in a static prefi
 are replaced with hyphens. Custom instructions are appended to
 the naming prompt and can specify issue IDs, namespaces, and casing.
 
-These settings apply to automatically named branches for new tasks and worktrees. Select a project
+These settings apply to automatically named branches for new tasks and worktrees. With a static prefix,
+a thread or task that already has a title gets its branch name from that title. Select a project
 to override its environment defaults. Tasks and worktree groups start on temporary branches
 while naming runs in the background. The branch name updates when naming finishes; the
 worktree directory stays in place. If the naming model request fails, T3 Code retries with
