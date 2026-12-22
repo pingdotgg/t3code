@@ -4,9 +4,11 @@ import {
   type RelayClientEnvironmentRecord,
   type RelayClientDeviceRecord,
   RelayConnectEnvironmentEndpoint,
+  RelayConnectGrantEndpoint,
   type RelayDeviceRegistrationRequest,
   RelayDpopAccessTokenScope,
   RelayDpopTokenExchangeGrantType,
+  type RelayEnvironmentConnectGrantResponse,
   type RelayEnvironmentConnectRequest,
   type RelayEnvironmentConnectResponse,
   type RelayEnvironmentLinkChallengeRequest,
@@ -31,6 +33,8 @@ import {
   RelayMobileDeviceNotRegisteredError,
   type RelayProtectedError as RelayProtectedErrorType,
   RelayUnregisterDeviceEndpoint,
+  RelayVerifyConnectGrantEndpoint,
+  type RelayVerifyConnectGrantRequest,
   type RelayHostRequest,
   type RelayHostRequestId,
 } from "@t3tools/contracts/relay";
@@ -102,6 +106,7 @@ export const ManagedRelayRequestAction = Schema.Literals([
   "create relay environment link challenge",
   "link relay environment",
   "unlink relay environment",
+  "turn off relay environment tunnel",
   "get relay environment status",
   "connect relay environment",
   "register relay mobile device",
@@ -124,6 +129,7 @@ export const ManagedRelayRequestActivity = Schema.Literals([
   "Relay environment link challenge",
   "Relay environment linking",
   "Relay environment unlinking",
+  "Relay environment tunnel change",
   "Relay environment status request",
   "Relay environment connection",
   "Relay mobile device registration",
@@ -146,6 +152,7 @@ const REQUEST_TIMED_OUT_TEXT: Record<ManagedRelayRequestActivity, string> = {
   "Relay environment link challenge": msg("Relay environment link challenge timed out."),
   "Relay environment linking": msg("Relay environment linking timed out."),
   "Relay environment unlinking": msg("Relay environment unlinking timed out."),
+  "Relay environment tunnel change": msg("Turning off the tunnel timed out."),
   "Relay environment status request": msg("Relay environment status request timed out."),
   "Relay environment connection": msg("Relay environment connection timed out."),
   "Relay mobile device registration": msg("Relay mobile device registration timed out."),
@@ -219,6 +226,10 @@ const REQUEST_FAILED_TEXT: Record<
   "unlink relay environment": {
     failed: msg("Could not unlink relay environment."),
     failedWithDetail: msg("Could not unlink relay environment:"),
+  },
+  "turn off relay environment tunnel": {
+    failed: msg("Could not turn off the tunnel."),
+    failedWithDetail: msg("Could not turn off the tunnel:"),
   },
   "get relay environment status": {
     failed: msg("Could not get relay environment status."),
@@ -422,6 +433,11 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
+    /** `ok` is false when the machine would become unreachable: its T3 Code needs a tunnel. */
+    readonly turnOffEnvironmentTunnel: (input: {
+      readonly clerkToken: string;
+      readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+    }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
     readonly getT3ChatLink: (input: {
       readonly clerkToken: string;
     }) => Effect.Effect<RelayT3ChatLinkResponse, ManagedRelayClientError>;
@@ -456,6 +472,20 @@ export class ManagedRelayClient extends Context.Service<
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
       readonly deviceId?: string;
     }) => Effect.Effect<RelayEnvironmentConnectResponse, ManagedRelayClientError>;
+    /** A signed request to deliver to the environment itself, for signing in without its tunnel. */
+    readonly createConnectGrant: (input: {
+      readonly clerkToken: string;
+      readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
+      readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      readonly deviceId?: string;
+    }) => Effect.Effect<RelayEnvironmentConnectGrantResponse, ManagedRelayClientError>;
+    /** Fails unless the linked environment signed `answer`. */
+    readonly verifyConnectGrant: (input: {
+      readonly clerkToken: string;
+      readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
+      readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      readonly answer: RelayVerifyConnectGrantRequest;
+    }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
     readonly registerDevice: (input: {
       readonly clerkToken: string;
       readonly payload: RelayDeviceRegistrationRequest;
@@ -603,6 +633,7 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     ),
     linkEnvironment: unavailable("clientRuntime.managedRelay.linkEnvironment"),
     unlinkEnvironment: unavailable("clientRuntime.managedRelay.unlinkEnvironment"),
+    turnOffEnvironmentTunnel: unavailable("clientRuntime.managedRelay.turnOffEnvironmentTunnel"),
     getT3ChatLink: unavailable("clientRuntime.managedRelay.getT3ChatLink"),
     listHostRequests: unavailable("clientRuntime.managedRelay.listHostRequests"),
     approveHostRequest: unavailable("clientRuntime.managedRelay.approveHostRequest"),
@@ -611,6 +642,8 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     unlinkT3Chat: unavailable("clientRuntime.managedRelay.unlinkT3Chat"),
     getEnvironmentStatus: unavailable("clientRuntime.managedRelay.getEnvironmentStatus"),
     connectEnvironment: unavailable("clientRuntime.managedRelay.connectEnvironment"),
+    createConnectGrant: unavailable("clientRuntime.managedRelay.createConnectGrant"),
+    verifyConnectGrant: unavailable("clientRuntime.managedRelay.verifyConnectGrant"),
     registerDevice: unavailable("clientRuntime.managedRelay.registerDevice"),
     unregisterDevice: unavailable("clientRuntime.managedRelay.unregisterDevice"),
     registerLiveActivity: unavailable("clientRuntime.managedRelay.registerLiveActivity"),
@@ -660,6 +693,18 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     ): DpopProofTarget => ({
       method: RelayConnectEnvironmentEndpoint.method,
       url: urlBuilder.dpopClient.connectEnvironment({ params: { environmentId } }),
+    }),
+    createConnectGrant: (
+      environmentId: RelayClientEnvironmentRecord["environmentId"],
+    ): DpopProofTarget => ({
+      method: RelayConnectGrantEndpoint.method,
+      url: urlBuilder.dpopClient.createConnectGrant({ params: { environmentId } }),
+    }),
+    verifyConnectGrant: (
+      environmentId: RelayClientEnvironmentRecord["environmentId"],
+    ): DpopProofTarget => ({
+      method: RelayVerifyConnectGrantEndpoint.method,
+      url: urlBuilder.dpopClient.verifyConnectGrant({ params: { environmentId } }),
     }),
     registerDevice: (): DpopProofTarget => ({
       method: RelayRegisterDeviceEndpoint.method,
@@ -943,7 +988,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     listEnvironments: Effect.fnUntraced(
       function* (input) {
         return yield* client.client
-          .listEnvironments({ headers: bearerHeaders(input.clerkToken) })
+          .listEnvironmentsV2({ headers: bearerHeaders(input.clerkToken) })
           .pipe(
             Effect.map((response) => response.environments),
             Effect.mapError(relayRequestError("list relay-managed environments")),
@@ -1117,6 +1162,74 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         );
       },
       Effect.withSpan("clientRuntime.managedRelay.getEnvironmentStatus"),
+      withRelayClientTracing,
+    ),
+    turnOffEnvironmentTunnel: Effect.fnUntraced(
+      function* (input) {
+        return yield* client.client
+          .turnOffEnvironmentTunnel({
+            headers: bearerHeaders(input.clerkToken),
+            params: { environmentId: input.environmentId },
+          })
+          .pipe(
+            Effect.mapError(relayRequestError("turn off relay environment tunnel")),
+            timeoutRelayRequest("Relay environment tunnel change"),
+          );
+      },
+      Effect.withSpan("clientRuntime.managedRelay.turnOffEnvironmentTunnel"),
+      withRelayClientTracing,
+    ),
+    createConnectGrant: Effect.fnUntraced(
+      function* (input) {
+        yield* Effect.annotateCurrentSpan({ "environment.id": input.environmentId });
+        return yield* runDpopRequest(
+          {
+            clerkToken: input.clerkToken,
+            scopes: input.scopes,
+            target: dpopProofTargets.createConnectGrant(input.environmentId),
+          },
+          (authorization) =>
+            client.dpopClient
+              .createConnectGrant({
+                headers: dpopHeaders(authorization),
+                params: { environmentId: input.environmentId },
+                payload: {
+                  ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+                  clientProofKeyThumbprint: authorization.thumbprint,
+                },
+              })
+              .pipe(
+                Effect.mapError(relayRequestError("connect relay environment")),
+                timeoutRelayRequest("Relay environment connection"),
+              ),
+        );
+      },
+      Effect.withSpan("clientRuntime.managedRelay.createConnectGrant"),
+      withRelayClientTracing,
+    ),
+    verifyConnectGrant: Effect.fnUntraced(
+      function* (input) {
+        yield* Effect.annotateCurrentSpan({ "environment.id": input.environmentId });
+        return yield* runDpopRequest(
+          {
+            clerkToken: input.clerkToken,
+            scopes: input.scopes,
+            target: dpopProofTargets.verifyConnectGrant(input.environmentId),
+          },
+          (authorization) =>
+            client.dpopClient
+              .verifyConnectGrant({
+                headers: dpopHeaders(authorization),
+                params: { environmentId: input.environmentId },
+                payload: input.answer,
+              })
+              .pipe(
+                Effect.mapError(relayRequestError("connect relay environment")),
+                timeoutRelayRequest("Relay environment connection"),
+              ),
+        );
+      },
+      Effect.withSpan("clientRuntime.managedRelay.verifyConnectGrant"),
       withRelayClientTracing,
     ),
     connectEnvironment: Effect.fnUntraced(

@@ -323,8 +323,8 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         const proofs = state.dpopSigner.proofs
           .slice(proofStart)
           .filter((p) => p.url.endsWith("/oauth/token"));
-        const credentials = state.relay.bootstrapCredentials.slice(bootstrapStart);
-        expect(credentials).toHaveLength(1);
+        // The host answers T3 Connect's grant itself, so nothing crossed its tunnel.
+        expect(state.relay.bootstrapCredentials).toHaveLength(bootstrapStart);
         expect(proofs).toMatchObject([{ method: "POST", url }]);
         const exchange = requests.findIndex((r) => r.pathname === "/oauth/token");
         expect(requests[exchange]).toMatchObject({
@@ -332,10 +332,14 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           url,
           headers: { dpop: proofs[0]!.proof },
         });
-        expect(new URLSearchParams(requests[exchange]!.body ?? "").get("subject_token")).toBe(
-          credentials[0],
+        expect(new URLSearchParams(requests[exchange]!.body ?? "").get("subject_token")).toMatch(
+          /^host-bootstrap-/u,
         );
         expect(requests[exchange - 1]).toMatchObject({
+          method: "POST",
+          url: `${lanEndpoint.httpBaseUrl}/api/t3-connect/mint-credential`,
+        });
+        expect(requests[exchange - 2]).toMatchObject({
           method: "GET",
           url: `${lanEndpoint.httpBaseUrl}/.well-known/t3/environment`,
           cache: "no-store",
@@ -388,6 +392,23 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       }),
       ...expectLanMint(Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint })),
       Auth.expectCounts(lanBox, { relayConnectsDelta: 2, tokenExchangesDelta: 2 }),
+    ),
+  );
+
+  it.effect("drops a token whose issuer T3 Connect does not recognize", () =>
+    learnedLan("learned-lan-impostor")(
+      Story.Relay.linkHost(lanBox),
+      Story.do("another host signs the answer", (state) => {
+        state.relay.environments.get(lanBox.environmentId)!.rejectGrantAnswer = true;
+      }),
+      Auth.rememberCounts(lanBox),
+      Auth.authorize(lanBox, {
+        mode: "dpop",
+        directEndpoint: lanEndpoint,
+        expectFailure: { failureCause: "invalid_response" },
+      }),
+      Auth.expectCounts(lanBox, { wsTicketFetchesDelta: 0 }),
+      Auth.expectDpopCache(lanBox, { relayAbsent: true }),
     ),
   );
 
@@ -467,10 +488,39 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   it.effect("renews a live socket at the learned LAN address before expiry", () =>
     learnedLan("learned-lan-live-renewal")(
       ...connectLan(),
-      ...expectLanMint(Story.advance("60 seconds")),
+      ...expectLanMint(
+        Story.advance("60 seconds"),
+        // Joins the renewal already in flight and waits for it.
+        Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint }),
+      ),
       Auth.expectCounts(lanBox, { relayConnectsDelta: 1, tokenExchangesDelta: 1, socketsDelta: 0 }),
     ),
   );
+
+  it.effect("signs in to a machine without a tunnel at the address its account lists", () => {
+    const tailnet = "http://100.64.0.9:3773";
+    const box = Story.Host.define("env-no-tunnel", {
+      label: "No Tunnel Box",
+      httpBaseUrl: tailnet,
+      dpopEnabled: true,
+    });
+    return Story.make({ name: "tunnelless-first-sign-in", hosts: [box] })(
+      Story.advance("10 seconds"),
+      Story.Relay.signIn("account-1"),
+      Story.Relay.linkHost(box, {
+        withoutTunnel: true,
+        routes: [{ kind: "tailnet", httpBaseUrl: tailnet }],
+      }),
+      Story.Relay.refreshDiscovery(),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("nothing asked the relay to reach the machine", (state) => {
+        expect(state.relay.statusCalls).toEqual([]);
+        expect(state.relay.bootstrapCredentials).toEqual([]);
+      }),
+      Story.Relay.signOut(),
+      Auth.expectRegistryState({ absent: [box] }),
+    );
+  });
 
   it.effect(
     "recovers from cached relay 401 eviction and 503 rotated tunnel refresh, and blocks wrong-envId relay connect",

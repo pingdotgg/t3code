@@ -573,6 +573,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     options.defaultScopes ?? AuthStandardClientScopes;
   let sessionOverride: FakeSessionOverride | null = null;
   let tokenCounter = 0;
+  let grantCounter = 0;
   let ticketCounter = 0;
   let pairingLinkCounter = 0;
   const issuedAccessTokens = new Map<
@@ -639,6 +640,14 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
           return new Response("service unavailable", { status: behavior.descriptorStatus });
         }
         return Response.json(behavior.descriptorOverride ?? descriptor);
+      }
+
+      if (url.pathname === "/api/t3-connect/mint-credential") {
+        return Response.json({
+          credential: `host-bootstrap-${++grantCounter}`,
+          expiresAt: "2100-01-01T00:00:00.000Z",
+          proof: "host-signed-answer",
+        });
       }
 
       if (url.pathname === "/oauth/token") {

@@ -12,6 +12,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   exchangeRemoteDpopAccessToken,
+  redeemConnectGrant,
   type RemoteEnvironmentAuthError,
   resolveDirectBearerWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
@@ -384,7 +385,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }
   });
 
-  const obtainBootstrap = Effect.fn("relay.connection.bootstrap.obtain")(function* (
+  const readRelayRequest = Effect.fnUntraced(function* (
     environmentId: EnvironmentId,
     identity: ClientCapabilities.CloudSessionIdentity,
   ) {
@@ -396,21 +397,37 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       Effect.withSpan("relay.connection.deviceIdentity.resolve"),
     );
     yield* assertSession(identity);
-    const connected = yield* relay
-      .connectEnvironment({
-        clerkToken,
-        scopes: [RelayEnvironmentConnectScope],
-        environmentId,
-        ...(Option.isSome(deviceId) ? { deviceId: deviceId.value } : {}),
-      })
-      .pipe(Effect.mapError(mapManagedRelayError));
-    if (connected.environmentId !== environmentId) {
+    return {
+      clerkToken,
+      scopes: [RelayEnvironmentConnectScope],
+      environmentId,
+      ...(Option.isSome(deviceId) ? { deviceId: deviceId.value } : {}),
+    };
+  });
+
+  const checkRelayAnswer = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    identity: ClientCapabilities.CloudSessionIdentity,
+    answer: { readonly environmentId: EnvironmentId },
+  ) {
+    if (answer.environmentId !== environmentId) {
       return yield* environmentMismatchError({
         expected: environmentId,
-        actual: connected.environmentId,
+        actual: answer.environmentId,
       });
     }
     yield* assertSession(identity);
+  });
+
+  /** Has T3 Connect fetch the credential from the environment through its tunnel. */
+  const obtainBootstrap = Effect.fn("relay.connection.bootstrap.obtain")(function* (
+    environmentId: EnvironmentId,
+    identity: ClientCapabilities.CloudSessionIdentity,
+  ) {
+    const connected = yield* relay
+      .connectEnvironment(yield* readRelayRequest(environmentId, identity))
+      .pipe(Effect.mapError(mapManagedRelayError));
+    yield* checkRelayAnswer(environmentId, identity, connected);
     return connected;
   });
 
@@ -421,56 +438,103 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       identity: ClientCapabilities.CloudSessionIdentity,
       directHttpBaseUrl?: string,
     ) {
-      const bootstrap = yield* obtainBootstrap(environmentId, identity);
-      // A LAN address can change hosts during the cloud call. Check it again before signing.
-      const httpBaseUrl = directHttpBaseUrl ?? bootstrap.endpoint.httpBaseUrl;
       const connectionMethod = directHttpBaseUrl === undefined ? "relay" : "direct";
-      const descriptor = yield* fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
-        Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.withSpan("environment.authorization.descriptor"),
-      );
-      if (descriptor.environmentId !== environmentId) {
-        return yield* environmentMismatchError({
-          expected: environmentId,
-          actual: descriptor.environmentId,
-        });
-      }
-      const bootstrapProof = yield* signer
-        .createProof({
-          method: "POST",
-          url: environmentEndpointUrl(httpBaseUrl, "/oauth/token"),
-        })
-        .pipe(
-          Effect.mapError(
-            () =>
-              new ConnectionBlockedError({
-                reason: "configuration",
-                ...translatableDetail(msg("Could not create the environment authorization proof.")),
-              }),
-          ),
+      const readDescriptor = Effect.fnUntraced(function* (httpBaseUrl: string) {
+        const descriptor = yield* fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.withSpan("environment.authorization.descriptor"),
         );
-      yield* assertSession(identity);
-      const access = yield* exchangeRemoteDpopAccessToken({
-        httpBaseUrl,
-        credential: bootstrap.credential,
-        dpopProof: bootstrapProof,
-        clientMetadata: presentation.metadata,
-      }).pipe(
-        Effect.mapError((error) =>
-          error._tag === "EnvironmentConnectApprovalPendingError"
-            ? approvalPendingError(descriptor.label, thumbprint, error.traceId, connectionMethod)
-            : mapRemoteDpopEnvironmentError(error, connectionMethod),
-        ),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.withSpan("environment.authorization.accessToken.exchange"),
-      );
+        if (descriptor.environmentId !== environmentId) {
+          return yield* environmentMismatchError({
+            expected: environmentId,
+            actual: descriptor.environmentId,
+          });
+        }
+        return descriptor;
+      });
+      const redeem = Effect.fnUntraced(function* (
+        httpBaseUrl: string,
+        descriptor: ExecutionEnvironmentDescriptor,
+        credential: string,
+      ) {
+        const dpopProof = yield* signer
+          .createProof({
+            method: "POST",
+            url: environmentEndpointUrl(httpBaseUrl, "/oauth/token"),
+          })
+          .pipe(
+            Effect.mapError(
+              () =>
+                new ConnectionBlockedError({
+                  reason: "configuration",
+                  ...translatableDetail(
+                    msg("Could not create the environment authorization proof."),
+                  ),
+                }),
+            ),
+          );
+        yield* assertSession(identity);
+        return yield* exchangeRemoteDpopAccessToken({
+          httpBaseUrl,
+          credential,
+          dpopProof,
+          clientMetadata: presentation.metadata,
+        }).pipe(
+          Effect.mapError((error) =>
+            error._tag === "EnvironmentConnectApprovalPendingError"
+              ? approvalPendingError(descriptor.label, thumbprint, error.traceId, connectionMethod)
+              : mapRemoteDpopEnvironmentError(error, connectionMethod),
+          ),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.withSpan("environment.authorization.accessToken.exchange"),
+        );
+      });
+
+      const viaTunnel = Effect.gen(function* () {
+        const bootstrap = yield* obtainBootstrap(environmentId, identity);
+        const { httpBaseUrl } = bootstrap.endpoint;
+        const descriptor = yield* readDescriptor(httpBaseUrl);
+        const access = yield* redeem(httpBaseUrl, descriptor, bootstrap.credential);
+        return { endpoint: bootstrap.endpoint, descriptor, access };
+      });
+
+      // T3 Connect signs the request and this client carries it, so the environment needs no tunnel.
+      const directly = Effect.fnUntraced(function* (httpBaseUrl: string) {
+        const request = yield* readRelayRequest(environmentId, identity);
+        const granted = yield* relay
+          .createConnectGrant(request)
+          .pipe(Effect.mapError(mapManagedRelayError));
+        yield* checkRelayAnswer(environmentId, identity, granted);
+        // A LAN address can change hosts during the cloud call. Check it again before signing.
+        const descriptor = yield* readDescriptor(httpBaseUrl);
+        const answer = yield* redeemConnectGrant({ httpBaseUrl, grant: granted.grant }).pipe(
+          Effect.mapError((error) => mapRemoteDpopEnvironmentError(error, "direct")),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.withSpan("environment.authorization.grant.redeem"),
+        );
+        // The token is not used until T3 Connect confirms the linked environment issued it.
+        const [access] = yield* Effect.all(
+          [
+            redeem(httpBaseUrl, descriptor, answer.credential),
+            relay
+              .verifyConnectGrant({ ...request, answer: { grant: granted.grant, ...answer } })
+              .pipe(Effect.mapError(mapManagedRelayError)),
+          ],
+          { concurrency: 2 },
+        );
+        return { endpoint: granted.endpoint, descriptor, access };
+      });
+
+      const { endpoint, descriptor, access } = yield* directHttpBaseUrl === undefined
+        ? viaTunnel
+        : directly(directHttpBaseUrl);
       const issuedAt = yield* Clock.currentTimeMillis;
       const token = new TokenStore.RemoteDpopAccessToken({
         environmentId: descriptor.environmentId,
         accountId: identity.accountId,
         label: descriptor.label,
-        endpoint: bootstrap.endpoint,
+        endpoint,
         accessToken: access.access_token,
         expiresAtEpochMs: issuedAt + access.expires_in * 1_000,
         dpopThumbprint: thumbprint,
@@ -511,6 +575,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           token.dpopThumbprint === thumbprint &&
           token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
           token.accessToken !== input.rejectedAccessToken &&
+          // One minted without a tunnel names no address the T3 Connect route could use.
+          (input.directHttpBaseUrl !== undefined ||
+            token.endpoint.providerKind === "cloudflare_tunnel") &&
           (owner?.accessToken !== token.accessToken || owner.identity === identity),
       );
     });

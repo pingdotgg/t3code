@@ -102,8 +102,9 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
         });
       }
       if (error.reason === "endpoint_provider_not_managed") {
-        return new ConnectionBlockedError({
-          reason: "permission",
+        // Retried: moving to the machine's network, or turning its tunnel on, fixes it.
+        return new ConnectionTransientError({
+          reason: "endpoint-unavailable",
           detail,
           i18nMessage,
           traceId,

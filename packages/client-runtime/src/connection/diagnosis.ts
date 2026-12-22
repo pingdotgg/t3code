@@ -133,7 +133,7 @@ function headline(
     case "tunnel_pending":
       return resolve(msg`${{ host }}'s tunnel is still being set up`);
     case "tunnel_not_enabled":
-      return resolve(msg`T3 Connect is not turned on for ${{ host }}`);
+      return resolve(msg`${{ host }} has no tunnel, and this device cannot reach it directly`);
     case "released":
     case "tunnel_down":
       return resolve(msg`${{ host }}'s tunnel is offline`);
@@ -271,7 +271,10 @@ function steps(
       ];
     case "tunnel_not_enabled":
       return [
-        resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`),
+        resolve(msg`Connect this device to the same network or Tailscale as ${{ host }}.`),
+        resolve(
+          msg`To reach ${{ host }} from anywhere, turn on its tunnel from a device that can reach it.`,
+        ),
       ];
     case "released":
     case "tunnel_down":
@@ -364,8 +367,9 @@ function helpSection(
     case "missing_credential":
     case "dpop_proof_rejected":
     case "not_linked":
-    case "tunnel_not_enabled":
       return "sign-in-account-or-link-problems";
+    case "tunnel_not_enabled":
+      return "the-machine-has-no-tunnel";
     case "relay_error":
       return "t3-connect-returned-an-error";
     case "released":

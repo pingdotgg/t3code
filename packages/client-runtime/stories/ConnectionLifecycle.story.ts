@@ -305,47 +305,44 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  it.effect(
-    "blocks publish-only relay alone but backs off transiently alongside silent LAN",
-    () => {
-      const publishOnly = Story.Host.define("env-publish-only", {
-        label: "Publish Only Box",
+  it.effect("keeps retrying a machine without a tunnel, alone and alongside a silent LAN", () => {
+    const noTunnel = Story.Host.define("env-no-tunnel", {
+      label: "No Tunnel Box",
+      httpBaseUrl: "http://192.168.1.51:3773",
+      aliasOrigins: ["https://tunnel-off.example.test"],
+    });
+
+    return Story.make({
+      name: "no-tunnel-vs-silent-lan",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [noTunnel],
+    })(
+      Story.Relay.linkHost(noTunnel, {
+        httpBaseUrl: "https://tunnel-off.example.test",
+      }),
+      Auth.setRelay(noTunnel, { connectFault: { kind: "tunnel_not_enabled" } }),
+      Story.Client.registerRelay(noTunnel),
+      Story.Client.awaitPhase(noTunnel, "backoff"),
+      Connection.expectState(noTunnel, {
+        failure: { tag: "ConnectionTransientError", failureCause: "tunnel_not_enabled" },
+      }),
+
+      Connection.setEndpoint(noTunnel, {
+        origin: "http://192.168.1.51:3773",
+        httpSilent: true,
+      }),
+      Story.Client.registerBearer(noTunnel, {
         httpBaseUrl: "http://192.168.1.51:3773",
-        aliasOrigins: ["https://tunnel-publish-only.example.test"],
-      });
-
-      return Story.make({
-        name: "publish-only-relay-vs-silent-lan",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [publishOnly],
-      })(
-        Story.Relay.linkHost(publishOnly, {
-          httpBaseUrl: "https://tunnel-publish-only.example.test",
-        }),
-        Auth.setRelay(publishOnly, { connectFault: { kind: "tunnel_not_enabled" } }),
-        Story.Client.registerRelay(publishOnly),
-        Story.Client.awaitPhase(publishOnly, "blocked"),
-        Connection.expectState(publishOnly, {
-          failure: { tag: "ConnectionBlockedError", failureCause: "tunnel_not_enabled" },
-        }),
-
-        Connection.setEndpoint(publishOnly, {
-          origin: "http://192.168.1.51:3773",
-          httpSilent: true,
-        }),
-        Story.Client.registerBearer(publishOnly, {
-          httpBaseUrl: "http://192.168.1.51:3773",
-          connectionId: "bearer:publish-only-lan",
-        }),
-        Story.advance("1 second"),
-        Story.advance("5 seconds"),
-        Story.Client.awaitPhase(publishOnly, "backoff"),
-        Connection.expectState(publishOnly, {
-          failure: { tag: "ConnectionTransientError" },
-        }),
-      );
-    },
-  );
+        connectionId: "bearer:no-tunnel-lan",
+      }),
+      Story.advance("1 second"),
+      Story.advance("2 seconds"),
+      Story.Client.awaitPhase(noTunnel, "backoff"),
+      Connection.expectState(noTunnel, {
+        failure: { tag: "ConnectionTransientError" },
+      }),
+    );
+  });
 
   it.effect(
     "honors routeOrder: saved across restarts instead of racing to relay after 500ms",

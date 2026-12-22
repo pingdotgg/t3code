@@ -16,6 +16,7 @@ import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
+import { connectMachineAccess } from "../relay/tunnels.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 
@@ -121,7 +122,7 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 
 /**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
- * connects to all of them. Each state carries the relay generation captured when its refresh
+ * connects to all of them, at the addresses the account lists for it too. Each state carries the relay generation captured when its refresh
  * started, so a listing queued across sign-out cannot re-adopt old environments.
  */
 const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
@@ -145,11 +146,15 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
+            if (connectMachineAccess(environment) === "none") continue;
+            if (saved.has(environmentId)) {
+              yield* registry.offerRoutes(environmentId, environment.routes);
+              continue;
+            }
             // A machine saved over another route gets no T3 Connect route. An incompatible host
             // is saved when a later health check accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
             if (
-              saved.has(environmentId) ||
               availability === "checking" ||
               (descriptor !== undefined &&
                 orchestrationProtocolCompatibilityError(descriptor) !== null)
@@ -164,6 +169,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
                 { adopt: generation },
               )
               .pipe(
+                Effect.andThen(registry.offerRoutes(environmentId, environment.routes)),
                 Effect.catch((error) =>
                   Effect.logWarning("Could not save a discovered T3 Connect environment.", {
                     environmentId,

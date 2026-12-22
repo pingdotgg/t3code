@@ -32,6 +32,9 @@ const environment = {
     providerKind: "cloudflare_tunnel",
   },
   linkedAt: "2026-06-01T00:00:00.000Z",
+  directAccess: true,
+  tunnelActive: true,
+  routes: [],
 } satisfies RelayClientEnvironmentRecord;
 
 const device = {
@@ -80,6 +83,9 @@ function createClient(overrides?: Partial<ManagedRelay.ManagedRelayClient["Servi
         checkedAt: "2026-06-01T00:00:00.000Z",
       }),
     connectEnvironment: () => Effect.die("unused"),
+    createConnectGrant: () => Effect.die("unused"),
+    verifyConnectGrant: () => Effect.die("unused"),
+    turnOffEnvironmentTunnel: () => Effect.die("unused"),
     registerDevice: () => Effect.die("unused"),
     unregisterDevice: () => Effect.die("unused"),
     registerLiveActivity: () => Effect.die("unused"),

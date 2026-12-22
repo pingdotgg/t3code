@@ -163,6 +163,8 @@ export const Relay = {
       readonly status?: "online" | "offline";
       readonly checkedAt?: string;
       readonly descriptor?: ExecutionEnvironmentDescriptor;
+      readonly routes?: ReadonlyArray<{ readonly kind: string; readonly httpBaseUrl: string }>;
+      readonly withoutTunnel?: boolean;
     },
   ): StoryStep {
     return doStep(`relay links ${ref.environmentId}`, (state) => {

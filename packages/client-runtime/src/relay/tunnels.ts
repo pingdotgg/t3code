@@ -1,0 +1,70 @@
+import {
+  DEFAULT_MANAGED_TUNNEL_LIMIT,
+  type RelayClientEnvironmentRecord,
+  type RelayT3ChatLinkResponse,
+  T3CHAT_PLAN_TUNNEL_LIMITS,
+} from "@t3tools/contracts/relay";
+
+/**
+ * How signed-in devices reach a machine on the account: through its tunnel or directly, only
+ * directly over LAN or Tailscale, or not at all because it only publishes agent activity.
+ */
+export type ConnectMachineAccess = "tunnel" | "direct" | "none";
+
+export function connectMachineAccess(
+  machine: Pick<RelayClientEnvironmentRecord, "endpoint" | "directAccess">,
+): ConnectMachineAccess {
+  if (machine.endpoint.providerKind === "cloudflare_tunnel") return "tunnel";
+  return machine.directAccess ? "direct" : "none";
+}
+
+/** "LAN" and "Tailscale", each once, for the addresses the machine reported. */
+export function connectMachineNetworks(
+  machine: Pick<RelayClientEnvironmentRecord, "routes">,
+): ReadonlyArray<"LAN" | "Tailscale"> {
+  const kinds = new Set(machine.routes.map((route) => route.kind));
+  return [
+    ...(kinds.has("lan") ? (["LAN"] as const) : []),
+    ...(kinds.has("tailnet") ? (["Tailscale"] as const) : []),
+  ];
+}
+
+/** How this account can raise its tunnel cap: link T3 Chat, or upgrade the linked plan. */
+export type ManagedTunnelUpgrade = "link" | "pro" | "premier" | null;
+
+export interface ConnectTunnelCap {
+  readonly limit: number;
+  readonly upgrade: ManagedTunnelUpgrade;
+}
+
+// Mirrors the relay's cap: a manual override is exact, otherwise the T3 Chat plan raises the default.
+export function connectTunnelCap(t3Chat: RelayT3ChatLinkResponse): ConnectTunnelCap {
+  if (t3Chat.maxTunnelsOverride !== undefined) {
+    return { limit: t3Chat.maxTunnelsOverride, upgrade: null };
+  }
+  if (!t3Chat.available) return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: null };
+  switch (t3Chat.link?.plan) {
+    case "premier":
+      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.premier, upgrade: null };
+    case "pro":
+      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.pro, upgrade: "premier" };
+    case "free":
+      return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: "pro" };
+    case undefined:
+      return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: "link" };
+  }
+}
+
+/**
+ * The machines whose tunnel can be turned off to make room for another. A tunnel that is on but
+ * released while its machine is offline holds no slot, and an older host would become unreachable.
+ */
+export function tunnelsToFree(
+  machines: ReadonlyArray<RelayClientEnvironmentRecord>,
+  forMachine: string,
+): ReadonlyArray<RelayClientEnvironmentRecord> {
+  return machines.filter(
+    (machine) =>
+      machine.tunnelActive && machine.directAccess && machine.environmentId !== forMachine,
+  );
+}
