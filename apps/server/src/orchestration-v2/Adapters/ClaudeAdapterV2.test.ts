@@ -16380,6 +16380,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* TestClock.adjust(firedAfter);
         yield* harness.offerAndWait(wakeTurnInit);
         yield* harness.awaitContinuation(1);
+        assert.isFalse(yield* harness.runtime.releaseOnNetworkChange!);
         const now = yield* DateTime.now;
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
@@ -16394,6 +16395,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             messageCreationSource: "provider",
           }),
         );
+        assert.isTrue(yield* harness.runtime.releaseOnNetworkChange!);
         if (rescheduled) {
           for (const frame of scheduleWakeupFrames({
             toolUseId: "toolu_schedule_wakeup_2",
@@ -16465,10 +16467,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect(
-    "a task that finishes during the turn's last model request keeps the session for its wake turn",
-    () =>
+  it.effect.each(["local_bash", "local_agent"] as const)(
+    "a %s task that finishes during the turn's last model request keeps the session for its wake turn",
+    (taskType) =>
       Effect.gen(function* () {
+        const isCommand = taskType === "local_bash";
         const harness = yield* makeWakeHarness;
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
@@ -16480,7 +16483,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             attachments: [],
           }),
         );
-        yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({ ...wakeTaskStarted, task_type: taskType }),
+        );
         // The command finishes while the final reply streams; no tool step follows, so Claude
         // Code holds the notice and starts its own turn for it right after `result`.
         yield* Queue.offer(harness.sdkMessages, wakeNotification);
@@ -16494,13 +16500,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* Queue.offer(harness.sdkMessages, turnOneResult);
         yield* harness.awaitTerminal(1);
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
-        assert.isTrue(
-          yield* harness.hasPendingBackgroundWork,
+        assert.isFalse(
+          yield* harness.runtime.releaseOnNetworkChange!,
           "the notice reached Claude after its last request, so a wake turn is still owed",
         );
+        assert.equal(yield* harness.hasPendingBackgroundWork, isCommand);
         assert.deepStrictEqual(
           publishedRoster(harness).map((task) => task.taskId),
-          [WAKE_TASK_ID],
+          isCommand ? [WAKE_TASK_ID] : [],
         );
 
         yield* harness.offerAndWait(wakeTurnInit);
@@ -16522,6 +16529,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* harness.offerAndWait(wakeResult);
         yield* harness.awaitTerminal(2);
         assert.isFalse(yield* harness.hasPendingBackgroundWork);
+        assert.isTrue(yield* harness.runtime.releaseOnNetworkChange!);
         assert.deepStrictEqual(publishedRoster(harness), []);
       }).pipe(
         Effect.provide(
@@ -16535,70 +16543,149 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect("a task that finishes before the turn's next tool round owes no wake turn", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("attempt-claude-notification-before-tool-round"),
-          text: "Run the sleep in the background, then read the file.",
-          attachments: [],
-        }),
-      );
-      yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
-      yield* Queue.offer(harness.sdkMessages, wakeNotification);
-      // Claude folds the notice into the request that follows this tool round.
-      yield* Queue.offer(
-        harness.sdkMessages,
-        claudeSdkFrame({
-          type: "assistant",
-          message: {
-            model: "claude-sonnet-4-6",
-            id: "msg_read_after_notice",
-            type: "message",
-            role: "assistant",
-            content: [{ type: "tool_use", id: "toolu_read_after_notice", name: "Read", input: {} }],
-            stop_reason: null,
-            stop_sequence: null,
-            usage: { input_tokens: 1, output_tokens: 1 },
-          },
-          parent_tool_use_id: null,
-          uuid: "00000000-0000-4000-8000-000000002611",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-      );
-      yield* Queue.offer(
-        harness.sdkMessages,
-        claudeSdkFrame({
-          type: "user",
-          message: {
-            role: "user",
-            content: [
-              { type: "tool_result", tool_use_id: "toolu_read_after_notice", content: "one" },
-            ],
-          },
-          parent_tool_use_id: null,
-          uuid: "00000000-0000-4000-8000-000000002612",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-      );
-      yield* Queue.offer(harness.sdkMessages, turnOneResult);
-      yield* harness.awaitTerminal(1);
-      assert.isFalse(yield* harness.hasPendingBackgroundWork);
-      assert.deepStrictEqual(publishedRoster(harness), []);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+  it.effect.each(["local_bash", "local_agent"] as const)(
+    "a %s task that finishes before the turn's next tool round owes no wake turn",
+    (taskType) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-notification-before-tool-round"),
+            text: "Run the sleep in the background, then read the file.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({ ...wakeTaskStarted, task_type: taskType }),
+        );
+        yield* Queue.offer(harness.sdkMessages, wakeNotification);
+        // Claude folds the notice into the request that follows this tool round.
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "assistant",
+            message: {
+              model: "claude-sonnet-4-6",
+              id: "msg_read_after_notice",
+              type: "message",
+              role: "assistant",
+              content: [
+                { type: "tool_use", id: "toolu_read_after_notice", name: "Read", input: {} },
+              ],
+              stop_reason: null,
+              stop_sequence: null,
+              usage: { input_tokens: 1, output_tokens: 1 },
+            },
+            parent_tool_use_id: null,
+            uuid: "00000000-0000-4000-8000-000000002611",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "user",
+            message: {
+              role: "user",
+              content: [
+                { type: "tool_result", tool_use_id: "toolu_read_after_notice", content: "one" },
+              ],
+            },
+            parent_tool_use_id: null,
+            uuid: "00000000-0000-4000-8000-000000002612",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* Queue.offer(harness.sdkMessages, turnOneResult);
+        yield* harness.awaitTerminal(1);
+        assert.isFalse(yield* harness.hasPendingBackgroundWork);
+        assert.isTrue(yield* harness.runtime.releaseOnNetworkChange!);
+        assert.deepStrictEqual(publishedRoster(harness), []);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
+  );
+
+  it.effect.each(["local_bash", "local_agent"] as const)(
+    "a %s task that finishes while Claude reports another one owes a second wake turn",
+    (taskType) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const second = { task_id: "second-last-request", tool_use_id: "toolu_second_last_request" };
+        const startTurn = Effect.fnUntraced(function* (ordinal: number, text: string) {
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-claude-second-wake-${ordinal}`),
+              text,
+              attachments: [],
+              providerTurnOrdinal: ordinal,
+              ...(ordinal === 1
+                ? {}
+                : { messageCreatedBy: "agent", messageCreationSource: "provider" }),
+            }),
+          );
+        });
+        const firstStarted = claudeSdkFrame({ ...wakeTaskStarted, task_type: taskType });
+        const secondUuid = (suffix: string) => `00000000-0000-4000-8000-0000000026${suffix}`;
+
+        yield* startTurn(1, "Run both in background.");
+        yield* harness.offerAndWait(firstStarted);
+        yield* harness.offerAndWait(
+          claudeSdkFrame({ ...firstStarted, ...second, uuid: secondUuid("21") }),
+        );
+        yield* harness.offerAndWait(turnOneResult);
+        yield* harness.awaitTerminal(1);
+        yield* harness.offerAndWait(wakeNotification);
+        yield* harness.offerAndWait(wakeTurnInit);
+        yield* harness.awaitContinuation(1);
+        yield* startTurn(2, "Background task completed.");
+        yield* harness.offerAndWait(
+          claudeSdkFrame({ ...wakeNotification, ...second, uuid: secondUuid("22") }),
+        );
+        yield* harness.offerAndWait(wakeAssistant);
+        yield* harness.offerAndWait(wakeResult);
+        yield* harness.awaitTerminal(2);
+        assert.isFalse(yield* harness.runtime.releaseOnNetworkChange!);
+
+        yield* harness.offerAndWait(claudeSdkFrame({ ...wakeTurnInit, uuid: secondUuid("23") }));
+        yield* harness.awaitContinuation(2);
+        yield* startTurn(3, "Background task completed.");
+        yield* harness.offerAndWait(
+          makeAssistantTextFrame({ uuid: secondUuid("24"), text: "Second done." }),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: secondUuid("25"),
+            result: "Second done.",
+            origin: { kind: "task-notification" },
+          }),
+        );
+        yield* harness.awaitTerminal(3);
+        assert.isTrue(yield* harness.runtime.releaseOnNetworkChange!);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect("a task notification waking Claude just before the wakeup keeps its hold", () =>
@@ -20651,12 +20738,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* Queue.offer(harness.sdkMessages, turnOneResult);
         yield* harness.awaitTerminal(1);
         const afterFirstTurn = harness.events.length;
-        if (emptyLevel === "before" || emptyLevel === "sibling")
+        if (emptyLevel === "before" || emptyLevel === "sibling") {
           yield* harness.offerAndWait(emptyRoster);
+          assert.isFalse(yield* harness.runtime.releaseOnNetworkChange!);
+        }
         yield* harness.offerAndWait(wakeNotification);
         if (emptyLevel === "after") yield* harness.offerAndWait(emptyRoster);
         // Query replacement reads the internal roster, which the exit already cleared.
         assert.isFalse(yield* harness.hasPendingBackgroundWork);
+        assert.isFalse(yield* harness.runtime.releaseOnNetworkChange!);
         yield* harness.offerAndWait(wakeTurnInit);
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
@@ -20708,6 +20798,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           rosters.at(-1)?.taskIds,
           emptyLevel === "sibling" ? [[secondTaskId, true]] : [],
         );
+        assert.equal(yield* harness.runtime.releaseOnNetworkChange!, emptyLevel !== "sibling");
         if (emptyLevel === "sibling") {
           assert.isTrue(rosters.at(-1)?.pendingWork);
           yield* harness.offerAndWait(
@@ -21744,6 +21835,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               event.message.text === WAKE_RESULT_TEXT,
           ),
         );
+        assert.isTrue(yield* harness.runtime.releaseOnNetworkChange!);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
