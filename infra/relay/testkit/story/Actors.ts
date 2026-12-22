@@ -195,13 +195,14 @@ export const reap = (
           }
           result = yield* Fiber.join(fiber);
         }
-        state.lastSweep = result;
-        if (expected !== undefined && !Match.partial(expected, result)) {
+        const released = yield* state.ctx.drainTunnelReleaseQueue().pipe(Effect.orDie);
+        state.lastSweep = { ...result, ...released };
+        if (expected !== undefined && !Match.partial(expected, state.lastSweep)) {
           return yield* Runner.failStep({
             label: "reaper sweep",
             message: "reaper sweep result did not match",
             expected: Match.summarize(expected),
-            actual: Match.summarize(result),
+            actual: Match.summarize(state.lastSweep),
           });
         }
       }),
@@ -925,6 +926,7 @@ export const Host = {
     options?: {
       readonly address?: string;
       readonly ip?: string;
+      readonly hostName?: string;
       readonly rawProof?: string;
     },
   ): Runner.StoryStep =>
@@ -941,6 +943,7 @@ export const Host = {
               host: hostIdentity,
               nowSeconds: now,
               address: options?.address ?? "Owner@Example.Test",
+              ...(options?.hostName !== undefined ? { hostName: options.hostName } : {}),
             }));
           const res = yield* state.http("POST", "/v1/host-requests", {
             headers: {
