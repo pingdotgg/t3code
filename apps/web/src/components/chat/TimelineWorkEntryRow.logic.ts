@@ -39,8 +39,11 @@ export function splitThreadNames(
   readonly unnamed: ReadonlyArray<OrchestrationV2ThreadReference>;
 } {
   const names: Array<{ start: number; end: number; thread: OrchestrationV2ThreadReference }> = [];
-  const unnamed: OrchestrationV2ThreadReference[] = [];
-  for (const thread of threads) {
+  // Longest first, so a title that is part of a longer one cannot claim its place there.
+  const byLength = threads.toSorted(
+    (left, right) => (right.title?.length ?? 0) - (left.title?.length ?? 0),
+  );
+  for (const thread of byLength) {
     const title = thread.title ?? "";
     let start = title === "" ? -1 : text.indexOf(title);
     while (
@@ -49,8 +52,7 @@ export function splitThreadNames(
         names.some((name) => start < name.end && name.start < start + title.length))
     )
       start = text.indexOf(title, start + 1);
-    if (start === -1) unnamed.push(thread);
-    else names.push({ start, end: start + title.length, thread });
+    if (start !== -1) names.push({ start, end: start + title.length, thread });
   }
   const parts: Array<string | OrchestrationV2ThreadReference> = [];
   let cursor = 0;
@@ -59,7 +61,10 @@ export function splitThreadNames(
     cursor = end;
   }
   parts.push(text.slice(cursor));
-  return { parts, unnamed };
+  return {
+    parts,
+    unnamed: threads.filter((thread) => !names.some((name) => name.thread === thread)),
+  };
 }
 
 export function buildToolCallExpandedBody(

@@ -101,7 +101,6 @@ import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import {
   useEnvironment,
   useEnvironmentHttpBaseUrl,
-  useEnvironmentLabel,
   type EnvironmentPresentation,
 } from "../../state/environments";
 import {
@@ -112,6 +111,7 @@ import {
 } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
+import { useLinkedThreadOpen } from "../../state/linkedThreadView";
 import { useThreadTitle } from "../../state/threadTitles";
 import { threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -1133,10 +1133,9 @@ function ScheduledTaskThreadLink({
   const gt = useGT();
   const ref = threadReferenceRef(reference, environmentId);
   const title = useThreadTitle(ref, environmentId) || reference.title?.trim() || gt`Open thread`;
-  const saved = useEnvironmentLabel(ref.environmentId) !== null;
+  const open = useLinkedThreadOpen(environmentId, ref.environmentId);
   const className = "max-w-64 truncate underline underline-offset-2 hover:text-foreground";
-  // A machine this client never paired with is read through the one that holds the task.
-  return saved ? (
+  return open === "direct" ? (
     <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} className={className}>
       {title}
     </Link>
