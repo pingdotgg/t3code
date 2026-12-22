@@ -1513,17 +1513,17 @@ let lastRenderedCopy: { readonly markdown: string; readonly visible: string } | 
  */
 export function rememberRenderedCopy(selection: Selection, markdown: string): void {
   const visible = selection.toString().replace(/^\n+|\n+$/g, "");
-  // KaTeX's visible text repeats each formula, so a selection with one keeps its TeX.
-  let hasFormula = false;
+  // Code copies as shown, and KaTeX's visible text repeats each formula, so both keep their source.
+  let keepsSource = false;
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index);
     const ancestor = range.commonAncestorContainer;
     const element = ancestor instanceof Element ? ancestor : ancestor.parentElement;
-    hasFormula ||=
-      mathWrapperOf(element) !== null ||
+    keepsSource ||=
+      Boolean(element?.closest(`pre, code, ${MATH_SELECTOR}`)) ||
       range.cloneContents().querySelector(MATH_SELECTOR) !== null;
   }
-  lastRenderedCopy = visible && !hasFormula ? { markdown, visible } : null;
+  lastRenderedCopy = visible && !keepsSource ? { markdown, visible } : null;
 }
 
 /** The text a pasted selection showed, or `text` itself when it is not the last rendered copy. */
