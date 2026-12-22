@@ -648,11 +648,15 @@ const measureReconnectPastSilentLan = Effect.fn("routingBenchmark.reconnectPastS
 
     yield* Story.make({ name: "bench-reconnect-past-silent-lan", hosts: [box] })(
       Story.Client.registerBearer(box, {
+        httpBaseUrl: lanOrigin,
+        connectionId: "bearer:lan-60",
+      }),
+      Story.Client.registerBearer(box, {
         httpBaseUrl: tailnetOrigin,
         connectionId: "bearer:tailnet-60",
       }),
       Story.Client.awaitConnected(box, { minGeneration: 1 }),
-      Story.do("reconnect past a silent LAN, then prefer a LAN just behind the tailnet", (state) =>
+      Story.do("keep a LAN just behind the tailnet, then reconnect once it is silent", (state) =>
         Effect.gen(function* () {
           const host = state.host(box);
           const lan = host.endpointBehavior(lanOrigin);
@@ -674,23 +678,17 @@ const measureReconnectPastSilentLan = Effect.fn("routingBenchmark.reconnectPastS
               200,
             );
           });
-          lan.httpSilent = true;
           host.endpointBehavior(tailnetOrigin).httpDelay = "100 millis";
-          yield* Story.Client.registerBearer(box, {
-            httpBaseUrl: lanOrigin,
-            connectionId: "bearer:lan-60",
-          }).run(state);
-
-          silentLanMs = yield* reconnect(2);
-          expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
-            tailnetOrigin,
-          );
-
-          lan.httpSilent = false;
           lan.httpDelay = "160 millis";
-          yield* reconnect(3);
+          yield* reconnect(2);
           expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
             lanOrigin,
+          );
+
+          lan.httpSilent = true;
+          silentLanMs = yield* reconnect(3);
+          expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
+            tailnetOrigin,
           );
         }),
       ),

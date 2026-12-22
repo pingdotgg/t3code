@@ -78,7 +78,8 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // that misses it connects over relay, then upgrades beside the live session.
 const ROUTE_CHECK_HEAD_START_MS = 500;
 // A reachable LAN answers about as soon as a farther route does, so once a
-// farther direct route has answered, a LAN still silent gets only this long.
+// farther direct route has answered, a LAN still silent gets only this long,
+// even the one used last: a better-route check moves back to it if it answers.
 const NEARBY_ROUTE_GRACE_MS = 100;
 
 export interface ConnectionConnectOptions {
@@ -214,7 +215,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           end += 1;
         }
       }
-      const patience = isNearby[start] && !isPrioritized ? nearbyHeadStart : headStart;
+      const patience = isNearby[start] ? nearbyHeadStart : headStart;
       if (end - start === 1) {
         const route = routes[start]!;
         const checked = Fiber.join(checks[start]!);
