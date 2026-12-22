@@ -4,6 +4,7 @@ export function AndroidWorkspaceNavigation(_props: {
   readonly floating?: boolean;
   readonly fillWidth?: boolean;
   readonly paneWidth?: number;
+  readonly sidebar?: boolean;
   readonly onSelect?: () => void;
   readonly onOverlayChange?: (overlay: boolean) => void;
 }) {
@@ -16,6 +17,7 @@ export function FloatingWorkspaceTabs(_props: {
   readonly fillWidth?: boolean;
   readonly onNewThread: () => void;
   readonly paneWidth?: number;
+  readonly sidebar?: boolean;
   readonly onSelect?: () => void;
 }) {
   return null;

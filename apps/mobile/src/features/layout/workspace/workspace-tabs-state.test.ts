@@ -11,6 +11,8 @@ import {
   FLOATING_TABS,
   floatingTabsBarWidth,
   floatingTabsMetrics,
+  floatingTabsPositionStyle,
+  workspaceTabDockHorizontalInsets,
 } from "./floating-workspace-tabs";
 import {
   initialWorkspaceTabsState,
@@ -188,6 +190,71 @@ describe("workspace root navigation", () => {
     registry.set(base, state);
     expect(registry.get(threadsSlot).selectedTab).toBe("threads");
     expect(registry.get(threadsSlot).tabs.threads.query).toBe("crash");
+  });
+
+  it("centers floating tabs when compose is absent while preserving bar width and safe areas", () => {
+    const withCompose = floatingTabsPositionStyle({
+      leftInset: 0,
+      rightInset: 0,
+      bottomInset: 24,
+      showsCompose: true,
+    });
+    expect(withCompose).toMatchObject({
+      left: FLOATING_TABS.edge - FLOATING_TABS.shadow,
+      right: 0,
+      alignItems: "flex-start",
+    });
+
+    const centered = floatingTabsPositionStyle({
+      leftInset: 0,
+      rightInset: 48,
+      bottomInset: 24,
+      showsCompose: false,
+    });
+    expect(centered).toMatchObject({
+      left: FLOATING_TABS.edge - FLOATING_TABS.shadow,
+      right: 48 - FLOATING_TABS.shadow,
+      alignItems: "center",
+    });
+    const landscapeWidth = 800;
+    const barWidth = floatingTabsBarWidth(landscapeWidth, 0, 48);
+    const pill = floatingTabsMetrics(4, 1, 56, barWidth, true).pill;
+    expect(pill + 2 * FLOATING_TABS.shadow).toBeLessThanOrEqual(
+      landscapeWidth - centered.left - centered.right,
+    );
+
+    const compactWithCompose = workspaceTabDockHorizontalInsets({
+      compact: true,
+      sidebarCompose: false,
+      showsCompose: true,
+      liquidGlass: true,
+    });
+    const compactCentered = workspaceTabDockHorizontalInsets({
+      compact: true,
+      sidebarCompose: false,
+      showsCompose: false,
+      liquidGlass: true,
+    });
+    expect(compactCentered.left).toBe(compactCentered.right);
+    expect(compactCentered.left + compactCentered.right).toBe(
+      compactWithCompose.left + compactWithCompose.right + 64,
+    );
+
+    const sidebarCentered = workspaceTabDockHorizontalInsets({
+      compact: false,
+      sidebarCompose: true,
+      showsCompose: false,
+      liquidGlass: true,
+    });
+    expect(sidebarCentered).toEqual({ left: 37, right: 37 });
+    expect(
+      workspaceTabDockHorizontalInsets({
+        compact: false,
+        sidebarCompose: true,
+        showsCompose: false,
+        liquidGlass: false,
+      }),
+    ).toEqual({ left: 0, right: 0 });
   });
 
   it("opens Settings on native reselection instead of selecting its overflow section", () => {
