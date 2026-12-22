@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- lays out fake launcher scripts and symlinks synchronously for the resolver to find
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -61,55 +61,129 @@ describe("resolveClaudeSdkExecutablePath", () => {
     }),
   );
 
-  it.effect("follows .bat and .ps1 launcher shims the same way", () =>
-    Effect.gen(function* () {
-      for (const shim of [`${NPM_DIR}\\claude.bat`, `${NPM_DIR}\\claude.ps1`]) {
+  it.effect("follows a pnpm global launcher to the hashed package's native binary", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pnpmHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pnpm-home-" });
+        const binDir = NodePath.join(pnpmHome, "bin");
+        const shim = NodePath.join(binDir, "claude.CMD");
+        const target =
+          "global\\v11\\7674-1a16f3bff9d-6efed413fb25d243\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
+        NodeFS.mkdirSync(binDir);
+        NodeFS.writeFileSync(
+          shim,
+          [
+            "@SETLOCAL",
+            "@IF NOT DEFINED NODE_PATH (",
+            '  @SET "NODE_PATH=C:\\pnpm\\global\\v11\\hash\\node_modules\\.pnpm\\node_modules"',
+            ")",
+            `@"%~dp0\\..\\${target}"  %*`,
+            "",
+          ].join("\r\n"),
+        );
+        const packageExe = NodePath.win32.join(binDir, "..", target);
+
         expect(
           yield* resolveClaudeSdkExecutablePath("claude", {}).pipe(
-            withWindowsResolution({
-              resolvedCommand: shim,
-              existingFiles: [NPM_PACKAGE_EXE],
-            }),
+            withWindowsResolution({ resolvedCommand: shim, existingFiles: [packageExe] }),
           ),
-        ).toBe(NPM_PACKAGE_EXE);
-      }
-    }),
+        ).toBe(packageExe);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("normalizes mixed-case shim extensions before matching", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* resolveClaudeSdkExecutablePath("claude", {}).pipe(
-          withWindowsResolution({
-            resolvedCommand: `${NPM_DIR}\\claude.CMD`,
-            existingFiles: [NPM_PACKAGE_EXE],
-          }),
-        ),
-      ).toBe(NPM_PACKAGE_EXE);
-    }),
+  it.effect(
+    "follows a third-party npm Claude wrapper to its own entry beside stock Claude Code",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const npmDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "npm-global-" });
+          const shim = NodePath.join(npmDir, "codemie-claude.cmd");
+          NodeFS.writeFileSync(
+            shim,
+            [
+              "@ECHO off",
+              "GOTO start",
+              ":find_dp0",
+              "SET dp0=%~dp0",
+              "EXIT /b",
+              ":start",
+              "SETLOCAL",
+              "CALL :find_dp0",
+              "",
+              'IF EXIST "%dp0%\\node.exe" (',
+              '  SET "_prog=%dp0%\\node.exe"',
+              ") ELSE (",
+              '  SET "_prog=node"',
+              "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+              ")",
+              "",
+              'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@codemieai\\code\\bin\\codemie-claude.js" %*',
+              "",
+            ].join("\r\n"),
+          );
+          const scriptEntry = NodePath.win32.join(
+            npmDir,
+            "node_modules\\@codemieai\\code\\bin\\codemie-claude.js",
+          );
+          const stockClaudeExe = NodePath.win32.join(
+            npmDir,
+            "node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+          );
+
+          expect(
+            yield* resolveClaudeSdkExecutablePath("codemie-claude", {}).pipe(
+              withWindowsResolution({
+                resolvedCommand: shim,
+                existingFiles: [stockClaudeExe, scriptEntry],
+              }),
+            ),
+          ).toBe(scriptEntry);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("falls back to cli.js when the package ships no native binary", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* resolveClaudeSdkExecutablePath("claude", {}).pipe(
-          withWindowsResolution({
-            resolvedCommand: NPM_SHIM,
-            existingFiles: [NPM_PACKAGE_CLI],
-          }),
-        ),
-      ).toBe(NPM_PACKAGE_CLI);
-    }),
-  );
+  it.effect("follows pnpm launchers that run a .js or .mjs entry through node", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pnpm-js-" });
+        const js = "global\\5\\node_modules\\@anthropic-ai\\claude-code\\cli.js";
+        const mjs = "..\\global\\v11\\hash\\node_modules\\@codemieai\\code\\bin\\cli.mjs";
+        const cjs = "global\\5\\node_modules\\wrapper\\cli.cjs";
+        const cases = [
+          [
+            "claude.cmd",
+            "claude",
+            js,
+            `@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\${js}" %*\r\n) ELSE (\r\n  node  "%~dp0\\${js}" %*\r\n)`,
+            true,
+          ],
+          [
+            "claude-pinned.cmd",
+            "claude",
+            js,
+            `@"C:\\Program Files\\nodejs\\node.exe"  "%~dp0\\${js}" %*`,
+            true,
+          ],
+          ["codemie-claude.cmd", "codemie-claude", mjs, `node  "%~dp0\\${mjs}" %*`, true],
+          ["wrapper-cjs.cmd", "wrapper-cjs", cjs, `"%~dp0\\node.exe"  "%~dp0\\${cjs}" %*`, false],
+        ] as const;
 
-  it.effect("returns the configured path when a shim has no known package entry", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* resolveClaudeSdkExecutablePath("claude", {}).pipe(
-          withWindowsResolution({ resolvedCommand: NPM_SHIM }),
-        ),
-      ).toBe("claude");
-    }),
+        for (const [file, command, target, body, shouldResolve] of cases) {
+          const shim = NodePath.join(binDir, file);
+          const targetPath = NodePath.win32.join(binDir, target);
+          NodeFS.writeFileSync(shim, `@SETLOCAL\r\n${body}\r\n`);
+          expect(
+            yield* resolveClaudeSdkExecutablePath(command, {}).pipe(
+              withWindowsResolution({ resolvedCommand: shim, existingFiles: [targetPath] }),
+            ),
+          ).toBe(shouldResolve ? targetPath : command);
+        }
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 

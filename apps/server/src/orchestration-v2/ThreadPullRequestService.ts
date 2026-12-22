@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts";
@@ -32,6 +33,7 @@ import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
+  threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
@@ -91,16 +93,16 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
   options?: { readonly refresh?: boolean },
 ) {
   // Post-turn discovery refreshes 15-minute identity caches because agents may add remotes.
-  const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-    refresh: options?.refresh ?? false,
-  });
+  const repositoryIdentity = yield* repositoryIdentities
+    .resolve(project.workspaceRoot, { refresh: options?.refresh ?? false })
+    .pipe(Effect.orElseSucceed(() => null));
   return {
     project: { ...project, repositoryIdentity },
     repository: sourceControlDefinitions.repositorySelector(repositoryIdentity),
   };
 });
 
-export function projectWorkspaceMatchesSnapshot(
+function projectWorkspaceMatchesSnapshot(
   currentProject: Option.Option<Pick<OrchestrationProjectShell, "workspaceRoot">>,
   expectedWorkspaceRoot: string,
 ): boolean {
@@ -144,14 +146,24 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  // Subagents refresh after their own runs, so sweeps can skip their payloads.
   const readThreadSnapshot = ({ threadId, backfill }: RefreshRequest) =>
     orchestrator.getPullRequestSnapshot(
-      threadId === null ? { unsettledOnly: !(backfill || pendingBackfill.size > 0) } : { threadId },
+      threadId === null
+        ? {
+            excludeSubagents: true,
+            settled: backfill
+              ? { recent: BACKFILL_THREADS }
+              : pendingBackfill.size > 0
+                ? { threadIds: [...pendingBackfill.keys()] }
+                : "none",
+          }
+        : { threadId },
     );
 
-  // The tracked repositories a thread changed each have their own branch, so an open pull
-  // request there is linked like one the thread opened. Only a thread's own events ask: the
-  // sweep would query the host for every repository of every thread each minute.
+  // Tracked repositories checked out in a thread's own worktrees have their own branch, so an
+  // open pull request there is linked like one the thread opened. Shared project checkouts
+  // (cwd === repositoryPath) are skipped because another thread or user can move them at any time.
   const linkRepositoryPullRequests = Effect.fn(
     "ThreadPullRequestServiceV2.linkRepositoryPullRequests",
   )(function* (
@@ -164,10 +176,13 @@ export const make = Effect.gen(function* () {
   ) {
     const tracked = project.trackedFolders ?? [];
     if (tracked.length === 0 || thread.archivedAt !== null) return;
-    const { checkpointScopes } = yield* orchestrator.getCheckpointContext(thread.id);
+    const { checkpointScopes } = yield* orchestrator.getThreadRecords(thread.id, [
+      "checkpointScopes",
+    ]);
     const cwds = new Set(
       checkpointScopes.flatMap((scope) =>
         typeof scope.repositoryPath === "string" &&
+        scope.cwd !== scope.repositoryPath &&
         tracked.some((folder) => folder.path === scope.repositoryPath)
           ? [scope.cwd]
           : [],
@@ -177,28 +192,29 @@ export const make = Effect.gen(function* () {
       cwds,
       (cwd) =>
         Effect.gen(function* () {
-          const local = yield* git.localStatus({ cwd });
-          if (!local.isRepo || local.refName === null || local.isDefaultRef) return;
-          // A worktree thread's repositories are on its branch. A scope recorded before the
-          // thread moved still names the shared checkout, whose branch is someone else's.
-          if (thread.worktreePath !== null && local.refName !== thread.branch) return;
+          const branch = yield* git.readNonDefaultBranch(cwd);
+          if (branch === null) return;
+          // A worktree thread's repositories follow its branch; skip checkouts switched elsewhere.
+          if (thread.worktreePath !== null && branch !== thread.branch) return;
           const detected = yield* git.branchPullRequest(
-            { cwd, branch: local.refName },
+            { cwd, branch },
             { refresh, confirmTerminal: false },
           );
           if (detected === null || detected.state !== "open") return;
           const key = sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
-          // A link the user removed from a stack stays as a tombstone and is not added back.
+          // A link the user removed stays as a tombstone and is not added back.
           if (
             key === undefined ||
             threadPullRequestsOf(thread).some((link) => threadPullRequestKeysEqual(link, key))
           ) {
             return;
           }
-          const uuid = yield* random.uuidV4();
           yield* orchestrator.dispatch({
             type: "thread.pull-request.link",
-            commandId: CommandId.make(`server:thread-repository-pull-request:${thread.id}:${uuid}`),
+            // Stable per thread and PR so discovery links it at most once and cannot race an unlink.
+            commandId: CommandId.make(
+              `server:thread-repository-pull-request:${thread.id}:${threadPullRequestKeyOf(key)}`,
+            ),
             threadId: thread.id,
             host: key.host,
             repository: key.repository,
@@ -224,37 +240,25 @@ export const make = Effect.gen(function* () {
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
-    const [threadSnapshot, projectShells] = yield* Effect.all([
-      readThreadSnapshot(request),
-      projectStore.listShells(),
-    ]);
-    // Subagent children refresh after their own runs; sweeping them costs a lookup each per minute.
-    const snapshotThreads =
+    const { threads: snapshotThreads, snapshotSequence } = yield* readThreadSnapshot(request);
+    const requested =
       request.threadId === null
-        ? threadSnapshot.threads.filter(
-            (thread) => thread.lineage.relationshipToParent !== "subagent",
-          )
-        : threadSnapshot.threads;
+        ? undefined
+        : snapshotThreads.find((thread) => thread.id === request.threadId);
+    // A thread without a branch can still link pull requests from its tracked folders.
+    const projectShells =
+      request.threadId === null
+        ? yield* projectStore.listShells()
+        : requested?.archivedAt === null
+          ? yield* projectStore.listShells({ projectIds: [requested.projectId] })
+          : [];
     const projects = new Map(projectShells.map((project) => [project.id, project]));
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     if (request.backfill) {
-      // Nothing records a lookup that found no pull request, so every start repeats this.
-      // Only the most recently updated threads are read; older ones wait for their own events.
-      const candidates = snapshotThreads.filter(
-        (thread) =>
-          thread.archivedAt === null &&
-          thread.branch !== null &&
-          (thread.settledOverride === "settled" || thread.settledAt !== null) &&
-          thread.branchPullRequest == null,
-      );
-      const recent = candidates
-        .toSorted(
-          (left, right) =>
-            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-        )
-        .slice(0, BACKFILL_THREADS);
-      for (const thread of recent) {
-        pendingBackfill.set(thread.id, BACKFILL_ATTEMPTS);
+      for (const thread of snapshotThreads) {
+        if (thread.settledOverride === "settled" || thread.settledAt !== null) {
+          pendingBackfill.set(thread.id, BACKFILL_ATTEMPTS);
+        }
       }
     }
     const visibleThreadIds = new Set(
@@ -430,9 +434,9 @@ export const make = Effect.gen(function* () {
               { cwd, branch: first.branch },
               { freshGitState: true },
             );
-            const currentIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-              refresh: true,
-            });
+            const currentIdentity = yield* repositoryIdentities
+              .resolve(project.workspaceRoot, { refresh: true })
+              .pipe(Effect.orElseSucceed(() => null));
             if (
               current === null ||
               current.number !== detected.number ||
@@ -463,7 +467,7 @@ export const make = Effect.gen(function* () {
                   commandId: CommandId.make(`server:thread-pull-request:${thread.id}:${uuid}`),
                   threadId: thread.id,
                   projectId: project.id,
-                  snapshotSequence: threadSnapshot.snapshotSequence,
+                  snapshotSequence,
                   expected: {
                     workspaceRoot: project.workspaceRoot,
                     branch: thread.branch,
@@ -501,10 +505,6 @@ export const make = Effect.gen(function* () {
       { concurrency: 32, discard: true },
     );
 
-    const requested =
-      request.threadId === null
-        ? undefined
-        : snapshotThreads.find((thread) => thread.id === request.threadId);
     const requestedProject =
       requested === undefined ? undefined : projects.get(requested.projectId);
     if (requested !== undefined && requestedProject !== undefined) {
@@ -532,6 +532,7 @@ export const make = Effect.gen(function* () {
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      Effect.provideService(VcsProcess.Background, true),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

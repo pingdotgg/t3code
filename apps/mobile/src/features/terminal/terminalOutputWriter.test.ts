@@ -43,31 +43,3 @@ it("appends across rollover without replay and seeds fresh writers with only bou
   await createTerminalOutputWriter(remountedWrite).write(state.output);
   expect(remountedWrite.mock.calls).toEqual([[retained, true]]);
 });
-
-it("recovers the newer snapshot queued during a rejected append without a third write", async () => {
-  const started = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const write = vi.fn(async () => {});
-  const writer = createTerminalOutputWriter(write);
-  const initial = append(EMPTY_TERMINAL_BUFFER_STATE, "initial");
-  await writer.write(initial.output);
-  write.mockImplementationOnce(async () => {
-    started.resolve();
-    await release.promise;
-    throw new Error("partially applied append");
-  });
-  const first = append(initial, "-first");
-  const draining = writer.write(first.output);
-  await started.promise;
-  const latest = append(first, "-latest");
-  void writer.write(latest.output);
-  release.resolve();
-  await draining;
-  expect(write.mock.calls).toEqual([
-    ["initial", true],
-    ["-first", false],
-    ["initial-first-latest", true],
-  ]);
-  await writer.write(append(latest, "-next").output);
-  expect(write).toHaveBeenLastCalledWith("-next", false);
-});

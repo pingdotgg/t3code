@@ -14,14 +14,14 @@ describe("pickTriageEnvironment", () => {
     ).toBe("new-remote");
   });
 
-  it("prefers a capable primary over other capable machines", () => {
+  it("skips a disconnected primary machine with cached triage support", () => {
     expect(
       pickTriageEnvironment({
         onScreen: null,
-        primary: "primary",
-        connected: ["remote", "primary"],
+        primary: "offline-primary",
+        connected: ["remote"],
         supportsTriage: () => true,
       }),
-    ).toBe("primary");
+    ).toBe("remote");
   });
 });

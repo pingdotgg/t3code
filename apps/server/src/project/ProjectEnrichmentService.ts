@@ -12,6 +12,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 
+import { withoutParentSpan } from "../serverActivation.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
@@ -235,6 +236,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         resolve(workspaceRoot).pipe(Effect.ensuring(removePending(lane, workspaceRoot))),
       ),
       Effect.forever,
+      withoutParentSpan,
     );
     return Effect.forEach(Array.from({ length: concurrency }), () => Effect.forkScoped(worker), {
       discard: true,
@@ -345,10 +347,11 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const refreshRepositoryIdentity: ProjectEnrichmentService["Service"]["refreshRepositoryIdentity"] =
     Effect.fn("ProjectEnrichmentService.refreshRepositoryIdentity")(function* (workspaceRoot) {
       // Remote-less folders hit this after every turn; publishing their unchanged null would
-      // push a shell frame to every subscriber.
-      if ((yield* repositoryIdentityResolver.resolve(workspaceRoot, { refresh: true })) === null) {
-        return;
-      }
+      // push a shell frame to every subscriber. A Git timeout keeps the last identity too.
+      const identity = yield* repositoryIdentityResolver
+        .resolve(workspaceRoot, { refresh: true })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (identity === null) return;
       yield* Cache.invalidate(repositoryIdentityCache, workspaceRoot);
       yield* resolveRepositoryIdentity(workspaceRoot);
     });

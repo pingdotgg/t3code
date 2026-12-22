@@ -62,7 +62,9 @@ const TRAILING_NOTE_PATTERN = /^note:\s/i;
 
 export const appendStderrTail = (current: string, chunk: string): string => {
   const next = `${current}${chunk}`;
-  return next.length <= STDERR_TAIL_MAX_CHARS ? next : next.slice(-STDERR_TAIL_MAX_CHARS);
+  return next.length <= STDERR_TAIL_MAX_CHARS
+    ? next
+    : next.slice(-STDERR_TAIL_MAX_CHARS).replace(/^[\uDC00-\uDFFF]/, "");
 };
 
 // Node launchers print the actionable error between a source excerpt and stack frames.
@@ -96,8 +98,8 @@ export const stderrExcerpt = (tail: string): string | undefined => {
     return excerpt;
   }
   return excerpt !== line
-    ? `…${excerpt.slice(-(STDERR_EXCERPT_MAX_CHARS - 1))}`
-    : `${excerpt.slice(0, STDERR_EXCERPT_MAX_CHARS - 1)}…`;
+    ? `…${excerpt.slice(-(STDERR_EXCERPT_MAX_CHARS - 1)).replace(/^[\uDC00-\uDFFF]/, "")}`
+    : `${excerpt.slice(0, STDERR_EXCERPT_MAX_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 };
 
 export const makeStderrTail = Effect.fn("makeStderrTail")(function* (
@@ -126,14 +128,34 @@ export const makeTerminationError = (
   stderrTail: Effect.Effect<string>,
 ): Effect.Effect<CodexError.CodexAppServerError> =>
   Effect.matchEffect(handle.exitCode, {
-    onFailure: (cause) =>
-      Effect.succeed(
-        new CodexError.CodexAppServerTransportError({
-          operation: "read-process-exit-status",
-          pid: handle.pid,
-          cause,
-        }),
-      ),
+    onFailure: (cause): Effect.Effect<CodexError.CodexAppServerError> => {
+      // The Node spawner reports signal exits as a platform error rather than an exit code.
+      const signal =
+        cause.reason.module === "ChildProcess" &&
+        cause.reason.method === "exitCode" &&
+        cause.reason.cause instanceof Error
+          ? /^Process interrupted due to receipt of signal: '(SIG[A-Z0-9]+)'$/.exec(
+              cause.reason.cause.message,
+            )?.[1]
+          : undefined;
+      return signal === undefined
+        ? Effect.succeed(
+            new CodexError.CodexAppServerTransportError({
+              operation: "read-process-exit-status",
+              pid: handle.pid,
+              cause,
+            }),
+          )
+        : Effect.map(stderrTail, (tail) => {
+            const stderr = stderrExcerpt(tail);
+            return new CodexError.CodexAppServerProcessExitedError({
+              signal,
+              pid: handle.pid,
+              ...(stderr ? { stderr } : {}),
+              cause,
+            });
+          });
+    },
     onSuccess: (code) =>
       Effect.map(stderrTail, (tail) => {
         const stderr = stderrExcerpt(tail);

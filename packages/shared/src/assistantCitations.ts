@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 const CITATION_PROTOCOL = "t3-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
 // Percent encoding needs up to nine characters per UTF-16 code unit; 1k covers keys and offsets.
-const MAX_CITATION_HREF_LENGTH =
+export const MAX_CITATION_HREF_LENGTH =
   9 *
     (ASSISTANT_CITATION_MAX_TEXT_LENGTH +
       ASSISTANT_CITATION_MAX_COMMENT_LENGTH +
@@ -61,7 +61,8 @@ export function parseAssistantCitationHref(href: string): AssistantCitation | nu
   }
   try {
     const url = new URL(href);
-    const parts = url.pathname.slice(1).split("/");
+    // URL canonicalizes "." and ".." path segments, which are valid IDs.
+    const parts = href.slice(CITATION_HREF_PREFIX.length).split("?", 1)[0]!.split("/");
     if (
       url.protocol !== CITATION_PROTOCOL ||
       url.hostname !== "v1" ||
@@ -226,11 +227,13 @@ export function createAssistantTextSelector(
   if (quote.trim().length === 0) return null;
 
   const normalized = normalizeWhitespace(text);
-  let start = normalizeWhitespace(text.slice(0, rawStart)).length;
+  // Folding only shortens whitespace runs, so an unchanged length means every offset is unchanged.
+  const preservesOffsets = normalized.length === text.length;
+  let start = preservesOffsets ? rawStart : normalizeWhitespace(text.slice(0, rawStart)).length;
   if (rawStart > 0 && /\s/.test(text[rawStart - 1]!) && /\s/.test(text[rawStart]!)) {
     start -= 1;
   }
-  const end = normalizeWhitespace(text.slice(0, rawEnd)).length;
+  const end = preservesOffsets ? rawEnd : normalizeWhitespace(text.slice(0, rawEnd)).length;
   let prefixStart = Math.max(0, start - ASSISTANT_CITATION_CONTEXT_LENGTH);
   let suffixEnd = Math.min(normalized.length, end + ASSISTANT_CITATION_CONTEXT_LENGTH);
   // A split pair becomes a replacement character when the context enters a URL.
