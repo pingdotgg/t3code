@@ -305,6 +305,15 @@ describe("CloudMintKeys", () => {
       yield* TestClock.adjust("4 seconds");
       expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
       expect(host.relay.fetches).toBe(5);
+
+      // A relay without the endpoint has nothing to follow: the full interval, not a retry.
+      host.relay.status = 404;
+      yield* TestClock.adjust("1 minute");
+      expect(yield* accepts(rogue.privateKey, keyRogue.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(6);
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* accepts(rogue.privateKey, keyRogue.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(6);
     }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
   });
 

@@ -57,7 +57,6 @@ const StoredManifest = Schema.fromJsonString(
 );
 const decodeStoredManifest = Schema.decodeUnknownOption(StoredManifest);
 const encodeStoredManifest = Schema.encodeEffect(StoredManifest);
-const encodeMintKey = Schema.encodeEffect(Schema.fromJsonString(RelayMintKey));
 // Entries in other formats are skipped rather than failing the whole list.
 const decodeKeysResponse = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ manifests: Schema.Array(Schema.Unknown) })),
@@ -157,21 +156,9 @@ const make = Effect.gen(function* () {
   // Link writes and manifest persistence; the epoch counts link writes started in this process.
   const linkLock = yield* Semaphore.make(1);
   const linkEpoch = yield* Ref.make(0);
-  // Parsed keys by their listing; a handful of entries, rebuilt only when the key set changes.
-  const imported = new Map<string, Option.Option<Jwk.PublicKey>>();
-  const pinnedKeys = new Map<string, RelayMintKey>();
 
   // Read failures propagate: treating an unreadable manifest as absent would revive retired keys.
   const readSecret = (name: string) => secrets.get(name).pipe(Effect.map(text));
-
-  const describePinned = Effect.fn("CloudMintKeys.describePinned")(function* (pem: string) {
-    const cached = pinnedKeys.get(pem);
-    if (cached !== undefined) return cached;
-    const key = yield* relayMintKeyFromPem(pem).pipe(Effect.provideService(Digest.Digest, digest));
-    pinnedKeys.clear();
-    pinnedKeys.set(pem, key);
-    return key;
-  });
 
   interface Snapshot {
     readonly pinned: string;
@@ -191,7 +178,10 @@ const make = Effect.gen(function* () {
       if (Option.isNone(stored)) return yield* new CloudMintKeyStateInvalidError();
       if (stored.value.root === pinnedPem) return stored.value satisfies KeySet;
     }
-    const key = yield* describePinned(pinnedPem).pipe(Effect.option);
+    const key = yield* relayMintKeyFromPem(pinnedPem).pipe(
+      Effect.provideService(Digest.Digest, digest),
+      Effect.option,
+    );
     return { root: pinnedPem, generation: 0, keys: Option.toArray(key) } satisfies KeySet;
   });
 
@@ -223,16 +213,10 @@ const make = Effect.gen(function* () {
     if (known !== undefined) return known;
     const usable = new Map<string, Jwk.PublicKey>();
     for (const key of set.keys) {
-      const cacheKey = yield* encodeMintKey(key).pipe(Effect.orElseSucceed(() => key.kid));
-      let parsed = imported.get(cacheKey);
-      if (parsed === undefined) {
-        parsed = yield* importRelayMintKey(key).pipe(
-          Effect.provideService(Digest.Digest, digest),
-          Effect.orElseSucceed(Option.none<Jwk.PublicKey>),
-        );
-        if (imported.size > 32) imported.clear();
-        imported.set(cacheKey, parsed);
-      }
+      const parsed = yield* importRelayMintKey(key).pipe(
+        Effect.provideService(Digest.Digest, digest),
+        Effect.orElseSucceed(Option.none<Jwk.PublicKey>),
+      );
       if (Option.isSome(parsed)) usable.set(key.kid, parsed.value);
     }
     usableBySet.set(set, usable);
@@ -249,8 +233,10 @@ const make = Effect.gen(function* () {
       HttpClientRequest.setUrlParam("after", String(after)),
       httpClient.execute,
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
     );
+    // A relay without this endpoint has never rotated, so there is nothing to retry.
+    if (response.status === 404) return [];
+    yield* HttpClientResponse.filterStatusOk(response);
     const declared = Number(response.headers["content-length"] ?? "0");
     if (!Number.isFinite(declared) || declared > MAX_RESPONSE_BYTES) {
       return yield* Effect.fail("key list too large");

@@ -27,8 +27,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - **Mint key rotation uses signed key manifests.** An environment pins the relay's mint key when it
   links, and every relay token names its signing key (`kid`). A manifest is the full list of keys to
   trust, with a generation number, signed by a key the environment already trusts. Environments
-  fetch manifests when a token names an unknown key, once after starting, and then daily, and follow
-  each generation in order ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). A key
+  fetch manifests when a token names an unknown key, and on the first token they verify after
+  starting and then each day, so an idle environment fetches nothing. They follow each generation in
+  order ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). A key
   the newest manifest leaves out stops working, the pinned key included. The relay keeps serving
   every generation so environments that fell behind can catch up.
 - **Rotating the mint key.** Only server builds with manifest support
@@ -37,7 +38,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   1. Publish a manifest with the old and new keys, signed by the old key. Builds that do not
      support the new key's algorithm keep it and ignore it, so a post-quantum key can be published
      before every build supports it.
-  2. Wait while environments pick it up.
+  2. Wait while environments pick it up. Idle ones catch up from the first token the new key signs.
   3. Sign with the new key. This is the update deadline: builds that cannot verify it stop working.
   4. Publish a manifest with only the new key, signed by the new key. Webhooks held in the offline
      inbox are not stranded: the inbox signs each one again when it sends it

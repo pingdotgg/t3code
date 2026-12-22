@@ -251,6 +251,8 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
         Story.Hook.send(boxB, { hookId: "hook-b", body: "b" }),
         Story.status(202),
 
+        // Time passes, so a proof signed again at delivery differs from the held one.
+        Story.advance("1 second"),
         // BoxA comes online, wakes its inbox, and draining delivers all 4 held webhooks FIFO.
         Story.do("bring boxA online and clear earlier failed attempts", (state) => {
           const attempts = state.ctx.http.hostHookRequests.get(state.getLinkedHost(boxA).hostname);
@@ -276,13 +278,14 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
           expect(delivered[0]?.headers["x-sig"]).toBe("sig-502");
           expect(delivered[0]?.headers["x-t3-relay-delivery-id"]).not.toBe("forged-delivery-id");
           expect(Array.from(delivered[0]!.bodyBytes)).toEqual([502 & 0xff, 42]);
-          // The inbox signs the held request again with the current key, for this attempt only.
+          // The inbox signs the held request again with the current key.
           const sentProof = delivered[0]?.headers[RELAY_HOOK_DELIVERY_HEADER];
           expect(heldProof).toBeDefined();
           expect(sentProof).not.toBe(heldProof);
           const sent = claimsOf(sentProof);
           expect(sent.deliveryId).toBe(claimsOf(heldProof).deliveryId);
-          expect(sent.exp - sent.iat).toBe(5 * 60);
+          // A short expiry would drop the delivery id on hosts whose clock runs fast.
+          expect(sent.exp - sent.iat).toBe(25 * 60 * 60);
         }),
 
         // Opting boxA back out clears only boxA's inbox, leaving boxB untouched.

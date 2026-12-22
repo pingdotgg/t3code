@@ -18,12 +18,10 @@ import type * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import type { HeldHook } from "./HookInboxStore.ts";
 
 /**
- * The proof stored with a held request outlives the inbox, so it still verifies if re-signing
- * fails, and for requests held by a relay that signed only once.
+ * Outlives the inbox, so a stored proof still verifies if re-signing fails. Re-signed proofs keep
+ * it too: hosts whose clock runs fast would reject a short expiry and lose the delivery id.
  */
-const STORED_PROOF_LIFETIME_SECONDS = 25 * 60 * 60;
-/** Covers one delivery attempt, which times out after seconds. */
-const SENT_PROOF_LIFETIME_SECONDS = 5 * 60;
+const PROOF_LIFETIME_SECONDS = 25 * 60 * 60;
 
 const decodeStoredClaims = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayHookDeliveryProofPayload),
@@ -32,12 +30,11 @@ const decodeStoredClaims = Schema.decodeUnknownOption(
 const sign = Effect.fn("relay.hooks.signDeliveryProof")(function* (
   mint: CloudMintSigner.CloudMintSigner["Service"],
   claims: Omit<RelayHookDeliveryProofPayload, "iat" | "exp">,
-  lifetimeSeconds: number,
 ) {
   const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
   return yield* mint.sign({
     typ: RELAY_HOOK_DELIVERY_TYP,
-    payload: { ...claims, iat: now, exp: now + lifetimeSeconds },
+    payload: { ...claims, iat: now, exp: now + PROOF_LIFETIME_SECONDS },
   });
 });
 
@@ -53,20 +50,16 @@ export const signDeliveryProof = (
     readonly jti: string;
   },
 ) =>
-  sign(
-    mint,
-    {
-      iss: normalizeRelayIssuer(input.issuer),
-      aud: `t3-env:${input.environmentId}`,
-      sub: input.environmentId,
-      jti: input.jti,
-      environmentId: EnvironmentId.make(input.environmentId),
-      deliveryId: input.deliveryId,
-      receivedAt: input.receivedAt,
-      hookId: input.hookId,
-    },
-    STORED_PROOF_LIFETIME_SECONDS,
-  );
+  sign(mint, {
+    iss: normalizeRelayIssuer(input.issuer),
+    aud: `t3-env:${input.environmentId}`,
+    sub: input.environmentId,
+    jti: input.jti,
+    environmentId: EnvironmentId.make(input.environmentId),
+    deliveryId: input.deliveryId,
+    receivedAt: input.receivedAt,
+    hookId: input.hookId,
+  });
 
 /**
  * Replaces a held request's proof with one signed by the current mint key, keeping every claim but
@@ -83,7 +76,7 @@ export const refreshDeliveryProof = Effect.fn("relay.hooks.refreshDeliveryProof"
   const claims = Result.isSuccess(payload) ? decodeStoredClaims(payload.success) : Option.none();
   if (Option.isNone(claims)) return hook;
   const { iat: _iat, exp: _exp, ...kept } = claims.value;
-  const proof = yield* sign(mint, kept, SENT_PROOF_LIFETIME_SECONDS).pipe(
+  const proof = yield* sign(mint, kept).pipe(
     Effect.tapError((error) =>
       Effect.logWarning("Could not re-sign a held delivery proof", { errorTag: error._tag }),
     ),
