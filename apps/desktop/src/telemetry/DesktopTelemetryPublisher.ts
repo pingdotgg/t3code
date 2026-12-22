@@ -302,6 +302,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
             cause: String(cause),
           }),
       ),
+      Effect.withTracerEnabled(false),
     );
 
   yield* Effect.gen(function* () {
