@@ -388,7 +388,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-policy-" });
-      const saved = path.join(home, ".t3", "managed-policy.jwt");
       const keyPair = Effect.gen(function* () {
         const pair = yield* Jwk.generateKeyPair({ algorithm: "EdDSA" });
         return {
@@ -406,11 +405,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       const sign = ({ privateKey }: typeof admin, document = strict, signedUrl = url) =>
         signRemotePolicy({ document, url: signedUrl, privateKey }).pipe(Effect.map(Redacted.value));
       /** What applies when `url` serves `body`, or cannot be reached. */
-      const resolve = (body: string | undefined, required = false, saves = true) => {
+      const resolve = (
+        body: string | undefined,
+        required = false,
+        saves = true,
+        remoteUrl = url,
+      ) => {
         const pointer: ManagedPolicyDocument = {
           schemaVersion: 1,
           organization: "Example Corp",
-          remote: { url, publicKeys: [admin.publicKey, next.publicKey], required },
+          remote: { url: remoteUrl, publicKeys: [admin.publicKey, next.publicKey], required },
         };
         return resolveRemotePolicy(
           { source: "profile", document: pointer },
@@ -443,6 +447,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
         yield* sign(user),
         yield* sign(admin, strict, "https://it.example/laxer.jwt"),
         yield* sign(admin, unenforceable),
+        (yield* sign(admin)) + " ".repeat(1024 * 1024),
       ];
 
       for (const body of unusable) {
@@ -453,13 +458,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       assert.deepEqual(yield* resolve(yield* sign(admin)), strict);
       // The desktop app cannot check settings, so it must not save what the server would reject.
       yield* resolve(yield* sign(admin, unenforceable), false, false);
+      // Trying a draft that points elsewhere leaves the installed policy's copy alone.
+      const draftUrl = "https://it.example/draft.jwt";
+      const draft: ManagedPolicyDocument = { ...strict, limits: { telemetry: true } };
+      assert.deepEqual(
+        yield* resolve(yield* sign(admin, draft, draftUrl), false, true, draftUrl),
+        draft,
+      );
       for (const body of unusable) {
         assert.deepEqual(yield* resolve(body), strict);
         assert.deepEqual(yield* resolve(body, true), strict);
       }
       assert.deepEqual(yield* resolve(yield* sign(next), true), strict);
 
-      yield* fs.writeFileString(saved, yield* sign(user));
+      const t3Home = path.join(home, ".t3");
+      for (const name of yield* fs.readDirectory(t3Home)) {
+        yield* fs.writeFileString(path.join(t3Home, name), yield* sign(user));
+      }
       assert.equal(yield* resolve(undefined), "unrestricted");
       assert.equal(yield* resolve(undefined, true), "refused");
     }).pipe(Effect.scoped),

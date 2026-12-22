@@ -7,7 +7,9 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
@@ -104,6 +106,7 @@ export const readManagedPolicyFile = Effect.fn("readManagedPolicyFile")(function
 const REMOTE_POLICY_TYP = "t3-managed-policy+jwt";
 // Startup waits for this, so an unreachable host must give way to the cached copy quickly.
 const REMOTE_POLICY_TIMEOUT = Duration.seconds(5);
+const REMOTE_POLICY_MAX_CHARACTERS = 1024 * 1024;
 const RemotePolicyClaims = Schema.Record(Schema.String, Schema.Json);
 const decodeClaims = Schema.decodeUnknownEffect(RemotePolicyClaims);
 const encodeDocument = Schema.encodeEffect(ManagedPolicyDocument);
@@ -140,7 +143,15 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
     new ManagedPolicyFileError({ path: url, reason, cause });
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const cachePath = path.join(yield* HostProcess.HomeDirectory, ".t3", "managed-policy.jwt");
+  // One per URL, so `t3 policy check` on a draft leaves the installed policy's copy alone.
+  const urlDigest = yield* (yield* Digest.Digest)
+    .digest(Digest.sha256, new TextEncoder().encode(url))
+    .pipe(Effect.mapError(unusable("its URL cannot be hashed")));
+  const cachePath = path.join(
+    yield* HostProcess.HomeDirectory,
+    ".t3",
+    `managed-policy-${Hex.encode(urlDigest).slice(0, 12)}.jwt`,
+  );
   const verify = Effect.fnUntraced(function* (token: string) {
     const { claims } = yield* Effect.firstSuccessOf(
       keys.map((key) =>
@@ -161,7 +172,18 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
 
   const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
   return yield* client.get(url).pipe(
-    Effect.flatMap((response) => response.text),
+    Effect.flatMap((response) =>
+      response.stream.pipe(
+        Stream.decodeText(),
+        Stream.runFoldEffect(
+          () => "",
+          (text, chunk) =>
+            text.length + chunk.length > REMOTE_POLICY_MAX_CHARACTERS
+              ? Effect.fail("too large" as const)
+              : Effect.succeed(text + chunk),
+        ),
+      ),
+    ),
     Effect.timeout(REMOTE_POLICY_TIMEOUT),
     Effect.mapError(unusable("it cannot be downloaded")),
     Effect.flatMap((token) =>

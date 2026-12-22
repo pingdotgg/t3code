@@ -153,7 +153,7 @@ const templatesCommand = Command.make("templates", {
         }
         // A pointer goes into the profile as it is; only what it points at is a policy to vet.
         const written = yield* readManagedPolicyFile(file);
-        if (written?.remote === undefined) yield* ManagedPolicy.load(file);
+        if (written?.remote === undefined) yield* ManagedPolicy.fromDocument(file, written);
         if (written !== undefined) document = written;
       }
       const random = yield* SecureRandom.SecureRandom;
@@ -193,13 +193,17 @@ const signCommand = Command.make("sign", {
     Effect.fn("cli.policy.sign")(function* ({ file, key, url }) {
       const fs = yield* FileSystem.FileSystem;
       const policyFile = yield* expandHomePath(file);
-      const { document } = yield* ManagedPolicy.load(policyFile);
-      if (document === undefined) {
+      const document = yield* readManagedPolicyFile(policyFile);
+      if (document === undefined || document.remote !== undefined) {
         return yield* new CliError.UserError({
           cause: file,
-          userMessage: `No policy file at ${file}.`,
+          userMessage:
+            document === undefined
+              ? `No policy file at ${file}.`
+              : `${file} points at a remote policy. Sign the policy to publish there instead.`,
         });
       }
+      yield* ManagedPolicy.fromDocument(policyFile, document);
       const token = yield* signRemotePolicy({
         document,
         url,
