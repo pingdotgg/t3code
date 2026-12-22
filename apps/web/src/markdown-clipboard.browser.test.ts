@@ -83,6 +83,12 @@ describe("restoring pasted Markdown links", () => {
       expected: "See [Badge](https://example.com/badge)",
     },
     {
+      case: "HTML elements inside SVG foreignObject",
+      plain: "Read Docs",
+      html: '<svg><foreignObject><div><desc>Read </desc><a href="https://example.com/docs">Docs</a></div></foreignObject></svg>',
+      expected: "Read [Docs](https://example.com/docs)",
+    },
+    {
       case: "plain text unchanged when visible HTML text does not match",
       plain: "Read the docs",
       html: '<p>Read the <a href="https://example.com/docs">guide</a><svg><title>External link</title></svg></p>',
