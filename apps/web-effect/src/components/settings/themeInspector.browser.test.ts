@@ -178,3 +178,41 @@ it("Inspect finds a color-mix only the alternate probe color changes, as apps/we
   expect(inspectThemeRoleAtElement(target)).toEqual({ element: target, role: "canvas" });
   expect(document.documentElement.style.cssText).toBe(vars.cssText);
 });
+
+it("Inspect reads bare, bracket, negated and chained aria-* state colors, as apps/web (#62028)", () => {
+  const root = mount(
+    '<button id="pressed" aria-pressed="true" class="bg-card aria-pressed:bg-accent/60 not-aria-pressed:text-muted-foreground aria-pressed:hover:bg-primary"></button>' +
+      '<button id="unpressed" aria-pressed="false" class="not-aria-pressed:bg-secondary aria-pressed:bg-accent/60"></button>' +
+      '<button id="plain" class="not-aria-pressed:bg-secondary aria-pressed:bg-accent/60"></button>' +
+      '<a id="page" aria-current="page" class="bg-card aria-[current=page]:bg-accent"></a>' +
+      '<a id="step" aria-current="step" class="bg-card aria-[current=page]:bg-accent"></a>' +
+      '<div class="dark"><input id="dark-invalid" aria-invalid="true" class="border-border dark:aria-invalid:border-destructive/64" /></div>' +
+      '<input id="light-invalid" aria-invalid="true" class="border-border dark:aria-invalid:border-destructive/64" />' +
+      '<button id="hover" aria-pressed="true" class="bg-sidebar aria-pressed:hover:bg-primary"></button>',
+  );
+  const role = (id: string) => {
+    const element = root.querySelector(`#${id}`);
+    if (element === null) throw new Error(`missing #${id}`);
+    return inspectThemeRoleFromUtilitiesAtElement(element)?.role;
+  };
+  expect(role("pressed")).toBe("accentSurface");
+  expect(role("unpressed")).toBe("secondary");
+  expect(role("plain")).toBe("secondary");
+  expect(role("page")).toBe("accentSurface");
+  expect(role("step")).toBe("surface");
+  expect(role("dark-invalid")).toBe("error");
+  expect(role("light-invalid")).toBe("border");
+  expect(role("hover")).toBe("sidebar");
+});
+
+it("Inspect maps bg-code to the code background before border or input, as apps/web (#62108)", () => {
+  const root = mount(
+    '<div id="shell" class="border border-border bg-code"></div>' +
+      '<div id="editor" class="border border-input bg-code"></div>',
+  );
+  for (const id of ["shell", "editor"]) {
+    const element = root.querySelector(`#${id}`);
+    if (element === null) throw new Error(`missing #${id}`);
+    expect(inspectThemeRoleFromUtilitiesAtElement(element)?.role).toBe("codeBackground");
+  }
+});
