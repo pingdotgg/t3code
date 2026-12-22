@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -53,7 +54,6 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -66,6 +66,25 @@ const layerTest = GitVcsDriver.layer.pipe(
   Layer.provideMerge(layerServerConfig),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
+// Status relaxes its stat check only on a WSL drive mount, so these pin the platform and mounts.
+const layerMountInfoTest = (mountInfo: string) =>
+  GitVcsDriver.layer.pipe(
+    Layer.provideMerge(layerServerConfig),
+    Layer.provideMerge(
+      Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (fileSystem) => ({
+          ...fileSystem,
+          readFileString: (path: string, encoding?: string) =>
+            path === "/proc/self/mountinfo"
+              ? Effect.succeed(mountInfo)
+              : fileSystem.readFileString(path, encoding),
+        })),
+      ),
+    ),
+    Layer.provideMerge(Layer.succeed(HostProcess.Platform, "linux")),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 
 const makeNonRepositoryHandle = () =>
   ChildProcessSpawner.makeHandle({
@@ -551,6 +570,146 @@ it.effect.each(["root", "nested", "worktree"] as const)(
       assert.include(yield* fs.readFileString(runsPath), "clean");
     }).pipe(Effect.provide(layerTest)),
 );
+
+const wslMountInfo = (driveMountPoint: string) =>
+  [
+    "1 0 8:32 / / rw,relatime - ext4 /dev/sdc rw",
+    `2 1 0:52 / ${driveMountPoint} rw,noatime - 9p C:\\134 rw,aname=drvfs;path=C:\\;uid=1000`,
+  ].join("\n");
+
+// Fixed before the layer reads mounts; real so macOS's symlinked tmpdir still sits under it.
+const wslDriveDir = NodePath.join(
+  NodeFS.realpathSync(NodeOS.tmpdir()),
+  `git-vcs-driver-wsl-drive-${process.pid}`,
+);
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat checks", () => {
+  it.effect.each([
+    { checkout: "on a WSL drive mount", mountPoint: wslDriveDir },
+    { checkout: "in a WSL distro-local clone", mountPoint: "/mnt/c" },
+  ])("reports a same-size replacement that kept its mtime $checkout", ({ mountPoint }) =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.makeDirectory(wslDriveDir, { recursive: true });
+      yield* Effect.addFinalizer(() =>
+        fs.remove(wslDriveDir, { recursive: true }).pipe(Effect.ignore),
+      );
+      const cwd = yield* fs.makeTempDirectoryScoped({ directory: wslDriveDir });
+      yield* initRepoWithCommit(cwd);
+      // The host's own Git config may already relax the stat check; pin Git's default.
+      yield* git(cwd, ["config", "core.checkStat", "default"]);
+      yield* git(cwd, ["config", "core.trustctime", "true"]);
+      yield* writeTextFile(cwd, "asset.txt", "original\n");
+      const assetPath = path.join(cwd, "asset.txt");
+      // An mtime older than the index keeps Git's racy-entry check from reading the file anyway.
+      NodeFS.utimesSync(assetPath, 1, 1);
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "asset"]);
+      NodeFS.writeFileSync(`${assetPath}.copy`, "modified\n");
+      NodeFS.utimesSync(`${assetPath}.copy`, 1, 1);
+      NodeFS.renameSync(`${assetPath}.copy`, assetPath);
+
+      const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+
+      assert.isTrue(status.hasWorkingTreeChanges);
+      assert.deepStrictEqual(status.workingTree.files, [
+        { path: "asset.txt", insertions: 1, deletions: 1 },
+      ]);
+    }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo(mountPoint)))),
+  );
+
+  it.effect(
+    "keeps drive polls relaxed until a refresh succeeds, and refreshes after a slow read",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.makeDirectory(wslDriveDir, { recursive: true });
+        yield* Effect.addFinalizer(() =>
+          fs.remove(wslDriveDir, { recursive: true }).pipe(Effect.ignore),
+        );
+        const cwd = yield* fs.makeTempDirectoryScoped({ directory: wslDriveDir });
+        const blob = path.join(cwd, "blob.bin");
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["config", "core.checkStat", "default"]);
+        yield* git(cwd, ["config", "core.trustctime", "true"]);
+        NodeFS.writeFileSync(blob, Buffer.from([0x89, 0x50, 0x00, 0x01]));
+        NodeFS.utimesSync(blob, 1, 1);
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "blob"]);
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const reading = yield* Deferred.make<void>();
+        let refreshes = 0;
+        let refreshFails = true;
+        let stalledStatus = false;
+        let relaxed = false;
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) => {
+              if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
+              if (command.args.includes("--refresh")) {
+                refreshes++;
+                if (refreshFails) {
+                  return Effect.succeed(
+                    ChildProcessSpawner.makeHandle({
+                      ...makeSuccessfulHandle(""),
+                      exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
+                    }),
+                  );
+                }
+              }
+              if (command.args.includes("--porcelain=2")) {
+                relaxed = command.args.includes("core.checkStat=minimal");
+                if (stalledStatus) {
+                  return Deferred.succeed(reading, undefined).pipe(
+                    Effect.as(
+                      ChildProcessSpawner.makeHandle({
+                        ...makeSuccessfulHandle(""),
+                        exitCode: Effect.never,
+                      }),
+                    ),
+                  );
+                }
+              }
+              return delegate.spawn(command);
+            }),
+          ),
+        );
+        const poll = Effect.gen(function* () {
+          const status = yield* driver.statusDetailsLocal(cwd);
+          return { refreshes, relaxed, files: status.workingTree.files };
+        });
+
+        // A failed refresh is not retried until the index changes: it re-reads the whole drive.
+        assert.deepStrictEqual(yield* poll, { refreshes: 1, relaxed: true, files: [] });
+        assert.deepStrictEqual(yield* poll, { refreshes: 1, relaxed: true, files: [] });
+
+        refreshFails = false;
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "same index"]);
+        NodeFS.utimesSync(path.join(cwd, "README.md"), 1, 1);
+        yield* git(cwd, ["update-index", "--refresh"]);
+        assert.deepStrictEqual(yield* poll, { refreshes: 2, relaxed: false, files: [] });
+
+        // The refresh cannot see a later touch, so only `git status` proves the file unchanged.
+        NodeFS.utimesSync(blob, 100, 100);
+        assert.deepStrictEqual(yield* poll, { refreshes: 2, relaxed: false, files: [] });
+        assert.deepStrictEqual(yield* poll, { refreshes: 3, relaxed: false, files: [] });
+        assert.deepStrictEqual(yield* poll, { refreshes: 3, relaxed: false, files: [] });
+
+        stalledStatus = true;
+        const stalled = yield* driver.statusDetailsLocal(cwd).pipe(Effect.exit, Effect.forkScoped);
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("1 minute");
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(stalled)));
+        stalledStatus = false;
+        assert.deepStrictEqual(yield* poll, { refreshes: 4, relaxed: false, files: [] });
+      }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo(wslDriveDir)))),
+  );
+});
 
 it.effect.each(["origin"] as const)(
   "recognizes %s as the primary remote after a driver mutation",
@@ -7125,6 +7284,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.notEqual(fresh.inputStamp, observed.inputStamp);
         assert.equal(yield* observed.inputStampAfterLookup, fresh.inputStamp);
         assert.notEqual(fresh.refsGeneration, observed.refsGeneration);
+
+        yield* TestClock.adjust("16 seconds");
+        yield* driver.statusDetailsRemote(cwd);
+        const unchanged = yield* driver.readStatusPoll(linked, "feature", false);
+        assert.equal(unchanged?.refsGeneration, fresh.refsGeneration);
       }),
     );
 
@@ -7551,6 +7715,57 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(yield* Queue.take(repackExits), 0);
         assert.isAtMost(yield* packCount, 2);
         yield* git(cwd, ["fsck", "--strict"]);
+      }),
+    );
+
+    // regression: #63378 the background index named a running repack's temporary pack
+    it.effect("indexes a partial clone's packs without a running repack's temporary pack", (ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41) || gitAtLeast(53))
+          return ctx.skip("Only Git 2.41 to 2.52 indexes a partial clone's packs.");
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        yield* Effect.forEach(Array.from({ length: 51 }), () =>
+          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+          ),
+        );
+        yield* git(cwd, ["push", "origin", "HEAD"]);
+        yield* git(cwd, ["config", "remote.origin.promisor", "true"]);
+
+        // `git repack` names its output this way until every pack is written.
+        const packDir = NodePath.join(cwd, ".git", "objects", "pack");
+        const finished = NodeFS.readdirSync(packDir).find((name) => name.endsWith(".pack"))!;
+        const temporary = [".pack", ".idx"].map((extension) => {
+          const target = NodePath.join(packDir, `.tmp-1-${finished.replace(".pack", extension)}`);
+          NodeFS.copyFileSync(NodePath.join(packDir, finished.replace(".pack", extension)), target);
+          return target;
+        });
+
+        const maintained = yield* Deferred.make<void>();
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name !== "GitVcsDriver.repackFetchedObjects") return span;
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              Deferred.doneUnsafe(maintained, Effect.void);
+            };
+            return span;
+          },
+        });
+        const driver = yield* makeGitVcsDriverCore();
+        yield* driver.statusDetailsRemote(cwd).pipe(Effect.withTracer(tracer));
+        yield* Deferred.await(maintained);
+
+        // The repack fails, and Git deletes its temporary pack.
+        for (const file of temporary) NodeFS.rmSync(file);
+        yield* git(cwd, ["multi-pack-index", "verify"]);
       }),
     );
 
@@ -9810,6 +10025,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(context?.stagedPatch ?? "", "lib");
           yield* driver.commit(cwd, "Update lib", "", { stage: {} });
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD:lib"]), updated);
+
+          yield* git(cwd, ["config", "diff.submodule", "log"]);
+          const range = yield* driver.readRangeContext(cwd, "HEAD~1");
+          assert.include(range.diffSummary, "lib");
+          assert.include(range.diffPatch, `+Subproject commit ${updated}`);
         }),
       ),
     );
@@ -10344,24 +10564,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    const commitWithHooks = (
-      hooks: Record<string, string>,
-      options: {
-        concurrent?: "add" | "commit";
-        splitIndex?: boolean;
-        truncate?: "committed" | "staged";
-      } = {},
-    ) =>
+    const commitWithHooks = (hooks: Record<string, string>) =>
       Effect.gen(function* () {
-        const { concurrent, splitIndex, truncate } = options;
         const cwd = yield* makeTmpDir();
         yield* writeTextFile(cwd, "format[1].txt", "original\n");
         yield* initRepoWithCommit(cwd);
-        if (splitIndex) {
-          yield* git(cwd, ["config", "core.splitIndex", "true"]);
-          yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
-          yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "never"]);
-        }
         const head = yield* git(cwd, ["rev-parse", "HEAD"]);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -10374,66 +10581,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "README.md"]);
         yield* writeTextFile(cwd, "README.md", "working copy\n");
         const events: string[] = [];
-        const concurrentExit = yield* Ref.make<number | null>(null);
-        const platform = yield* HostProcess.Platform;
-        const env = { ...process.env, ...unsetInheritedRepositoryEnv(process.env, platform) };
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command)) return handle;
-            if (
-              truncate &&
-              command.args.includes("--name-only") &&
-              command.args.includes("-z") &&
-              command.args.includes("--cached") === (truncate === "staged")
-            ) {
-              const padding = new Uint8Array(16 * 1024 * 1024 + 1).fill(0x20);
-              return ChildProcessSpawner.makeHandle({
-                ...handle,
-                stdout: Stream.concat(Stream.make(padding), handle.stdout),
-              });
-            }
-            if (!concurrent) return handle;
-            const after =
-              concurrent === "add"
-                ? ["--cached", "--name-only", head]
-                : ["rev-list", "--parents", "-1"];
-            if (!after.every((arg) => command.args.includes(arg))) return handle;
-            return ChildProcessSpawner.makeHandle({
-              ...handle,
-              exitCode: handle.exitCode.pipe(
-                Effect.tap(() =>
-                  Effect.gen(function* () {
-                    const file = concurrent === "add" ? "format[1].txt" : "a.txt";
-                    yield* fs.writeFileString(path.join(cwd, file), "concurrent edit\n");
-                    const args =
-                      concurrent === "add"
-                        ? ["--literal-pathspecs", "add", "--", file]
-                        : [
-                            "-c",
-                            "core.hooksPath=.git/no-hooks",
-                            "commit",
-                            "--only",
-                            "-m",
-                            "Concurrent commit",
-                            "--",
-                            file,
-                          ];
-                    yield* Ref.set(
-                      concurrentExit,
-                      NodeChildProcess.spawnSync("git", args, { cwd, env }).status,
-                    );
-                  }).pipe(Effect.orDie),
-                ),
-              ),
-            });
-          }),
-        );
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provide(layerServerConfig),
-        );
+        const driver = yield* GitVcsDriver.GitVcsDriver;
         const result = yield* driver
           .commit(cwd, "Add a", "", {
             stage: { filePaths: ["a.txt"] },
@@ -10444,14 +10592,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             },
           })
           .pipe(Effect.result);
-        return {
-          cwd,
-          head,
-          events,
-          committed: Result.isSuccess(result),
-          indexSyncFailed: Result.isSuccess(result) && result.success.indexSyncFailed,
-          concurrentExit: yield* Ref.get(concurrentExit),
-        };
+        return { cwd, head, events, committed: Result.isSuccess(result) };
       });
 
     const formatExcludedFiles =

@@ -141,16 +141,6 @@ export function text(node: XmlNode): string {
   if (node.children.length === 1) return text(node.children[0]!);
   return node.children.map(text).join("");
 }
-// Not markdownClipboard's scriptNumber: its import chain decodes entities through `document`, which workers lack.
-export function scriptNumber(script: "sup" | "sub", value: string): string | undefined {
-  // A charge such as the 2+ of Ca²⁺ or the + of Na⁺ is a raised number too, as in the server text.
-  if (!/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(value)) return undefined;
-  const glyphs = script === "sup" ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻" : "₀₁₂₃₄₅₆₇₈₉₊₋";
-  return value
-    .replace(/\+/gu, glyphs[10]!)
-    .replace(/[−-]/gu, glyphs[11]!)
-    .replace(/\d/gu, (digit) => glyphs[+digit]!);
-}
 // A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
 // brackets, as an <rp> fallback would, unless the book already gives <rp> brackets.
 export function rubyText(node: XmlNode, part: (node: XmlNode) => string): string {

@@ -141,7 +141,6 @@ describe("UsageAggregator", () => {
       const result = aggregator.finish();
       const expected = aggregate([{ ...copies[0]!, ...merged }]).buckets[0];
 
-      expect(result.duplicatesDropped).toBe(3);
       expect(result.buckets).toEqual([{ ...expected, sourcePath: "0.jsonl" }]);
     }
   });

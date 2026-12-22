@@ -10,7 +10,14 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  buildThreadListItems,
+  buildThreadListRowItems,
+  getThreadListOrderedSection,
   resolveOlderSettledScopes,
+  threadListInboxReturns,
+  threadListLayoutTime,
+  threadListMinute,
+  type ThreadListItem,
   type ThreadListProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -21,15 +28,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
-import {
-  buildThreadListItems,
-  buildThreadListRowItems,
-  getThreadListOrderedSection,
-  resolveThreadListSnoozePresetsByEnvironment,
-  threadListInboxReturns,
-  threadListLayoutTime,
-  type ThreadListItem,
-} from "./threadList";
+import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
 
 /**
@@ -55,11 +54,7 @@ export function useThreadListSnoozePresets(
     () => resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale),
     [settings, minute, resolve, locale],
   );
-  return { locale, presetsByEnvironment };
-}
-
-function threadListMinute(now: string) {
-  return `${now.slice(0, 16)}:00.000Z`;
+  return { locale, minute, presetsByEnvironment };
 }
 
 type LayoutInput = Parameters<typeof buildThreadListItems>[0];
@@ -176,7 +171,6 @@ export function useThreadList(input: {
   readonly projectTitleByKey?: LayoutInput["projectTitleByKey"];
   readonly environmentLabelById?: LayoutInput["environmentLabelById"];
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys: ReadonlySet<string>;
@@ -403,7 +397,6 @@ export function useThreadList(input: {
       settledShelfExpanded: input.settledShelfExpanded,
       settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
       snoozeLabelNow: threadListMinute(input.now),
-      snoozeEnvironmentIds: input.snoozeEnvironmentIds,
       pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
       workingShelfEnabled: activeReorderDisabled,
@@ -420,7 +413,6 @@ export function useThreadList(input: {
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,
     input.now,
-    input.snoozeEnvironmentIds,
     visibleReorderMask,
     activeReorderDisabled,
     input.queuedThreadKeys,
