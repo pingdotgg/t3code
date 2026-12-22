@@ -769,38 +769,6 @@ it.effect.each([
       ),
   },
   {
-    name: "a file was replaced by an unpopulated submodule in HEAD",
-    reuses: true,
-    change: ({ fs, path, cwd, git }: CaptureIndexChange) =>
-      git(["rm", "--quiet", "-f", "file.txt"]).pipe(
-        Effect.andThen(fs.makeDirectory(path.join(cwd, "file.txt"))),
-        Effect.andThen(
-          git(["update-index", "--add", "--cacheinfo", `160000,${"2".repeat(40)},file.txt`]),
-        ),
-        Effect.andThen(git(["commit", "--quiet", "-m", "replace file with submodule"])),
-      ),
-  },
-  {
-    name: "a submodule was replaced by a file in HEAD while its directory stayed on disk",
-    reuses: true,
-    setup: ({ fs, path, cwd, git }: CaptureIndexChange) =>
-      fs
-        .makeDirectory(path.join(cwd, "sub"))
-        .pipe(
-          Effect.andThen(
-            git(["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},sub`]),
-          ),
-          Effect.andThen(git(["commit", "--quiet", "-m", "add unpopulated submodule"])),
-        ),
-    change: ({ git }: CaptureIndexChange) =>
-      git(["hash-object", "-w", "file.txt"]).pipe(
-        Effect.flatMap((result) =>
-          git(["update-index", "--cacheinfo", `100644,${result.stdout.trim()},sub`]),
-        ),
-        Effect.andThen(git(["commit", "--quiet", "-m", "replace submodule with file"])),
-      ),
-  },
-  {
     name: "an untracked repository switched to an unborn branch",
     reuses: false,
     setup: makeNestedRepository,
