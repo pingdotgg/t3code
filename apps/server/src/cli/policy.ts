@@ -1,5 +1,5 @@
 import * as Console from "effect/Console";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { type ManagedPolicyDocument, ManagedPolicyRemote } from "@t3tools/contracts";
 import { readManagedPolicyFile, signRemotePolicy } from "@t3tools/shared/managedPolicyFile";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -185,6 +185,7 @@ const signCommand = Command.make("sign", {
     Flag.withDescription("Ed25519 private key, a PKCS#8 PEM file (openssl genpkey)."),
   ),
   url: Flag.String("url").pipe(
+    Flag.withSchema(ManagedPolicyRemote.fields.url),
     Flag.withDescription("The https URL the result will be served from, as in the pointer."),
   ),
 }).pipe(

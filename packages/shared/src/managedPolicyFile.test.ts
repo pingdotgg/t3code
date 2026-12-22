@@ -408,7 +408,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       const resolve = (
         body: string | undefined,
         required = false,
-        saves = true,
+        asServer = true,
         remoteUrl = url,
       ) => {
         const pointer: ManagedPolicyDocument = {
@@ -418,7 +418,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
         };
         return resolveRemotePolicy(
           { source: "profile", document: pointer },
-          saves
+          asServer
             ? (document) =>
                 document.supportUrl === undefined
                   ? Effect.void
@@ -456,8 +456,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       }
 
       assert.deepEqual(yield* resolve(yield* sign(admin)), strict);
-      // The desktop app cannot check settings, so it must not save what the server would reject.
-      yield* resolve(yield* sign(admin, unenforceable), false, false);
+      // The desktop app cannot check settings, so its copy stays apart from the server's.
+      assert.deepEqual(
+        yield* resolve(yield* sign(admin, unenforceable), false, false),
+        unenforceable,
+      );
+      assert.deepEqual(yield* resolve(undefined, true, false), unenforceable);
       // Trying a draft that points elsewhere leaves the installed policy's copy alone.
       const draftUrl = "https://it.example/draft.jwt";
       const draft: ManagedPolicyDocument = { ...strict, limits: { telemetry: true } };
@@ -469,7 +473,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
         assert.deepEqual(yield* resolve(body), strict);
         assert.deepEqual(yield* resolve(body, true), strict);
       }
-      assert.deepEqual(yield* resolve(yield* sign(next), true), strict);
+      assert.deepEqual(yield* resolve(yield* sign(next, draft), true), draft);
 
       const t3Home = path.join(home, ".t3");
       for (const name of yield* fs.readDirectory(t3Home)) {

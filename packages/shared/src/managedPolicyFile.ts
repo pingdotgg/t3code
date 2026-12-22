@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Jwk from "effect/jose/Jwk";
 import * as Jwt from "effect/jose/Jwt";
@@ -25,6 +26,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { writeFileStringAtomically } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
+import { redactConfiguredUrl, redactingEveryUrlParam } from "./httpObservability.ts";
 
 export class ManagedPolicyFileError extends Schema.TaggedError<ManagedPolicyFileError>()(
   "ManagedPolicyFileError",
@@ -131,8 +133,6 @@ type RemotePolicyCheck = (
 /**
  * Download the policy `remote` points at, or use the last copy that verified. The user owns that
  * copy, so the signature stops edits and `aud` stops another URL's policy being swapped in.
- * Only a caller with a `check` saves: any other could replace a usable copy with one the server
- * cannot enforce.
  */
 const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
   { url }: ManagedPolicyRemote,
@@ -140,17 +140,18 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
   check: RemotePolicyCheck | undefined,
 ) {
   const unusable = (reason: string) => (cause: unknown) =>
-    new ManagedPolicyFileError({ path: url, reason, cause });
+    new ManagedPolicyFileError({ path: redactConfiguredUrl(url), reason, cause });
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  // One per URL, so `t3 policy check` on a draft leaves the installed policy's copy alone.
+  // One per URL, so `t3 policy check` on a draft leaves the installed policy's copy alone. The
+  // desktop app keeps its own: it cannot run the server's `check`, and may run without a server.
   const urlDigest = yield* (yield* Digest.Digest)
     .digest(Digest.sha256, new TextEncoder().encode(url))
     .pipe(Effect.mapError(unusable("its URL cannot be hashed")));
   const cachePath = path.join(
     yield* HostProcess.HomeDirectory,
     ".t3",
-    `managed-policy-${Hex.encode(urlDigest).slice(0, 12)}.jwt`,
+    `${check === undefined ? "desktop-" : ""}managed-policy-${Hex.encode(urlDigest).slice(0, 12)}.jwt`,
   );
   const verify = Effect.fnUntraced(function* (token: string) {
     const { claims } = yield* Effect.firstSuccessOf(
@@ -162,7 +163,7 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
       ),
     ).pipe(Effect.mapError(unusable("it is not signed for this URL by a pinned key")));
     const { aud: _aud, ...policy } = claims;
-    const document = yield* decodeDocument(url, policy);
+    const document = yield* decodeDocument(redactConfiguredUrl(url), policy);
     if (document.remote !== undefined) {
       return yield* unusable("a remote policy cannot point at another one")(undefined);
     }
@@ -184,18 +185,16 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
         ),
       ),
     ),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    redactingEveryUrlParam,
     Effect.timeout(REMOTE_POLICY_TIMEOUT),
     Effect.mapError(unusable("it cannot be downloaded")),
     Effect.flatMap((token) =>
       verify(token).pipe(
         Effect.tap(() =>
-          check === undefined
-            ? Effect.void
-            : writeFileStringAtomically({ filePath: cachePath, contents: token }).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Could not save the managed policy.", cause),
-                ),
-              ),
+          writeFileStringAtomically({ filePath: cachePath, contents: token }).pipe(
+            Effect.catch((cause) => Effect.logWarning("Could not save the managed policy.", cause)),
+          ),
         ),
       ),
     ),
@@ -205,7 +204,7 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
           Effect.flatMap(verify),
           Effect.tap(() =>
             Effect.logWarning("Using the saved managed policy; the current one is unusable.", {
-              url,
+              url: redactConfiguredUrl(url),
               reason: error.reason,
             }),
           ),
@@ -238,14 +237,14 @@ export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
     ),
   );
   const resolved = readRemotePolicy(remote, keys, check).pipe(
-    Effect.map((document) => ({ source: remote.url, document })),
+    Effect.map((document) => ({ source: redactConfiguredUrl(remote.url), document })),
   );
   if (remote.required === true) return yield* resolved;
   return yield* resolved.pipe(
     Effect.catchTags({
       ManagedPolicyFileError: (error) =>
         Effect.logWarning("No managed policy restrictions apply; the remote policy is unusable.", {
-          url: remote.url,
+          url: redactConfiguredUrl(remote.url),
           reason: error.reason,
         }).pipe(Effect.as(found)),
     }),
