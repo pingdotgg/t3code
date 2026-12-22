@@ -970,12 +970,12 @@ function preparedField(weighted: WeightedSearchField): SearchField {
 
 const FILLER_WORDS = new Set(["a", "an", "and", "for", "in", "of", "on", "the", "to", "with"]);
 
-// Sorted, with overlapping ranges joined.
-function mergeRanges(ranges: ReadonlyArray<SearchRange>): SearchRange[] {
+// Sorted, with overlapping ranges joined, and touching ones too unless `keepTouching`.
+function mergeRanges(ranges: ReadonlyArray<SearchRange>, keepTouching = false): SearchRange[] {
   const merged: SearchRange[] = [];
   for (const range of [...ranges].sort((left, right) => left.start - right.start)) {
     const last = merged.at(-1);
-    if (last && range.start <= last.end) {
+    if (last && (keepTouching ? range.start < last.end : range.start <= last.end)) {
       merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, range.end) };
     } else {
       merged.push({ start: range.start, end: range.end });
@@ -1401,6 +1401,7 @@ function messagePhraseFinder(query: string) {
   const foldedPhrase = wordsTogether(
     words.map((word) => stripCombiningAccents(foldInPlace(word))),
     exact,
+    true,
   );
   const queryNonAscii = NON_ASCII.test(query);
   // Apostrophes are straight in the query, and straightening keeps offsets.
@@ -1648,7 +1649,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     return {
       token,
       folded,
-      accented: new RegExp(accentedWordPattern(folded), "gu"),
+      accented: new RegExp(accentedWordPattern(folded, true), "gu"),
       nonAscii: NON_ASCII.test(token),
       mustStartWord: Array.from(token).length < MESSAGE_WORD_START_LENGTH,
       // Too short to search, so it only narrows: grading by it would reorder
@@ -1677,8 +1678,10 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
         const foldedFound = findMessageToken(
           text,
           (folded ??= foldInPlace(text)),
-          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent test per text, the first time a token needs it, like the folded text on the line above
-          (decomposed ??= DROPPED_ACCENT.test(text)) ? accented : foldedToken,
+          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent or kana-voicing-mark test per text, the first time a token needs it, like the folded text on the line above
+          (decomposed ??= DROPPED_ACCENT.test(text) || KANA_VOICING_MARK.test(text))
+            ? accented
+            : foldedToken,
           tokens.length === 1,
         );
         if (foldedFound !== null && (found === null || foldedFound.quality >= found.quality)) {
@@ -1759,7 +1762,12 @@ function shortestSpan(places: ReadonlyArray<ReadonlyArray<number>>): {
  * snippet, and a short long token only counts where it starts a word.
  * Snippets vary per query, so they skip the field cache.
  */
-export function findSearchTokenRanges(text: string, query: string): SearchRange[] {
+export function findSearchTokenRanges(
+  text: string,
+  query: string,
+  // Find needs "error" in "errorerror" apart; highlights join it into one run.
+  separateTouching = false,
+): SearchRange[] {
   const { long, words, exact } = messageSearchTokens(query);
   // An exact query lights up only where its words are written together.
   if (exact && words.length > 1) {
@@ -1819,7 +1827,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
       lit = matchEnd;
     }
   }
-  return exact ? separateExactRanges(ranges) : mergeRanges(ranges);
+  return exact ? separateExactRanges(ranges) : mergeRanges(ranges, separateTouching);
 }
 
 // Overlaps go, longest first; touching exact matches stay apart, so find opens

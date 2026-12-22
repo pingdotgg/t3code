@@ -28,9 +28,10 @@ describe("scoreModelPickerSearch", () => {
     expect(exactScore!).toBeLessThan(fuzzyScore!);
   });
 
-  it("matches accents whether they are precomposed or decomposed", () => {
+  it("matches accents whether they are precomposed, decomposed or left out", () => {
     const model = { driverKind: "pi", providerDisplayName: "Pi", name: "Caf\u00e9 Pro" };
     expect(scoreModelPickerSearch(model, "Cafe\u0301 Pro")).not.toBeNull();
+    expect(scoreModelPickerSearch(model, "cafe")).not.toBeNull();
     expect(
       scoreModelPickerSearch({ ...model, name: "Cafe\u0301 Pro" }, "Caf\u00e9 Pro"),
     ).not.toBeNull();
@@ -157,5 +158,34 @@ describe("rankModelPickerSearch", () => {
         { driverKind: "acp", providerDisplayName: "Work", name: "Alpha", subProvider: "Acme" },
       ]),
     ).toEqual(["Alpha", "Beta"]);
+  });
+
+  it("ranks a direct match in a later field above a fuzzy match in the name", () => {
+    expect(
+      search("gpt", [
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Great Purple Toad" },
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Alpha", slug: "gpt-alpha" },
+      ]),
+    ).toEqual(["Alpha", "Great Purple Toad"]);
+  });
+
+  it("ranks an exact model slug ahead of a favorite partial match", () => {
+    expect(
+      search("gpt-5.6-sol", [
+        {
+          driverKind: "codex",
+          providerDisplayName: "Codex",
+          name: "GPT-5.6 Sol Fast",
+          slug: "gpt-5.6-sol-fast",
+          isFavorite: true,
+        },
+        {
+          driverKind: "codex",
+          providerDisplayName: "Codex",
+          name: "GPT-5.6 Sol",
+          slug: "gpt-5.6-sol",
+        },
+      ]),
+    ).toEqual(["GPT-5.6 Sol", "GPT-5.6 Sol Fast"]);
   });
 });
