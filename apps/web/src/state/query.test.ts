@@ -1,7 +1,9 @@
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { environmentQueryDataAtom } from "./query";
+import { environmentQueryDataAtom, formatEnvironmentQueryError } from "./query";
 
 interface Metadata {
   readonly kind: "file" | "directory";
@@ -34,5 +36,18 @@ describe("environmentQueryDataAtom", () => {
 
     unsubscribe();
     registry.dispose();
+  });
+});
+
+describe("formatEnvironmentQueryError", () => {
+  it("formats interrupt-only causes as a dropped connection while preserving combined failures", () => {
+    const combined = Cause.fromReasons([
+      ...Cause.fail(new Error("boom")).reasons,
+      ...Cause.interrupt().reasons,
+    ]);
+    expect(formatEnvironmentQueryError(Cause.interrupt(), mSource)).toBe(
+      "The connection dropped before this finished.",
+    );
+    expect(formatEnvironmentQueryError(combined, mSource)).toBe("boom");
   });
 });

@@ -27,6 +27,9 @@ export function formatEnvironmentQueryError(
   cause: Cause.Cause<unknown>,
   resolve: MessageResolver,
 ): string {
+  if (Cause.hasInterruptsOnly(cause)) {
+    return resolve(msg("The connection dropped before this finished."));
+  }
   const error = Cause.squash(cause);
   return (
     (error instanceof Error ? errorDisplayMessage(error, resolve) : null) ??
