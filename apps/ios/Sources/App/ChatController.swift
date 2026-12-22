@@ -127,6 +127,13 @@ final class ChatController: UIViewController {
     var canStopTurn: Bool {
         canDirectTurn && canOperate && thread?.archivedAt == nil && thread?.activeRunId != nil && detail?.isCached == false
     }
+    var stopIncludesOtherWork: Bool {
+        guard let detail else { return false }
+        if !detail.backgroundTasks.isEmpty || (detail.thread.raw["runningSubagentCount"].int ?? 0) > 0 { return true }
+        // A completed child can have a new follow-up, even on a different machine.
+        guard workspace?.catalogReady == true, workspace?.catalog?.supportsGuardedStop == true else { return false }
+        return detail.subagents.contains { $0["origin"] != "provider_native" && AgentThread($0) != nil }
+    }
     var canManageGoal: Bool { canOperate && canCompose && streamError == nil && connectionMessage == nil }
     private lazy var goal = ThreadGoalBar(chat: self)
     private lazy var fileRecovery = FileRecoveryButton(chat: self)

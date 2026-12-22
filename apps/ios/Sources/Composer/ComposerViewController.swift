@@ -1537,17 +1537,17 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var modelOptionsTitle: String?
     private var showsPromptEffort: Bool?
 
-    // A provider can switch models during a steer. The run retains the original request.
+    // A restart can change the request. Only the provider can confirm what ran.
     private var otherRunningModel: String? {
         guard running, let runningModel else { return nil }
         let key = runningModel.key.favoriteRow(in: catalog?.providers)
         let choice = rawSelection.map { ComposerModelKey($0.instanceId, $0.model).favoriteRow(in: catalog?.providers) }
         guard key != choice else { return nil }
         let active = catalog?.providers.first { $0.id == key.provider }
-        let model = active?.models.first { $0.id == key.model }
-        var name = model?.name ?? String(localized: "Unlisted model")
-        if let active, active.id != choice?.provider || model == nil { name = "\(active.name) · \(name)" }
-        return runningModel.reported ? String(localized: "This turn · \(name)") : String(localized: "Started with \(name)")
+        let label = active?.models.first { $0.id == key.model }?.name ?? active?.hiddenModelNames[key.model]
+        var name = label ?? String(localized: "Unlisted model")
+        if let active, active.id != choice?.provider || label == nil { name = "\(active.name) · \(name)" }
+        return runningModel.reported ? String(localized: "Reported · \(name)") : String(localized: "Turn request · \(name)")
     }
 
     private func updateModelOptions(_ list: ModelPickerController) {
@@ -1593,23 +1593,20 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let account = provider?.name ?? (modelHint ?? pendingHint)?.providerName
         models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
         let active = otherRunningModel
-        let title = active == nil ? name : String(localized: "Next · \(name)")
-        models.configuration = modelLabel(title)
-        models.largeContentTitle = title
+        let title = active == nil ? name : String(localized: "Draft · \(name)")
+        models.configuration = modelLabel(title, turn: active)
+        models.largeContentTitle = [title, active].compactMap { $0 }.joined(separator: "\n")
         models.titleLabel?.adjustsFontSizeToFitWidth = true
         models.titleLabel?.minimumScaleFactor = 0.82
         models.accessibilityLabel = needsChoice || display.name == nil ? name : String(localized: "Model, \(name)")
-        if active != nil { models.accessibilityLabel = String(localized: "Next model, \(name)") }
+        if active != nil { models.accessibilityLabel = String(localized: "Draft model, \(name)") }
         models.accessibilityValue = [active,
                                      account == name ? nil : account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access), destination]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         stop.accessibilityValue = destination
-        if let active { editor.placeholder.text = active }
-        else {
-            editor.placeholder.text = running ? String(localized: "Follow up…") :
-                plan ? String(localized: "What should we plan?") : String(localized: "Ask anything")
-        }
+        editor.placeholder.text = running ? String(localized: "Follow up…") :
+            plan ? String(localized: "What should we plan?") : String(localized: "Ask anything")
         editor.accessibilityLabel = destination.map { String(localized: "Message \($0)…") } ?? String(localized: "Message")
         let editing = draft.edit != nil
         let options = [plan && !editing ? String(localized: "Plan") : nil, detail, editing ? nil : accessLabel(access)]
@@ -1654,12 +1651,18 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }]) : nil
     }
 
-    private func modelLabel(_ name: String) -> UIButton.Configuration {
+    private func modelLabel(_ name: String, turn: String?) -> UIButton.Configuration {
         let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
             for: .systemFont(ofSize: 14, weight: .medium), compatibleWith: traitCollection)
         var config = UIButton.Configuration.plain()
         config.attributedTitle = AttributedString(name, attributes: AttributeContainer().font(font))
         config.titleLineBreakMode = .byTruncatingMiddle
+        if let turn {
+            let caption = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traitCollection)
+            config.attributedSubtitle = AttributedString(turn, attributes: AttributeContainer().font(caption))
+            config.subtitleLineBreakMode = .byTruncatingMiddle
+            config.titleAlignment = .trailing
+        }
         config.image = models.isEnabled ? modelChevron : nil
         config.imagePlacement = .trailing
         config.imagePadding = 4
@@ -2112,14 +2115,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     var stopAction: UIAction? {
-        guard canStop, draft.edit == nil, !stopping, let chat = parent as? ChatController,
+        guard canStop, !stopping, let chat = parent as? ChatController,
               let run = chat.thread?.activeRunId else { return nil }
         let identity = draftIdentity
         let machine = visibleApprovalText(chat.machineName)
         let project = visibleApprovalText(chat.checkoutProject ?? CheckoutPath.folderName(chat.cwd))
-        let title = [String(localized: "Stop on \(machine)"), project, chat.thread?.branch.map(visibleApprovalText)]
-            .compactMap { $0 }.joined(separator: "\n")
-        return UIAction(title: title,
+        let checkout = [project, chat.thread?.branch.map(visibleApprovalText)].compactMap { $0 }.joined(separator: " · ")
+        return UIAction(title: String(localized: "Stop on \(machine)"), subtitle: checkout,
                         image: UIImage(systemName: "stop.fill"), identifier: .stopTurn, attributes: .destructive) { [weak self] _ in
             guard let self, draftIdentity == identity, (parent as? ChatController)?.thread?.activeRunId == run else { return }
             interrupt()
@@ -2134,8 +2136,22 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     private func interrupt() {
+        guard canStop, stop.isEnabled, let chat = parent as? ChatController,
+              let run = chat.thread?.activeRunId else { return }
+        guard chat.stopIncludesOtherWork else { stopTurn(run); return }
+        let message = String(localized: "This can also stop background work and follow-ups in delegated threads, including on other machines.")
+        let alert = chat.paneConfirmation(title: String(localized: "Stop work in this thread?"),
+                                          message: chat.checkoutLabel + "\n" + message)
+        alert.addAction(UIAlertAction(title: String(localized: "Stop"), style: .destructive) { [weak self, identity = draftIdentity] _ in
+            guard let self, draftIdentity == identity else { return }
+            stopTurn(run)
+        })
+        chat.present(alert, animated: true)
+    }
+
+    private func stopTurn(_ run: String) {
         guard canStop, stop.isEnabled, let onInterrupt,
-              let run = (parent as? ChatController)?.thread?.activeRunId else { return }
+              (parent as? ChatController)?.thread?.activeRunId == run else { return }
         let id = target?.id
         stopping = true
         stop.isEnabled = false
@@ -2154,7 +2170,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     override var keyCommands: [UIKeyCommand]? {
         var commands = [UIKeyCommand(title: String(localized: "Select model"), action: #selector(showModels), input: "m", modifierFlags: [.command, .shift])]
-        if running && draft.edit == nil {
+        if canStop {
             commands.append(UIKeyCommand(title: String(localized: "Stop turn"), action: #selector(stopFromKeyboard), input: ".", modifierFlags: .command))
         }
         return commands

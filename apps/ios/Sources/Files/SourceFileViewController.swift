@@ -11,8 +11,9 @@ struct FileWriteOptions: Sendable {
     init(_ json: JSON, hasBOM: Bool) {
         checkout = json.object?["checkout"].map(FileCheckout.init)
         let canSwap = json["supportsFileExchange"] == true
-        needsHostUpdate = canSwap && json["supportsGuardedFileExchange"] == .null && checkout != .unavailable
-        exchange = canSwap && json["supportsGuardedFileExchange"] == true && checkout != nil && checkout != .unavailable
+        let canReplace = canSwap && checkout != nil && checkout != .unavailable
+        needsHostUpdate = canReplace && json["supportsGuardedFileExchange"] == .null
+        exchange = canReplace && json["supportsGuardedFileExchange"] == true
         createOnly = json["supportsCreateOnly"] == true && checkout != .unavailable
         self.hasBOM = hasBOM
     }
@@ -195,6 +196,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             unmatchedDiagnostic = nil
             if let document, !document.truncated, let edit, document.writes.matches(edit) {
                 self.edit?.hasBOM = document.writes.hasBOM
+            }
+            if edit != nil, oldValue?.writes.needsHostUpdate != document?.writes.needsHostUpdate {
+                updateFileStatus()
             }
             watchIfVisible()
         }
@@ -990,13 +994,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func updateFileStatus() {
+        let copyNotice = canEditDraft && document?.writes.needsHostUpdate == true
+            ? String(localized: "Copies only. Update the host for checked saves.") : nil
         if #available(iOS 26, *), let tools = navigationController as? ThreadTools {
             tools.updateMachineSubtitle(self)
         } else if edit != nil || fileStatus != nil {
-            readingStatus.text = edit != nil ? visibleApprovalText(fileIdentity) : "\(machine) · \(fileSubtitle)"
+            readingStatus.text = edit != nil ? [visibleApprovalText(fileIdentity), copyNotice].compactMap { $0 }.joined(separator: "\n")
+                : "\(machine) · \(fileSubtitle)"
             return
         }
-        if edit != nil { readingStatus.text = nil }
+        if edit != nil { readingStatus.text = copyNotice }
         else if document?.truncated == true { readingStatus.text = String(localized: "Partial file. Open the full file from the menu.") }
         else if table?.limited == true { readingStatus.text = String(localized: "Partial table. Choose Show Source to see more.") }
         else if let unmatchedDiagnostic { readingStatus.text = unmatchedDiagnostic }
@@ -2001,7 +2008,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 symbol = "checkmark"
             } else if offersCopy {
                 title = String(localized: "Save Copy…")
-                symbol = compact ? "plus.square.on.square" : nil
+                let font = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traitCollection)
+                let room = view.bounds.width * (sharesBar ? 0.15 : 0.32)
+                symbol = (title as NSString).size(withAttributes: [.font: font]).width > room ? "plus.square.on.square" : nil
             } else {
                 let asks = policy == .checked && !checkedSave
                 title = asks ? String(localized: "Save…") : String(localized: "Save")
@@ -2243,7 +2252,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let canCheck = !exchangeUnavailable && (document?.writes.exchange ?? (draft.backup != nil))
         if reason == nil, savePolicy == .checked, damage == nil, canCheck {
             confirm(draft, from: page,
-                    question: String(localized: "This save could overwrite changes made after the file check."), warning: nil,
+                    question: String(localized: "Try saving again?"),
+                    warning: String(localized: "The host checks the file and agent activity again. Save a copy if another program might edit the file."),
                     action: String(localized: "Save This File Once"), offerCopy: true) {
                 $0.saveDraft(savingOnce: $0.editKey)
             }

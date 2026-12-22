@@ -26,7 +26,10 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     weak var searchBar: ToolFindBar?
     weak var columns: TextColumns?
     private var lineStarts: [Int] = []
-    private var plannedLines = 0..<0
+    private var pendingPage: Range<Int>?
+    private var measuredLines = 0..<0 {
+        didSet { pendingPage = nil }
+    }
     var hasLineNumbers: Bool { !lineStarts.isEmpty }
     // Short source lines can fill several screens below the default character limit.
     override var usesReadingWindow: Bool {
@@ -88,7 +91,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
 
     override var isEditable: Bool {
         didSet {
-            if isEditable { plannedLines = 0..<0 }
+            if isEditable { measuredLines = 0..<0 }
             // Estimated line heights can put the insertion point offscreen after a fold.
             layoutManager.allowsNonContiguousLayout = !isEditable
         }
@@ -409,37 +412,49 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     private func measurePage(at offset: Int) {
         guard layoutManager.allowsNonContiguousLayout else { return }
         let index = firstLine(after: offset) - 1
-        let margin = linesPerPage * 5
-        plannedLines = max(0, index - margin)..<min(lineStarts.count, index + margin + 1)
-        measure(plannedLines)
+        let page = expandedPage(index..<(index + 1), pages: 5)
+        measure(page)
+        measuredLines = page
     }
 
-    private func measure(_ lines: Range<Int>, prefetch: Bool = false) {
+    // Bound each margin in UTF-16 units as well as rows. Keep the whole lines
+    // that fit, even if one long line would put the page over budget.
+    private func expandedPage(_ visible: Range<Int>, pages: Int) -> Range<Int> {
+        let margin = min(linesPerPage, 32) * pages
+        let budget = 4096 * pages
+        var start = max(0, visible.lowerBound - margin)
+        var end = min(lineStarts.count, visible.upperBound + margin)
+        let first = lineStarts[visible.lowerBound] - budget
+        let last = lineStart(visible.upperBound + 1) + budget
+        if lineStarts[start] < first { start = firstLine(after: first - 1) }
+        if lineStart(end + 1) > last { end = firstLine(after: last) - 1 }
+        return start..<end
+    }
+
+    private func measure(_ lines: Range<Int>) {
         guard !lines.isEmpty else { return }
-        let first = lineStarts[lines.lowerBound]
-        let last = lines.upperBound < lineStarts.count ? lineStarts[lines.upperBound] : textStorage.length
-        guard !prefetch || last - first <= 16_384 else { return }
-        layoutManager.ensureLayout(forCharacterRange: NSRange(first..<last))
+        layoutManager.ensureLayout(forCharacterRange: NSRange(lineStarts[lines.lowerBound]..<lineStart(lines.upperBound + 1)))
     }
 
     // A new height estimate makes UIKit redraw the visible text. Extend layout
     // a few pages at a time, after the current layout pass has finished.
     private func prepareForScroll(_ visible: Range<Int>) {
         guard !isEditable, !visible.isEmpty, visible.count < lineStarts.count, window != nil else { return }
-        let page = min(linesPerPage, 32)
-        guard max(0, visible.lowerBound - page) < plannedLines.lowerBound ||
-              min(lineStarts.count, visible.upperBound + page) > plannedLines.upperBound else { return }
-        let previous = plannedLines
-        let next = max(0, visible.lowerBound - page * 4)..<min(lineStarts.count, visible.upperBound + page * 4)
-        plannedLines = next
+        if pendingPage != nil { pendingPage = visible; return }
+        let nearby = expandedPage(visible, pages: 1)
+        guard !measuredLines.contains(nearby) else { return }
+        pendingPage = visible
         Task { [weak self] in
-            guard let self, window != nil, !isEditable, plannedLines == next else { return }
-            if next.lowerBound < previous.lowerBound {
-                measure(next.lowerBound..<visible.lowerBound, prefetch: true)
-            }
-            if next.upperBound > previous.upperBound {
-                measure(visible.upperBound..<next.upperBound, prefetch: true)
-            }
+            guard let self, let visible = pendingPage else { return }
+            pendingPage = nil
+            guard window != nil, !isEditable else { return }
+            let page = expandedPage(visible, pages: 4)
+            let previous = measuredLines.overlaps(visible) ? measuredLines : visible
+            let start = min(previous.lowerBound, visible.lowerBound)
+            let end = max(previous.upperBound, visible.upperBound)
+            if page.lowerBound < start { measure(page.lowerBound..<start) }
+            if page.upperBound > end { measure(end..<page.upperBound) }
+            measuredLines = min(start, page.lowerBound)..<max(end, page.upperBound)
         }
     }
 
@@ -569,7 +584,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
 
     @objc private func sourceChanged() {
         guard textStorage.editedMask.contains(.editedCharacters) else { return }
-        plannedLines = 0..<0
+        measuredLines = 0..<0
         highlight = nil
         reading = nil
         match = nil
@@ -601,7 +616,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     }
 
     func showLines(_ starts: [Int]?, font: UIFont) {
-        plannedLines = 0..<0
+        measuredLines = 0..<0
         if let starts { lineStarts = starts }
         numberFont = .monospacedDigitSystemFont(ofSize: max(11, font.pointSize - 2), weight: .regular)
         updateGutterWidth()
@@ -617,7 +632,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     // The coding keys can shorten the editor after UIKit scrolls to the caret.
     private func keepPosition() {
         let resized = lastSize != bounds.size
-        if lastSize.width != bounds.width { plannedLines = 0..<0 }
+        if lastSize.width != bounds.width { measuredLines = 0..<0 }
         if lastSize.width > 0, lastSize.width != bounds.width, hasLineNumbers,
            followedSelection != nil || followsMatch || reading != nil {
             measurePage(at: reading?.anchor ?? selectedRange.location)

@@ -514,6 +514,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let samePrefix = order != nil && self.order == order && pages.top == top && pages.gaps == gaps &&
             previousCount > 0 && previousCount <= items.count
         defer {
+            if followsLatest { finishQuestion() }
             if !followsEnd { updateLatest() }
             if speech != nil || ReadAloud.currentReply != nil { syncReadingAloud() }
         }
@@ -725,6 +726,15 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private var bottom: CGFloat {
         max(-list.contentInset.top, layout.height + list.contentInset.bottom - viewport.height)
+    }
+
+    // Space under a growing reply keeps its links still. Once it finishes, let
+    // history fill the page again without moving a passage held by the reader.
+    private func finishQuestion() {
+        guard question != nil, !liveReply, !list.isTracking, !list.isDecelerating else { return }
+        question = nil
+        if layout.minimumHeight > layout.frames.height { applyPosition() }
+        else { layout.minimumHeight = 0 }
     }
 
     private func rememberPosition(at requested: CGFloat? = nil) {
@@ -941,6 +951,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     func scrollToBottom(animated: Bool = true) {
         beginReading()
+        finishQuestion()
         followsEnd = true
         jumping = animated && !UIAccessibility.isReduceMotionEnabled && bottom - list.contentOffset.y > 1
         if latest != nil {
@@ -993,10 +1004,17 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { updateLatest(); onReadingStopped?() }
+        if !decelerate { finishScroll() }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { updateLatest(); onReadingStopped?() }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { finishScroll() }
+
+    private func finishScroll() {
+        if followsEnd || list.bounds.maxY <= layout.frames.height + list.contentInset.bottom { finishQuestion() }
+        updateLatest()
+        onReadingStopped?()
+    }
+
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { onReadingStopped?() }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {

@@ -85,8 +85,8 @@ final class ConnectTests: XCTestCase {
 
     @MainActor
     private func machineSwitch(in row: UITableViewCell) throws -> UISwitch {
-        let controls = try XCTUnwrap(row.accessoryView as? UIStackView)
-        return try XCTUnwrap(controls.arrangedSubviews.last as? UISwitch)
+        let controls = try XCTUnwrap(row.accessoryView)
+        return try XCTUnwrap(controls.subviews.first { $0 is UISwitch } as? UISwitch)
     }
 
     @MainActor
