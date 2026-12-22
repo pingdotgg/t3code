@@ -68,7 +68,9 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     links.push({ kind: "url", text, start, end: start + text.length });
   for (const { 0: url, index: start } of line.matchAll(FILE_URL_PATTERN)) {
     // A closing `(3,7)` may belong to the name or be a position after it, so offer both.
-    const cut = url.search(/\([^()/]*\)(?::[^/]*)?$/u);
+    const name = url.lastIndexOf("/") + 1;
+    const at = url.slice(name).search(/\([^()/]*\)(?::[^/]*)?$/u);
+    const cut = at < 0 ? at : name + at;
     for (const part of cut < 0 ? [url] : [url, url.slice(0, cut)]) {
       const [, row, column] = POSITION_AFTER_PATH_PATTERN.exec(url.slice(part.length)) ?? [];
       const hash = row ? `#L${row}${column ? `C${column}` : ""}` : "";
