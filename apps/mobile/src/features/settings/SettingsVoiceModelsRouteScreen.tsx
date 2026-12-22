@@ -1,9 +1,10 @@
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, useLocale, Var } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { speechModelMatchesSearch } from "@t3tools/client-runtime/speech-model-search";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { Platform, View } from "react-native";
@@ -15,12 +16,13 @@ import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { voiceSpeechBenchmarksAtom } from "../voice-input/voiceDestination";
 import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
-import { useVoiceModels, VoiceModelRow } from "./VoiceModelSection";
+import { deviceSpeechLanguage, useVoiceModels, VoiceModelRow } from "./VoiceModelSection";
 
 export function SettingsVoiceModelsRouteScreen({
   route,
 }: StaticScreenProps<{ readonly environmentId: EnvironmentId }>) {
   const gt = useGT();
+  const locale = useLocale();
   const { environments } = useEnvironments();
   const label =
     environments.find((environment) => environment.environmentId === route.params.environmentId)
@@ -34,20 +36,16 @@ export function SettingsVoiceModelsRouteScreen({
       )?.models ?? []
     ).map((model) => [model.id, model.benchmark]),
   );
-  const language = new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]!.toLowerCase();
+  const language = deviceSpeechLanguage();
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const searching = query.trim() !== "";
   // Catalog order, not state order: re-sorting when a download finishes would move rows under a tap.
   const models = voice.models
     .map((model) => {
       const benchmark = benchmarks.get(model.id);
       return benchmark ? { ...model, benchmark } : model;
     })
-    .filter((model) =>
-      `${model.name} ${model.description} ${model.languages.join(" ")}`
-        .toLowerCase()
-        .includes(needle),
-    );
+    .filter((model) => speechModelMatchesSearch(model, query, locale));
   return (
     <PullRequestSearchSheet
       title={gt`Transcription models`}
@@ -95,11 +93,19 @@ export function SettingsVoiceModelsRouteScreen({
           ListEmptyComponent={
             voice.loading ? (
               <AppActivityIndicator className="my-8" />
+            ) : voice.failed && voice.models.length === 0 ? (
+              <EmptyState
+                title={gt`Couldn’t load transcription models`}
+                detail={gt`${{ environment: label }} didn’t return its model list.`}
+                actionLabel={gt`Try again`}
+                onAction={voice.retry}
+                variant="plain"
+              />
             ) : (
               <EmptyState
-                title={needle ? gt`No models match` : gt`No transcription models`}
+                title={searching ? gt`No models match` : gt`No transcription models`}
                 detail={
-                  needle
+                  searching
                     ? gt`Try another name or language.`
                     : gt`${{ environment: label }} has no models to list.`
                 }

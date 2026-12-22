@@ -3,12 +3,13 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { describe } from "vite-plus/test";
 
-import { loadOpenCode2Catalog } from "./openCode2Catalog.ts";
-import { makeOpenCode2ModelLoader } from "./status.ts";
+import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
+import { makeOpenCode2ModelLoader, readSettledOpenCode2Catalog } from "./status.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 
 const MODELS_BODY = `{"location":{"directory":"/project"},"data":[{"id":"step-5-preview-free","modelID":"step-5-preview-free","providerID":"opencode-go","name":"Step 5 Preview Free","compatibility":{"reasoningField":"reasoning_content"},"package":"@opencode/ai/providers/openai-compatible","settings":{"apiKey":"sk-demo-not-real","baseURL":"http://127.0.0.1:48990/v1","provider":"opencode-go"},"capabilities":{"tools":true,"input":["text","image","video"],"output":["text"]},"variants":[{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"medium","settings":{"reasoningEffort":"medium"}},{"id":"high","settings":{"reasoningEffort":"high"}}],"time":{"released":1789516800000},"cost":[{"input":0,"output":0,"cache":{"read":0,"write":0}}],"status":"active","enabled":true,"limit":{"context":1000000,"input":1000000,"output":65536}},{"id":"step-5-preview-free","modelID":"step-5-preview-free","providerID":"opencode","name":"Step 5 Preview Free","compatibility":{"reasoningField":"reasoning_content"},"package":"@opencode/ai/providers/openai-compatible","settings":{"apiKey":"public","baseURL":"https://opencode.ai/zen/v1","provider":"opencode"},"capabilities":{"tools":true,"input":["text","image","video"],"output":["text"]},"variants":[{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"medium","settings":{"reasoningEffort":"medium"}},{"id":"high","settings":{"reasoningEffort":"high"}}],"time":{"released":1789516800000},"cost":[{"input":0,"output":0,"cache":{"read":0,"write":0}}],"status":"active","enabled":true,"limit":{"context":1000000,"input":1000000,"output":65536}}]}`;
@@ -51,6 +52,7 @@ const layerServerReplying = (
 const readCatalog = (
   bodies: Readonly<Record<string, Reply | Effect.Effect<Reply>>>,
   hanging: ReadonlyArray<string> = [],
+  load: typeof loadOpenCode2Catalog = loadOpenCode2Catalog,
 ) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode2Client.OpenCode2Client;
@@ -58,7 +60,7 @@ const readCatalog = (
       baseUrl: "http://127.0.0.1:4096",
       password: "secret",
     });
-    return yield* loadOpenCode2Catalog(client, "/project");
+    return yield* load(client, "/project");
   }).pipe(
     Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(layerServerReplying(bodies, hanging)))),
   );
@@ -81,30 +83,22 @@ describe("loadOpenCode2Catalog", () => {
     }),
   );
 
-  it.effect("leaves a model unnamed when the provider list fails", () =>
+  it.effect("marks the model OpenCode itself defaults to", () =>
     Effect.gen(function* () {
-      const models = yield* readCatalog({ "/api/model": MODELS_BODY });
+      const defaultModel = JSON.parse(MODELS_BODY).data[1];
+      const models = yield* readCatalog({
+        "/api/model": MODELS_BODY,
+        "/api/model/default": JSON.stringify({
+          location: { directory: "/project" },
+          data: defaultModel,
+        }),
+        "/api/provider": PROVIDERS_BODY,
+      });
 
       assert.deepStrictEqual(
-        models.map((model) => [`${model.providerID}/${model.id}`, model.providerName]),
-        [
-          ["opencode-go/step-5-preview-free", undefined],
-          ["opencode/step-5-preview-free", undefined],
-        ],
+        models.map((model) => model.isDefault),
+        [undefined, true],
       );
-    }),
-  );
-
-  // regression: #17424 only the provider list is optional; a model-list failure fails the read
-  it.effect("fails the read when the model list fails", () =>
-    Effect.gen(function* () {
-      const error = yield* readCatalog({
-        "/api/model": '{"_tag":"InternalServerError","message":"catalog unavailable"}',
-        "/api/provider": PROVIDERS_BODY,
-      }).pipe(Effect.flip);
-
-      assert.strictEqual(error.operation, "model.list");
-      assert.match(error.detail, /could not list its models/i);
     }),
   );
 
@@ -129,16 +123,61 @@ describe("loadOpenCode2Catalog", () => {
       assert.strictEqual((yield* Fiber.join(fiber)).length, 2);
     }),
   );
+});
 
-  it.effect("lists no models once a model list that never answers reaches the deadline", () =>
+describe("loadOpenCode2DirectoryCatalog", () => {
+  it.effect("settles a project catalog while OpenCode never answers its default model", () =>
     Effect.gen(function* () {
-      const load = yield* makeOpenCode2ModelLoader(
-        readCatalog({ "/api/provider": PROVIDERS_BODY }, ["/api/model"]),
+      const fiber = yield* Effect.forkChild(
+        Effect.gen(function* () {
+          const opencode = yield* OpenCode2Client.OpenCode2Client;
+          const { client } = yield* opencode.connect({
+            baseUrl: "http://127.0.0.1:4096",
+            password: "secret",
+          });
+          return yield* readSettledOpenCode2Catalog(
+            loadOpenCode2DirectoryCatalog(client, "/project"),
+          );
+        }).pipe(
+          Effect.provide(
+            OpenCode2Client.layer.pipe(
+              Layer.provide(
+                layerServerReplying(
+                  { "/api/model": MODELS_BODY, "/api/provider": PROVIDERS_BODY },
+                  ["/api/model/default"],
+                ),
+              ),
+            ),
+          ),
+        ),
       );
-      const fiber = yield* Effect.forkChild(load);
-      yield* TestClock.adjust("2 minutes");
+      yield* TestClock.adjust("10 seconds");
 
-      assert.deepStrictEqual(yield* Fiber.join(fiber), []);
+      const settled = yield* Fiber.join(fiber);
+      assert.strictEqual(Option.getOrThrow(settled).length, 2);
+    }),
+  );
+
+  // regression: #60119 a cold Windows location boots in about 3.5 seconds before naming providers
+  it.effect("names providers once a cold OpenCode 2 location finishes booting", () =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        readCatalog(
+          {
+            "/api/model": MODELS_BODY,
+            "/api/provider": Effect.as(Effect.sleep("3500 millis"), PROVIDERS_BODY),
+          },
+          [],
+          loadOpenCode2DirectoryCatalog,
+        ),
+      );
+      yield* TestClock.adjust("10 seconds");
+
+      const models = yield* Fiber.join(fiber);
+      assert.deepStrictEqual(
+        models.map((model) => model.providerName),
+        ["OpenCode Go", "OpenCode Zen"],
+      );
     }),
   );
 });
