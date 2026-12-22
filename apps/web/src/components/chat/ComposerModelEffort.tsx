@@ -487,9 +487,11 @@ function OptionMenuRow(props: {
             <MenuRadioItem key={choice.id} value={choice.id} closeOnClick>
               <span className="flex items-center gap-3">
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{choice.label}</span>
+                  <span dir="auto" className="truncate">
+                    {choice.label}
+                  </span>
                   {choice.description ? (
-                    <span className="line-clamp-2 text-muted-foreground text-xs">
+                    <span dir="auto" className="line-clamp-2 text-muted-foreground text-xs">
                       {choice.description}
                     </span>
                   ) : null}

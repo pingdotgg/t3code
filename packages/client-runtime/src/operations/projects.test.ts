@@ -33,6 +33,7 @@ describe("add project shared logic", () => {
     expect(normalizePastedCloneUrl("group/subgroup/project")).toBe("group/subgroup/project");
     expect(normalizePastedCloneUrl("/srv/git/repo.git")).toBe("/srv/git/repo.git");
     for (const gitlabProject of [
+      "https://gitlab.com/groups/gitlab-org/-/epics/7023",
       "https://gitlab.com/acme/tools/src/branch/worker.git",
       "https://scm.example.test/acme/tools/src/branch/worker.git",
       "https://scm.example.test/acme/tools/src/branch/worker",
@@ -60,6 +61,45 @@ describe("add project shared logic", () => {
     expect(
       normalizePastedCloneUrl("https://alice:example@bitbucket.org/workspace/repo/src/master/"),
     ).toBe("https://alice:example@bitbucket.org/workspace/repo");
+
+    for (const [pageUrl, repositoryUrl] of [
+      [
+        "https://bitbucket.org/workspace/repo/pull-requests/5",
+        "https://bitbucket.org/workspace/repo",
+      ],
+      [
+        "https://bitbucket.org/workspace/repo/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "https://bitbucket.org/workspace/repo",
+      ],
+      [
+        "https://bitbucket.org/workspace/pull-requests",
+        "https://bitbucket.org/workspace/pull-requests",
+      ],
+      ["https://git.cafe/pingdotgg/t3code/pull/3", "https://git.cafe/pingdotgg/t3code"],
+      [
+        "https://git.cafe/pingdotgg/t3code/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "https://git.cafe/pingdotgg/t3code",
+      ],
+      ["https://git.cafe/pingdotgg/t3code/issues/3", "https://git.cafe/pingdotgg/t3code"],
+      [
+        "https://source.tanstack.com/@TanStack/router/pull/3",
+        "https://source.tanstack.com/@TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/%40TanStack/router/tree/main",
+        "https://source.tanstack.com/@TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/tree/main",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/settings",
+        "https://source.tanstack.com/TanStack/router/settings",
+      ],
+    ] as const) {
+      expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
+    }
   });
 
   it("derives the clone folder name from any pasted clone URL", () => {

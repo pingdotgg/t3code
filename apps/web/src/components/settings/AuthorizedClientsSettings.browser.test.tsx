@@ -130,25 +130,26 @@ describe("PairingClientsList", () => {
     expiresAt: "2999-01-01T00:00:00.000Z",
   };
 
+  const list = (options: { endpointUrl: string | null; shareOpen: boolean }) => (
+    <PairingClientsList
+      servedByEnvironment={false}
+      endpointUrl={options.endpointUrl}
+      endpoints={[]}
+      defaultEndpointKey={null}
+      isLoading={false}
+      pairingLinks={[pairingLink]}
+      createdPairingCredentials={new Map([[pairingLink.id, "PAIRCODE"]])}
+      sharedPairingLinkId={options.shareOpen ? pairingLink.id : null}
+      clientSessions={[]}
+      revokingPairingLinkId={null}
+      revokingClientSessionId={null}
+      onRevokePairingLink={() => {}}
+      onRevokeClientSession={() => {}}
+      canRevoke
+    />
+  );
   const renderList = (options: { endpointUrl: string | null; shareOpen: boolean }) =>
-    render(
-      <PairingClientsList
-        servedByEnvironment={false}
-        endpointUrl={options.endpointUrl}
-        endpoints={[]}
-        defaultEndpointKey={null}
-        isLoading={false}
-        pairingLinks={[pairingLink]}
-        createdPairingCredentials={new Map([[pairingLink.id, "PAIRCODE"]])}
-        sharedPairingLinkId={options.shareOpen ? pairingLink.id : null}
-        clientSessions={[]}
-        revokingPairingLinkId={null}
-        revokingClientSessionId={null}
-        onRevokePairingLink={() => {}}
-        onRevokeClientSession={() => {}}
-        canRevoke
-      />,
-    );
+    render(list(options));
 
   it("confirms a copied pairing code on the button", async () => {
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
@@ -171,5 +172,21 @@ describe("PairingClientsList", () => {
 
     await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Copy code only" })).toBeVisible();
+  });
+
+  it("opens the share panel once a mounted row becomes the new link and copies without the Clipboard API", async () => {
+    using _write = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
+    using execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
+    const options = { endpointUrl: "http://192.168.1.5:3773", shareOpen: false };
+    await using screen = await renderList(options);
+    await expect.element(screen.getByRole("button", { name: "Copy link" })).not.toBeInTheDocument();
+
+    await screen.rerender(list({ ...options, shareOpen: true }));
+    await screen.getByRole("button", { name: "Copy link" }).click();
+
+    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(execCommand).toHaveBeenCalledWith("copy");
   });
 });

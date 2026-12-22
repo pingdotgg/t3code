@@ -1,4 +1,5 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerHistory,
@@ -84,11 +85,11 @@ import {
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
 import {
-  workToneIcon,
+  workToneIconClassName,
   workEntryRawCommand,
   buildToolCallExpandedBody,
-  workEntryIconName,
   sliceThoughtPreviewSource,
+  thoughtPreviewDirection,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
@@ -456,6 +457,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? gt`Thinking`
         : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+  const thoughtPreview =
+    isReasoning && !expanded ? sliceThoughtPreviewSource(workEntry.detail ?? previewText) : null;
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
@@ -577,7 +580,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       </WorkLogRow>
     );
   }
-  const iconConfig = workToneIcon(workEntry.tone);
+  const toneIconClassName = workToneIconClassName(workEntry.tone);
   const showWarningIndicator = workEntry.sourceActivityKind === "runtime.warning";
   const showFailedIndicator =
     !showWarningIndicator && workEntryDisplayIndicatesToolFailure(workEntry);
@@ -586,9 +589,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showFailedIndicator &&
     (workEntrySignalsSevereFailure(workEntry) || !workLogEntryIsToolLike(workEntry));
   const entryIconName =
-    showWarningIndicator || showDestructiveRowStyle
-      ? "circle-alert"
-      : workEntryIconName(workEntry, m);
+    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);
   const entryToolIcon =
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
@@ -689,7 +690,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           ? failedToolIconClassName
           : workEntry.tone === "tool"
             ? "text-icon-muted"
-            : iconConfig.className,
+            : toneIconClassName,
   );
   const headingClass = showWarningIndicator
     ? "font-medium text-warning-foreground"
@@ -775,11 +776,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 selectableLabel && "select-text!",
                 headingClass,
               )}
+              dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
             >
-              {isReasoning && !expanded ? (
+              {thoughtPreview !== null ? (
                 <ChatMarkdown
                   inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                  text={thoughtPreview}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}
                   extensions={
@@ -803,6 +805,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </span>
             {answerPreview ? (
               <span
+                dir="auto"
                 className={cn(
                   "min-w-0 truncate",
                   expanded ? "text-muted-foreground" : "text-foreground",
@@ -822,6 +825,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <TimelineRowTimestamp
               createdAt={workEntry.createdAt}
               timestampFormat={timestampFormat}
+              className="leading-6"
             />
           ) : null}
           {createdThread ? (

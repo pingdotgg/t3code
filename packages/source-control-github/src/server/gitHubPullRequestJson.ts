@@ -54,8 +54,10 @@ import {
   PageInfo as ListingPageInfo,
   PullRequestList,
   PullRequestRow,
-  PullRequestRowStack,
+  PullRequestRowChecks,
+  PullRequestRowDotCom,
   PullRequestSearch,
+  PullRequestSearchMoved,
   PullRequestSearchWithStacks,
 } from "./pullRequestListings.graphql.ts";
 import type { PullRequestActionSummary } from "./pullRequestMutations.graphql.ts";
@@ -85,7 +87,9 @@ import type {
   ConversationThreads,
   ConversationThreadComments,
   PullRequestConversation,
-  ReactionGroup,
+  Reactions,
+  Reactors,
+  ReactorNames,
   ReviewDismissals,
   ReviewThreadComments,
   ReviewThreadPage,
@@ -208,6 +212,10 @@ export function gitHubReactionContent(
   return GITHUB_REACTION_BY_CONTENT[content];
 }
 
+/** With the names only where the read asked for them. */
+type ReactionGroup = NonNullable<Reactions["reactionGroups"]>[number] &
+  Partial<NonNullable<Reactors["reactionGroups"]>[number]>;
+
 /** Keep the viewer in counts, not actors, to avoid duplicating 'You'. */
 export function toReactions(
   groups: ReadonlyArray<ReactionGroup> | null | undefined,
@@ -218,7 +226,7 @@ export function toReactions(
   for (const group of groups ?? []) {
     const content = REACTION_CONTENT_BY_GITHUB[trimmed(group.content)?.toUpperCase() ?? ""];
     if (content === undefined) continue;
-    const logins = nodesOf(group.reactors).flatMap((node) =>
+    const logins = nodesOf(group.named).flatMap((node) =>
       "login" in node ? (trimmed(node.login) ?? []) : [],
     );
     const count = Math.max(group.reactors.totalCount, logins.length);
@@ -230,6 +238,22 @@ export function toReactions(
     reactions.push({ content, count, actors, viewerHasReacted: group.viewerHasReacted });
   }
   return reactions;
+}
+
+/** Whether somebody other than the viewer, who is never named, is behind these totals. */
+export const hasReactorsToName = (reactions: ReadonlyArray<PullRequestReaction> | undefined) =>
+  reactions?.some(({ count, viewerHasReacted }) => count > (viewerHasReacted ? 1 : 0)) === true;
+
+export function toNamedReactions(
+  result: ReactorNames.Result,
+): ReadonlyArray<readonly [id: string, reactions: ReadonlyArray<PullRequestReaction>]> {
+  const viewer = trimmed(result.viewer.login);
+  return result.nodes.flatMap((node) =>
+    // A partial answer can miss the groups of a remark, which then keeps the totals that it has.
+    node !== null && "reactionGroups" in node && node.reactionGroups !== null
+      ? [[node.id, toReactions(node.reactionGroups, viewer)] as const]
+      : [],
+  );
 }
 
 const RawWorkflowRunsSchema = Schema.Struct({
@@ -474,16 +498,6 @@ function toRequestedTeam(raw: object | null | undefined): PullRequestActor | nul
 }
 
 function toCommitActor(raw: {
-  readonly email?: string | null | undefined;
-  readonly login?: string | null | undefined;
-  readonly name?: string | null | undefined;
-}): PullRequestActor | null {
-  // Unlinked commit signatures have no login; preserve name/email so co-authors remain visible.
-  const login = trimmed(raw.login) ?? trimmed(raw.name) ?? trimmed(raw.email);
-  return login === null ? null : { login, name: trimmed(raw.name), avatarUrl: null };
-}
-
-function toGraphqlCommitActor(raw: {
   readonly name?: string | null | undefined;
   readonly avatarUrl?: string | null | undefined;
   readonly user?: { readonly login?: string | null | undefined } | null | undefined;
@@ -821,22 +835,6 @@ function toComments(raw: {
   );
 }
 
-function toCommits(
-  commits: ReadonlyArray<{
-    readonly oid: string;
-    readonly messageHeadline: string;
-    readonly committedDate: string;
-    readonly authors: ReadonlyArray<Parameters<typeof toCommitActor>[0]>;
-  }>,
-): ReadonlyArray<PullRequestCommit> {
-  return commits.map((commit) => ({
-    oid: commit.oid,
-    messageHeadline: commit.messageHeadline,
-    committedDate: commit.committedDate,
-    authors: commit.authors.flatMap((author) => toCommitActor(author) ?? []),
-  }));
-}
-
 function toListItem(raw: ListItemFields): GitHubPullRequestListItem {
   return {
     number: raw.number,
@@ -896,7 +894,8 @@ const decodeUnknownList = decodeJsonResult(Schema.Array(Schema.Unknown));
 const decodeWorkflowRuns = decodeJsonResult(RawWorkflowRunsSchema);
 const decodeFileEntry = Schema.decodeUnknownExit(RawPullRequestFileSchema);
 const decodeRow = Schema.decodeUnknownExit(PullRequestRow);
-const decodeRowStack = Schema.decodeUnknownExit(PullRequestRowStack);
+const decodeRowDotCom = Schema.decodeUnknownExit(PullRequestRowDotCom);
+const decodeRowChecks = Schema.decodeUnknownExit(PullRequestRowChecks);
 
 /** Decode rows individually so one invalid node cannot blank the entire listing. */
 const LenientRows = Schema.Struct({
@@ -914,6 +913,15 @@ export const LenientPullRequestSearchWithStacks = GraphQL.query(PullRequestSearc
   document: PullRequestSearchWithStacks.document,
   variables: PullRequestSearchWithStacks.variables,
   result: Schema.Struct({ search: LenientRows }),
+});
+
+export const LenientPullRequestSearchMoved = GraphQL.query(PullRequestSearchMoved.name, {
+  document: PullRequestSearchMoved.document,
+  variables: PullRequestSearchMoved.variables,
+  result: Schema.Struct({
+    search: LenientRows,
+    moved: Schema.Struct({ nodes: LenientRows.fields.nodes }),
+  }),
 });
 
 export const LenientPullRequestList = GraphQL.query(PullRequestList.name, {
@@ -956,8 +964,9 @@ function toRow(
   const decodedNode = decodeRow(entry);
   if (!Exit.isSuccess(decodedNode)) return null;
   const node = decodedNode.value;
-  const decodedStack = decodeRowStack(entry);
-  const stack = Exit.isSuccess(decodedStack) ? toStackMembership(decodedStack.value) : undefined;
+  const dotCom = decodeRowDotCom(entry);
+  const stack = Exit.isSuccess(dotCom) ? toStackMembership(dotCom.value) : undefined;
+  const checks = decodeRowChecks(entry);
   const reviewRequests = nodesOf(node.reviewRequests).flatMap(
     (request): ReadonlyArray<ReviewRequestFields> => {
       const reviewer = request.requestedReviewer;
@@ -976,7 +985,11 @@ function toRow(
         latestReviews: nodesOf(node.latestReviews),
         reviewRequests,
         labels: nodesOf(node.labels),
-        statusCheckRollup: rollupStates(node.commits),
+        statusCheckRollup: Exit.isSuccess(dotCom)
+          ? rollupStates([dotCom.value])
+          : Exit.isSuccess(checks)
+            ? commitRollupStates(checks.value.commits)
+            : [],
       }),
       ...(stack === undefined ? {} : { stack }),
     },
@@ -984,16 +997,18 @@ function toRow(
   };
 }
 
-function rollupStates(commits: {
-  readonly nodes: ReadonlyArray<{
-    readonly commit: { readonly statusCheckRollup: { readonly state: string } | null };
-  } | null> | null;
-}): ReadonlyArray<CheckFields> {
-  return nodesOf(commits).flatMap((commitNode) => {
-    const state = trimmed(commitNode.commit.statusCheckRollup?.state);
+type RolledUp = { readonly statusCheckRollup: { readonly state: string } | null };
+
+function rollupStates(nodes: ReadonlyArray<RolledUp>): ReadonlyArray<CheckFields> {
+  return nodes.flatMap(({ statusCheckRollup }) => {
+    const state = trimmed(statusCheckRollup?.state);
     return state === null ? [] : [{ state }];
   });
 }
+
+const commitRollupStates = (commits: {
+  readonly nodes: ReadonlyArray<{ readonly commit: RolledUp } | null> | null;
+}) => rollupStates(nodesOf(commits).map(({ commit }) => commit));
 
 export interface GitHubPullRequestSearchItem extends GitHubPullRequestListItem {
   readonly repository: string;
@@ -1074,7 +1089,7 @@ export function toPullRequestSummary(
     deletions: pr.deletions,
     changedFiles: pr.changedFiles,
     reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, nodesOf(pr.latestReviews)),
-    checksState: rollupChecksState(rollupStates(pr.commits)),
+    checksState: rollupChecksState(commitRollupStates(pr.commits)),
     mergeability: toMergeability(pr.mergeable),
     ...(pr.stack === undefined ? {} : { stack: toStackMembership(pr) ?? null }),
   };
@@ -1176,7 +1191,8 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
   const repository = result.repository;
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
-  const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
+  const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
+  const contexts = rollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
   return {
     ...(removal === undefined || !("id" in removal)
@@ -1212,7 +1228,18 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
               ],
       ),
       labels: nodesOf(pr.labels),
-      statusCheckRollup: toCheckContexts(nodesOf(contexts)),
+      statusCheckRollup:
+        rollup != null && contexts === undefined
+          ? [
+              {
+                context: "Overall check status",
+                state: rollup.state,
+                description:
+                  "Individual checks are unavailable with the current GitHub credential.",
+                targetUrl: `${pr.url}/checks`,
+              },
+            ]
+          : toCheckContexts(nodesOf(contexts)),
     }),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
@@ -1333,15 +1360,12 @@ export function toPullRequestActivityPage(
     ...(pr.commits === undefined
       ? {}
       : {
-          commits: toCommits(
-            nodesOf(pr.commits).map(({ commit }) => ({
-              ...commit,
-              authors: nodesOf(commit.authors).map((author) => ({
-                ...author,
-                login: author.user?.login ?? null,
-              })),
-            })),
-          ),
+          commits: nodesOf(pr.commits).map(({ commit }) => ({
+            oid: commit.oid,
+            messageHeadline: commit.messageHeadline,
+            committedDate: commit.committedDate,
+            authors: nodesOf(commit.authors).flatMap((author) => toCommitActor(author) ?? []),
+          })),
         }),
     remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }),
     nextCommentsCursor: nextCursorOf(pr.comments?.pageInfo),
@@ -1385,14 +1409,16 @@ function toCheckContexts(nodes: ReadonlyArray<CheckContext>): ReadonlyArray<GitH
   );
 }
 
-export function toPullRequestCheckContextsPage(result: PullRequestCheckContexts.Result): {
+export function toPullRequestCheckContextsPage(
+  result: PullRequestCheckContexts.Result | PullRequestCore.Result,
+): {
   readonly headSha: string;
   readonly contexts: ReadonlyArray<GitHubCheckContext>;
   readonly nextCursor: string | null;
 } | null {
   const pr = result.repository?.pullRequest;
   if (pr == null) return null;
-  const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
+  const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
   return {
     headSha: pr.headRefOid,
     contexts: toCheckContexts(nodesOf(contexts)),
@@ -1415,17 +1441,12 @@ export interface GitHubReviewThreadComments {
   readonly truncated: boolean;
   readonly reviewThreadsTruncated: boolean;
   readonly reactions: ReadonlyArray<PullRequestReaction>;
+  /** Of issue comments and reviews, and of every remark whose reactors could be named. */
   readonly reactionsById: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
   readonly editedAtById: ReadonlyMap<string, string>;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly avatarsByLogin: ReadonlyMap<string, string>;
   readonly botLogins: ReadonlySet<string>;
-  /**
-   * Empty wherever the read never happened (an install too old for the field, a degraded page),
-   * which the caller reads as "keep the `gh pr view` list" rather than as "this pull request has
-   * no commits".
-   */
-  readonly commits: ReadonlyArray<PullRequestCommit>;
   readonly viewer: { readonly canUpdate: boolean; readonly didAuthor: boolean };
 }
 
@@ -1444,7 +1465,6 @@ export interface GitHubReviewThreadPage {
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly avatarsByLogin: ReadonlyMap<string, string>;
   readonly botLogins: ReadonlySet<string>;
-  readonly commits: ReadonlyArray<PullRequestCommit>;
   readonly viewer: { readonly canUpdate: boolean; readonly didAuthor: boolean };
   readonly dismissalsByReviewId: ReadonlyMap<string, string>;
   readonly nextDismissalCursor: string | null;
@@ -1605,19 +1625,6 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
     const actor = toActor(raw) ?? toRequestedTeam(raw);
     if (actor !== null && !reviewers.has(actor.login)) reviewers.set(actor.login, actor);
   }
-  const commits: PullRequestCommit[] = [];
-  for (const { commit } of nodesOf(pullRequest.commits)) {
-    const oid = trimmed(commit.oid);
-    if (oid === null) continue;
-    const committedDate = trimmed(commit.committedDate);
-    if (committedDate === null) continue;
-    commits.push({
-      oid,
-      messageHeadline: commit.messageHeadline,
-      committedDate,
-      authors: nodesOf(commit.authors).flatMap((author) => toGraphqlCommitActor(author) ?? []),
-    });
-  }
   const reactionsById = new Map<string, ReadonlyArray<PullRequestReaction>>();
   const editedAtById = new Map<string, string>();
   for (const node of [...comments, ...reviews]) {
@@ -1637,7 +1644,6 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
     reviewers: [...reviewers.values()],
     avatarsByLogin,
     botLogins,
-    commits,
     viewer: toPullRequestViewerFields(pullRequest),
     dismissalsByReviewId: toDismissalEntries(pullRequest.reviewDismissals),
     nextDismissalCursor: nextCursorOf(pullRequest.reviewDismissals.pageInfo),
@@ -1924,6 +1930,7 @@ export interface GitHubViewerAccess {
   /** Detail-only readiness; omitted by the lightweight action permission read. */
   readonly canMergeNow?: boolean;
   readonly approvalAdvisory?: boolean;
+  readonly headSha?: string | undefined;
 }
 
 export function toViewerPermissions(result: ViewerPermissions.Result): GitHubViewerAccess | null {
@@ -1935,6 +1942,7 @@ export function toViewerPermissions(result: ViewerPermissions.Result): GitHubVie
     canDeleteBranch: toCanWrite(repository.pullRequest?.headRepository?.viewerPermission),
     canTriage: toCanTriage(repository.viewerPermission),
     ...toPullRequestViewerFields(repository.pullRequest),
+    headSha: repository.pullRequest?.headRefOid,
   };
 }
 

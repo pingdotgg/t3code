@@ -172,7 +172,8 @@ fragment PullRequestCoreFields on PullRequest {
     nodes {
       commit {
         statusCheckRollup {
-          contexts(first: 100) {
+          state
+          contexts(first: 100) @include(if: $detailedChecks) {
             nodes {
               ...CheckContext
             }
@@ -196,6 +197,7 @@ query PullRequestCore(
   $headRef: String!
   $required: Boolean!
   $requestedReviewers: Int!
+  $detailedChecks: Boolean!
   $mergeQueue: Boolean!
   $branchRules: Boolean!
 ) {
@@ -229,6 +231,7 @@ query PullRequestCoreEnterprise(
   $headRef: String!
   $required: Boolean!
   $requestedReviewers: Int!
+  $detailedChecks: Boolean!
   $mergeQueue: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
@@ -347,6 +350,8 @@ query PullRequestActivity(
           name
         }
       }
+      # `last` rather than `first`: a pull request with more than a hundred commits keeps the
+      # newest ones, which is what a reader scoping a diff wants.
       commits(last: 100) @include(if: $head) {
         nodes {
           commit {
@@ -354,13 +359,14 @@ query PullRequestActivity(
             oid
             messageHeadline
             committedDate
-            parents(first: 1) {
+            # Without a page: GitHub charges one for each of the hundred commits.
+            parents {
               totalCount
             }
-            authors(first: 10) {
+            authors(first: 3) {
               nodes {
                 name
-                email
+                avatarUrl
                 user {
                   login
                 }
@@ -495,12 +501,14 @@ query PullRequestSubject($owner: String!, $name: String!, $number: Int!, $subjec
   }
 }
 
-# The lightweight permission check does not resolve merge methods.
+# The lightweight permission check does not resolve merge methods. It carries the head, so a write
+# pinned to a commit needs no second read.
 query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     autoMergeAllowed
     viewerPermission
     pullRequest(number: $number) {
+      headRefOid
       viewerCanUpdate
       viewerDidAuthor
       headRepository {
