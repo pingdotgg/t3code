@@ -2555,6 +2555,46 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         }).pipe(Effect.provide(layerSession)),
     );
 
+    it.effect("keeps a progress note apart from a reply that follows it without a tool call", () =>
+      Effect.gen(function* () {
+        const tests = {
+          toolCallId: "call_tests",
+          kind: "execute",
+          title: "npm test",
+          rawInput: { CommandLine: "npm test" },
+        } as const;
+        const note =
+          "Updated the label in both places and started the full test suite, which is still running in the background for the moment.";
+        const reply = "The tests and typecheck pass.";
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...tests, status: "in_progress" },
+              u.msg(note),
+              AGY_USAGE,
+              u.cmdDone(tests, "passed"),
+              u.msg(reply),
+              AGY_USAGE,
+            ],
+          },
+        );
+        const turn = yield* agy.thread.startTurn("Change the label and run the tests");
+        yield* turn.awaitTerminal();
+
+        const texts = agy.harness
+          .events()
+          .flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+              ? [event.turnItem.text]
+              : [],
+          );
+        assert.deepStrictEqual([...new Set(texts)], [note, reply]);
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect("marks a steer read at the next model step when no assistant text preceded it", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();
