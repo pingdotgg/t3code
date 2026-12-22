@@ -56,6 +56,7 @@ const {
   clearComposerDraft,
   composerDraftContext,
   flushComposerDrafts,
+  keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
@@ -109,6 +110,25 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
 });
 
+it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
+  const savedText = async () => {
+    await flushComposerDrafts();
+    return JSON.parse(writeCacheFile.mock.lastCall![1]).drafts["env:sending"].text;
+  };
+  setComposerDraftText("env:sending", "Fix the login");
+  const firstSent = keepUnsentMessage("env:sending", "Fix the login", []);
+  clearComposerDraft("env:sending");
+  expect(await savedText()).toBe("Fix the login");
+
+  const secondSent = keepUnsentMessage("env:sending", "Fix the logout", []);
+  setComposerDraftText("env:sending", "Update the docs");
+  expect(await savedText()).toBe("Fix the login\n\nFix the logout\n\nUpdate the docs");
+
+  firstSent();
+  secondSent();
+  expect(await savedText()).toBe("Update the docs");
+});
+
 it("drops a removed environment's unsent new chat, picks and files included", async () => {
   const target = {
     environmentId: EnvironmentId.make("removed"),
@@ -131,15 +151,17 @@ it("drops a removed environment's unsent new chat, picks and files included", as
     thumbnailPath: "composer-attachments/thumbnail.png",
   };
   setNewChatTarget(target, { attachments: [photo] });
+  keepUnsentMessage("removed:waiting", "Fix the login", []);
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:waiting");
 
   for (const clear of environmentClears) await clear("removed");
   await flushComposerDrafts();
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.path);
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
   expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
-  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:");
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
@@ -173,9 +195,18 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
   Atom.keepAlive,
 );
 
-it("keeps a queued message's existing mention when the run starts during the edit", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
-  const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
+// Loading these inside a test would count their whole module graph against its timeout.
+const { appAtomRegistry } = await import("./registry.ts");
+const { beginQueuedRunEdit, composerDraftKey, installMovedThreadDrafts } =
+  await import("./threadRun.ts");
+const {
+  addReviewComment,
+  pendingReviewCommentsAtom,
+  takeReviewComments,
+  waitForReviewCommentsLoaded,
+} = await import("./reviewComments.ts");
+
+it("keeps a queued message's existing mention when the run starts during the edit", () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
@@ -203,14 +234,6 @@ const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }
 });
 
 it("moves the unsent review note with the draft to the other machine", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
-  const { installMovedThreadDrafts } = await import("./threadRun.ts");
-  const {
-    addReviewComment,
-    pendingReviewCommentsAtom,
-    takeReviewComments,
-    waitForReviewCommentsLoaded,
-  } = await import("./reviewComments.ts");
   await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
   const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
   const stop = installMovedThreadDrafts();

@@ -1,12 +1,14 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import { Volume2Icon } from "lucide-react";
+import type { EnvironmentId, ReadAloudSettings } from "@t3tools/contracts";
 import { useClientSettings } from "../../hooks/useSettings";
 import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
+import { threadLinkOrigins } from "./MarkdownThreadLink";
 
 /** Shows `title` and the error when reading message `id` failed. */
 export function toastReadAloudError(id: string, title: string) {
@@ -15,26 +17,37 @@ export function toastReadAloudError(id: string, title: string) {
     toastManager.add({ type: "error", title, description: result.error });
 }
 
-export function ReadAloudButton({
-  id,
-  text,
-  windowsDrivePaths,
-}: {
+type ReadAloudButtonProps = {
   id: string;
   text: string;
+  environmentId: EnvironmentId;
   /** The reply's host's `windowsDrivePaths` capability. */
   windowsDrivePaths: boolean | undefined;
-}) {
+};
+
+export function ReadAloudButton(props: ReadAloudButtonProps) {
   const settings = useClientSettings((value) => value.readAloud);
-  const state = useSyncExternalStore(
-    readAloudController.subscribe,
-    readAloudController.getSnapshot,
+  if (settings.provider === "off") return null;
+  return <EnabledReadAloudButton {...props} settings={settings} />;
+}
+
+function EnabledReadAloudButton({
+  id,
+  text,
+  settings,
+  environmentId,
+  windowsDrivePaths,
+}: ReadAloudButtonProps & { settings: ReadAloudSettings }) {
+  const action = useSyncExternalStore(readAloudController.subscribe, () =>
+    readAloudButtonAction(readAloudController.getSnapshot(), id),
   );
+  const error = useSyncExternalStore(readAloudController.subscribe, () => {
+    const state = readAloudController.getSnapshot();
+    return state.id === id ? state.error : undefined;
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loading the environment's local model while replies are on screen hides its startup from the first click.
   useEffect(() => warmReadAloud(settings), [settings]);
   const gt = useGT();
-  if (settings.provider === "off") return null;
-  const action = readAloudButtonAction(state, id);
   const reading = action !== "read";
   const label =
     action === "stop" || action === "cancel"
@@ -54,7 +67,10 @@ export function ReadAloudButton({
             aria-label={label}
             aria-pressed={reading}
             onClick={async () => {
-              await readAloudController.toggle(id, text, settings, { windowsDrivePaths });
+              await readAloudController.toggle(id, text, settings, {
+                windowsDrivePaths,
+                appOrigins: threadLinkOrigins(environmentId),
+              });
               toastReadAloudError(id, gt`Could not read aloud`);
             }}
           >
@@ -63,11 +79,7 @@ export function ReadAloudButton({
         }
       />
       <TooltipPopup>
-        {action === "cancel"
-          ? gt`Cancel speech generation`
-          : state.id === id && state.error
-            ? state.error
-            : label}
+        {action === "cancel" ? gt`Cancel speech generation` : (error ?? label)}
       </TooltipPopup>
     </Tooltip>
   );

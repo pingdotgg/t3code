@@ -9,6 +9,13 @@
 # at a hundred rows, a search answers in ~4.0s without them and ~7.1s with them, for two numbers at
 # the end of a row. The cross-repository search reads them afterwards, in `PullRequestStats`.
 fragment PullRequestRow on PullRequest {
+  ...PullRequestRowFields
+  ...PullRequestRowPages
+  additions @include(if: $stats)
+  deletions @include(if: $stats)
+}
+
+fragment PullRequestRowFields on PullRequest {
   id
   number
   title
@@ -26,6 +33,16 @@ fragment PullRequestRow on PullRequest {
   isDraft
   mergeable
   reviewDecision
+  createdAt
+  updatedAt
+  mergedAt
+  repository {
+    nameWithOwner
+  }
+}
+
+# These change only together with `updatedAt`, but for a label that is renamed or recoloured.
+fragment PullRequestRowPages on PullRequest {
   latestReviews(first: 20) {
     nodes {
       state
@@ -34,14 +51,6 @@ fragment PullRequestRow on PullRequest {
         login
       }
     }
-  }
-  additions @include(if: $stats)
-  deletions @include(if: $stats)
-  createdAt
-  updatedAt
-  mergedAt
-  repository {
-    nameWithOwner
   }
   reviewRequests(first: 20) {
     nodes {
@@ -62,8 +71,11 @@ fragment PullRequestRow on PullRequest {
       description
     }
   }
-  # GitHub's rollup for the head commit, one enum, rather than the whole check list: measured at a
-  # hundred rows, 0.8s -> 3.0s and 15 KB, against 425 KB for the same verdict as a check array.
+}
+
+# GitHub's rollup for the head commit, one enum, rather than the whole check list, which is 425 KB
+# against 15 KB at a hundred rows. Enterprise Server may not have it on the pull request itself.
+fragment PullRequestRowChecks on PullRequest {
   commits(last: 1) {
     nodes {
       commit {
@@ -75,8 +87,12 @@ fragment PullRequestRow on PullRequest {
   }
 }
 
-# github.com only: Enterprise Server has no pull request stacks.
-fragment PullRequestRowStack on PullRequest {
+# github.com only. The rollup is the last commit's; asked for here, GitHub does not list the
+# commits of every row first: a hundred rows take 1.9s, not 3.7s.
+fragment PullRequestRowDotCom on PullRequest {
+  statusCheckRollup {
+    state
+  }
   stack {
     number
     size
@@ -98,6 +114,7 @@ query PullRequestSearch($q: String!, $first: Int!, $after: String, $stats: Boole
     }
     nodes {
       ...PullRequestRow
+      ...PullRequestRowChecks
     }
   }
 }
@@ -125,6 +142,7 @@ query PullRequestList(
       }
       nodes {
         ...PullRequestRow
+        ...PullRequestRowChecks
       }
     }
   }
@@ -138,7 +156,32 @@ query PullRequestSearchWithStacks($q: String!, $first: Int!, $after: String, $st
     }
     nodes {
       ...PullRequestRow
-      ...PullRequestRowStack
+      ...PullRequestRowDotCom
+    }
+  }
+}
+
+# A list for one point, not three. GitHub charges a hundredth for each page that a row may have, and
+# only a row that moved has new pages. Such a row is at the top, where `moved` brings them, for as
+# many rows as fit into the point.
+query PullRequestSearchMoved($q: String!, $first: Int!, $after: String) {
+  search(query: $q, type: ISSUE, first: $first, after: $after) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      ...PullRequestRowFields
+      ...PullRequestRowDotCom
+    }
+  }
+  moved: search(query: $q, type: ISSUE, first: 49, after: $after) {
+    nodes {
+      ... on PullRequest {
+        id
+        updatedAt
+        ...PullRequestRowPages
+      }
     }
   }
 }
