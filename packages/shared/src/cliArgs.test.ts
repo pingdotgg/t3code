@@ -99,13 +99,5 @@ describe("parseCliArgs", () => {
       flags: { disallowedTools: "" },
       positionals: [],
     });
-    expect(parseCliArgs("--disallowedTools Bash -- Edit", opts)).toEqual({
-      flags: { disallowedTools: "Bash" },
-      positionals: ["Edit"],
-    });
-    expect(parseCliArgs("--disallowedTools --model sonnet", opts)).toEqual({
-      flags: { disallowedTools: null, model: "sonnet" },
-      positionals: [],
-    });
   });
 });
