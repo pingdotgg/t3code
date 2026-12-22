@@ -128,6 +128,8 @@ describe("DesktopSshPasswordPrompts", () => {
           username: "julius",
           prompt: "Enter the SSH password.",
           attempt: 1,
+          kind: "secret",
+          cacheable: true,
         })
         .pipe(Effect.forkScoped);
 
@@ -160,6 +162,8 @@ describe("DesktopSshPasswordPrompts", () => {
             username: "julius",
             prompt: "Enter the SSH password.",
             attempt: 1,
+            kind: "secret",
+            cacheable: true,
           })
           .pipe(Effect.exit, Effect.forkScoped);
 
@@ -189,56 +193,6 @@ describe("DesktopSshPasswordPrompts", () => {
             .map((message) => message.args),
           [[request.requestId]],
         );
-      }).pipe(Effect.provide(layer(testWindow.window)));
-    },
-  );
-
-  it.effect(
-    "forwards notice metadata and emits settled while removing pending entry on fiber interruption",
-    () => {
-      const testWindow = makeTestWindow();
-
-      return Effect.gen(function* () {
-        const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
-        const fiber = yield* prompts
-          .request({
-            destination: "devbox",
-            username: "julius",
-            prompt: "Confirm user presence for key ED25519-SK SHA256:abc",
-            attempt: 1,
-            kind: "notice",
-            cacheable: false,
-          })
-          .pipe(Effect.exit, Effect.forkScoped);
-
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-
-        const sent = testWindow.sentMessages[0];
-        assert.ok(sent);
-        assert.equal(sent.channel, SSH_PASSWORD_PROMPT_CHANNEL);
-        const request = sent.args[0] as {
-          readonly requestId: string;
-          readonly kind?: string;
-          readonly cacheable?: boolean;
-        };
-        assert.equal(request.kind, "notice");
-        assert.equal(request.cacheable, false);
-
-        yield* Fiber.interrupt(fiber);
-        yield* Fiber.await(fiber);
-
-        assert.deepEqual(
-          testWindow.sentMessages
-            .filter((message) => message.channel === SSH_PASSWORD_PROMPT_SETTLED_CHANNEL)
-            .map((message) => message.args),
-          [[request.requestId]],
-        );
-
-        const resolveError = yield* prompts
-          .resolve({ requestId: request.requestId, password: null })
-          .pipe(Effect.flip);
-        assert.instanceOf(resolveError, DesktopSshPasswordPrompts.DesktopSshPromptExpiredError);
       }).pipe(Effect.provide(layer(testWindow.window)));
     },
   );

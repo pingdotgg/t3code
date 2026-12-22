@@ -1,7 +1,6 @@
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -12,7 +11,12 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { acquireLiveSshAskpass, buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import {
+  acquireLiveSshAskpass,
+  awaitSshDeadline,
+  buildSshChildEnvironment,
+  type SshAuthOptions,
+} from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
@@ -250,26 +254,14 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const hostSpec = yield* buildSshHostSpecEffect(target);
-  const liveAskpassSession =
-    input.liveAskpass === undefined
-      ? null
-      : yield* acquireLiveSshAskpass(input.liveAskpass).pipe(
-          Effect.provideService(Scope.Scope, commandScope),
-          Effect.mapError(
-            (cause) =>
-              new SshCommandError({
-                command: ["ssh"],
-                exitCode: null,
-                stderr: "",
-                message: "Failed to prepare SSH authentication helpers.",
-                cause,
-              }),
-          ),
-        );
-  const environment = yield* buildSshChildEnvironment({
-    ...(input.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-    ...(input.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-    ...(liveAskpassSession === null ? {} : { liveAskpassEnv: liveAskpassSession.env }),
+  const environment = yield* Effect.gen(function* () {
+    const liveAskpassEnv =
+      input.liveAskpass === undefined
+        ? undefined
+        : yield* acquireLiveSshAskpass(input.liveAskpass).pipe(
+            Effect.provideService(Scope.Scope, commandScope),
+          );
+    return yield* buildSshChildEnvironment(liveAskpassEnv === undefined ? {} : { liveAskpassEnv });
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -284,7 +276,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   );
   const args = [
     ...baseSshArgs(target, {
-      batchMode: input.batchMode ?? (input.interactiveAuth ? "no" : "yes"),
+      batchMode: input.liveAskpass === undefined ? "yes" : "no",
     }),
     // Cold installs need a long command budget; a lost connection must fail sooner.
     "-o",
@@ -403,7 +395,13 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   return yield* Effect.scopedWith((commandScope) =>
     runSshCommandInScope(target, input, commandScope, output),
   ).pipe(
-    Effect.timeoutOption(Duration.millis(input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS)),
+    Effect.asSome,
+    Effect.raceFirst(
+      awaitSshDeadline(
+        input.liveAskpass?.openPrompts,
+        input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
+      ).pipe(Effect.as(Option.none<SshCommandResult>())),
+    ),
     Effect.flatMap((result) =>
       Option.match(result, {
         onSome: Effect.succeed,

@@ -103,7 +103,6 @@ function ActiveSshPasswordPrompt({
   const isRespondingRef = useRef(false);
   const formId = useId();
   const isNotice = request.kind === "notice";
-  const isCacheable = request.cacheable !== false;
 
   const expiresAtMs = Date.parse(request.expiresAt);
   const now = useNowSecond();
@@ -164,7 +163,7 @@ function ActiveSshPasswordPrompt({
       className={
         isExpired
           ? "shrink-0 text-xs font-medium text-destructive"
-          : "shrink-0 text-xs tabular-nums text-muted-foreground"
+          : "shrink-0 text-xs text-muted-foreground"
       }
     >
       {isExpired ? gt`Expired` : remainingLabel}
@@ -198,7 +197,7 @@ function ActiveSshPasswordPrompt({
                 </code>
                 . This dialog closes automatically once confirmed.
               </T>
-            ) : isCacheable ? (
+            ) : request.cacheable ? (
               <T>
                 Enter the password or verification code required by{" "}
                 <code>
@@ -249,7 +248,7 @@ function ActiveSshPasswordPrompt({
               }}
             >
               <div className="space-y-2">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center justify-between gap-3">
                   <p className="min-w-0 wrap-anywhere text-sm font-medium text-foreground">
                     {request.prompt}
                   </p>
@@ -257,7 +256,7 @@ function ActiveSshPasswordPrompt({
                 </div>
                 <Input
                   ref={inputRef}
-                  autoComplete={isCacheable ? "current-password" : "off"}
+                  autoComplete={request.cacheable ? "current-password" : "off"}
                   disabled={isResponding || isExpired}
                   name="ssh-password"
                   type="password"
@@ -267,21 +266,14 @@ function ActiveSshPasswordPrompt({
               </div>
               {visibleResponseError ? (
                 <p className="text-sm text-destructive">{visibleResponseError}</p>
-              ) : isCacheable ? (
+              ) : request.cacheable ? (
                 <p className="text-sm text-muted-foreground">
                   <T>
                     SSH keys may replace a password, but your server can still require a
                     verification code.
                   </T>
                 </p>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  <T>
-                    This response is used once for this prompt and is not cached for future
-                    connections.
-                  </T>
-                </p>
-              )}
+              ) : null}
             </form>
           )}
         </DialogPanel>
