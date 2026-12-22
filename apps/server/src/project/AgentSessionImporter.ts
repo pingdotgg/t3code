@@ -261,23 +261,20 @@ const make = Effect.gen(function* () {
           // Pi resumes by session file path; its session UUID only names the thread.
           const nativeThreadId =
             thread.source === "pi" ? source.filePath : thread.providerSessionId;
-          const persistRuntime = runtimes.upsert(
-            {
-              threadId,
-              providerName: driver,
-              providerInstanceId: thread.providerInstanceId,
-              adapterKey: driver,
-              runtimeMode,
-              status: "stopped",
-              lastSeenAt: thread.updatedAt,
-              resumeCursor:
-                thread.source === "claudeAgent"
-                  ? { threadId, resume: thread.providerSessionId }
-                  : { threadId: nativeThreadId },
-              runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
-            },
-            { onConflict: "ignore" },
-          );
+          const persistRuntime = runtimes.upsert({
+            threadId,
+            providerName: driver,
+            providerInstanceId: thread.providerInstanceId,
+            adapterKey: driver,
+            runtimeMode,
+            status: "stopped",
+            lastSeenAt: thread.updatedAt,
+            resumeCursor:
+              thread.source === "claudeAgent"
+                ? { threadId, resume: thread.providerSessionId }
+                : { threadId: nativeThreadId },
+            runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
+          });
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
           if (Option.isSome(existing)) {
             if (existing.value.thread.projectId !== input.projectId) {

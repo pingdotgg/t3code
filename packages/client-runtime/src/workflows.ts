@@ -138,12 +138,8 @@ export interface WorkflowRunNode {
 /** One workflow and the runs of it that nobody has to act on. */
 export interface WorkflowSection {
   readonly name: string;
-  /** What starts it, in words. Null for a workflow this server no longer has registered. */
-  readonly triggers: ReadonlyArray<string> | null;
   readonly active: ReadonlyArray<WorkflowRunNode>;
   readonly finished: ReadonlyArray<WorkflowRunNode>;
-  /** It has runs, and every one was invoked by a run of another workflow. */
-  readonly invokedOnly: boolean;
   /** It has never run here, as far as the list goes back. */
   readonly neverRan: boolean;
 }
@@ -216,10 +212,10 @@ export function groupWorkflowRuns(
     else if (root.run.endedAt === null) sectionOf(root.run.workflow).active.push(root);
     else sectionOf(root.run.workflow).finished.push(root);
   }
-  const registered = new Map(workflows.map((workflow) => [workflow.name, workflow] as const));
   const hasRuns = new Set(runs.map((run) => run.workflow));
-  const hasRootRuns = new Set(roots.map((run) => run.workflow));
-  const names = [...new Set([...sections.keys(), ...registered.keys(), ...hasRuns])];
+  const names = [
+    ...new Set([...sections.keys(), ...workflows.map((workflow) => workflow.name), ...hasRuns]),
+  ];
   const rank = (name: string) => {
     const section = sections.get(name);
     if (section !== undefined && section.active.length > 0) return 0;
@@ -230,10 +226,8 @@ export function groupWorkflowRuns(
     workflows: names
       .map((name) => ({
         name,
-        triggers: registered.get(name)?.triggers ?? null,
         active: sections.get(name)?.active ?? [],
         finished: sections.get(name)?.finished ?? [],
-        invokedOnly: hasRuns.has(name) && !hasRootRuns.has(name),
         neverRan: !hasRuns.has(name),
       }))
       .slice()
@@ -256,32 +250,6 @@ export function allWorkflowRunNodes(groups: WorkflowRunGroups): ReadonlyArray<Wo
     ...groups.needsYou,
     ...groups.workflows.flatMap((section) => [...section.active, ...section.finished]),
   ]);
-}
-
-/** The run to show when none was picked: the first that waits on a person, else one under way. */
-export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
-  const waiting = flattenWorkflowRunNodes(groups.needsYou).find(
-    (node) => node.questions.length > 0 || node.run.status === "paused",
-  );
-  const rest = groups.workflows;
-  return (
-    waiting?.run.runId ??
-    rest.find((section) => section.active.length > 0)?.active[0]?.run.runId ??
-    rest
-      .flatMap((section) => section.finished)
-      .slice()
-      .sort((left, right) => right.run.updatedAt.localeCompare(left.run.updatedAt))[0]?.run.runId ??
-    null
-  );
-}
-
-/** What starts a workflow, in words. */
-export function workflowTriggerLine(section: WorkflowSection, resolve: M = mSource): string {
-  if (section.triggers === null) return resolve(msg("No longer registered on this server"));
-  if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
-  return section.triggers.length === 0
-    ? resolve(msg("Started by hand"))
-    : resolve(msg`Starts on ${{ triggers: section.triggers.join(", ") }}`);
 }
 
 export type WorkflowListTab = "needs-you" | "running" | "all";
