@@ -1,29 +1,26 @@
 internal import NitroModules
-internal import QuartzCore
 internal import NitroUIRenderer
 internal import UIKit
 
-private struct SymbolRasterKey: Hashable {
+private struct SymbolKey: Hashable {
   let name: String
   let sizeHalfPt: Int
-  let colorKey: String
-  let scale: Int
-  let dark: Bool
 }
 
 final class HybridSymbolIconView: HybridSymbolIconViewSpec {
   typealias AllowedChildrenType = Never
 
-  let view = UIView()
+  let view = UIImageView()
   let layoutNode = LayoutNode()
   var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
   private static let fallbackName = "circle.dashed"
-  nonisolated(unsafe) private static var rasterCache: [SymbolRasterKey: CGImage] = [:]
+  nonisolated(unsafe) private static var symbolCache: [SymbolKey: UIImage] = [:]
   nonisolated(unsafe) private static var colorCache: [String: UIColor] = [:]
   private var needsImageUpdate = false
-  private var appliedKey: SymbolRasterKey?
+  private var appliedSymbolKey: SymbolKey?
+  private var appliedColor: String?
 
   var name: String = "" {
     didSet {
@@ -50,7 +47,8 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
     try super.init()
     view.isUserInteractionEnabled = false
     view.isOpaque = false
-    view.layer.contentsGravity = .resizeAspect
+    view.contentMode = .scaleAspectFit
+    view.tintAdjustmentMode = .normal
   }
 
   func afterUpdate() {
@@ -59,79 +57,80 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
     updateImage()
   }
 
-  private func setLayerContents(_ contents: Any?, scale: CGFloat? = nil) {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    if let scale, view.layer.contentsScale != scale {
-      view.layer.contentsScale = scale
-    }
-    view.layer.contents = contents
-    CATransaction.commit()
-  }
-
   private func updateImage() {
     guard !name.isEmpty, size > 0 else {
-      if appliedKey != nil {
-        appliedKey = nil
-        setLayerContents(nil)
+      if appliedSymbolKey != nil {
+        appliedSymbolKey = nil
+        view.image = nil
       }
       return
     }
-    let displayScale = view.traitCollection.displayScale
-    let scale = displayScale > 0 ? displayScale : 3.0
-    let isDark = color.isEmpty && view.traitCollection.userInterfaceStyle == .dark
-    let key = SymbolRasterKey(
-      name: name,
-      sizeHalfPt: Int((size * 2).rounded()),
-      colorKey: color,
-      scale: Int(scale.rounded()),
-      dark: isDark
-    )
-    guard appliedKey != key else { return }
-    appliedKey = key
 
-    if let cached = Self.rasterCache[key] {
-      setLayerContents(cached, scale: scale)
+    if appliedColor != color {
+      appliedColor = color
+      view.tintColor = Self.resolveColor(color)
+    }
+
+    let key = SymbolKey(name: name, sizeHalfPt: Int((size * 2).rounded()))
+    guard appliedSymbolKey != key else { return }
+    appliedSymbolKey = key
+
+    if let cached = Self.symbolCache[key] {
+      view.image = cached
       return
     }
 
+    guard let image = Self.loadSymbol(name: name, size: size) else {
+      view.image = nil
+      return
+    }
+    if Self.symbolCache.count >= 512 { Self.symbolCache.removeAll(keepingCapacity: true) }
+    Self.symbolCache[key] = image
+    view.image = image
+  }
+
+  private static func resolveColor(_ color: String) -> UIColor {
+    if color.isEmpty { return .label }
+    if let cached = colorCache[color] { return cached }
+    guard let parsed = cssColor(color) else { return .label }
+    if colorCache.count > 128 { colorCache.removeAll() }
+    colorCache[color] = parsed
+    return parsed
+  }
+
+  nonisolated private static func loadSymbol(name: String, size: Double) -> UIImage? {
     let config = UIImage.SymbolConfiguration(pointSize: CGFloat(size), weight: .regular)
     guard let symbol =
       UIImage(systemName: name, withConfiguration: config)
-      ?? UIImage(systemName: Self.fallbackName, withConfiguration: config)
-    else {
-      setLayerContents(nil)
-      return
-    }
+      ?? UIImage(systemName: fallbackName, withConfiguration: config)
+    else { return nil }
+    return symbol.withRenderingMode(.alwaysTemplate)
+  }
 
-    let tint: UIColor
-    if let cachedColor = Self.colorCache[color] {
-      tint = cachedColor
-    } else if let parsed = cssColor(color) {
-      if Self.colorCache.count > 128 { Self.colorCache.removeAll() }
-      Self.colorCache[color] = parsed
-      tint = parsed
-    } else {
-      tint = UIColor.label.resolvedColor(with: view.traitCollection)
+  /// Resolves SF Symbols ahead of the rows that show them on a background queue.
+  @MainActor
+  static func preload(_ symbols: [SymbolPreload]) {
+    var pending: [SymbolKey: Double] = [:]
+    for symbol in symbols {
+      guard !symbol.name.isEmpty, symbol.size > 0 else { continue }
+      let key = SymbolKey(name: symbol.name, sizeHalfPt: Int((symbol.size * 2).rounded()))
+      if symbolCache[key] == nil { pending[key] = symbol.size }
     }
-
-    let tinted = symbol.withTintColor(tint, renderingMode: .alwaysOriginal)
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = scale
-    format.opaque = false
-    let targetSize = CGSize(
-      width: max(tinted.size.width, 1),
-      height: max(tinted.size.height, 1)
-    )
-    let rendered = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
-      tinted.draw(in: CGRect(origin: .zero, size: targetSize))
+    guard !pending.isEmpty else { return }
+    DispatchQueue.global(qos: .userInitiated).async {
+      var loaded: [(SymbolKey, UIImage)] = []
+      loaded.reserveCapacity(pending.count)
+      for (key, size) in pending {
+        if let image = loadSymbol(name: key.name, size: size) {
+          loaded.append((key, image))
+        }
+      }
+      guard !loaded.isEmpty else { return }
+      DispatchQueue.main.async {
+        for (key, image) in loaded {
+          if symbolCache.count < 512, symbolCache[key] == nil { symbolCache[key] = image }
+        }
+      }
     }
-    guard let cgImage = rendered.cgImage else {
-      setLayerContents(nil)
-      return
-    }
-    if Self.rasterCache.count >= 512 { Self.rasterCache.removeAll(keepingCapacity: true) }
-    Self.rasterCache[key] = cgImage
-    setLayerContents(cgImage, scale: scale)
   }
 }

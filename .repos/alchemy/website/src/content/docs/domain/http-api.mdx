@@ -1,0 +1,186 @@
+---
+title: Plain HTTP and OpenAPI
+description: Publish an Api as a plain HTTP JSON API, with an OpenAPI document, from the same Api.
+---
+
+An Api's typed client speaks Effect RPC. A script or an internal tool often wants plain HTTP and JSON instead, with an OpenAPI document to generate its client from. `toHttpApi` from `@alchemy.run/domain/Http` gives you both from the Api you already have: an Effect `HttpApi` group with one endpoint per call you expose, the Layer that serves it, and the OpenAPI document of it.
+
+`toHttpApi` is a convenience for internal tools. It publishes the domain's own replies and states as they are, so a field one of them gains later is published too. For a public or partner API, write your own `HttpApi` with its own response schemas (see [Shape a public API](#shape-a-public-api)).
+
+## Publish an Api
+
+```typescript title="packages/server/src/BankHttp.ts"
+import * as DomainHttp from "@alchemy.run/domain/Http";
+import { CustomerApi } from "@bank/domain/CustomerApi.api";
+
+export const BankHttp = DomainHttp.toHttpApi(CustomerApi, {
+  expose: ["DepositMoney", "AccountSummary.get", "AccountSummary.watch"],
+});
+```
+
+Nothing is published unless `expose` lists it: a command or a query by its name, and a read as `<Name>.<operation>`. A call the Api serves but `expose` leaves out has no endpoint, and a name the Api does not serve is a type error.
+
+`BankHttp` has:
+
+| Field      | Value                                                                              |
+| ---------- | ---------------------------------------------------------------------------------- |
+| `group`    | The `HttpApiGroup`, one endpoint per published call, named after the Api.         |
+| `api`      | An `HttpApi` with only that group.                                                 |
+| `layer`    | The handlers of the group in `api`.                                                |
+| `layerFor` | `layerFor(MyHttpApi)`: the handlers of the group in your own `HttpApi`.            |
+
+## Serve it
+
+Serve it like any Effect `HttpApi`. In a Worker, provide the hosted model and the middleware Layers, as for the Api itself:
+
+```typescript title="packages/server/src/BankWorker.ts"
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import { BankHttp } from "./BankHttp.ts";
+
+export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
+  "BankWorker",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: HttpApiBuilder.layer(BankHttp.api, { openapiPath: "/openapi.json" }).pipe(
+        Layer.provide(BankHttp.layer),
+        Layer.provide([HttpPlatform.layer, Etag.layer]),
+        HttpRouter.toHttpEffect,
+      ),
+    };
+  }).pipe(Effect.provide(BankLive)),
+) {}
+```
+
+`OpenApi.fromApi(BankHttp.api)` gives the same document as `/openapi.json`, to write to a file or check in a test.
+
+To serve the group next to your own endpoints, or under a prefix, add `BankHttp.group` to your own `HttpApi`, and provide `BankHttp.layerFor` with that `HttpApi`:
+
+```typescript
+const PublicApi = HttpApi.make("Public").add(BankHttp.group.prefix("/v1")).add(StatusGroup);
+const handlers = Layer.mergeAll(BankHttp.layerFor(PublicApi), StatusLive);
+```
+
+## Paths and methods
+
+Each published call becomes one endpoint, by one rule:
+
+| Call                           | Endpoint                    | Input                                                    |
+| ------------------------------ | --------------------------- | -------------------------------------------------------- |
+| A command                      | `POST /<Command>`           | A JSON body: an optional `commandId`, the `input`, and an optional `consistency` |
+| A query                        | `QUERY /<Query>`            | A JSON body: the `input`, and an optional `atLeast`, `after` and `take` |
+| A view's or aggregate's `get`, a stream's `peek` | `GET /<Name>/{key}`        | `?stream=&version=` (from a receipt) waits for that write |
+| A view's `snapshot`            | `GET /<Name>/{key}/snapshot` | `?stream=&version=` waits for that write               |
+| A view's or stream's `list`    | `GET /<Name>/{key}/list`   | `?order=&take=&after=`                                   |
+| `watch`                        | `GET /<Name>/{key}/watch`  | None. Answers with Server-Sent Events                    |
+| `events`                       | `GET /<Name>/{key}/events` | `?after=` a cursor. Answers with Server-Sent Events      |
+
+A command's body is the same JSON as its RPC payload, and every answer is the same JSON the typed client receives: a command answers with its receipt (`reply`, `stream`, `version`), a query with its result (`{ entries, cursor }` when it is paged), and a read with the key's state (`null` for a key with nothing in it) or a page. The key of a read is in the path, because a read takes no body. `GET /AccountSummary/c-1-main?stream=…&version=3` reads your own write after a deposit. `stream` and `version` go together.
+
+Every answer carries `cache-control: private, no-store`. It is for one caller, since middleware reads their session and a query's handler scopes its rows, and it is stale after the next write, so neither a CDN nor the browser keeps it.
+
+A query or a read whose answer may be kept says so with the `httpApiCacheControl` [annotation](/domain/annotations). Its successful answers carry that header; its failures, live reads and every command keep `private, no-store`:
+
+```typescript title="src/Rates.query.ts"
+export class Rates extends Domain.Query("Rates", {
+  input: { base: Schema.String },
+  success: Rate,
+}, { httpApiCacheControl: "public, max-age=60" }) {}
+```
+
+Use `public` only when the answer is the same for every caller. A shared cache does not know the middleware read a session, so it would hand one caller's answer to the next. `private, max-age=5` lets each caller's browser keep its own answer.
+
+```shellsession
+$ curl -X POST https://bank.example.com/DepositMoney \
+    -H 'content-type: application/json' -H 'cookie: session=…' \
+    -d '{"input":{"accountId":"c-1-main","amount":500}}'
+{"reply":{"balance":1500},"stream":"Account/c-1-main","version":3}
+```
+
+A query's input can be any schema, so it goes in a body too. A query is a read, so it uses the `QUERY` method, which is safe and idempotent like a `GET` but carries a body:
+
+```shellsession
+$ curl -X QUERY https://bank.example.com/AccountLedger \
+    -H 'content-type: application/json' -H 'cookie: session=…' \
+    -d '{"input":{"account":"c-1-main"},"take":20}'
+{"entries":[{"id":"…","amount":500}],"cursor":null}
+```
+
+## Descriptions in the OpenAPI document
+
+Each endpoint's OpenAPI `description` is the `description` in the [annotations](/domain/annotations) of the declaration it serves, and the document's `info.description` is the Api's. A command's description says what it does, a query's what it answers; a view's, stream's or aggregate's says what it holds.
+
+```typescript title="src/openapi.ts"
+import * as DomainHttp from "@alchemy.run/domain/Http";
+import * as OpenApi from "effect/http-api/OpenApi";
+import { CustomerApi } from "./CustomerApi.api.ts";
+
+const spec = OpenApi.fromApi(DomainHttp.toHttpApi(CustomerApi, { expose: ["DepositMoney"] }).api);
+spec.paths["/DepositMoney"].post.description;
+// "Put money into an account. The amount is in cents."
+```
+
+## Live reads
+
+`watch` and `events` answer with Server-Sent Events. Each value the typed client would receive is one event, its JSON in `data`: `{ state, cursor, position }` for a view's `watch` (`{ state, cursor }` for a stream's), then one per change, and for `events` each entry, a `CaughtUp` frame, then live entries. A browser reads them with `EventSource`:
+
+```typescript
+const summary = new EventSource(`/AccountSummary/${accountId}/watch`);
+summary.onmessage = (event) => render(JSON.parse(event.data).state);
+```
+
+The response starts once the read has its first value, so a read the middleware or `validate` refuses answers with that failure's status, like any other call. Once the stream is open, a failure ends it with an `effect/http-api/stream/failure` event whose `data` is the typed failure, such as `validate` refusing a change while a client watches.
+
+`events?after=<cursor>` resumes after a cursor from `watch`, `snapshot` or an earlier entry, so a client that reconnects misses nothing.
+
+## Errors
+
+A typed failure answers with its JSON (its `_tag` and data), at the status its schema's `httpApiStatus` annotation gives it, as for any Effect HttpApi error. Declare it on the rejection:
+
+```typescript
+export class NotOwner extends Domain.Rejection("NotOwner", {}, { httpApiStatus: 403 }) {}
+```
+
+A middleware error takes it where you declare it: `error: Unauthenticated.pipe(HttpApiSchema.status(401))`. A failure without one answers with 422: a rejection is a refused request, not a server fault.
+
+Each failure is in the OpenAPI document under its status, with its schema. Input that the call's schema refuses is a 400 before it reaches the model. A failure that the call does not declare is a defect, a 500, as on the Api itself.
+
+## The same checks as the Api
+
+Every call goes through the Api's own handlers, in process, with the HTTP request's headers. So the middleware of what it calls (a session from a cookie or a token), its `validate` and its rejections run exactly as for the typed client. The input is decoded once, by the endpoint, so a transform such as a `DateTimeUtc` field arrives as a date and is not decoded again.
+
+## Limits
+
+A read's `where` filter is not published, since a filter does not fit in a URL. An endpoint's input and answer are the call's own JSON.
+
+## Shape a public API
+
+A public or partner API declares each endpoint's response next to it, and its handlers call the Api in process. A field reaches the outside only when you add it here:
+
+```typescript
+export const Balance = Schema.Struct({ balance: Schema.Number });
+
+export const GetBalance = HttpApiEndpoint.get("GetBalance", "/balance/:id", {
+  params: { id: AccountId },
+  success: Balance,
+});
+
+export class Accounts extends HttpApiGroup.make("Accounts").add(GetBalance) {}
+
+export class PartnerApi extends HttpApi.make("PartnerApi").add(Accounts) {}
+
+export const AccountsLive = HttpApiBuilder.group(PartnerApi, "Accounts", (handlers) =>
+  handlers.handle(
+    "GetBalance",
+    Effect.fn(function* ({ params, request }) {
+      const bank = yield* CustomerApi.clientInProcess;
+      // the caller's headers, so the view's middleware sees who is asking
+      const summary = yield* bank.AccountSummary.get(params.id, { headers: request.headers });
+      return { balance: summary?.balance ?? 0 };
+    }, Effect.scoped, Effect.orDie),
+  ),
+);
+```

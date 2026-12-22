@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Schema from "effect/Schema";
 
 import {
@@ -7,7 +8,6 @@ import {
   IssueListState,
   ProjectId,
 } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 /**
  * What the issues page remembers between visits; the selection in the URL is not part of it.
@@ -38,8 +38,9 @@ const STORAGE_KEY = "t3.issues.preferences";
 const TEXT_MAX = 200;
 const LABELS_MAX = 20;
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
-const bounded = (value: string) =>
-  value.slice(0, splitsSurrogatePair(value, TEXT_MAX) ? TEXT_MAX - 1 : TEXT_MAX);
+
+export const boundIssueFilterText = (value: string) => graphemePrefix(value, TEXT_MAX);
+
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
   status: IssueListState,
@@ -73,16 +74,23 @@ export function issueListPreferences(search: {
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
 }): IssueListPreferences {
+  const host = search.host ? boundIssueFilterText(search.host) : "";
+  const q = search.q ? boundIssueFilterText(search.q) : "";
+  const label = search.label
+    ?.slice(0, LABELS_MAX)
+    .map(boundIssueFilterText)
+    .filter((entry) => entry.length > 0);
+  const assignee = search.assignee ? boundIssueFilterText(search.assignee) : "";
   return {
     who: search.who,
     status: search.status,
     ...(search.hideProjects?.length
       ? { hideProjects: search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
       : {}),
-    ...(search.host ? { host: bounded(search.host) } : {}),
-    ...(search.q ? { q: bounded(search.q) } : {}),
-    ...(search.label?.length ? { label: search.label.slice(0, LABELS_MAX).map(bounded) } : {}),
-    ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
+    ...(host ? { host } : {}),
+    ...(q ? { q } : {}),
+    ...(label?.length ? { label } : {}),
+    ...(assignee ? { assignee } : {}),
     ...(search.order ? { order: search.order } : {}),
   };
 }

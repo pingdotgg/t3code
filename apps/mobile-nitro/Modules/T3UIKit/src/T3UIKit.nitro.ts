@@ -1,5 +1,5 @@
 import { Android, iOS, type HybridObject } from "nitro-core";
-import type { ViewController } from "nitro-ui-renderer/hybrids";
+import type { View, ViewController } from "nitro-ui-renderer/hybrids";
 
 export * from "#nitro/T3UIKit";
 
@@ -19,7 +19,7 @@ export interface AlertButton {
 export interface AttachmentPickerOptions {
   /** At most this many picks; the photo picker stops selection there. */
   readonly selectionLimit: number;
-  /** Lets the photo picker offer videos too. */
+  /** Allows library videos and hold-to-record in the camera. */
   readonly includeVideos: boolean;
   /** Images over this, or of another format, are rendered again as JPEG until they fit. */
   readonly maxImageBytes: number;
@@ -27,6 +27,11 @@ export interface AttachmentPickerOptions {
   readonly maxImageEdge: number;
   /** MIME types an image may keep its own bytes in. */
   readonly imageMimeTypes: string[];
+  readonly maxVideoBytes: number;
+  readonly shutterLabel: string;
+  readonly recordingLabel: string;
+  readonly startVideoLabel: string;
+  readonly stopVideoLabel: string;
 }
 
 /** A picked file, copied under the cache directory's `composer-attachments/`. */
@@ -54,10 +59,39 @@ export interface SecretPromptField {
   readonly secure: boolean;
 }
 
+/** An SF Symbol as SymbolIconView draws it: its name, point size and CSS color. */
+export interface SymbolPreload {
+  name: string;
+  size: number;
+  color: string;
+}
+
 /** What a picker returns: the copied picks and the names of those it could not read. */
 export interface AttachmentPickResult {
   readonly attachments: PickedAttachment[];
   readonly failedNames: string[];
+}
+
+/** One page of {@linkcode T3UIKit.presentImageViewer}. */
+export interface ImageViewerItem {
+  /** Empty while JS still mints it; {@linkcode T3UIKit.updateImageViewer} delivers it later. */
+  readonly url: string;
+  readonly title: string;
+  /** The thumbnail the viewer opens from and closes into; its pixels show until the original loads. */
+  readonly source?: View;
+}
+
+/** The viewer's copy, translated in JS. `counter` holds `{position}` and `{total}`. */
+export interface ImageViewerLabels {
+  readonly loadFailed: string;
+  readonly tryAgain: string;
+  readonly save: string;
+  readonly saved: string;
+  readonly saveFailed: string;
+  readonly saveFailedDetail: string;
+  readonly photosDenied: string;
+  readonly ok: string;
+  readonly counter: string;
 }
 
 /** UIKit behavior Nitro UI does not expose directly: sheets, keyboard dismissal, scroll edge effects. */
@@ -70,9 +104,10 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Presents `content` (its React root already rendered) as a page sheet with medium and large
-   * detents. An empty title leaves the bar and its close button out; an empty placeholder leaves
-   * the search field out. A sheet presented over another stacks on iOS and replaces it on Android.
+   * Presents the rendered React root as a page sheet. An empty title hides the title and
+   * close button. iOS can still use the bar for search. An empty placeholder hides search.
+   * With a title, `onConfirm` adds a checkmark that calls it and closes the sheet. Close
+   * then cancels. A sheet over another stacks on iOS and replaces it on Android.
    */
   presentSheet(
     content: ViewController,
@@ -80,6 +115,7 @@ export declare class T3UIKit extends HybridObject {
     searchPlaceholder: string,
     onSearchTextChanged: (text: string) => void,
     onDismiss: () => void,
+    onConfirm?: () => void,
   ): void;
 
   /** Dismisses the topmost sheet. */
@@ -102,6 +138,12 @@ export declare class T3UIKit extends HybridObject {
 
   /** Hides the floating tab bar while a tab has a screen pushed, like apps/mobile on a phone. */
   setComposeTabHidden(hidden: boolean): void;
+
+  /**
+   * Android's compose FAB above the docked tab bar belongs to the Chats tab, so it shows only while
+   * that tab is selected. iOS keeps its compose button beside the tab bar and ignores this.
+   */
+  setComposeFabShown(shown: boolean): void;
 
   /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
   chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
@@ -146,8 +188,17 @@ export declare class T3UIKit extends HybridObject {
     toastMessage: string,
   ): Promise<void>;
 
-  /** An alert with a text field; resolves the text, or undefined when cancelled. */
-  prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
+  /**
+   * An alert with a text field; resolves the text, or undefined when cancelled. An empty `message`
+   * or `placeholder` shows none.
+   */
+  prompt(
+    title: string,
+    message: string,
+    placeholder: string,
+    initialValue: string,
+    confirmTitle: string,
+  ): Promise<string | undefined>;
 
   /**
    * An alert of secret fields that stay out of autofill, suggestions and password saving; its
@@ -173,14 +224,13 @@ export declare class T3UIKit extends HybridObject {
   ): Promise<string | undefined>;
 
   /**
-   * apps/mobile's undo toast: a glass capsule with a checkmark, `message` and an `actionTitle`
-   * button, above the top screen's bottom bars. Swiping it away calls `onDismiss`; one at a
-   * time, so showing another replaces it without calling the old `onDismiss`. An empty
-   * `actionTitle` leaves out the button.
+   * apps/mobile's toast: `message`, an optional `actionTitle` button, swipe to dismiss. Showing
+   * another replaces it without its `onDismiss`. `inSidebar` keeps it in a visible sidebar column.
    */
   showToast(
     message: string,
     actionTitle: string,
+    inSidebar: boolean,
     onAction: () => void,
     onDismiss: () => void,
   ): void;
@@ -193,6 +243,12 @@ export declare class T3UIKit extends HybridObject {
    * copied into the cache so they outlive the picker. Resolves empty when cancelled.
    */
   pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /**
+   * Takes a photo or records a video with audio. Resolves empty when cancelled;
+   * rejects when there is no camera or access is denied.
+   */
+  takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /**
    * The document picker (UIDocumentPickerViewController) for any file, multi-select. Pictures in
@@ -215,6 +271,21 @@ export declare class T3UIKit extends HybridObject {
    */
   previewCacheFiles(paths: string[], names: string[], index: number): void;
 
+  /**
+   * apps/mobile's full-screen image gallery (iOS only): it grows out of the tapped thumbnail,
+   * pages, pinch- and double-tap-zooms, hides its bars on tap, closes on a vertical swipe and
+   * saves or shares the original. `onDismiss` fires once it is gone.
+   */
+  presentImageViewer(
+    items: ImageViewerItem[],
+    selectedIndex: number,
+    labels: ImageViewerLabels,
+    onDismiss: () => void,
+  ): void;
+
+  /** Delivers the open viewer a URL that was still resolving; an empty one marks the page failed. */
+  updateImageViewer(index: number, url: string): void;
+
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;
 
@@ -228,10 +299,22 @@ export declare class T3UIKit extends HybridObject {
   clearHitches(): void;
 
   /**
+   * Draws SF Symbols off the main thread into SymbolIconView's cache, so the first row to show
+   * one does not draw it during its bind. Does nothing on Android, which has no SF Symbols.
+   */
+  preloadSymbols(symbols: SymbolPreload[]): void;
+
+  /**
    * Renders SVG source to PNG bytes, `pixelSize` on its longer edge, with CoreSVG, since UIImage
    * cannot decode SVG. Rejects when CoreSVG cannot read it.
    */
   rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer>;
+
+  /**
+   * A video's first frame as JPEG bytes, at most `maxEdge` pixels on its longer edge, for an inline
+   * player's poster. Takes a signed HTTP(S) or `file://` URL; rejects when no frame can be read.
+   */
+  videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer>;
 
   /**
    * Selects UTF-16 offsets `start`..`end` in the focused text input (a caret when equal).
@@ -274,10 +357,17 @@ export declare class T3UIKit extends HybridObject {
   hideVoicePill(): void;
 
   /**
-   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
-   * only the TextInput colors.
+   * Syncs the native chrome palette from a JSON config. Android also takes the navigation colors
+   * and connection state; iOS takes only the TextInput colors.
    */
   setAndroidNavigationStyle(style: string): void;
+
+  /**
+   * How far, in points/dp, above the window's bottom edge the app's tab bar ends where it sits
+   * beside content rather than below it: the iPhone Duo's rail, or an Android split's sidebar.
+   * Bottom chrome beside it lines up with it. Undefined while no bar sits beside content.
+   */
+  bottomBarLine(): number | undefined;
 
   /**
    * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,

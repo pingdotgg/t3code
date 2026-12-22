@@ -81,6 +81,12 @@ describe("scrubFeedback", () => {
       [],
       'Opened [redacted]\nand "[redacted]" then',
     ],
+    [
+      "Windows home paths",
+      `Opened ~\\acme\\secret.txt\nRead "~\\My Notes\\a.txt" for ~ and a~b\\c`,
+      [],
+      'Opened [redacted]\nRead "[redacted]" for ~ and a~b\\c',
+    ],
   ])("scrubs %s", (_, text, sensitive, expected) => {
     expect(scrubFeedback(text, sensitive)).toBe(expected);
   });
@@ -90,7 +96,7 @@ describe("scrubFeedback", () => {
       `${"a ".repeat(140)}[redacted]`,
     );
     expect(Array.from(scrubFeedback("😀".repeat(400), []))).toHaveLength(300);
-    expect(scrubFeedback(`${"a@".repeat(20_000)}`, [])).toBe("[redacted]");
+    expect(scrubFeedback("a@".repeat(20_000), [])).toBe("[redacted]");
   });
 
   it("redacts a token the scan window cuts, whatever it holds past the window", () => {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- lays out fake launcher scripts and symlinks synchronously for the resolver to find
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -89,6 +89,99 @@ describe("resolveClaudeSdkExecutablePath", () => {
             withWindowsResolution({ resolvedCommand: shim, existingFiles: [packageExe] }),
           ),
         ).toBe(packageExe);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "follows a third-party npm Claude wrapper to its own entry beside stock Claude Code",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const npmDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "npm-global-" });
+          const shim = NodePath.join(npmDir, "codemie-claude.cmd");
+          NodeFS.writeFileSync(
+            shim,
+            [
+              "@ECHO off",
+              "GOTO start",
+              ":find_dp0",
+              "SET dp0=%~dp0",
+              "EXIT /b",
+              ":start",
+              "SETLOCAL",
+              "CALL :find_dp0",
+              "",
+              'IF EXIST "%dp0%\\node.exe" (',
+              '  SET "_prog=%dp0%\\node.exe"',
+              ") ELSE (",
+              '  SET "_prog=node"',
+              "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+              ")",
+              "",
+              'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@codemieai\\code\\bin\\codemie-claude.js" %*',
+              "",
+            ].join("\r\n"),
+          );
+          const scriptEntry = NodePath.win32.join(
+            npmDir,
+            "node_modules\\@codemieai\\code\\bin\\codemie-claude.js",
+          );
+          const stockClaudeExe = NodePath.win32.join(
+            npmDir,
+            "node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+          );
+
+          expect(
+            yield* resolveClaudeSdkExecutablePath("codemie-claude", {}).pipe(
+              withWindowsResolution({
+                resolvedCommand: shim,
+                existingFiles: [stockClaudeExe, scriptEntry],
+              }),
+            ),
+          ).toBe(scriptEntry);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("follows pnpm launchers that run a .js or .mjs entry through node", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pnpm-js-" });
+        const js = "global\\5\\node_modules\\@anthropic-ai\\claude-code\\cli.js";
+        const mjs = "..\\global\\v11\\hash\\node_modules\\@codemieai\\code\\bin\\cli.mjs";
+        const cjs = "global\\5\\node_modules\\wrapper\\cli.cjs";
+        const cases = [
+          [
+            "claude.cmd",
+            "claude",
+            js,
+            `@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\${js}" %*\r\n) ELSE (\r\n  node  "%~dp0\\${js}" %*\r\n)`,
+            true,
+          ],
+          [
+            "claude-pinned.cmd",
+            "claude",
+            js,
+            `@"C:\\Program Files\\nodejs\\node.exe"  "%~dp0\\${js}" %*`,
+            true,
+          ],
+          ["codemie-claude.cmd", "codemie-claude", mjs, `node  "%~dp0\\${mjs}" %*`, true],
+          ["wrapper-cjs.cmd", "wrapper-cjs", cjs, `"%~dp0\\node.exe"  "%~dp0\\${cjs}" %*`, false],
+        ] as const;
+
+        for (const [file, command, target, body, shouldResolve] of cases) {
+          const shim = NodePath.join(binDir, file);
+          const targetPath = NodePath.win32.join(binDir, target);
+          NodeFS.writeFileSync(shim, `@SETLOCAL\r\n${body}\r\n`);
+          expect(
+            yield* resolveClaudeSdkExecutablePath(command, {}).pipe(
+              withWindowsResolution({ resolvedCommand: shim, existingFiles: [targetPath] }),
+            ),
+          ).toBe(shouldResolve ? targetPath : command);
+        }
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
