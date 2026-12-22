@@ -89,5 +89,10 @@ describe("observeSelectionActions", () => {
     pointer("pointercancel");
     await shown.promise;
     expect(onSelection).toHaveBeenCalledTimes(3);
+
+    // A hardware keyboard selection has no native menu to stay clear of.
+    expect(actions.touch).toBe(true);
+    element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true }));
+    expect(actions.touch).toBe(false);
   });
 });

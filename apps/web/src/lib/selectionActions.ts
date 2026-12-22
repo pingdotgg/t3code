@@ -3,8 +3,8 @@ const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOUCH_SETTLE_MS = 300;
 const SELECTION_TOOLBAR_GAP = 6;
 const SELECTION_TOOLBAR_MARGIN = 8;
-// Clears the drag handles Android hangs under a selection.
-const ANDROID_SELECTION_HANDLE_GAP = 30;
+// iOS and Android draw their own Copy menu over the page, right above or below a touch selection.
+const SELECTION_TOUCH_MENU_GAP = 68;
 // Where the cursor lands inside the toolbar: on its first action, past the border and padding.
 const RELEASE_INSET = { x: 16, y: 14 };
 
@@ -25,17 +25,19 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
  * Places a selection toolbar with its first action under `release`, where a mouse drag let go.
  * Near the right edge it drops just below `release` instead, so a later action is never under the
  * cursor. Without `release` (keyboard, touch, multi-click, scroll restore) it sits above the
- * selection at `anchorLeft`, or below it (always below on Android). It stays inside `bounds` and the window.
+ * selection at `anchorLeft`, or below it. It stays inside `bounds` and the window.
  */
 export function resolveSelectionToolbarPosition(
   options: SelectionToolbarSpace & {
     selection: { top: number; bottom: number };
     anchorLeft: number;
     release?: SelectionPoint | null;
+    /** Leaves room for the browser's own menu beside a touch selection. */
+    touch?: boolean;
     size: { width: number; height: number };
   },
 ) {
-  const { bounds, selection, anchorLeft, release, size, viewport } = options;
+  const { bounds, selection, anchorLeft, release, touch, size, viewport } = options;
   const minLeft = Math.max(bounds.left, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;
   const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
@@ -54,13 +56,9 @@ export function resolveSelectionToolbarPosition(
     // A drag can let go over the composer or above the timeline.
     return { x, y: Math.max(minTop, Math.min(below <= maxTop ? below : above, maxTop)) };
   }
-  if (/android/i.test(navigator.userAgent)) {
-    // Android draws its own Copy menu over the page, right above the selection.
-    const below = Math.min(selection.bottom, bounds.bottom) + ANDROID_SELECTION_HANDLE_GAP;
-    return { x, y: Math.max(minTop, Math.min(below, maxTop)) };
-  }
-  const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
-  const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
+  const gap = touch ? SELECTION_TOUCH_MENU_GAP : SELECTION_TOOLBAR_GAP;
+  const above = Math.max(selection.top, bounds.top) - gap - size.height;
+  const below = Math.min(selection.bottom, bounds.bottom) + gap;
   return {
     x,
     // A selection that fills the viewport leaves room on neither side, so the toolbar pins to its top.
@@ -210,6 +208,7 @@ export function observeSelectionActions({
       cancelPending();
       gestureActive = false;
       dismissed = false;
+      touch = false;
     }
   };
   const onFocusIn = (event: FocusEvent) => {
@@ -243,6 +242,10 @@ export function observeSelectionActions({
   return {
     get pending() {
       return timer !== null || frame !== null;
+    },
+    /** Whether the last selection gesture was a touch. */
+    get touch() {
+      return touch;
     },
     cancel,
     selectionChanged() {

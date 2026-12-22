@@ -62,7 +62,7 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft" | "release"
+      "bounds" | "selection" | "anchorLeft" | "release" | "touch"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
@@ -215,6 +215,7 @@ export function AssistantSelectionToolbar({
           // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
           release,
+          touch: actions.touch,
         },
       });
     };

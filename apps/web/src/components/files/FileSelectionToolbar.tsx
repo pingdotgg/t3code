@@ -116,6 +116,7 @@ interface ActiveFileSelection {
   readonly container: HTMLElement;
   readonly resetKey: string | number | undefined;
   readonly value: ResolvedFileSelection;
+  readonly touch: boolean;
 }
 
 export function FileSelectionToolbar({
@@ -154,6 +155,7 @@ export function FileSelectionToolbar({
     setActiveSelection(null);
   }
   const selection = isStale ? null : (activeSelection?.value ?? null);
+  const touch = activeSelection?.touch ?? false;
 
   const readSelection = useEffectEvent(() => resolveSelection());
 
@@ -166,6 +168,7 @@ export function FileSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
+      touch,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -179,7 +182,7 @@ export function FileSelectionToolbar({
     const clear = () => setActiveSelection(null);
     const update = () => {
       const next = readSelection();
-      setActiveSelection(next ? { container, resetKey, value: next } : null);
+      setActiveSelection(next ? { container, resetKey, value: next, touch: actions.touch } : null);
     };
     const actions = observeSelectionActions({
       element: container,
