@@ -3466,6 +3466,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           NodePath.join(configDir, "settings.json"),
           '{"precomputeCompactionEnabled":false}',
         );
+        let serverListening = false;
         const h = yield* makeClaudeHarness({
           environment: { CLAUDE_CONFIG_DIR: configDir },
           backgroundCompaction: true,
@@ -3475,6 +3476,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           },
           query: {
             sessionId: sourceSessionId,
+            hasListeningServer: Effect.sync(() => serverListening),
             onForkSession: realRunner.forkSession,
             onOpen: (input, ctrl, processIndex) =>
               Effect.gen(function* () {
@@ -3579,6 +3581,9 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         yield* h.awaitTerminal(2);
         assert.isNull(yield* Fiber.join(pending));
         yield* fileSystem.writeFileString(sourcePath, `${beforeCut.join("\n")}\n`);
+        serverListening = true;
+        assert.isNull(yield* prepare);
+        serverListening = false;
         const prepared = yield* prepare;
         assert.isNotNull(prepared);
         assert.equal(yield* fileSystem.readFileString(sourcePath), `${beforeCut.join("\n")}\n`);
@@ -3691,6 +3696,12 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           sourcePath,
           `${[...beforeCut, afterCut[0]].join("\n")}\n${afterCut[1]!.slice(0, 40)}`,
         );
+        // Moving to the copy would end the agent's dev server with process 0.
+        serverListening = true;
+        const closesBefore = h.claude.closeCount();
+        assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
+        assert.equal(h.claude.closeCount(), closesBefore);
+        serverListening = false;
         const applied = yield* h.runtime.applyPreparedCompaction!(applyInput);
         assert.equal(applied?.nativeThreadRef?.nativeId, prepared.nativeThreadId);
         const retained = applied?.nativeMetadata?.claudeAttachmentBudget;
@@ -6737,11 +6748,21 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
 
   it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
     Effect.gen(function* () {
-      const h = yield* makeClaudeHarness({ promptSuggestions: true });
+      let serverListening = true;
+      const h = yield* makeClaudeHarness({
+        promptSuggestions: true,
+        query: { hasListeningServer: Effect.sync(() => serverListening) },
+      });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
-      yield* h.startTurn("Review this change.", agent);
+      yield* h.startTurn("Start the dev server.", agent);
       yield* h.finishTurn();
       assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
+
+      // Resuming in a new process would end the dev server.
+      yield* h.startTurn("Is it up?");
+      yield* h.finishTurn();
+      assert.equal(h.claude.closeCount(), 0);
+      serverListening = false;
 
       yield* h.startTurn("Run the tests.");
       const resumed = h.claude.latestOptions();
