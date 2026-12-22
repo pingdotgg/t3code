@@ -143,6 +143,7 @@ describe("FileBrowserPanel", () => {
     const startDrag = vi.fn((event: React.DragEvent, _paths: () => readonly string[]) => {
       event.preventDefault();
       event.stopPropagation();
+      return Promise.resolve();
     });
     nativeDragStart.value = startDrag;
     using _native = { [Symbol.dispose]: () => (nativeDragStart.value = null) };
@@ -158,15 +159,31 @@ describe("FileBrowserPanel", () => {
       />,
     );
     await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
-    findTreeRow("README.md")!.dispatchEvent(
-      new DragEvent("dragstart", {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        dataTransfer: new DataTransfer(),
-      }),
-    );
-    expect(startDrag.mock.calls[0]?.[1]()).toEqual(["/repo/README.md"]);
+    const select = (path: string) =>
+      findTreeRow(path)!.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          ctrlKey: true,
+          metaKey: true,
+        }),
+      );
+    select("src/");
+    select("README.md");
+    await vi.waitFor(() => expect(findTreeRow("src/")!.getAttribute("aria-selected")).toBe("true"));
+    const dragReadme = () => {
+      findTreeRow("README.md")!.dispatchEvent(
+        new DragEvent("dragstart", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          dataTransfer: new DataTransfer(),
+        }),
+      );
+      return startDrag.mock.lastCall?.[1]();
+    };
+    expect(dragReadme()).toEqual(["/repo/src", "/repo/README.md"]);
 
     const insertMentionAtEnd = vi.fn(() => true);
     const composer = makeComposerMentionDragHandlers({
@@ -195,8 +212,15 @@ describe("FileBrowserPanel", () => {
       composer.onDrop(event);
       chat.onDrop(event);
     };
+    // Wayland blurs the window at the start and reports the released pointer before the drop.
+    window.dispatchEvent(new FocusEvent("blur"));
+    window.dispatchEvent(new DragEvent("dragover"));
+    window.dispatchEvent(new PointerEvent("pointermove", { buttons: 0 }));
+    window.dispatchEvent(new DragEvent("drop"));
     dropFile();
-    expect(insertMentionAtEnd).toHaveBeenCalledExactlyOnceWith("[README.md](README.md) ");
+    expect(insertMentionAtEnd).toHaveBeenCalledExactlyOnceWith(
+      "[src](./src) [README.md](README.md) ",
+    );
     expect(addFiles).not.toHaveBeenCalled();
 
     // The drag is over once the pointer moves without a button; the next files come from outside.
@@ -204,6 +228,12 @@ describe("FileBrowserPanel", () => {
     dropFile();
     expect(insertMentionAtEnd).toHaveBeenCalledTimes(1);
     expect(addFiles).toHaveBeenCalledTimes(1);
+
+    // The first drag released its rows, so the next one takes only the row it starts on.
+    expect(dragReadme()).toEqual(["/repo/README.md"]);
+    dropFile();
+    expect(insertMentionAtEnd).toHaveBeenLastCalledWith("[README.md](README.md) ");
+    window.dispatchEvent(new PointerEvent("pointermove", { buttons: 0 }));
   });
 
   it("opens a file under a folder literally named ~ as a workspace-relative path", async () => {

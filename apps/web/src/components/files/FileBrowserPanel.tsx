@@ -397,6 +397,7 @@ export default function FileBrowserPanel({
     loadingDirectoriesRef.current = loadingDirectories;
     model.setComposition(model.getComposition());
   }, [loadingDirectories, model]);
+  const endRowDrag = () => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect());
   const search = useFileTreeSearch(model);
   // Pierre restores the unfiltered tree when a search has no matches.
   const hasNoSearchMatches = search.value.trim().length > 0 && search.matchingPaths.length === 0;
@@ -671,17 +672,22 @@ export default function FileBrowserPanel({
       }}
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => {
-        const drag = startNativeDrag && dragMention.resolveDrag(event.nativeEvent);
-        if (!drag) {
+        if (!startNativeDrag) {
           dragMention.handleDragStart(event.nativeEvent);
           return;
         }
-        trackNativeMentionDrag(drag.mention, view);
-        startNativeDrag(event, () =>
-          drag.paths.map((path) => joinHostPath(cwd, path.replace(/\/+$/, ""))),
-        );
+        const drag = dragMention.beginDrag(event.nativeEvent);
+        if (!drag) return;
+        trackNativeMentionDrag({
+          mention: drag.mention,
+          view,
+          settled: startNativeDrag(event, () =>
+            drag.paths.map((path) => joinHostPath(cwd, path.replace(/\/+$/, ""))),
+          ),
+          onEnd: endRowDrag,
+        });
       }}
-      onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
+      onDragEnd={endRowDrag}
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
       onTouchStart={stopFollowingReveal}

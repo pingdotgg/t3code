@@ -9,7 +9,10 @@ const { startDrag, getFileIcon } = vi.hoisted(() => ({
   startDrag: vi.fn(),
   getFileIcon: vi.fn(async () => "file-icon"),
 }));
-vi.mock("electron", () => ({ app: { getFileIcon } }));
+vi.mock("electron", () => ({
+  app: { getFileIcon },
+  nativeImage: { createFromBitmap: () => "transparent-icon" },
+}));
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
@@ -27,19 +30,13 @@ it.effect("only drags existing absolute paths from the host environment and app 
     const secondPath = path.join(stateDir, "second.txt");
     yield* fs.writeFileString(secondPath, "second");
     yield* fs.writeFileString(path.join(stateDir, "environment-id"), "host\n");
-    const run = (
-      environmentId: string,
-      target: string | string[],
-      platform = "darwin",
-      sender = 1,
-    ) =>
+    const run = (environmentId: string, target: string | string[], sender = 1) =>
       startFileDrag
         .handler({ environmentId, paths: [target].flat() }, { sender: { id: sender } })
         .pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
             path,
             stateDir,
-            platform,
           } as DesktopEnvironment.DesktopEnvironment["Service"]),
           Effect.provideService(ElectronWindow.ElectronWindow, {
             main: Effect.succeedSome({ webContents: { id: 1, startDrag } }),
@@ -51,14 +48,14 @@ it.effect("only drags existing absolute paths from the host environment and app 
     assert.isFalse(yield* run("host", []));
     assert.isFalse(yield* run("host", [filePath, `${secondPath}.missing`]));
     assert.isFalse(yield* run("host", [filePath, "relative.txt"]));
-    assert.isFalse(yield* run("host", filePath, "linux"));
-    assert.isFalse(yield* run("host", filePath, "darwin", 2));
+    assert.isFalse(yield* run("host", filePath, 2));
     assert.strictEqual(startDrag.mock.calls.length, 0);
     assert.isTrue(yield* run("host", filePath));
-    assert.isTrue(yield* run("host", [filePath, secondPath], "win32"));
+    getFileIcon.mockRejectedValueOnce(new Error("Failed to get file icon."));
+    assert.isTrue(yield* run("host", [filePath, secondPath]));
     assert.deepEqual(startDrag.mock.calls, [
       [{ file: filePath, files: [filePath], icon: "file-icon" }],
-      [{ file: filePath, files: [filePath, secondPath], icon: "file-icon" }],
+      [{ file: filePath, files: [filePath, secondPath], icon: "transparent-icon" }],
     ]);
     yield* fs.remove(path.join(stateDir, "environment-id"));
     assert.isFalse(yield* run("host", filePath));

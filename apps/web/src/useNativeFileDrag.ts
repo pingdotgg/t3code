@@ -1,6 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
-import { isMacPlatform, isWindowsPlatform } from "./lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { useMessages, msg } from "gt-react";
@@ -10,14 +9,16 @@ import { hostEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { useEnvironmentScope } from "./state/session";
 import { toastManager } from "./components/ui/toast";
 
-/** Starts a drag of real files on this computer; null where the desktop app cannot. */
+/**
+ * Starts a drag of real files on this computer; null where there is no desktop app to do it. The
+ * promise settles when the drag has started on macOS, and when it is over on Windows and Linux.
+ */
 export function useStartNativeFileDrag(environmentId: EnvironmentId | null | undefined) {
   const m = useMessages();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const canOperate = useEnvironmentScope(environmentId ?? null, AuthOrchestrationOperateScope);
   const enabled =
     typeof window.desktopBridge?.startFileDrag === "function" &&
-    (isMacPlatform(navigator.platform) || isWindowsPlatform(navigator.platform)) &&
     environmentId != null &&
     environmentId === hostEnvironmentId &&
     canOperate;
@@ -25,14 +26,14 @@ export function useStartNativeFileDrag(environmentId: EnvironmentId | null | und
   return (
     event: DragEvent<HTMLElement>,
     resolvePaths: () => readonly string[] | Promise<readonly string[]>,
-  ) => {
+  ): Promise<void> => {
     // Electron replaces the HTML drag with a native file drag.
     event.preventDefault();
     event.stopPropagation();
     let released = false;
     const view = event.currentTarget.ownerDocument.defaultView ?? window;
     view.addEventListener("pointerup", () => (released = true), { once: true });
-    void (async () => {
+    return (async () => {
       const paths = await resolvePaths();
       if (released) return;
       const started = await window.desktopBridge?.startFileDrag({ environmentId, paths });

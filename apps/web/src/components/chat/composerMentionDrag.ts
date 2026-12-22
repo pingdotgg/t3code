@@ -23,24 +23,43 @@ let nativeMention: string | null = null;
 
 /**
  * A native drag of explorer rows carries only files, so its mention is kept here until the drag
- * ends. No `dragend` follows such a drag; the first pointer event without a button marks the end.
+ * ends. No `dragend` follows such a drag: the pointer coming back without a button marks the end,
+ * or the window losing focus once `settled`.
  */
-export function trackNativeMentionDrag(mention: string, view: Window): void {
-  nativeMention = mention;
+export function trackNativeMentionDrag(input: {
+  readonly mention: string;
+  readonly view: Window;
+  readonly settled: Promise<void>;
+  readonly onEnd: () => void;
+}): void {
+  nativeMention = input.mention;
   const tracking = new AbortController();
   const end = () => {
     tracking.abort();
     nativeMention = null;
+    input.onEnd();
   };
-  const endWhenReleased = (event: PointerEvent) => {
-    if (event.buttons === 0) end();
+  // Wayland blurs the window as the drag starts and reports the released pointer before the drop.
+  let overWindow = false;
+  const onDrag = (event: DragEvent) => {
+    overWindow =
+      event.type === "dragover" || (event.type === "dragleave" && event.relatedTarget !== null);
   };
-  for (const target of new Set([window, view])) {
-    const options = { capture: true, signal: tracking.signal };
-    target.addEventListener("pointermove", endWhenReleased, options);
-    target.addEventListener("pointerup", endWhenReleased, options);
-    target.addEventListener("blur", end, options);
+  const onPointerMove = (event: PointerEvent) => {
+    if (event.buttons === 0 && !overWindow) end();
+  };
+  const targets = new Set([window, input.view]);
+  const options = { capture: true, signal: tracking.signal };
+  for (const target of targets) {
+    target.addEventListener("dragover", onDrag, options);
+    target.addEventListener("dragleave", onDrag, options);
+    target.addEventListener("drop", onDrag, options);
+    target.addEventListener("pointermove", onPointerMove, options);
+    target.addEventListener("pointerdown", end, options);
   }
+  void input.settled.then(() => {
+    for (const target of targets) target.addEventListener("blur", end, options);
+  });
 }
 
 const isNativeMentionDrag = (types: ReadonlyArray<string>): boolean =>

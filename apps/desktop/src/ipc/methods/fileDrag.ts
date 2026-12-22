@@ -10,13 +10,15 @@ import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
 import { getHostEnvironmentId } from "./localEnvironment.ts";
 
+const transparentIcon = () =>
+  Electron.nativeImage.createFromBitmap(Buffer.alloc(32 * 32 * 4), { width: 32, height: 32 });
+
 export const startFileDrag = makeIpcMethod({
   channel: IpcChannels.START_FILE_DRAG_CHANNEL,
   payload: Schema.Struct({ environmentId: Schema.String, paths: Schema.Array(Schema.String) }),
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.fileDrag.start")(function* (input, event) {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    if (environment.platform !== "darwin" && environment.platform !== "win32") return false;
     const [file] = input.paths;
     if (file === undefined) return false;
     if (!input.paths.every((path) => environment.path.isAbsolute(path))) return false;
@@ -30,7 +32,10 @@ export const startFileDrag = makeIpcMethod({
     }
     return yield* Effect.promise(async () => {
       try {
-        const icon = await Electron.app.getFileIcon(file, { size: "normal" });
+        // Linux has no icon for folders and many file types, and an empty icon starts no drag there.
+        const icon = await Electron.app
+          .getFileIcon(file, { size: "normal" })
+          .catch(() => transparentIcon());
         window.value.webContents.startDrag({ file, files: [...input.paths], icon });
         return true;
       } catch {

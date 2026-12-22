@@ -24,7 +24,8 @@ interface FileTreeDrag {
 }
 
 export interface FileTreeDragMentionController {
-  resolveDrag(event: Pick<FileTreeDragStartEvent, "composedPath">): FileTreeDrag | null;
+  /** Marks the dragged rows until `handleDragEnd`; null when the drag did not start on a row. */
+  beginDrag(event: Pick<FileTreeDragStartEvent, "composedPath">): FileTreeDrag | null;
   isDragInProgress(): boolean;
   handleSelectionChange(selectedPaths: ReadonlyArray<string>): void;
   handleDragStart(event: FileTreeDragStartEvent): void;
@@ -44,9 +45,7 @@ export function createFileTreeDragMentionController(
 ): FileTreeDragMentionController {
   let selection: ReadonlyArray<string> = [];
   let draggedPaths: ReadonlyArray<string> = [];
-  const resolveDrag = (
-    event: Pick<FileTreeDragStartEvent, "composedPath">,
-  ): FileTreeDrag | null => {
+  const beginDrag = (event: Pick<FileTreeDragStartEvent, "composedPath">): FileTreeDrag | null => {
     // Require a tree-row origin; text/plain fallback would misclassify selected panel text as a mention.
     let itemPath: string | null = null;
     for (const node of event.composedPath()) {
@@ -67,23 +66,26 @@ export function createFileTreeDragMentionController(
         );
       })
       .filter((mention): mention is string => mention !== null);
-    return mentions.length === 0 ? null : { paths, mention: mentions.join(" ") };
+    if (mentions.length === 0) {
+      return null;
+    }
+    draggedPaths = paths;
+    return { paths, mention: mentions.join(" ") };
   };
   return {
     isDragInProgress: () => draggedPaths.length > 0,
     handleSelectionChange(selectedPaths) {
       selection = selectedPaths;
     },
-    resolveDrag,
+    beginDrag,
     handleDragStart(event) {
       if (event.dataTransfer === null) {
         return;
       }
-      const drag = resolveDrag(event);
+      const drag = beginDrag(event);
       if (drag === null) {
         return;
       }
-      draggedPaths = drag.paths;
       event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, drag.mention);
     },
     handleDragEnd(deselect) {
