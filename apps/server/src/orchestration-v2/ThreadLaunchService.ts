@@ -29,6 +29,7 @@ import {
   type ScheduledTaskId,
   type GitCommandError,
   TaskFolderError,
+  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -51,6 +52,7 @@ import * as Stream from "effect/Stream";
 import {
   branchNameFromTitle,
   buildTemporaryWorktreeBranchName,
+  fallbackBranchNameFromText,
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
@@ -783,10 +785,22 @@ const make = Effect.gen(function* () {
             ...(message.context ? { context: message.context } : {}),
             modelSelection,
             projectId: input.projectId,
-            responseTimeout: BRANCH_NAME_TIMEOUT,
           });
         },
       );
+      const fallbackBranchNameFor = (message: ThreadLaunchInitialMessage) =>
+        serverSettings.getSettings.pipe(
+          Effect.map((settings) => {
+            const { branchNamingMode, branchNamePrefix, branchNameInstructions } =
+              resolveProjectSettings(settings, input.projectId).settings;
+            return fallbackBranchNameFromText(message.text, {
+              mode: branchNamingMode,
+              prefix: branchNamePrefix,
+              instructions: branchNameInstructions,
+            });
+          }),
+          Effect.orElseSucceed(() => null),
+        );
 
       const requestedBranch = input.workspaceStrategy.branch;
       const generatedTemporaryBranch =
@@ -1102,10 +1116,41 @@ const make = Effect.gen(function* () {
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
-        const generatedName =
+        // The timeout starts once the checkout exists: until then a slow name costs nothing, and
+        // creating a large worktree can take far longer than a cold provider CLI.
+        const generatedName = (
           branchName === null
             ? generateBranchNameFor(worktreeCwd, initialMessage)
-            : Fiber.join(branchName);
+            : Fiber.join(branchName)
+        ).pipe(
+          Effect.timeoutOrElse({
+            duration: BRANCH_NAME_TIMEOUT,
+            orElse: () =>
+              stopBranchName.pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateBranchName",
+                      detail: `Timed out after ${BRANCH_NAME_TIMEOUT}.`,
+                    }),
+                  ),
+                ),
+              ),
+          }),
+          Effect.catch((error) =>
+            fallbackBranchNameFor(initialMessage).pipe(
+              Effect.flatMap((fallback) =>
+                fallback === null
+                  ? Effect.fail(error)
+                  : Effect.logWarning("Branch name generation failed; using a fallback name", {
+                      threadId,
+                      fallback,
+                      cause: error,
+                    }).pipe(Effect.as({ branch: fallback })),
+              ),
+            ),
+          ),
+        );
         branchRename = yield* generatedName.pipe(
           Effect.flatMap(({ branch: newBranch }) =>
             Effect.gen(function* () {

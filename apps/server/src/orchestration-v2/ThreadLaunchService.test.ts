@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -1056,4 +1057,61 @@ it.live(
         }).pipe(Effect.provide(layerTaskFolders));
       }),
     ),
+);
+
+it.live("names a worktree branch from the request when generating one fails", () =>
+  withGitRepo("launch-branch-fallback-", ({ repo, git }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      generateBranchName: () =>
+        Effect.fail(new TextGenerationError({ operation: "generateBranchName", detail: "Down" })),
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:branch-fallback",
+          thread: "thread:branch-fallback",
+          message: "[from: coordinator | role: owner]\nFix the parser",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.runs[0]?.status, "starting");
+      assert.equal(settled.thread.branch, "t3/fix-the-parser");
+      assert.include(yield* git.listLocalBranchNames(repo), "t3/fix-the-parser");
+      assert.isFalse(settled.turnItems.some((item) => item.type === "system_notice"));
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.live("tells the thread when no branch name can be generated or derived", () =>
+  withGitRepo("launch-branch-unnamed-", ({ repo }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      serverSettings: { branchNamingMode: "custom", branchNameInstructions: "Use ABC-<n>." },
+      generateBranchName: () =>
+        Effect.fail(new TextGenerationError({ operation: "generateBranchName", detail: "Down" })),
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:branch-unnamed",
+          thread: "thread:branch-unnamed",
+          message: "Fix the parser",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.runs[0]?.status, "starting");
+      // Custom naming drops the t3/ prefix from the temporary branch.
+      assert.match(settled.thread.branch!, /^[0-9a-f]{8}$/);
+      const notice = settled.turnItems.find((item) => item.type === "system_notice");
+      assert.include(
+        notice?.type === "system_notice" ? notice.message : "",
+        "Text generation failed in generateBranchName: Down",
+      );
+    }).pipe(Effect.provide(fixture.layer));
+  }),
 );
