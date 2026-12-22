@@ -1883,6 +1883,98 @@ it.effect("an answered question reads only the parent's queued runs", () => {
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layer))));
 });
 
+it.effect("ending a wait on a delegated task does not read the parent's old messages", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const parentThreadId = ThreadId.make("thread:ended-wait-parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-ended-wait-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:ended-wait"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-ended-wait-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:ended-wait-parent"),
+      text: "Delegate the proof",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-ended-wait-task"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Capture the proof",
+      completionWake: "settled_only",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    // A message of a long-finished run; reading it fails, so a bounded upgrade never does.
+    yield* sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+      VALUES ('obsolete-message', ${parentThreadId}, 'old-run', 'assistant', 0,
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    const readTask = projections
+      .getThreadRecords(parentThreadId, ["subagents"])
+      .pipe(Effect.map(({ subagents }) => subagents[0]!));
+    const endWait = (id: string) =>
+      Effect.gen(function* () {
+        yield* orchestrator.dispatch({
+          type: "delegated_task.wake-policy",
+          commandId: CommandId.make(id),
+          parentThreadId,
+          taskId: (yield* readTask).id,
+          completionWake: "always",
+        });
+        return yield* readTask;
+      });
+    const running = yield* endWait("end-wait-running-task");
+    assert.equal(running.completionWake, "always");
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:ended-wait-task-completed"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          runId: parentRun.id,
+          occurredAt: now,
+          payload: {
+            ...running,
+            completionWake: "settled_only",
+            status: "completed",
+            result: "Proof",
+            completedAt: now,
+          },
+        },
+      ],
+    });
+    const finished = yield* endWait("end-wait-finished-task");
+    assert.equal(finished.completionDelivery?.state, "claimed");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "preserves distinct provider-thread records when importing the same native session after deletion",
   () =>
