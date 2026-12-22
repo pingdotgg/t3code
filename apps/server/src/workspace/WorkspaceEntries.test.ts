@@ -87,7 +87,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const platform = yield* HostProcess.Platform;
         yield* writeTextFile(cwd, "tracked.txt");
         yield* git(cwd, ["add", "tracked.txt"]);
-        yield* writeTextFile(cwd, ".gitignore", "node_modules/\n.env\ntracked.txt\n");
+        yield* writeTextFile(cwd, ".gitignore", "node_modules/\n.env\ntracked.txt\n*.log\n");
         yield* writeTextFile(cwd, ".env", "secret=value");
         if (platform !== "win32") yield* writeTextFile(cwd, ":(draft).md");
         yield* writeTextFile(cwd, "node_modules/pkg/index.js");
@@ -103,6 +103,15 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         // A nested clone that isn't a submodule keeps the outer repository's ignore rules.
         yield* git(cwd, ["init", "node_modules/pkg"]);
         yield* git(cwd, ["init", "sub/dist"]);
+        yield* writeTextFile(cwd, "nested/app/[id]/page.tsx");
+        yield* git(cwd, ["add", "nested/app/[id]/page.tsx"]);
+        yield* git(cwd, ["init", "nested"]);
+        yield* writeTextFile(cwd, "nested/.gitignore", "*.tmp\n");
+        yield* writeTextFile(cwd, "nested/bracket[1].tmp");
+        yield* writeTextFile(cwd, "nested/app/[id]/debug.log");
+        yield* git(cwd, ["init", "nested/[glob]"]);
+        yield* writeTextFile(cwd, "nested/[glob]/drop.tmp");
+        yield* writeTextFile(cwd, "nested/[glob]/keep.ts");
 
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const root = yield* workspaceEntries.list({ cwd, directoryPath: "" });
@@ -137,6 +146,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           entries: [{ path: "sub/dist/out.js", kind: "file", ignored: true }],
           truncated: false,
         });
+        expect((yield* workspaceEntries.list({ cwd, directoryPath: "nested" })).entries).toEqual(
+          expect.arrayContaining([
+            { path: "nested/bracket[1].tmp", kind: "file", ignored: true },
+            { path: "nested/app", kind: "directory" },
+          ]),
+        );
+        expect(
+          (yield* workspaceEntries.list({ cwd, directoryPath: "nested/app/[id]" })).entries,
+        ).toEqual([
+          { path: "nested/app/[id]/debug.log", kind: "file", ignored: true },
+          { path: "nested/app/[id]/page.tsx", kind: "file" },
+        ]);
+        expect(
+          (yield* workspaceEntries.list({ cwd, directoryPath: "nested/[glob]" })).entries,
+        ).toEqual([
+          { path: "nested/[glob]/drop.tmp", kind: "file", ignored: true },
+          { path: "nested/[glob]/keep.ts", kind: "file" },
+        ]);
         expect(yield* workspaceEntries.list({ cwd, directoryPath: "empty" })).toEqual({
           entries: [],
           truncated: false,

@@ -619,12 +619,13 @@ export const make = Effect.gen(function* () {
         let gitPrefix = "";
         // stdin avoids argument limits; ignore classification is optional without git/repositories.
         // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
-        const checkIgnore = (paths: ReadonlyArray<string>) =>
+        const checkIgnoreArgs = ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"];
+        const checkIgnore = (paths: ReadonlyArray<string>, noIndex = false) =>
           vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
-              args: ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
+              args: noIndex ? [...checkIgnoreArgs, "--no-index"] : checkIgnoreArgs,
               cwd: path.join(normalizedCwd, gitRoot),
               stdin: `${paths.map((entryPath) => `./${entryPath.slice(gitPrefix.length)}`).join("\0")}\0`,
               allowNonZeroExit: true,
@@ -656,11 +657,18 @@ export const make = Effect.gen(function* () {
         // check-ignore reads each path as a glob pathspec when it looks for tracked files, so
         // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
         const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
+        const inNestedClone = nestedGitRoots.some(
+          (root) => root !== gitRoot && root.startsWith(gitPrefix),
+        );
         const ignored = new Set<string>();
         let plainPaths: string[] = [];
+        const nestedGlobPaths: string[] = [];
         let plainFileCount = 0;
         for (const entry of entries) {
-          if (isGlobPath(entry.path)) continue;
+          if (isGlobPath(entry.path)) {
+            if (inNestedClone) nestedGlobPaths.push(entry.path);
+            continue;
+          }
           plainPaths.push(entry.path);
           if (entry.kind === "file") plainFileCount++;
         }
@@ -685,19 +693,26 @@ export const make = Effect.gen(function* () {
             plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
           }
         }
-        for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
-          const result = yield* checkIgnore(
-            plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
-          );
-          if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
-          for (const ignoredPath of result.stdout.split("\0")) {
-            ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+        // status stops at nested clones, so check their glob paths with --no-index instead.
+        for (const [paths, noIndex] of [
+          [plainPaths, false],
+          [nestedGlobPaths, true],
+        ] as const) {
+          for (let offset = 0; offset < paths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
+            const result = yield* checkIgnore(
+              paths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
+              noIndex,
+            );
+            if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
+            for (const ignoredPath of result.stdout.split("\0")) {
+              ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+            }
           }
         }
         // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
         const globBatches: Array<Array<string>> = [];
         let batchLength = Infinity;
-        for (const entry of entries) {
+        for (const entry of inNestedClone ? [] : entries) {
           if (!isGlobPath(entry.path)) continue;
           const gitPath = entry.path.slice(gitPrefix.length);
           if (batchLength + gitPath.length > 16_000) {
