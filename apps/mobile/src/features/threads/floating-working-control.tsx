@@ -87,7 +87,8 @@ export function FloatingWorkingControl(props: {
   const actions: ReadonlyArray<FloatingStatusAction> =
     props.status?.kind === "goal"
       ? props.status.actions
-      : props.status?.kind === "stop" && props.status.action !== null
+      : (props.status?.kind === "stop" || props.status?.kind === "connection") &&
+          props.status.action
         ? [props.status.action]
         : [];
   const [agentsWidth, setAgentsWidth] = useState(0);
@@ -98,14 +99,17 @@ export function FloatingWorkingControl(props: {
   const hasAgents = agents !== null;
   // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
   const reservedWidth = props.showScrollToEnd ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
-  const availableLabelWidth = Math.max(
+  const availableStatusWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
       reservedWidth -
-      (actions.length > 0 ? actionWidth : 0) -
       (hasQueue ? queueWidth : 0) -
       (hasAgents ? agentsWidth : 0) -
       (hasPreview ? previewWidth : 0),
+  );
+  const availableLabelWidth = Math.max(
+    0,
+    availableStatusWidth - (actions.length > 0 ? actionWidth : 0),
   );
   const labelWidth = Math.max(
     0,
@@ -172,6 +176,7 @@ export function FloatingWorkingControl(props: {
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
     props.status?.kind === "child-input" ||
+    props.status?.kind === "question" ||
     props.status?.kind === "goal";
   const capsuleInteractive =
     statusInteractive ||
@@ -238,6 +243,11 @@ export function FloatingWorkingControl(props: {
                 accessibilityState={{ disabled: action.disabled }}
                 disabled={action.disabled}
                 onPress={action.onPress}
+                style={
+                  props.status?.kind === "connection"
+                    ? { maxWidth: Math.max(CONTROL_HEIGHT, availableStatusWidth * 0.6) }
+                    : undefined
+                }
                 className={`h-11 items-center justify-center px-3 active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
               >
                 <Text className="font-t3-medium text-xs text-foreground" numberOfLines={1}>
@@ -421,17 +431,24 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
-  if (props.status.kind === "child-input") {
+  if (props.status.kind === "child-input" || props.status.kind === "question") {
+    const status = props.status;
+    const disabled = status.kind === "question" && status.disabled;
     return (
       <StatusLabelRow
-        key="child-input"
-        accessibilityLabel={props.status.accessibilityLabel}
+        key={status.kind}
+        accessibilityLabel={status.kind === "question" ? status.label : status.accessibilityLabel}
+        disabled={disabled}
         accessibilityRole="button"
         className="gap-2"
         onLayout={props.onLayout}
         onPress={props.status.onPress}
       >
-        <SymbolView name="text.bubble" size={13} tintColorClassName="accent-foreground" />
+        <SymbolView
+          name={status.kind === "question" ? "questionmark.bubble" : "text.bubble"}
+          size={13}
+          tintColorClassName="accent-foreground"
+        />
         <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
           {props.status.label}
         </Text>
@@ -547,6 +564,7 @@ function FloatingStatusLabel(props: {
 
 function StatusLabelRow(props: {
   readonly animated?: boolean;
+  readonly disabled?: boolean;
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
   readonly accessibilityRole?: "button";
@@ -569,7 +587,9 @@ function StatusLabelRow(props: {
           accessibilityLabel={props.accessibilityLabel}
           accessibilityHint={props.accessibilityHint}
           accessibilityRole={props.accessibilityRole}
-          className={`${rowClassName} active:opacity-70`}
+          accessibilityState={{ disabled: props.disabled }}
+          disabled={props.disabled}
+          className={`${rowClassName} active:opacity-70 ${props.disabled ? "opacity-60" : ""}`}
           onPress={props.onPress}
         >
           {props.children}
