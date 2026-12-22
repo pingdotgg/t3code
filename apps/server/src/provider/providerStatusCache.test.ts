@@ -45,6 +45,8 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         },
       ],
       message: "Cached message",
+      // Codex lists no modes until its check, so these must not restrict the hydrated provider.
+      supportedRuntimeModes: ["approval-required"],
       skills: [
         {
           name: "github:gh-fix-ci",
@@ -100,5 +102,16 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         message: cachedCodex.message,
       },
     );
+  });
+
+  it("keeps the cached runtime modes over the ones a driver assumes before its check", () => {
+    const fx = ProviderDriverKind.make("fx");
+    const hydrated = hydrateCachedProvider({
+      cachedProvider: makeProvider(fx, { supportedRuntimeModes: ["approval-required", "auto"] }),
+      fallbackProvider: makeProvider(fx, {
+        supportedRuntimeModes: ["approval-required", "auto", "full-access"],
+      }),
+    });
+    assert.deepStrictEqual(hydrated.supportedRuntimeModes, ["approval-required", "auto"]);
   });
 });
