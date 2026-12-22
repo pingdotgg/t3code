@@ -9,6 +9,7 @@ import {
   type ThreadLimitShares,
   UsageReadError,
 } from "@t3tools/contracts";
+import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 import { sumTurnTokens } from "@t3tools/shared/turnTokens";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,8 @@ const RESET_TOLERANCE_MS = 10 * 60_000;
 // Clients read the answer again after every turn, and a few threads have thousands of them.
 const LISTED_TURNS = 500;
 const PROMPT_LENGTH = 300;
+// A provider can still be saving its last messages when a turn is stopped.
+const SAVED_AFTER_MS = 60_000;
 
 export interface AccountRun {
   readonly id: string;
@@ -49,6 +52,10 @@ export interface AccountRun {
   readonly model: string;
   readonly tokens: Tokens | null;
   readonly limits: readonly OrchestrationV2UsageLimits[];
+}
+
+interface StoredRun extends AccountRun {
+  readonly providerThreadId: string | null;
 }
 
 interface Cost {
@@ -270,6 +277,27 @@ function tokensPerPercent(
   };
 }
 
+function recordedTokens(records: readonly UsageRecord[]): Tokens | null {
+  if (records.length === 0) return null;
+  const sum = (count: (totals: UsageRecord["totals"]) => number) =>
+    records.reduce((total, { totals }) => total + count(totals), 0);
+  const cachedInputTokens = sum((totals) => totals.cachedInputTokens);
+  const cacheCreationTokens = sum((totals) => totals.cacheCreationTokens);
+  const inputTokens =
+    sum((totals) => totals.uncachedInputTokens) + cachedInputTokens + cacheCreationTokens;
+  const outputTokens = sum((totals) => totals.outputTokens);
+  return {
+    status: "complete",
+    inputTokens,
+    cachedInputTokens,
+    cacheCreationTokens,
+    outputTokens,
+    reasoningTokens: sum((totals) => totals.reasoningTokens),
+    totalTokens: inputTokens + outputTokens,
+    models: [...new Set(records.map(({ model }) => model))],
+  };
+}
+
 const decodeUsage = Schema.decodeUnknownEffect(
   Schema.NullOr(Schema.fromJsonString(OrchestrationV2DelegatedTaskUsage)),
 );
@@ -333,6 +361,7 @@ export const make = Effect.gen(function* () {
       readonly instanceId: string;
       readonly ordinal: number;
       readonly messageId: string;
+      readonly providerThreadId: string | null;
       readonly startedAt: string;
       readonly completedAt: string | null;
       readonly model: string;
@@ -342,6 +371,7 @@ export const make = Effect.gen(function* () {
       SELECT run.run_id AS id, run.thread_id AS threadId, run.provider_instance_id AS instanceId,
         run.ordinal AS ordinal,
         json_extract(run.payload_json, '$.userMessageId') AS messageId,
+        run.provider_thread_id AS providerThreadId,
         json_extract(run.payload_json, '$.startedAt') AS startedAt, run.completed_at AS completedAt,
         json_extract(run.payload_json, '$.modelSelection.model') AS model,
         json_extract(run.payload_json, '$.usage') AS usage,
@@ -362,14 +392,70 @@ export const make = Effect.gen(function* () {
           instanceId: row.instanceId,
           ordinal: row.ordinal,
           messageId: row.messageId,
+          providerThreadId: row.providerThreadId,
           startedAt: Date.parse(row.startedAt),
           completedAt: row.completedAt === null ? null : Date.parse(row.completedAt),
           model: row.model,
           tokens: recorded?.tokens ?? null,
           limits: recordedLimits(yield* decodeLimits(row.start), recorded),
-        } satisfies AccountRun;
+        } satisfies StoredRun;
       }),
     );
+  });
+
+  // What a finished turn used does not change, so each one is looked up once.
+  const recovered = new Map<string, Tokens | null>();
+
+  /**
+   * A turn that was cut off, or ran before T3 Code kept counts, has no count of its own. The
+   * provider's session file still holds its messages, and without them everything that happened
+   * on the account meanwhile would be unusable too.
+   */
+  const recoverTokens = Effect.fn("ThreadLimitShares.recoverTokens")(function* (
+    threadId: ThreadId,
+    runs: readonly StoredRun[],
+  ) {
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const firstReading = runs
+      .flatMap((run) => run.limits)
+      .reduce((first, { checkedAt }) => Math.min(first, Date.parse(checkedAt)), Infinity);
+    const unread = runs
+      .filter(
+        (run) =>
+          run.completedAt !== null &&
+          run.tokens?.status !== "complete" &&
+          (run.threadId === threadId || run.completedAt > firstReading) &&
+          !recovered.has(run.id),
+      )
+      .sort((a, b) => a.startedAt - b.startedAt);
+    if (unread.length === 0) return recovered;
+    const sessions = new Map(
+      (yield* sql<{ readonly id: string; readonly sessionId: string | null }>`
+        SELECT provider_thread_id AS id,
+          json_extract(payload_json, '$.nativeThreadRef.nativeId') AS sessionId
+        FROM orchestration_v2_projection_provider_threads
+        WHERE provider_thread_id IN ${sql.in([
+          ...new Set(unread.flatMap((run) => run.providerThreadId ?? [])),
+        ])}
+      `).map((row) => [row.id, row.sessionId]),
+    );
+    const waiting = Map.groupBy(unread, (run) => sessions.get(run.providerThreadId ?? "") ?? "");
+    waiting.delete("");
+    const records =
+      waiting.size === 0
+        ? []
+        : yield* usage.readSessions(new Set(waiting.keys()), unread[0]!.startedAt);
+    const found = new Map(unread.map((run) => [run.id, [] as UsageRecord[]]));
+    for (const record of records) {
+      const queue = waiting.get(record.sessionId)!;
+      while (queue.length > 0 && queue[0]!.completedAt! < record.timestampMs) queue.shift();
+      const run = queue[0];
+      if (run !== undefined && run.startedAt <= record.timestampMs) found.get(run.id)!.push(record);
+    }
+    const read = new Map(unread.map((run) => [run.id, recordedTokens(found.get(run.id)!)]));
+    for (const run of unread)
+      if (run.completedAt! < now - SAVED_AFTER_MS) recovered.set(run.id, read.get(run.id)!);
+    return new Map([...recovered, ...read]);
   });
 
   const withPrompts = Effect.fn("ThreadLimitShares.withPrompts")(function* (
@@ -432,8 +518,14 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       );
+      const saved = yield* recoverTokens(threadId, runs);
       return yield* withPrompts(
-        estimateLimitShares({ threadId, runs, accounts: [...accounts.values()], rates }),
+        estimateLimitShares({
+          threadId,
+          runs: runs.map((run) => ({ ...run, tokens: saved.get(run.id) ?? run.tokens })),
+          accounts: [...accounts.values()],
+          rates,
+        }),
       );
     },
     Effect.mapError(

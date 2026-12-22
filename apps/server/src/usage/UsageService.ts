@@ -51,6 +51,7 @@ import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
+  mergeUsageCopies,
   preAggregateFileRecords,
   resolveModelAliases,
   usageTimestampFilter,
@@ -332,6 +333,11 @@ export class UsageService extends Context.Service<
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
     readonly readRates: Effect.Effect<RateTable>;
+    /** What these provider sessions used since then, message by message, oldest first. */
+    readonly readSessions: (
+      sessionIds: ReadonlySet<string>,
+      sinceMs: number,
+    ) => Effect.Effect<ReadonlyArray<UsageRecord>, UsageReadError>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -1853,6 +1859,11 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  const retentionCutoff = (settings: ServerSettingsValue, nowMs: number) =>
+    settings.usageHistoryRetentionDays === "unlimited"
+      ? 0
+      : Math.max(0, nowMs - settings.usageHistoryRetentionDays * 24 * 60 * 60 * 1000);
+
   const scanSummary = Effect.fn("UsageService.scanSummary")(function* (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
@@ -1961,10 +1972,7 @@ export const make = Effect.gen(function* () {
     const windowStartMs =
       (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS;
 
-    const retentionCutoffMs =
-      settings.usageHistoryRetentionDays === "unlimited"
-        ? 0
-        : Math.max(0, startedAtMs - settings.usageHistoryRetentionDays * 24 * 60 * 60 * 1000);
+    const retentionCutoffMs = retentionCutoff(settings, startedAtMs);
 
     const inWindow = usageTimestampFilter({ ...input, ...hourlyWindow });
     const windowEndMs =
@@ -2671,7 +2679,41 @@ export const make = Effect.gen(function* () {
 
   const readRates = ensureRates(false).pipe(Effect.map(() => rates));
 
-  return { readSummary, refreshRates, readRates, awaitPersisted } as const;
+  const readSessions = Effect.fn("UsageService.readSessions")(function* (
+    sessionIds: ReadonlySet<string>,
+    sinceMs: number,
+  ) {
+    yield* ensureScanCacheLoaded;
+    const settings = yield* readSettings;
+    const { dirs } = yield* resolveTranscriptDirs(
+      settings,
+      retentionCutoff(settings, yield* Clock.currentTimeMillis),
+      false,
+    ).pipe(Effect.provideContext(readerContext));
+    yield* Effect.forEach(dirs, (dir) => scanTranscriptDir(dir, sinceMs, false), {
+      concurrency: TRANSCRIPT_DIR_CONCURRENCY,
+      discard: true,
+    });
+    yield* schedulePersist;
+    const found: UsageRecord[] = [];
+    const copies = new Map<string | number, number>();
+    // The saved files also hold sessions whose transcript the provider has since deleted.
+    for (const entry of fileCache.values()) {
+      if (!getFileMeta(entry).sessionIds.some((id) => sessionIds.has(id))) continue;
+      for (const record of [...entry.records, ...entry.tailRecords]) {
+        if (record.timestampMs < sinceMs || !sessionIds.has(record.sessionId)) continue;
+        // One session can be saved in several files, with the same message in each.
+        const key =
+          record.dedupeKey === null ? found.length : `${record.sessionId}\0${record.dedupeKey}`;
+        const copy = copies.get(key);
+        if (copy === undefined) copies.set(key, found.push(record) - 1);
+        else found[copy] = mergeUsageCopies(found[copy]!, record);
+      }
+    }
+    return found.sort((a, b) => a.timestampMs - b.timestampMs);
+  });
+
+  return { readSummary, refreshRates, readRates, readSessions, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
