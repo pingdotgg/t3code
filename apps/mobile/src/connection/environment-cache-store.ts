@@ -3,6 +3,7 @@ import {
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   decodeStoredThreadSnapshot,
   Persistence,
+  makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -32,7 +33,6 @@ const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollId
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
-const MAX_DECODED_SERVER_CONFIGS = 8;
 
 const StoredServerConfig = Schema.Struct({
   schemaVersion: Schema.Literal(SERVER_CONFIG_CACHE_SCHEMA_VERSION),
@@ -85,49 +85,6 @@ function makeStoredServerConfigEncoder() {
       config: { ...stored.config, providers },
     });
   });
-}
-
-// Home hydration and every connect load the same record, so its last decode is kept while the
-// stored text is unchanged. SQLite stays authoritative: callers pass the row they just read.
-function makeStoredServerConfigDecoder() {
-  const decoded = new Map<
-    EnvironmentId,
-    { readonly raw: string; readonly stored: typeof StoredServerConfig.Type }
-  >();
-  const retain = (
-    environmentId: EnvironmentId,
-    raw: string,
-    stored: typeof StoredServerConfig.Type,
-  ) => {
-    decoded.delete(environmentId);
-    decoded.set(environmentId, { raw, stored });
-    if (decoded.size <= MAX_DECODED_SERVER_CONFIGS) return;
-    for (const leastRecent of decoded.keys()) {
-      decoded.delete(leastRecent);
-      return;
-    }
-  };
-  return {
-    decode: (environmentId: EnvironmentId, raw: string) =>
-      Effect.suspend(() => {
-        const previous = decoded.get(environmentId);
-        if (previous?.raw === raw) {
-          retain(environmentId, raw, previous.stored);
-          return Effect.succeed(previous.stored);
-        }
-        decoded.delete(environmentId);
-        return decodeStoredServerConfig(raw).pipe(
-          Effect.tap((stored) =>
-            Effect.sync(() => {
-              if (stored.environmentId === environmentId) retain(environmentId, raw, stored);
-            }),
-          ),
-        );
-      }),
-    forget: (environmentId: EnvironmentId) => {
-      decoded.delete(environmentId);
-    },
-  };
 }
 
 type CacheOperation = Persistence.ConnectionPersistenceError["operation"];
@@ -188,7 +145,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     yieldToHost: yieldToScrollIdle,
   });
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
-  const serverConfigDecoder = makeStoredServerConfigDecoder();
+  const serverConfigReuse = makeServerConfigReuse();
   const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
     format: "compact",
     yieldToHost: yieldToScrollIdle,
@@ -328,16 +285,16 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         kind: "server-config",
         cacheKey: "config",
         operation: "load-server-config",
-        decode: (raw) => serverConfigDecoder.decode(environmentId, raw),
-        select: (stored) =>
-          stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
-      }).pipe(
-        Effect.tap((config) =>
-          Effect.sync(() => {
-            if (Option.isNone(config)) serverConfigDecoder.forget(environmentId);
-          }),
-        ),
-      ),
+        decode: (raw) =>
+          serverConfigReuse.load(environmentId, raw, (text) =>
+            decodeStoredServerConfig(text).pipe(
+              Effect.map((stored) =>
+                stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
+              ),
+            ),
+          ),
+        select: (config) => config,
+      }),
     ),
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
       function* (environmentId, config) {
@@ -357,7 +314,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
             payload,
           )
           .pipe(Effect.mapError(mapDatabaseError("save-server-config")));
-        serverConfigDecoder.forget(environmentId);
+        serverConfigReuse.forget(environmentId);
       },
     ),
     loadVcsRefs: Effect.fn("MobileEnvironmentCache.loadVcsRefs")((environmentId, cwd) =>
@@ -401,7 +358,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
-      serverConfigDecoder.forget(environmentId);
+      serverConfigReuse.forget(environmentId);
       return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),
