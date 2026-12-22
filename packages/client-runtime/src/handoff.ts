@@ -140,12 +140,12 @@ function runEndedUnsuccessfully(status: OrchestrationV2Run["status"] | undefined
 }
 
 function resolveHandoffRun(
-  runs: ReadonlyArray<OrchestrationV2Run>,
-  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  projection: ThreadStructure | undefined,
   item: Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
   handoff: OrchestrationV2ContextHandoff | undefined,
 ) {
-  if (handoff?.delivery && handoff.delivery.status !== "pending") return undefined;
+  if (!projection || (handoff?.delivery && handoff.delivery.status !== "pending")) return undefined;
+  const { runs, messages } = projection;
   const runId = handoff?.delivery?.runId ?? item.runId ?? handoff?.targetRunId;
   const target = runs.find((run) => run.id === runId);
   if (
@@ -169,7 +169,7 @@ function resolveHandoffRun(
     }
     // A fresh session moves the thread to a new provider thread, so nothing carries it any more.
     // Like the server's context boundary, one cancelled before it started changes nothing.
-    if (run.freshContext && !isScheduledRun(run, messages) && !cancelledBeforeStart(run)) {
+    if (run.freshContext && !cancelledBeforeStart(run) && !isScheduledRun(run, projection)) {
       return null;
     }
     if (
@@ -202,12 +202,23 @@ const cancelledBeforeStart = (run: OrchestrationV2Run) =>
   run.startedAt === null &&
   run.restartContinuationOfRunId === undefined;
 
-// A schedule's fresh run is a side conversation; the thread's own session continues past it.
-function isScheduledRun(
-  run: OrchestrationV2Run,
-  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
-) {
-  return runMessage(run, messages)?.scheduledTaskId !== undefined;
+// A steering restart replaces userMessageId. Like the server's context boundary, prefer the
+// run's original prompt, falling back to the current message when the prompt is off the page.
+function isScheduledRun(run: OrchestrationV2Run, { visibleTurnItems, messages }: ThreadStructure) {
+  let first: Extract<OrchestrationV2TurnItem, { type: "user_message" }> | undefined;
+  let byMessage: boolean | undefined;
+  for (const { item } of visibleTurnItems) {
+    if (item.type !== "user_message") continue;
+    const startsRun = item.inputIntent === "turn_start" || item.inputIntent === "queued_turn";
+    if (startsRun && item.runId === run.id && (!first || item.ordinal < first.ordinal)) {
+      first = item;
+    }
+    if (item.messageId === run.userMessageId) {
+      byMessage ??= startsRun && item.scheduledTaskId !== undefined;
+    }
+  }
+  if (first) return first.scheduledTaskId !== undefined;
+  return byMessage ?? runMessage(run, messages)?.scheduledTaskId !== undefined;
 }
 
 export function makeContextHandoffRowAtom(input: {
@@ -225,12 +236,7 @@ export function makeContextHandoffRowAtom(input: {
       (entry) => entry.instanceId === endpoints.to.instanceId,
     );
     const handoff = projection?.contextHandoffs.find((entry) => entry.id === item.contextHandoffId);
-    const targetRun = resolveHandoffRun(
-      projection?.runs ?? [],
-      projection?.messages ?? [],
-      item,
-      handoff,
-    );
+    const targetRun = resolveHandoffRun(projection, item, handoff);
     return {
       endpoints,
       ...deriveContextHandoffPresentation({

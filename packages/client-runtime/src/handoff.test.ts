@@ -5,6 +5,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -12,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { mSource } from "gt-i18n";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import {
   makeContextHandoffRowAtom,
   resolveModelSwitchChange,
@@ -156,11 +157,21 @@ describe("context handoff presentation", () => {
     const update = (
       runs: ReadonlyArray<OrchestrationV2Run>,
       delivery?: OrchestrationV2ContextHandoff["delivery"],
-      messages: OrchestrationV2ThreadProjection["messages"] = [],
+      prompts: OrchestrationV2ThreadProjection["visibleTurnItems"] = [],
     ) => {
       const next = {
         ...projection,
-        messages,
+        visibleTurnItems: [...projection.visibleTurnItems, ...prompts],
+        messages: prompts.map(({ item }) => {
+          assert(item.type === "user_message");
+          return {
+            ...item,
+            id: item.messageId,
+            role: "user" as const,
+            streaming: false,
+            createdAt: v2Now,
+          };
+        }),
         runs: [...projection.runs, failed, ...runs],
         contextHandoffs: [delivery ? { ...handoff, delivery } : handoff],
       };
@@ -189,13 +200,9 @@ describe("context handoff presentation", () => {
       ...retry,
       status: "running",
       startedAt: v2Now,
-      userMessageId: MessageId.make("command"),
+      userMessageId: MessageId.make("/compact"),
     } as const;
-    expect(
-      update([command], undefined, [
-        { id: command.userMessageId, role: "user", text: "/compact", attachments: [] },
-      ] as unknown as OrchestrationV2ThreadProjection["messages"]).state,
-    ).toBe("not_delivered");
+    expect(update([command], undefined, [v2MessageRow("/compact", 3)]).state).toBe("not_delivered");
     const later = {
       ...retry,
       ...run("later", 4, to, "Claude"),
@@ -216,6 +223,28 @@ describe("context handoff presentation", () => {
     // One cancelled before it started leaves the handoff waiting for the next message.
     expect(
       update([retry, { ...later, freshContext: true, status: "cancelled", startedAt: null }]).state,
+    ).toBe("not_delivered");
+    // A steering restart replaces the scheduled run's message, but it is still a side conversation.
+    const start = v2MessageRow("scheduled", 4);
+    const steer = v2MessageRow("steer", 5);
+    assert(start.item.type === "user_message" && steer.item.type === "user_message");
+    const scheduled = {
+      ...later,
+      freshContext: true,
+      providerThreadId: ProviderThreadId.make("side"),
+      userMessageId: start.item.messageId,
+    };
+    const prompt = {
+      ...start,
+      item: { ...start.item, runId: scheduled.id, scheduledTaskId: ScheduledTaskId.make("task") },
+    };
+    expect(update([scheduled], undefined, [prompt]).state).toBe("not_delivered");
+    expect(
+      update(
+        [{ ...scheduled, status: "starting", userMessageId: steer.item.messageId }],
+        undefined,
+        [prompt, { ...steer, item: { ...steer.item, runId: scheduled.id, inputIntent: "steer" } }],
+      ).state,
     ).toBe("not_delivered");
     registry.dispose();
   });
