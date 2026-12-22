@@ -376,6 +376,7 @@ const ProjectionCheckpointContext = Schema.Struct({
         // The stored ISO text, which sorts by time.
         capturedAt: Schema.String,
         snapshotAt: Schema.NullOr(Schema.String),
+        cwd: Schema.NullOr(Schema.String),
       }),
     ),
   ),
@@ -9260,7 +9261,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ordinal_within_scope AS "ordinalWithinScope",
                 app_run_ordinal AS "appRunOrdinal", status, captured_at AS "capturedAt",
                 json_extract(payload_json, '$.ref') AS ref,
-                json_extract(payload_json, '$.snapshotAt') AS "snapshotAt"
+                json_extract(payload_json, '$.snapshotAt') AS "snapshotAt",
+                json_extract(payload_json, '$.cwd') AS cwd
               FROM orchestration_v2_projection_checkpoints
               WHERE thread_id = ${threadId}
               ORDER BY scope_id ASC, ordinal_within_scope ASC
@@ -9280,7 +9282,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getOverlappingFolders: ProjectionStoreV2Shape["getOverlappingFolders"] = (range) =>
       sql<{ readonly cwd: string }>`
         WITH others AS (
-          SELECT r.thread_id
+          SELECT r.thread_id, r.run_id
           FROM orchestration_v2_projection_runs r
           -- The first two terms select runs_last_executed_idx, which has the columns that rule out
           -- most runs. A queued or unstarted run changed nothing.
@@ -9303,10 +9305,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) >= ${range.since}
             )
         )
-        SELECT DISTINCT json_extract(s.payload_json, '$.cwd') AS cwd
-        FROM orchestration_v2_projection_checkpoint_scopes s
-        WHERE s.thread_id IN (SELECT thread_id FROM others)
-          AND json_type(s.payload_json, '$.cwd') = 'text'
+        -- A scope holds the thread's current folder; the run's checkpoint keeps the one it used.
+        SELECT DISTINCT coalesce(
+          (
+            SELECT json_extract(c.payload_json, '$.cwd')
+            FROM orchestration_v2_projection_checkpoints c
+            WHERE c.run_id = others.run_id AND c.scope_id = s.scope_id
+          ),
+          json_extract(s.payload_json, '$.cwd')
+        ) AS cwd
+        FROM others CROSS JOIN orchestration_v2_projection_checkpoint_scopes s
+          ON s.thread_id = others.thread_id
+        WHERE json_type(s.payload_json, '$.cwd') = 'text'
       `.pipe(
         Effect.map((rows) => rows.map((row) => row.cwd)),
         Effect.mapError(controlReadError(range.threadId)),

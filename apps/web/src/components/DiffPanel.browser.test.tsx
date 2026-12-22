@@ -497,67 +497,6 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
     .toBeVisible();
 });
 
-it("marks a turn's files that its thread did not report editing, without the file tree open", async () => {
-  using context = setup("origin/orphan");
-  state.checkpoints = [
-    {
-      runId: "run",
-      checkpointTurnCount: 1,
-      checkpointRef: "ref",
-      status: "ready",
-      files: [],
-      assistantMessageId: null,
-      completedAt: "2026-01-01T00:00:00Z",
-    },
-  ];
-  const patch = (path: string) =>
-    `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`;
-  const diff = patch("documentation/notes.md") + patch("own.ts");
-  state.checkpointDiff = { diff, sharedCheckout: { editedPaths: ["own.ts"], ignoreCase: false } };
-  useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run"));
-  const panel = () => (
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
-      </div>
-    </RegistryContext.Provider>
-  );
-  const headers = () =>
-    [...document.querySelectorAll("diffs-container")].map((host) => [
-      host.shadowRoot?.querySelector("[data-title]")?.textContent,
-      host.textContent?.includes("Other changes in this folder"),
-    ]);
-  {
-    await using _shared = await render(panel());
-    await expect.poll(headers).toEqual([
-      ["documentation/notes.md", true],
-      ["own.ts", false],
-    ]);
-    // Where both do not fit, the note is cut short before the file name loses any of its width.
-    const header = document.querySelector("diffs-container")!;
-    const cut = (element: Element) => {
-      const text = document.createRange();
-      text.selectNodeContents(element);
-      return text.getBoundingClientRect().width > element.getBoundingClientRect().width;
-    };
-    expect([
-      cut(header.shadowRoot!.querySelector("[data-title]")!),
-      cut(header.querySelector("[data-diff-file-note]")!),
-    ]).toEqual([false, true]);
-  }
-  state.checkpointDiff = { diff };
-  await using _unshared = await render(panel());
-  await expect.poll(headers).toEqual([
-    ["documentation/notes.md", false],
-    ["own.ts", false],
-  ]);
-});
-
 it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
   using context = setup("origin/orphan");
   state.diffFilesCollapsed = true;

@@ -333,7 +333,7 @@ export const layer: Layer.Layer<
                 driver: providerThread.driver,
                 providerInstanceId: run.providerInstanceId,
                 occurredAt: capturedAt,
-                payload: { ...checkpoint, snapshotAt },
+                payload: { ...checkpoint, snapshotAt, cwd: scope.cwd },
               },
               {
                 id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),

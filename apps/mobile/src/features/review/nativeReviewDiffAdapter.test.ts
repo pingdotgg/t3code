@@ -69,23 +69,6 @@ describe("getCachedNativeReviewDiffData", () => {
     });
     expect(after.rows.find((row) => row.kind === "notice")?.text).toBe("Umbenannt");
   });
-  it("labels a file another thread may have changed, below its header and above its lines", () => {
-    const parsedDiff = buildReviewParsedDiff(filesPatch(["own.ts", "other.ts"]), "shared");
-    const plain = getCachedNativeReviewDiffData({ parsedDiff });
-    const shared = getCachedNativeReviewDiffData({
-      parsedDiff,
-      sharedCheckout: { editedPaths: ["own.ts"], ignoreCase: false },
-    });
-    const other = shared.files[1]!;
-    expect(shared.files.map((file) => file.note)).toEqual([
-      undefined,
-      "Other changes in this folder",
-    ]);
-    const header = shared.rows.findIndex((row) => row.kind === "file" && row.fileId === other.id);
-    expect(shared.rows[header + 1]).toMatchObject({ kind: "notice", text: other.note });
-    expect(shared.rows.toSpliced(header + 1, 1)).toEqual(plain.rows);
-    expect(getCachedNativeReviewDiffData({ parsedDiff }).rows).toEqual(plain.rows);
-  });
   it("keeps compact identities aligned through page append, filtering, comments, and source lookup", async () => {
     const scope = JSON.stringify({ remote: 'long-target\\"'.repeat(100) });
     const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();

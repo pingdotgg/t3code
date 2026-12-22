@@ -914,7 +914,11 @@ it.effect("resolves full-thread and multi-turn diffs after initializing Git mid-
 const minute = (minutes: number) => DateTime.add(NOW, { minutes });
 
 /** Three turns in one folder, captured at minutes 10, 20 and 30; a baseline is never earlier. */
-const seedThreeTurns = (tid: ThreadId, cwd: string, snapshotAt?: DateTime.Utc) => {
+const seedThreeTurns = (
+  tid: ThreadId,
+  cwd: string,
+  turn2: Pick<OrchestrationV2Checkpoint, "snapshotAt" | "cwd"> = {},
+) => {
   const scopeId = CheckpointScopeId.make(`scope:${tid}`);
   const ordinals = [1, 2, 3];
   return seedCheckpointThread({
@@ -930,7 +934,7 @@ const seedThreeTurns = (tid: ThreadId, cwd: string, snapshotAt?: DateTime.Utc) =
       makeCheckpoint(tid, scopeId, ordinal, minute(ordinal * 10), {
         runId: RunId.make(`run:${tid}:${ordinal}`),
         appRunOrdinal: ordinal,
-        ...(snapshotAt === undefined || ordinal !== 2 ? {} : { snapshotAt }),
+        ...(ordinal === 2 ? turn2 : {}),
       }),
     ),
   });
@@ -941,7 +945,10 @@ it.effect("marks a turn only when another thread's run could have changed its fo
   const peers: ReadonlyArray<{
     readonly name: string;
     readonly run: Partial<OrchestrationV2Run>;
+    /** Each thread's folder now, when it is not the one they shared. */
     readonly cwd?: string;
+    readonly ownCwd?: string;
+    readonly capturedInShared?: true;
     readonly snapshotAt?: DateTime.Utc;
     readonly shared: boolean;
   }> = [
@@ -976,22 +983,39 @@ it.effect("marks a turn only when another thread's run could have changed its fo
       cwd: "/elsewhere",
       shared: false,
     },
+    {
+      name: "moved to another folder since",
+      run: { startedAt: minute(1), completedAt: minute(11) },
+      cwd: "/elsewhere",
+      capturedInShared: true,
+      shared: true,
+    },
+    {
+      name: "this thread moved to another folder since",
+      run: { startedAt: minute(1), completedAt: minute(11) },
+      ownCwd: "/moved",
+      shared: true,
+    },
   ];
   return Effect.gen(function* () {
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
     for (const [index, peer] of peers.entries()) {
       const tid = ThreadId.make(`thread:shared:${index}`);
       const peerId = ThreadId.make(`thread:peer:${index}`);
-      yield* seedThreeTurns(tid, `/shared/${index}`, peer.snapshotAt);
+      const folder = `/shared/${index}`;
+      const peerRunId = RunId.make(`run:${peerId}`);
+      const peerScopeId = CheckpointScopeId.make(`scope:${peerId}`);
+      yield* seedThreeTurns(tid, peer.ownCwd ?? folder, {
+        cwd: folder,
+        ...(peer.snapshotAt === undefined ? {} : { snapshotAt: peer.snapshotAt }),
+      });
       yield* seedCheckpointThread({
         threadId: peerId,
-        runs: [makeRun(peerId, RunId.make(`run:${peerId}`), NOW, peer.run)],
-        scopes: [
-          makeCheckpointScope(peerId, CheckpointScopeId.make(`scope:${peerId}`), NOW, {
-            cwd: peer.cwd ?? `/shared/${index}`,
-          }),
-        ],
-        checkpoints: [],
+        runs: [makeRun(peerId, peerRunId, NOW, peer.run)],
+        scopes: [makeCheckpointScope(peerId, peerScopeId, NOW, { cwd: peer.cwd ?? folder })],
+        checkpoints: peer.capturedInShared
+          ? [makeCheckpoint(peerId, peerScopeId, 1, minute(11), { runId: peerRunId, cwd: folder })]
+          : [],
       });
       const turn = yield* query.getTurnDiff({ threadId: tid, fromTurnCount: 1, toTurnCount: 2 });
       assert.strictEqual(turn.sharedCheckout !== undefined, peer.shared, peer.name);

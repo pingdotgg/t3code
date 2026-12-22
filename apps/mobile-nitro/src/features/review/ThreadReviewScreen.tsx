@@ -404,7 +404,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     void chooseOption(
       m(msg("Jump to file")),
       data.files.map((file) => ({
-        title: `${file.path}  +${file.additions} −${file.deletions}`,
+        title: `${file.path}  +${file.additions} −${file.deletions}${file.note ? ` · ${file.note}` : ""}`,
         selected: viewed.has(file.id),
       })),
     ).then((index) => {

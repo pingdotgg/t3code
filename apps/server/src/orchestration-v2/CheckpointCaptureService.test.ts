@@ -522,10 +522,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       ).pipe(Effect.provide(layerCapture));
 
       // Another thread's run may start while the snapshot waits, so its real time is kept too.
-      const { checkpoints } = yield* projectionStore.getThreadProjection(lateThreadId);
+      const { checkpoints, checkpointScopes } =
+        yield* projectionStore.getThreadProjection(lateThreadId);
       const snapshot = checkpoints.find(({ runId }) => runId === lateRunId);
       assert.deepEqual(snapshot?.snapshotAt, yield* DateTime.now);
       assert.notDeepEqual(snapshot?.snapshotAt, snapshot?.capturedAt);
+      // A later run in another folder replaces the scope's.
+      assert.isDefined(snapshot?.cwd);
+      assert.equal(snapshot?.cwd, checkpointScopes.find(({ id }) => id === lateScopeId)?.cwd);
 
       const baselines = (yield* Ref.get(committed)).flatMap((event) =>
         event.type === "checkpoint.captured" && event.payload.runId === null ? [event] : [],

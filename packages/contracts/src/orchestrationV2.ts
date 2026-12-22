@@ -1885,6 +1885,8 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   capturedAt: Schema.DateTimeUtc,
   /** When a run's snapshot existed. `capturedAt` is before the capture waited on the folder's lock. */
   snapshotAt: Schema.optionalKey(Schema.DateTimeUtc),
+  /** The folder a run's snapshot was taken in. The scope's `cwd` follows the thread when it moves. */
+  cwd: Schema.optionalKey(NonBlankString),
 });
 export type OrchestrationV2Checkpoint = typeof OrchestrationV2Checkpoint.Type;
 

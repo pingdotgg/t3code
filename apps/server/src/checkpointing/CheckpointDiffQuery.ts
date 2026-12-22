@@ -202,6 +202,8 @@ export const make = Effect.gen(function* () {
   // message or checkpoint waits on it.
   const sharedCheckout = Effect.fn("CheckpointDiffQuery.sharedCheckout")(function* (
     cwd: string,
+    /** What the repositories' paths are relative to: the thread's folder now. */
+    threadCwd: string,
     range: ProjectionStore.ProjectionTurnRange,
     threadDiff: string,
     repositories: ReadonlyArray<ThreadTurnRepositoryDiff>,
@@ -212,7 +214,7 @@ export const make = Effect.gen(function* () {
     const root = yield* checkoutRoot(folder);
     const comparable = normalizeProjectPathForComparison;
     const repositoryFolders = yield* Effect.forEach(repositories, ({ relativePath }) =>
-      canonicalPath(path.resolve(cwd, relativePath)),
+      canonicalPath(path.resolve(threadCwd, relativePath)),
     );
     const checkouts = new Set([root, ...repositoryFolders].map(comparable));
     const shared = yield* Effect.findFirst(others, (other) =>
@@ -241,7 +243,7 @@ export const make = Effect.gen(function* () {
       { relativePath: "", folder: root, diff: threadDiff },
       ...repositories.map(({ relativePath, diff }) => ({
         relativePath,
-        folder: fromRoot(path.resolve(cwd, relativePath)),
+        folder: fromRoot(path.resolve(threadCwd, relativePath)),
         diff,
       })),
     ].map(({ relativePath, folder, diff }) => ({
@@ -567,6 +569,7 @@ export const make = Effect.gen(function* () {
           baseline === undefined || toCheckpoint.runId === null || (!diff && !repositories?.length)
             ? {}
             : yield* sharedCheckout(
+                toCheckpoint.cwd ?? toScope.cwd,
                 toScope.cwd,
                 {
                   threadId: input.threadId,
