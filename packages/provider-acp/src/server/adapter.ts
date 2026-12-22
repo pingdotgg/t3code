@@ -3966,6 +3966,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             providerThread,
             // Agents like Kimi report usage after the prompt settles, when no run receives it.
             ...(context === null ? { sessionScoped: true } : {}),
+            ...(providerThread.goal != null ? { pendingBackgroundWork: true } : {}),
           });
         });
         // Replayed history only records the snapshot; `ensureThread` publishes it.
@@ -7999,6 +8000,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly taskId: string;
             readonly status: "running" | "completed" | "failed";
           },
+          options?: { readonly clearSettledGoal?: boolean },
         ) {
           const taskAlreadyEnded = (yield* Ref.get(endedBackgroundTaskIds)).has(mutation.taskId);
           yield* applyBackgroundTaskMutationRunning(mutation);
@@ -8035,6 +8037,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             )
           ) {
             yield* offerContinuationRun(sessionId);
+          }
+          if (options?.clearSettledGoal !== false) {
+            yield* clearSettledGoalIfIdle(sessionId);
           }
         });
 
@@ -8833,6 +8838,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             if (carryoverTerminalized && carryover !== null) {
               yield* clearSettledGoalIfIdle(carryover.sessionId);
+            } else if (!continuationOffered) {
+              yield* clearSettledGoalIfIdle(notification.sessionId);
             }
             if (wakeOutcome.stopProcessing) {
               return;
@@ -10654,13 +10661,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         outcome: mutation.status,
                       });
                     }
-                    yield* applyLateBackgroundMutation(mutation.sessionId, mutation);
+                    yield* applyLateBackgroundMutation(mutation.sessionId, mutation, {
+                      clearSettledGoal: false,
+                    });
                     if (mutation.status !== "running") {
                       yield* finishRegisteredBackgroundTool({
                         taskId: mutation.taskId,
                         status: mutation.status,
                         ...(mutation.output === undefined ? {} : { output: mutation.output }),
                       });
+                      yield* clearSettledGoalIfIdle(mutation.sessionId);
                     }
                   }),
                 ).pipe(Effect.asVoid),
@@ -11891,7 +11901,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             type: "provider_thread.updated",
             driver,
             providerThread: updatedProviderThread,
-            // Keep the run subscription open past settle/subagent terminals so a later goal clear lands.
+            // Keep the run subscription open across snapshots carrying a goal until a goal clear lands.
             ...(goalContinuesAfterSettle ? { pendingBackgroundWork: true } : {}),
           });
           const rootSessionId = yield* Ref.get(activeSessionId);
