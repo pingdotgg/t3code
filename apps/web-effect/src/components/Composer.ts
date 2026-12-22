@@ -20,11 +20,16 @@ import { formatComposerModelMention } from "@t3tools/client-runtime/composer-mod
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
+import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import {
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import { getSpeechModelDownloadOutcome } from "@t3tools/client-runtime/voice-input";
+import {
+  getSpeechModelDownloadOutcome,
+  resolveTranscriptCommit,
+} from "@t3tools/client-runtime/voice-input";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type ComposerContextRecord,
@@ -188,6 +193,7 @@ import {
   composerVoiceAvailable,
   localVoiceEnvironment,
   finishDictation,
+  interruptedVoiceError,
   PrewarmDictation,
   preferredSpeechLanguages,
   retryDictation,
@@ -5612,6 +5618,7 @@ const emptyImageError = (source: File, m: Messages) =>
 const admitFile = (
   source: File,
   fileLimit: number | null,
+  route: IndirectUploadRoute | null,
   m: Messages,
 ): { readonly file: File; readonly type: "image" | "file" } | { readonly error: string } => {
   const kind = classifyComposerAttachmentFile(source);
@@ -5630,7 +5637,14 @@ const admitFile = (
     return { error: m(msg`'${{ name: source.name }}' is empty or could not be read.`) };
   }
   if (source.size > fileLimit) {
-    return { error: fileAttachmentTooLargeMessage(source.name, fileLimit, m) };
+    return {
+      error: uploadTooLargeMessage(
+        { name: source.name, sizeBytes: source.size },
+        fileLimit,
+        route,
+        m,
+      ),
+    };
   }
   const mimeType = composerFileAttachmentMimeType(source);
   return {
@@ -5704,9 +5718,14 @@ const insertLocalPaths = ($: ComposerStep, paths: ReadonlyArray<string>) => {
 };
 
 /** Why the server cannot take `source`, when the path fallback can stand in for it. */
-const unstageableError = (source: File, fileLimit: number | null, m: Messages) => {
+const unstageableError = (
+  source: File,
+  fileLimit: number | null,
+  route: IndirectUploadRoute | null,
+  m: Messages,
+) => {
   if (source.size <= 0) return null;
-  const admitted = admitFile(source, fileLimit, m);
+  const admitted = admitFile(source, fileLimit, route, m);
   if ("error" in admitted) return admitted.error;
   return admitted.type === "image" && source.size > MAX_COMPRESSIBLE_SOURCE_BYTES
     ? m(msg`'${{ name: source.name }}' is too large to attach, even after compression.`)
@@ -5727,6 +5746,7 @@ const intake = (
   const fileLimit = fileAttachmentStagingLimit(
     catalog === null ? undefined : catalog.fileAttachmentMaxBytes,
   );
+  const route = catalog?.indirectUploadRoute ?? null;
   // apps/web: an image only gets an inline chip when the prompt already says something.
   const imageChips =
     replaceComposerContextReferences(options.draft ?? $.model.draft, () => "").trim().length > 0;
@@ -5764,7 +5784,7 @@ const intake = (
                 candidate.mimeType === composerFileAttachmentMimeType(source)),
           )
         : undefined;
-    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
+    const unstageable = fallback ? unstageableError(source, fileLimit, route, m) : null;
     // A direct route would upload a file past the usual cap; its path avoids the copy. A pick
     // that restores a needs-reattach marker uploads, or the marker would stay broken.
     const oversized =
@@ -5796,7 +5816,7 @@ const intake = (
       );
       continue;
     }
-    const admitted = admitFile(source, fileLimit, m);
+    const admitted = admitFile(source, fileLimit, route, m);
     if ("error" in admitted) {
       error = admitted.error;
       continue;
@@ -5994,6 +6014,7 @@ const attachToQuestion = (
   const fileLimit = fileAttachmentStagingLimit(
     catalog === null ? undefined : catalog.fileAttachmentMaxBytes,
   );
+  const route = catalog?.indirectUploadRoute ?? null;
   let reserved =
     reservedRequestAttachments($.model, target.requestId) - (landed?.live === true ? 1 : 0);
   let error: string | null = null;
@@ -6007,7 +6028,7 @@ const attachToQuestion = (
     localPathFallback($);
   const byPath: Array<{ readonly file: File; readonly error: string }> = [];
   for (const source of files) {
-    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
+    const unstageable = fallback ? unstageableError(source, fileLimit, route, m) : null;
     if (unstageable !== null) {
       byPath.push({ file: source, error: unstageable });
       continue;
@@ -6023,7 +6044,7 @@ const attachToQuestion = (
       );
       continue;
     }
-    const admitted = admitFile(source, fileLimit, m);
+    const admitted = admitFile(source, fileLimit, route, m);
     if ("error" in admitted) {
       error = admitted.error;
       continue;
@@ -8399,6 +8420,8 @@ const startVoice = ($: ComposerStep) => {
   return $.evolve({
     voice: "starting",
     voiceDraftHadText: draft.trim().length > 0,
+    voiceCaptured:
+      target === null ? { text: $.model.draft, ...promptSelection($.model) } : undefined,
     voiceError: null,
     uploadError: null,
     voiceTranscript: null,
@@ -8651,6 +8674,7 @@ const voiceShown = (model: Pick<ComposerModel, "voice">) =>
 
 const VOICE_IDLE = {
   voice: "idle",
+  voiceCaptured: undefined,
   voiceRaw: false,
   voiceError: null,
   voiceTarget: "prompt",
@@ -8720,14 +8744,31 @@ const insertTranscript = ($: ComposerStep, text: string) => {
   if ($.model.voiceQuestion !== null) {
     return insertAnswerTranscript($, $.model.voiceQuestion, text).evolve(VOICE_IDLE);
   }
-  const { draft, selection } = $.model;
-  // A select-all is usually left over from copying the draft, so the transcript follows it.
-  const coversDraft = draft.length > 0 && selection?.start === 0 && selection.end === draft.length;
-  const cursor = coversDraft ? draft.length : ($.model.cursor ?? draft.length);
-  const before = draft.slice(0, cursor);
-  const spacer = before.length > 0 && !/\s$/.test(before) ? " " : "";
-  const next = replaceRange(draft, cursor, cursor, `${spacer}${text}`);
-  return editPrompt($, next.text, next.cursor).evolve({ ...VOICE_IDLE, selection: undefined });
+  // apps/web's resolveTranscriptCommit: the selection the dictation began over is replaced,
+  // unless it covers the whole draft or the draft changed meanwhile.
+  const current = { ownerKey: "prompt", text: $.model.draft, selection: promptSelection($.model) };
+  const captured = $.model.voiceCaptured;
+  const result = resolveTranscriptCommit(
+    captured === undefined
+      ? current
+      : { ownerKey: "prompt", text: captured.text, selection: captured },
+    current,
+    text,
+    "auto",
+  );
+  if (result.kind !== "commit") return $.evolve(VOICE_IDLE);
+  const { start, end } = result.selection;
+  return editPrompt($, result.text, end).evolve({
+    ...VOICE_IDLE,
+    selection: start === end ? undefined : result.selection,
+  });
+};
+
+/** The prompt's selection, or its caret as an empty one. */
+const promptSelection = (model: ComposerModel) => {
+  const caret = Math.min(model.cursor ?? model.draft.length, model.draft.length);
+  const { start, end } = model.selection ?? { start: caret, end: caret };
+  return { start: Math.min(start, end), end: Math.max(start, end) };
 };
 
 /**
@@ -10872,14 +10913,7 @@ export const ComposerNoDeps = ComposerDef.make({
             voice: "failed",
             voiceTarget: $.model.voiceTarget,
             voiceQuestion: $.model.voiceQuestion,
-            voiceError: {
-              message:
-                code === "microphone-disconnected"
-                  ? msg("The microphone disconnected.")
-                  : msg("Microphone processing failed."),
-              code,
-              recording: null,
-            },
+            voiceError: interruptedVoiceError(code),
           }),
     // A failure after Cancel has nothing to report.
     FailedVoice: ($, { error }) =>
@@ -12303,7 +12337,7 @@ export const ComposerNoDeps = ComposerDef.make({
                           .attr("aria-hidden", "true")
                           .attr("dir", "auto")
                           .class(
-                            "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed wrap-break-word text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                            "pointer-events-none relative col-start-1 row-start-1 select-none text-start leading-relaxed wrap-break-word text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
                           )
                           .children(
                             question !== null

@@ -533,12 +533,13 @@ function loneSection(
 }
 
 /** apps/web BackgroundWorkStatus: the task's status, or its elapsed time while it runs. */
-function backgroundWorkStatus(h: LineH, label: string, item: Entry["detail"]) {
+/** A running item that is `waiting` (awaited by the turn) says so beside its elapsed time. */
+function backgroundWorkStatus(h: LineH, label: string, item: Entry["detail"], waiting = false) {
   const running = item?.running === true && item.startedAtMs !== null;
   return h.span
     .class("ms-auto flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground")
     .children(
-      running ? null : label,
+      running && !waiting ? null : label,
       item?.startedAtMs != null &&
         item.running &&
         h.span.class("min-w-14 text-right").children(
@@ -739,16 +740,14 @@ function detailSections(
         )
         .children(
           other.map(({ task, detail, command, commandAsTitle, title, outputItemId }, index) => {
+            const waiting = detail?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
             const status = backgroundWorkStatus(
               h,
-              (
-                detail === null
-                  ? backgroundWorkHoldsCompletion([task])
-                  : detail.status === "waiting"
-              )
+              waiting
                 ? m(msg({ context: "status of background work" })`Waiting`)
                 : m(msg({ context: "status of background work" })`Running`),
               detail,
+              waiting,
             );
             const expanded = expandedCommands.includes(task.taskId);
             return branchRow(h, {
@@ -867,7 +866,7 @@ function branchRow<R>(
           "pointer-events-none absolute start-2.5 -top-px bottom-0 w-3 text-muted-foreground opacity-45",
         )
         .children(
-          !row.last && h.span.class("absolute inset-y-0 start-0 w-px bg-current"),
+          !row.last && h.span.class("absolute inset-y-0 start-0 border-s border-current"),
           h.span.class(
             "absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-md border-s border-b border-current",
           ),

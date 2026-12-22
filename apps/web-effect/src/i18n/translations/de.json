@@ -3419,6 +3419,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
+  "2aabcddd7a2b2a6b": [
+    "„",
+    ["name"],
+    "“ überschreitet das Anhanglimit von ",
+    ["limit"],
+    " MB über T3 Connect. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ",
+    ["directLimit"],
+    " GB anzuhängen."
+  ],
+  "41bbc658cf19dbe0": [
+    "„",
+    ["name"],
+    "“ überschreitet das Anhanglimit von ",
+    ["limit"],
+    " MB für diese Verbindung. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ",
+    ["directLimit"],
+    " GB anzuhängen."
+  ],
   "b4761d662bed1fc9": "Ab der letzten Antwort kann kein Fork erstellt werden.",
   "7a852a806bf97a90": "Diese Umgebung war mit diesem Konto über T3 Connect nicht erreichbar.",
   "2cab5cc58b8bf952": "Die Versionen der Geräte-Tools wurden nicht geprüft.",
@@ -3835,6 +3853,7 @@
   "0a85b907cb9dc873": "Fertig",
   "7648cd8201317d85": "Fehlgeschlagen",
   "cfc3f175863ddf0f": "Gestoppt",
+  "24d9cbd49d4a3685": "Die Verbindung brach ab, bevor dies fertig war.",
   "914c456caa0095e0": [["provider"], "-Plugins werden geladen"],
   "51922e4821d3a5fd": [["provider"], "-MCP-Server werden gestartet"],
   "c357fbf49a743a2a": [["provider"], "-Hooks werden geladen"],
@@ -7635,6 +7654,9 @@
   "afdcf9a76edcdcff": [["additions"], " Hinzufügungen, ", ["deletions"], " Löschungen"],
   "d3d4906c67de01ee": "Explorer",
   "3a046338454e5d36": "Dateien",
+  "9e0d01a5e08c6f0a": "Diese Zeile ist zu lang für Screenreader. Deaktiviere den Zeilenumbruch, um sie zu lesen.",
+  "7e23a7462deca63c": "Entfernt",
+  "9aea542ec6a53fc9": "Hinzugefügt",
   "d59edc0d2a9000c6": [
     "localhost:",
     ["port"],
@@ -9168,6 +9190,16 @@
       }
     ]
   ],
+  "09f1f528b665c4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[Blob: ", ["count"], " Byte]"],
+        "other": ["[Blob: ", ["count"], " Byte]"]
+      }
+    ]
+  ],
   "2bee8f4618e777e8": "Zurück zum Archiv",
   "f22992613247c387": "Übergeordneter Ordner",
   "ab55ccd558b789f0": "Archivinhalt",
@@ -9288,6 +9320,7 @@
   "e274c08be3f8a92b": "Audio kann nicht geladen werden.",
   "ae5369a4ed8ad286": "Datei wird geladen",
   "af71994c57434a0f": "Schreibgeschützte Verbindung. Nicht gespeicherte Änderungen bleiben erhalten, bis Schreibzugriff zurückkehrt.",
+  "d5de5d0e774f5a2d": "Die Datei wurde auf der Festplatte geändert, während du sie bearbeitet hast. Speichern ersetzt diese Änderung.",
   "9e2ee18abaf3ec2a": [
     [
       "count",
@@ -9612,6 +9645,7 @@
   "920a5aff23fb3601": "Dieses Issue konnte nicht aktualisiert werden",
   "3ae8121f7b01bef0": "Issue-Titel",
   "ab72d114d0d156a9": "Speichern",
+  "9edae25b702b79af": "Datei laden und meine Änderungen verwerfen",
   "133d7c7d7e275e56": "Titel bearbeiten",
   "43fd78982dfdb01f": "Beschreibung",
   "5409427d66947407": "Beschreibung bearbeiten",
@@ -13916,6 +13950,7 @@
   "f1d6eafab620f7a8": "neu 1password tresor op cli konto",
   "bdf0ae3b21ae39bf": "wiederherstellen wieder öffnen gelöscht verlauf projekte",
   "1aec9d55bdf6d402": "Die Datei enthält keine Designs.",
+  "824b47498a6fd7e9": "keine Design-Datei",
   "072c44b1534e2f1d": "Meiste Downloads",
   "dc494c6688b58d18": "Beste Bewertung",
   "c1b811c0d252c23e": "Neueste",
@@ -14591,7 +14626,7 @@
   "79cca4d998390db3": "Tailscale HTTPS konnte nicht deaktiviert werden",
   "40c0719e5564bdfa": "Tailscale HTTPS konnte nicht deaktiviert werden.",
   "8eb707d9834e4ba3": ["Erreichbar unter ", ["url"]],
-  "e296d3b314d1ec4c": "Auf diesen Rechner beschränkt.",
+  "f81210ecb91f54fd": "Nur dieser Rechner kann sich verbinden, und deine eigenen Geräte, wenn T3 Connect aktiviert ist.",
   "ceb45e2895196b36": [
     "Auf allen Schnittstellen freigegeben. Kopplungslinks verwenden ",
     ["host"],
@@ -14950,7 +14985,7 @@
   "612cd1682e2c6ea7": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des T3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "1740c3938dd7faa9": "Wie viele übersprungene Läufe jeder Workflow in seinem Verlauf behält. Ältere übersprungene Läufe werden gelöscht; Läufe, die etwas getan haben, bleiben immer erhalten.",
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
-  "4674823505f89562": "Agenten erreichen HTTP-MCP-Server über T3 Code, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
+  "26cd67453faa971d": "T3 Code übernimmt die Anmeldung bei HTTP-MCP-Servern. Wenn du dich anderswo angemeldet hast, melde dich hier erneut an. Sobald T3 Code die Tools kennt, startet Claude Befehlsserver bei der ersten Nutzung. Soll ein Server bei jeder Sitzung starten, wähle ihn unter Einstellungen → Tools aus. Änderungen gelten nach dem Neustart des Agenten.",
   "a4a8bca881ee2460": [
     "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen ",
     ["simlock"],
@@ -15737,6 +15772,8 @@
   "cc1a9b02fe13c9a9": "Läuft auf diesem Rechner. T3 Code ist weiterhin angemeldet.",
   "4fb23f60717d69d3": "Nur HTTP",
   "507dc2d8e54de112": "Unverschlüsseltes HTTP zu einem anderen Rechner; T3 Code sendet keine Anmeldung dorthin. T3 Code ist weiterhin angemeldet.",
+  "500ee9f256ddaf2f": "Nicht vertrauenswürdiges Zertifikat",
+  "75bda118b81be0be": "T3 Code konnte das TLS-Zertifikat des MCP-Servers beim Prüfen der Anmeldeoptionen nicht verifizieren. Wenn du eine private Zertifizierungsstelle verwendest, setze NODE_EXTRA_CA_CERTS auf den Pfad zu ihrer PEM-Datei und starte den T3 Code-Server neu.",
   "eb18941d08cbd941": "Nicht erreichbar",
   "56f2dbd498ad43c7": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
   "6e26e63dc5feafca": "Nutzt Header",
@@ -15745,6 +15782,7 @@
   "599789f783e8fee1": "Keine Anmeldung",
   "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn.",
   "9eac33b5dfe37339": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
+  "ad480c858a398334": "Läuft auf diesem Computer.",
   "df44fd2648fe2216": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
   "9707bea3eb79cb1a": "Unverschlüsseltes HTTP zu einem anderen Rechner; T3 Code sendet keine Anmeldung dorthin.",
   "87f474254f5564fe": "In den Einstellungen deaktiviert.",
@@ -15813,10 +15851,12 @@
   "03266c0790a8be16": ["Bei ", ["server"], " angemeldet"],
   "7f29049c25857579": ["Abgemeldet von ", ["server"]],
   "f0636125267e255b": ["Abmelden fehlgeschlagen: ", ["server"]],
+  "5becedb2e595692c": ["Konnte nicht ändern, wie ", ["server"], " startet"],
   "bb4215a8be122d02": [["server"], " konnte nicht wieder eingeschaltet werden"],
   "e63d54d19bfab6c5": [["server"], " entfernt"],
   "50c4ca8304c74866": [["server"], " konnte nicht entfernt werden"],
   "a9a28873cfcc18bd": "Diese Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "737cf82c622fa96f": "Mit jeder Claude-Sitzung starten",
   "7acaee18e3a7470e": ["Anmeldung für ", ["provider"], " erforderlich"],
   "30a9a76e5bc07697": ["Start in ", ["provider"], " fehlgeschlagen"],
   "8459848bb2b3b3ec": "MCP-Server werden geprüft …",
@@ -18052,37 +18092,39 @@
   "28ad2a593c155fd9": "Akzenttext",
   "93c2ccb847f8cbe9": "Seitenleistentext",
   "8d7d4c2cb1e435e6": ["Anbieter wird erneut versucht (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Anbieter wiederhergestellt (", ["progress"], " Versuche)"],
+        "one": ["Anbieter wiederhergestellt (", ["progress"], " Versuch)"],
         "other": ["Anbieter wiederhergestellt (", ["progress"], " Versuche)"]
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Nutzungslimit nach ", ["progress"], " Versuchen erreicht"],
+        "one": ["Nutzungslimit nach ", ["progress"], " Versuch erreicht"],
         "other": ["Nutzungslimit nach ", ["progress"], " Versuchen erreicht"]
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Anbieterfehler nach ", ["progress"], " Versuchen"],
+        "one": ["Anbieterfehler nach ", ["progress"], " Versuch"],
         "other": ["Anbieterfehler nach ", ["progress"], " Versuchen"]
       }
     ]
   ],
   "aa136a6a72e0aa8b": ["Wiederholung beim Anbieter gestoppt (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Neuer Versuch in ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Neuer Versuch in ", ["delay"], " s."],
   "087a8b438583ce99": "Denkt nach",
   "506b8c7398c3eba8": "Befehl",
   "3e46100a6e6ab6cf": "Dateiänderung",
@@ -18441,15 +18483,29 @@
   "e5c53813e256fccc": "heute",
   "9775810a912ece0a": ["vor ", ["days"], " T."],
   "71d97f138542bbf4": [["field"], " ist auf ", ["target"], " erforderlich."],
+  "49a7a4ee4cebf518": "Modellzuordnungen dürfen keinen Zyklus bilden.",
   "e54f751c41b4342b": "Verwende nicht negative Zahlen für Preise.",
+  "479fd7841e2bcf7c": [["field"], " ist erforderlich."],
   "2ffd304d8c1d42b1": "Gib eine Modell-ID ein.",
   "851047236f2ca6d3": "Für dieses Modell gibt es bereits eine Zeile. Bearbeite seine Preise dort.",
   "bb2db27d3ed868e3": "Einem anderen Modell zuordnen.",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " ordnet dieses Modell zu. Entferne es aus „Anwenden auf“ oder lösche zuerst seine Zuordnung."
-  ],
   "ffcc98184d347eb2": ["Modellzuordnungen dürfen auf ", ["target"], " keinen Zyklus bilden."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " ordnet dieses Modell zu. Entferne es aus „Anwenden auf“ oder lösche zuerst seine Zuordnung."
+        ],
+        "other": [
+          ["target"],
+          " ordnen dieses Modell zu. Entferne sie aus „Anwenden auf“ oder lösche zuerst ihre Zuordnungen."
+        ]
+      }
+    ]
+  ],
   "73aa44f35aa128cb": "Erkenntnis",
   "2336aeedb9bb9c14": "Hinweis",
   "721ed4a6fdc2fd3a": "Tipp",

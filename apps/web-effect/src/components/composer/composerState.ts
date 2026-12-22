@@ -736,6 +736,10 @@ export const ComposerModel = Schema.Struct({
   voiceBusyElsewhere: Schema.Boolean,
   /** The draft already held text when this dictation began, so its level must not cover it. */
   voiceDraftHadText: Schema.Boolean,
+  /** The prompt and its selection when this dictation began, which the transcript replaces. */
+  voiceCaptured: Schema.optional(
+    Schema.Struct({ text: Schema.String, start: Schema.Number, end: Schema.Number }),
+  ),
   /** The transcript waiting on cleanup, which Skip inserts as it is. */
   voiceTranscript: Schema.NullOr(Schema.String),
   /** Finish was asked for while the recording was still starting. */

@@ -3414,6 +3414,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["« ", ["name"], " » dépasse la limite de ", ["size"], " par pièce jointe."],
+  "2aabcddd7a2b2a6b": [
+    "« ",
+    ["name"],
+    " » dépasse la limite de ",
+    ["limit"],
+    " Mo par pièce jointe via T3 Connect. Connectez-vous via le réseau local ou Tailscale pour joindre des fichiers jusqu’à ",
+    ["directLimit"],
+    " Go."
+  ],
+  "41bbc658cf19dbe0": [
+    "« ",
+    ["name"],
+    " » dépasse la limite de ",
+    ["limit"],
+    " Mo par pièce jointe sur cette connexion. Connectez-vous via le réseau local ou Tailscale pour joindre des fichiers jusqu’à ",
+    ["directLimit"],
+    " Go."
+  ],
   "b4761d662bed1fc9": "Impossible de créer un fork depuis la dernière réponse.",
   "7a852a806bf97a90": "Impossible de joindre cet environnement via T3 Connect avec ce compte.",
   "2cab5cc58b8bf952": "Les versions des outils d’appareil n’ont pas été vérifiées.",
@@ -3823,6 +3841,7 @@
   "0a85b907cb9dc873": "Terminé",
   "7648cd8201317d85": "Échec",
   "cfc3f175863ddf0f": "Arrêté",
+  "24d9cbd49d4a3685": "La connexion a été interrompue avant la fin.",
   "914c456caa0095e0": ["Chargement des plugins de ", ["provider"]],
   "51922e4821d3a5fd": ["Démarrage des serveurs MCP de ", ["provider"]],
   "c357fbf49a743a2a": ["Chargement des hooks de ", ["provider"]],
@@ -7627,6 +7646,9 @@
   "afdcf9a76edcdcff": [["additions"], " ajouts, ", ["deletions"], " suppressions"],
   "d3d4906c67de01ee": "Explorateur de fichiers",
   "3a046338454e5d36": "Fichiers",
+  "9e0d01a5e08c6f0a": "Cette ligne est trop longue pour les lecteurs d’écran. Désactivez le retour à la ligne pour la lire.",
+  "7e23a7462deca63c": "Supprimé",
+  "9aea542ec6a53fc9": "Ajouté",
   "d59edc0d2a9000c6": [
     "localhost:",
     ["port"],
@@ -9160,6 +9182,16 @@
       }
     ]
   ],
+  "09f1f528b665c4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[blob : ", ["count"], " octet]"],
+        "other": ["[blob : ", ["count"], " octets]"]
+      }
+    ]
+  ],
   "2bee8f4618e777e8": "Retour à l’archive",
   "f22992613247c387": "Dossier parent",
   "ab55ccd558b789f0": "Contenu de l’archive",
@@ -9280,6 +9312,7 @@
   "e274c08be3f8a92b": "Impossible de charger l’audio.",
   "ae5369a4ed8ad286": "Chargement du fichier",
   "af71994c57434a0f": "Connexion en lecture seule. Les modifications non enregistrées sont conservées jusqu’au retour de l’accès en écriture.",
+  "d5de5d0e774f5a2d": "Le fichier a changé sur le disque pendant votre modification. L’enregistrement remplace ce changement.",
   "9e2ee18abaf3ec2a": [
     [
       "count",
@@ -9596,6 +9629,7 @@
   "920a5aff23fb3601": "Impossible d’actualiser ce ticket",
   "3ae8121f7b01bef0": "Titre du ticket",
   "ab72d114d0d156a9": "Enregistrer",
+  "9edae25b702b79af": "Charger le fichier et abandonner mes modifications",
   "133d7c7d7e275e56": "Modifier le titre",
   "43fd78982dfdb01f": "Description",
   "5409427d66947407": "Modifier la description",
@@ -13917,6 +13951,7 @@
   "f1d6eafab620f7a8": "nouveau coffre 1password op cli compte",
   "bdf0ae3b21ae39bf": "restaurer rouvrir supprimés historique projets",
   "1aec9d55bdf6d402": "Le fichier ne contient aucun thème.",
+  "824b47498a6fd7e9": "pas un fichier de thème",
   "072c44b1534e2f1d": "Les plus téléchargés",
   "dc494c6688b58d18": "Les mieux notés",
   "c1b811c0d252c23e": "Les plus récents",
@@ -14606,7 +14641,7 @@
   "79cca4d998390db3": "Impossible de désactiver Tailscale HTTPS",
   "40c0719e5564bdfa": "Échec de la désactivation de Tailscale HTTPS.",
   "8eb707d9834e4ba3": ["Joignable à l’adresse ", ["url"]],
-  "e296d3b314d1ec4c": "Limité à cette machine.",
+  "f81210ecb91f54fd": "Seule cette machine peut se connecter, ainsi que vos propres appareils lorsque T3 Connect est activé.",
   "ceb45e2895196b36": [
     "Exposé sur toutes les interfaces. Les liens d’appairage utilisent ",
     ["host"],
@@ -14961,7 +14996,7 @@
   "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
   "1740c3938dd7faa9": "Nombre d’exécutions ignorées que chaque workflow conserve dans son historique. Les exécutions ignorées plus anciennes sont supprimées ; celles qui ont fait quelque chose sont toujours conservées.",
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
-  "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
+  "26cd67453faa971d": "T3 Code gère la connexion aux serveurs MCP HTTP. Si vous vous êtes connecté ailleurs, reconnectez-vous ici. Dès que T3 Code connaît les outils, Claude démarre les serveurs de commandes à la première utilisation. Pour démarrer un serveur à chaque session, ouvrez Paramètres → Outils. Les changements prennent effet au redémarrage de l’agent.",
   "a4a8bca881ee2460": [
     "Permettez au panneau Appareil de louer des simulateurs et émulateurs depuis votre propre pool ",
     ["simlock"],
@@ -15759,6 +15794,8 @@
   "cc1a9b02fe13c9a9": "S'exécute sur cette machine. T3 Code conserve sa connexion.",
   "4fb23f60717d69d3": "HTTP simple",
   "507dc2d8e54de112": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion. T3 Code conserve sa connexion.",
+  "500ee9f256ddaf2f": "Certificat non approuvé",
+  "75bda118b81be0be": "T3 Code n'a pas pu vérifier le certificat TLS du serveur MCP lors de la vérification des options de connexion. Si vous utilisez une autorité de certification privée, définissez NODE_EXTRA_CA_CERTS sur le chemin de son fichier PEM et redémarrez le serveur T3 Code.",
   "eb18941d08cbd941": "Injoignable",
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "6e26e63dc5feafca": "Utilise des en-têtes",
@@ -15767,6 +15804,7 @@
   "599789f783e8fee1": "Sans connexion",
   "c81395b5770debd2": "Aucune connexion requise. Chaque agent de ce projet le reçoit.",
   "9eac33b5dfe37339": "Aucune connexion requise. Chaque agent le reçoit.",
+  "ad480c858a398334": "S’exécute sur cette machine.",
   "df44fd2648fe2216": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
   "9707bea3eb79cb1a": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion.",
   "87f474254f5564fe": "Désactivé dans les paramètres.",
@@ -15835,10 +15873,12 @@
   "03266c0790a8be16": ["Connecté à ", ["server"]],
   "7f29049c25857579": ["Déconnecté de ", ["server"]],
   "f0636125267e255b": ["Impossible de se déconnecter de ", ["server"]],
+  "5becedb2e595692c": ["Impossible de modifier le démarrage de ", ["server"]],
   "bb4215a8be122d02": ["Impossible de réactiver ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " retiré"],
   "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
   "a9a28873cfcc18bd": "Ces serveurs s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
+  "737cf82c622fa96f": "Démarrer à chaque session Claude",
   "7acaee18e3a7470e": ["Connexion requise pour ", ["provider"]],
   "30a9a76e5bc07697": ["Échec du démarrage dans ", ["provider"]],
   "8459848bb2b3b3ec": "Vérification de vos serveurs MCP…",
@@ -18061,7 +18101,7 @@
   "28ad2a593c155fd9": "Texte d’accent",
   "93c2ccb847f8cbe9": "Texte de la barre latérale",
   "8d7d4c2cb1e435e6": ["Nouvelle tentative auprès du fournisseur (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
@@ -18071,7 +18111,7 @@
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
@@ -18081,7 +18121,7 @@
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
@@ -18092,6 +18132,8 @@
     ]
   ],
   "aa136a6a72e0aa8b": ["Nouvelles tentatives auprès du fournisseur arrêtées (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Nouvelle tentative dans ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Nouvelle tentative dans ", ["delay"], " s."],
   "087a8b438583ce99": "Réflexion",
   "506b8c7398c3eba8": "Commande",
   "3e46100a6e6ab6cf": "Modification de fichier",
@@ -18437,18 +18479,32 @@
   "e5c53813e256fccc": "aujourd’hui",
   "9775810a912ece0a": ["il y a ", ["days"], " j"],
   "71d97f138542bbf4": [["field"], " est requis sur ", ["target"], "."],
+  "49a7a4ee4cebf518": "Les correspondances de modèles ne peuvent pas former de cycle.",
   "e54f751c41b4342b": "Utilisez des nombres positifs ou nuls pour les prix.",
+  "479fd7841e2bcf7c": [["field"], " est requise."],
   "2ffd304d8c1d42b1": "Saisissez un ID de modèle.",
   "851047236f2ca6d3": "Ce modèle a déjà une ligne. Modifiez ses prix à cet endroit.",
   "bb2db27d3ed868e3": "Faites correspondre à un autre modèle.",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " fait correspondre ce modèle. Retirez-le de « Appliquer à » ou effacez d’abord sa correspondance."
-  ],
   "ffcc98184d347eb2": [
     "Les correspondances de modèles ne peuvent pas former de cycle sur ",
     ["target"],
     "."
+  ],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " fait correspondre ce modèle. Retirez-le de « Appliquer à » ou effacez d’abord sa correspondance."
+        ],
+        "other": [
+          ["target"],
+          " font correspondre ce modèle. Retirez-les de « Appliquer à » ou effacez d’abord leurs correspondances."
+        ]
+      }
+    ]
   ],
   "73aa44f35aa128cb": "Analyse",
   "2336aeedb9bb9c14": "Remarque",

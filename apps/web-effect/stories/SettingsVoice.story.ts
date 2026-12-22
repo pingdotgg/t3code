@@ -111,7 +111,7 @@ it.effect(
 );
 
 it.effect(
-  "voice keeps this device's preferences read-only while a project is picked (#59872)",
+  "voice keeps this device's preferences read-only while a project is picked, but Refresh microphones still works (#59872, #61950)",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -127,6 +127,11 @@ it.effect(
           ),
         )
         .toExist();
+      // Refreshing the microphone list changes no preference.
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      const refresh = Locator.attr("aria-label", "Refresh microphones");
+      yield* play.expect(refresh).toExist();
+      yield* play.expect(locked(refresh)).toBeAbsent();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

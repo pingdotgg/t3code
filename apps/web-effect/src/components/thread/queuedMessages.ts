@@ -5,6 +5,10 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { trimMessageText } from "@t3tools/shared/model";
+import {
+  composerModelMentionsToPlainText,
+  formatComposerModelMention,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
@@ -35,15 +39,44 @@ export interface QueuedMessageHandlers<Msg> {
 
 const QUEUE_VISIBLE_ROWS = 3;
 
-/** apps/web QueuedRunsControl: references read as their labels, and file links as plain paths. */
-const queuedPreviewText = (text: string) =>
+/**
+ * apps/web QueuedRunsControl: references read as their labels, a model mention as its model's
+ * name, and file links as plain paths.
+ */
+const queuedPreviewText = (text: string, models: ReadonlyMap<string, string>) =>
   isAttachmentOnlyBootstrapPrompt(text)
     ? ""
     : trimMessageText(
         composerFileLinksToPlainText(
-          replaceComposerContextReferences(text, (reference) => reference.label),
+          composerModelMentionsToPlainText(
+            replaceComposerContextReferences(text, (reference) => reference.label),
+            (source) => models.get(source),
+          ),
         ),
       );
+
+const NO_MODELS: ReadonlyMap<string, string> = new Map();
+
+type MentionedModel = {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly label: string;
+};
+// The catalog keeps its identity while the models are unchanged, so each is mapped once.
+const labelMaps = new WeakMap<ReadonlyArray<MentionedModel>, ReadonlyMap<string, string>>();
+
+/** Each model's mention source, `model:<instance>/<model>`, and the name it shows. */
+export const modelMentionLabels = (
+  models: ReadonlyArray<MentionedModel>,
+): ReadonlyMap<string, string> => {
+  const held = labelMaps.get(models);
+  if (held !== undefined) return held;
+  const labels = new Map(
+    models.map((model) => [formatComposerModelMention(model.instanceId, model.model), model.label]),
+  );
+  labelMaps.set(models, labels);
+  return labels;
+};
 
 /**
  * apps/web QueuedRunsControl's "Send now" tooltip for what sending does right now, with the steer
@@ -156,10 +189,13 @@ export function QueuedMessages<Msg>(
     readonly editBlockedReason: string | null;
     /** Sends queued from this client the server has not answered yet, shown as "Saving". */
     readonly pending?: ReadonlyArray<PendingQueuedSend>;
+    /** The environment's models by mention source, so a mention reads as the model's name. */
+    readonly models?: ReadonlyMap<string, string>;
     readonly on: QueuedMessageHandlers<Msg>;
   },
 ) {
   const { meta, workspaceMissing, on } = options;
+  const models = options.models ?? NO_MODELS;
   const pending = options.pending ?? [];
   const total = meta.queued.length + pending.length;
   const collapsible = total > QUEUE_VISIBLE_ROWS;
@@ -201,7 +237,7 @@ export function QueuedMessages<Msg>(
         .children(
           visible.map((queued, index) => {
             const editing = options.editingRunId === queued.runId;
-            const preview = queuedPreviewText(queued.text);
+            const preview = queuedPreviewText(queued.text, models);
             const fold =
               queued.attribution === "automation"
                 ? { icon: CalendarClock, label: m(msg("Automation")) }
@@ -372,7 +408,7 @@ export function QueuedMessages<Msg>(
                   fold: null,
                   images: entry.images,
                   files: entry.files,
-                  preview: queuedPreviewText(entry.text),
+                  preview: queuedPreviewText(entry.text, models),
                 }),
                 // apps/web: the server has not answered yet, so the row offers nothing to press.
                 h.div

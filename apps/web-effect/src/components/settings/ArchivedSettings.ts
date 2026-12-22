@@ -1,4 +1,5 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { foldSearchText } from "@t3tools/shared/path";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
@@ -295,10 +296,10 @@ export function searchArchive(
   groups: ReadonlyArray<ArchivedGroup>,
   search: string,
 ): ReadonlyArray<ArchivedGroup> {
-  const query = search.trim().toLocaleLowerCase();
+  const query = foldSearchText(search.trim());
   if (query.length === 0) return groups;
   const folded = foldSearchQuery(search);
-  const matches = (text: string) => text.toLocaleLowerCase().includes(query);
+  const matches = (text: string) => foldSearchText(text).includes(query);
   return groups.flatMap((group) => {
     if (matches(group.title) || matches(group.searchPath)) return [group];
     let threads: Array<SettingsDataApi.ArchivedThreadRow> = [];

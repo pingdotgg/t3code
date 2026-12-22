@@ -84,7 +84,7 @@ export const SearchInput = <M>(
         .attr("autofocus", options.autoFocus ? "" : undefined)
         .attr("aria-label", options.label)
         .attr("placeholder", options.placeholder ?? resolve(msg("Search...")))
-        .class("ps-1.5"),
+        .class("pl-1.5"),
       options.onClear !== undefined && options.value.length > 0
         ? InputGroup.Addon(h, { align: "end" }).children(
             InputGroup.Button(h, { onPress: options.onClear })

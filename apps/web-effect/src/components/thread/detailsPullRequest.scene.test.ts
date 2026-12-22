@@ -12,7 +12,7 @@ import { CHECKS_ROW } from "./detailsStyles.ts";
 import { DetailsPullRequest, DetailsPullRequestMessage, LoadDetail } from "./detailsPullRequest.ts";
 
 it.effect(
-  "a linked pull request reads #number and title on one line above its checks summary, as apps/web (#53571)",
+  "a linked pull request's title gets its own row, its #number and checks count below, as apps/web (#62536)",
   () =>
     Effect.gen(function* () {
       const detail = hostedPullRequest(142).detail;
@@ -32,9 +32,10 @@ it.effect(
       });
       s.shared(I18n, { locale: "en" })
         .resolve(LoadDetail, DetailsPullRequestMessage.SucceededLoadDetail({ detail }))
-        .expect(Locator.text(`#142${detail.title}`))
+        .expect(Locator.text(detail.title))
         .toExist();
-      // apps/web's summary checks popover, under the heading.
+      s.expect(Locator.text("#142")).toExist();
+      // apps/web's checks count, beside the number under the title.
       assert.deepStrictEqual(
         Scene.children(s.view, PullRequestChecksPopover).map((child) => child.props),
         [
@@ -43,7 +44,7 @@ it.effect(
             checks: detail.checks,
             reference: null,
             stale: false,
-            variant: "summary",
+            variant: "count",
             label: null,
             align: "start",
             triggerClass: CHECKS_ROW,

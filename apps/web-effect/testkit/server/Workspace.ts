@@ -1,5 +1,7 @@
-import { type WorktreeSetupSnapshot, WS_METHODS } from "@t3tools/contracts";
+import { ProjectWriteFileError, type WorktreeSetupSnapshot, WS_METHODS } from "@t3tools/contracts";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+import * as Effect from "effect/Effect";
 
 import type { ServerContext } from "./Context.ts";
 
@@ -65,10 +67,29 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
       exists: contents !== undefined,
     };
   });
-  const writes = answer(ctx.host, WS_METHODS.projectsWriteFile, ({ relativePath, contents }) => {
-    files[relativePath] = contents;
-    return { relativePath };
-  });
+  // A write naming `ifRevisions` replaces only those texts or its own, as the server's.
+  const writes = answer(
+    ctx.host,
+    WS_METHODS.projectsWriteFile,
+    ({ cwd, relativePath, contents, ifRevisions }) => {
+      const disk = files[relativePath];
+      const accepted = [...(ifRevisions ?? []), fileContentRevision(contents)];
+      if (
+        ifRevisions !== undefined &&
+        (disk === undefined || !accepted.includes(fileContentRevision(disk)))
+      ) {
+        return Effect.fail(
+          new ProjectWriteFileError({
+            cwd,
+            relativePath,
+            failure: "changed_on_disk",
+          }),
+        );
+      }
+      files[relativePath] = contents;
+      return Effect.succeed({ relativePath });
+    },
+  );
   answer(ctx.host, WS_METHODS.workspaceListFolders, () => ({ folders: [] }));
   answer(ctx.host, WS_METHODS.filesystemGetMetadata, ({ paths }) => ({
     entries: paths.map((path) =>
@@ -83,7 +104,8 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
     WS_METHODS.subscribeWorktreeSetup,
     ({ threadId }) => [options.worktreeSetups?.[threadId] ?? null],
   );
-  return { searches, reads, writes, worktreeSetups };
+  // `files` is the disk: a story writes to it as an agent would.
+  return { searches, reads, writes, worktreeSetups, files };
 };
 
 export type FakeWorkspace = ReturnType<typeof install>;

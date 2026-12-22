@@ -53,6 +53,7 @@ import {
 } from "@t3tools/client-runtime/errors";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import {
+  indirectUploadRoute,
   isDirectUploadConnection,
   type PreparedConnection,
   presentConnectionDiagnosis,
@@ -464,8 +465,15 @@ export class ComposerApi extends Context.Service<
     ) => Effect.Effect<ThreadId, ComposerError>;
     /** A new-thread draft's branches, each with the worktree it is checked out in; `query` finds a few by name. */
     readonly listDraftRefs: (cwd: string, query?: string) => Effect.Effect<ReadonlyArray<DraftRef>>;
-    /** The checkout's refs from `cursor` on, as apps/web's paginated branch list; null on failure. */
-    readonly listDraftRefPage: (cwd: string, cursor: number) => Effect.Effect<DraftRefPage | null>;
+    /**
+     * The checkout's refs from `cursor` on, as apps/web's paginated branch list, the server
+     * finding them by `query` when there is one; null on failure.
+     */
+    readonly listDraftRefPage: (
+      cwd: string,
+      cursor: number,
+      query?: string,
+    ) => Effect.Effect<DraftRefPage | null>;
     /** apps/web's resolvePreviousWorktreeSeed: the project's most recently updated worktree. */
     readonly previousWorktree: (projectId: ProjectId) => Stream.Stream<PreviousWorktree | null>;
     /** Whether the project tracks folders, so a worktree thread can take its repositories. */
@@ -1157,6 +1165,10 @@ const catalogFromConfig = (
     config.environment.capabilities.fileAttachments,
     connection,
   ),
+  indirectUploadRoute: indirectUploadRoute(
+    connection,
+    config.environment.capabilities.fileAttachments?.tailscalePeer,
+  ),
   multipleModelsSupported: config.environment.capabilities.requiredWorktreeBootstrap === true,
   environmentId: config.environment.environmentId,
   serverVersion: config.environment.serverVersion ?? null,
@@ -1729,10 +1741,14 @@ const make = Effect.gen(function* () {
       Effect.withSpan("ComposerApi.listDraftRefs"),
     );
 
-  const listDraftRefPage = (cwd: string, cursor: number) =>
+  const listDraftRefPage = (cwd: string, cursor: number, query?: string) =>
     rpc.client.pipe(
       Effect.flatMap((client) =>
-        client[WS_METHODS.vcsListRefs](cursor === 0 ? { cwd } : { cwd, cursor }),
+        client[WS_METHODS.vcsListRefs]({
+          cwd,
+          ...(cursor === 0 ? {} : { cursor }),
+          ...(query ? { query } : {}),
+        }),
       ),
       Effect.map((result): DraftRefPage => ({
         refs: result.refs.map(draftRefOf),

@@ -243,7 +243,7 @@ it.effect(
 );
 
 it.effect(
-  "a mic that disconnects mid-recording fails the dictation instead of recording silence, as apps/web [#60513]",
+  "a mic that disconnects mid-recording fails the dictation instead of recording silence, here and in the indicator once the page left, as apps/web [#60513]",
   () =>
     Effect.gen(function* () {
       yield* chooseEnvironmentVoice;
@@ -255,26 +255,54 @@ it.effect(
       yield* play.expect(Locator.text("Mic disconnected")).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toBeAbsent();
       assert.lengthOf((yield* PlayServers).primary.voice.transcriptions, 0);
+
+      // With its composer gone, the indicator is what hears the microphone fail.
+      const indicator = Locator.attr("data-voice-owner-indicator", "");
+      const draft = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
+      yield* draft.click(startVoice);
+      yield* draft.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+      draft.root.setProps({ shown: false });
+      yield* draft.expect(indicator).toExist();
+      mic.interrupt("microphone-disconnected");
+      yield* draft.expect(Locator.inside(indicator, Locator.text("Mic disconnected"))).toExist();
+      yield* draft
+        .expect(Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })))
+        .toBeAbsent();
     }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("dictation over a selected draft adds after it, as apps/web [#60867]", () =>
-  Effect.gen(function* () {
-    yield* chooseEnvironmentVoice;
-    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    yield* play.mounted(MountPromptEditor, edited("Ship"));
-    yield* play.mounted(MountPromptEditor, {
-      _tag: "Edited",
-      value: "Ship",
-      cursor: 0,
-      selectionEnd: 4,
-      textChanged: false,
-    });
-    yield* play.click(startVoice);
-    yield* speak;
-    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
-    yield* expectDraft(play, "Ship hello world");
-  }).pipe(Effect.provide(playComposer())),
+it.effect(
+  "dictation over part of the draft replaces that part, and over all of it adds after it, as apps/web [#60867]",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Fix the bug now"));
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "Edited",
+        value: "Fix the bug now",
+        cursor: 4,
+        selectionEnd: 11,
+        textChanged: false,
+      });
+      yield* play.click(startVoice);
+      yield* speak;
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* expectDraft(play, "Fix hello world now");
+
+      // A select-all is usually left over from copying the draft, so the transcript follows it.
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "Edited",
+        value: "Fix hello world now",
+        cursor: 0,
+        selectionEnd: 19,
+        textChanged: false,
+      });
+      yield* play.click(startVoice);
+      yield* speak;
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* expectDraft(play, "Fix hello world now hello world");
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(

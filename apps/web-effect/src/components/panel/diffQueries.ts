@@ -437,6 +437,9 @@ export class FilePatchQuery extends Query.Service<FilePatchQuery>()("t3/panel/Fi
     path: Schema.String,
     previousPath: Schema.NullOr(Schema.String),
     reviewChangeType: Schema.String,
+    /** The lines the file list counts, which size a read of several files. */
+    additions: Schema.Number,
+    deletions: Schema.Number,
   },
   success: Schema.Struct({ diffStr: Schema.String, truncated: Schema.Boolean }),
   error: FilesApi.FilePatchError,
@@ -445,7 +448,15 @@ export class FilePatchQuery extends Query.Service<FilePatchQuery>()("t3/panel/Fi
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const inEnvironment = yield* filesIn;
-      return ({ environmentId, path, previousPath, reviewChangeType, ...input }) =>
+      return ({
+        environmentId,
+        path,
+        previousPath,
+        reviewChangeType,
+        additions,
+        deletions,
+        ...input
+      }) =>
         inEnvironment(environmentId, (files) =>
           files.getGitDiffFilePatch({
             cwd: input.cwd,
@@ -454,7 +465,13 @@ export class FilePatchQuery extends Query.Service<FilePatchQuery>()("t3/panel/Fi
             ...(input.baseRef ? { baseRef: input.baseRef } : {}),
             ...(input.commitSha ? { commitSha: input.commitSha } : {}),
             ...(input.mergeBase ? { mergeBase: input.mergeBase } : {}),
-            file: { path, previousPath, ...(reviewChangeType ? { reviewChangeType } : {}) },
+            file: {
+              path,
+              previousPath,
+              additions,
+              deletions,
+              ...(reviewChangeType ? { reviewChangeType } : {}),
+            },
           }),
         );
     }),

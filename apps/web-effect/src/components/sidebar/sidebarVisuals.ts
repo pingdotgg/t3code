@@ -1,4 +1,8 @@
-import { textDirection } from "@t3tools/shared/textDirection";
+import {
+  markdownProseDirection,
+  textDirection,
+  type TextDirection,
+} from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -320,13 +324,24 @@ export function MenuIcon<M>(h: Html.H<M>, icon: SidebarMenuIcon | undefined) {
 }
 
 /** `text` with each range in semibold foreground, as apps/web's HighlightedSearchText. */
-function HighlightedText<M>(h: Html.H<M>, text: string, ranges: ReadonlyArray<SearchRange>) {
-  if (ranges.length === 0) return [text];
-  return splitSearchText(text, ranges).map((part) =>
-    part.highlighted
-      ? h.mark.class("bg-transparent font-semibold text-foreground").children(part.text)
-      : part.text,
-  );
+function HighlightedText<M>(
+  h: Html.H<M>,
+  text: string,
+  ranges: ReadonlyArray<SearchRange>,
+  direction: TextDirection | undefined,
+) {
+  return h.bdi
+    .class("min-w-0 truncate")
+    .attr("dir", direction)
+    .children(
+      ...(ranges.length === 0
+        ? [text]
+        : splitSearchText(text, ranges).map((part) =>
+            part.highlighted
+              ? h.mark.class("bg-transparent font-semibold text-foreground").children(part.text)
+              : part.text,
+          )),
+    );
 }
 
 /** apps/web's ThreadSearchMatchExcerpt: who wrote the matching message, then the excerpt. */
@@ -340,30 +355,32 @@ export function SearchMatchExcerpt<M>(
   },
 ) {
   const isUser = match.source === "user";
+  // The excerpt reads in its own direction, so a right-to-left message keeps its word order.
   const highlighted = HighlightedText(
     h,
     match.snippet,
     findSearchTokenRanges(match.snippet, match.query),
+    markdownProseDirection(match.snippet),
   );
-  if (match.source === undefined) return highlighted;
-  return [
-    h.span
-      .class(isUser ? "text-info-foreground" : "text-success-foreground")
-      .children(isUser ? m(msg("You:")) : m(msg("Agent:"))),
-    " ",
-    ...highlighted,
-  ];
+  return h.span
+    .class("flex min-w-0 gap-1")
+    .children(
+      match.source !== undefined &&
+        h.span
+          .class(isUser ? "shrink-0 text-info-foreground" : "shrink-0 text-success-foreground")
+          .children(isUser ? m(msg("You:")) : m(msg("Agent:"))),
+      highlighted,
+    );
 }
 
 /** apps/web's SearchMatchHintLine: the field a row matched by, and its text. */
 export function SearchMatchHintText<M>(h: Html.H<M>, m: Messages, hint: SearchMatchHint) {
-  return [
-    h.span
-      .class("text-muted-foreground/70")
-      .children(m(msg`${{ label: searchMatchHintLabel(hint.field, m) }}:`)),
-    " ",
-    h.bdi
-      .attr("dir", textDirection(hint.text))
-      .children(...HighlightedText(h, hint.text, hint.ranges)),
-  ];
+  return h.span
+    .class("flex min-w-0 gap-1")
+    .children(
+      h.span
+        .class("shrink-0 text-muted-foreground/70")
+        .children(m(msg`${{ label: searchMatchHintLabel(hint.field, m) }}:`)),
+      HighlightedText(h, hint.text, hint.ranges, textDirection(hint.text)),
+    );
 }

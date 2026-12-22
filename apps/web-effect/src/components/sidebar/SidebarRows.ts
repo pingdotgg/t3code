@@ -1558,7 +1558,9 @@ export function SlimRow(
               outline.active ? "opacity-40" : "opacity-20",
             )
             .children(
-              outline.last ? null : h.span.class("absolute inset-y-0 start-0 w-px bg-current"),
+              outline.last
+                ? null
+                : h.span.class("absolute inset-y-0 start-0 border-s border-current"),
               h.span.class(
                 "absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current",
               ),
@@ -1579,12 +1581,14 @@ export function SlimRow(
             .children(
               // A folder already names the project, so its rows keep only the indent.
               outline !== null
-                ? h.span
-                    .class(
-                      "flex shrink-0 items-center transition-opacity",
-                      receded ? DIMMED_PROJECT_ICON : "",
-                    )
-                    .children(ProjectBadge(h, state.avatar))
+                ? shows(view.layout, "projectIcon")
+                  ? h.span
+                      .class(
+                        "flex shrink-0 items-center transition-opacity",
+                        receded ? DIMMED_PROJECT_ICON : "",
+                      )
+                      .children(ProjectBadge(h, state.avatar))
+                  : null
                 : ctx.props.projectFolders === true && section === "active"
                   ? h.span.class("size-4 shrink-0")
                   : !shows(view.layout, "projectIcon")

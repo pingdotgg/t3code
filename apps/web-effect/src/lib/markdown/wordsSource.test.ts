@@ -3,6 +3,7 @@ import wordsWasm from "@pierre/words/wasm";
 import { assert, it } from "@effect/vitest";
 
 import {
+  escapedAlertProbeSource,
   insightSource,
   markBlockquoteAlerts,
   rawBreakProbeSource,
@@ -40,6 +41,20 @@ it("opens a GitHub alert whose marker line ends with a hard break, not a raw <br
     '<blockquote data-alert="note">\n<p><strong>Hard</strong> break</p>\n</blockquote>\n<blockquote>\n<p>[!NOTE]<br>Raw inline</p>\n</blockquote>\n<blockquote>\n<p>[!NOTE]<br />\nRaw newline</p>\n</blockquote>\n',
   );
   assert.include(markBlockquoteAlerts(render("> [!TIP]\\\n> Backslash"), null), 'data-alert="tip"');
+});
+
+it("keeps an escaped alert marker literal and ordinary alerts tagged, as apps/web (#61783)", () => {
+  const alerts = (text: string) =>
+    markBlockquoteAlerts(render(text), null, null, () => render(escapedAlertProbeSource(text)));
+  assert.notInclude(alerts("> \\[!WARNING\\]\n> Body text."), "data-alert");
+  assert.include(alerts("> \\[!WARNING\\]\n> Body text."), "[!WARNING]");
+  assert.include(alerts("> [!WARNING]\n> Body text."), 'data-alert="warning"');
+  // An escaped example in a list's code, or a quote earlier in the list, shifts no other quote.
+  assert.include(
+    alerts("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real"),
+    'data-alert="warning"',
+  );
+  assert.notInclude(alerts("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal"), "data-alert");
 });
 
 it("points formulas in a message with insight blocks at the message's own text", () => {

@@ -1,4 +1,5 @@
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -119,6 +120,8 @@ export const FileBrowserModel = Schema.Struct({
    */
   opening: Schema.Record(Schema.String, Schema.Number),
   tooltip: OpenTooltip,
+  /** Downloads still reading; one past a short wait shows the progress toast. */
+  downloads: Schema.Number,
 });
 export type FileBrowserModel = typeof FileBrowserModel.Type;
 
@@ -149,6 +152,7 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
   PressedEscapeInSearch: { repeat: Schema.Boolean },
   FailedDownload: { message: Schema.String },
   SucceededDownload: {},
+  ElapsedDownloadWait: {},
   PressedFindShortcut: {},
   OpenedRowMenu: {
     path: Schema.String,
@@ -187,6 +191,11 @@ export const FileBrowserEvents = UiSchema.TaggedEnum({
 export type FileBrowserEvents = typeof FileBrowserEvents.Type;
 
 const DOWNLOAD_TOAST = "file-tree-download";
+
+// apps/web: a quick download finishes without flashing the progress toast.
+const WaitBeforeDownloadToast = Command.make("t3/files/WaitBeforeDownloadToast", {}, () =>
+  Effect.sleep("300 millis").pipe(Effect.as(FileBrowserMessage.ElapsedDownloadWait())),
+);
 
 const SearchInput = Html.ref("FileBrowserSearch", "input");
 const TreeRow = Html.ref("FileBrowserRow", "button");
@@ -586,7 +595,7 @@ export const FileBrowserNoDeps = Html.component({
     const opening = storedOpening($.props.cwd)
       .read()
       .pipe(
-        Option.filter(({ path }) => path === $.props.selectedPath),
+        Option.filter(({ path }) => path === projectEntryPath($.props.selectedPath)),
         Option.getOrNull,
       );
     return $.set({
@@ -610,6 +619,7 @@ export const FileBrowserNoDeps = Html.component({
       expandAll: false,
       opening: {},
       tooltip: null,
+      downloads: 0,
     });
   },
   update: {
@@ -671,7 +681,9 @@ export const FileBrowserNoDeps = Html.component({
       ),
     ScrolledTree: ($, { offset }) => $.evolve({ offset }),
     DoubleClickedFile: ($, { path }) =>
-      $.evolve({ openedAt: 0 }).emit(FileBrowserEvents.RequestedOpenFile({ path, preview: false })),
+      $.evolve({ openedAt: 0 }).emit(
+        FileBrowserEvents.RequestedOpenFile({ path: projectPanelPath(path), preview: false }),
+      ),
     // The other tree's row opened this file and this one has yet to draw that row, so the
     // double click's second press lands on the tree itself.
     DoubleClickedTree: ($) =>
@@ -686,7 +698,7 @@ export const FileBrowserNoDeps = Html.component({
         : $,
     StampedFilePress: ($, { path, offset, at }) =>
       $.run(storedOpening($.props.cwd).save({ offset, path, at })).emit(
-        FileBrowserEvents.RequestedOpenFile({ path, preview: true }),
+        FileBrowserEvents.RequestedOpenFile({ path: projectPanelPath(path), preview: true }),
       ),
     PressedRow: ($, { path, kind, toggle, range }) => {
       if (toggle) {
@@ -706,7 +718,7 @@ export const FileBrowserNoDeps = Html.component({
           .evolve({
             focusedPath: path,
             // The open file opens no reveal, so only a new one is marked.
-            openedFromTree: path === $.props.selectedPath ? "" : path,
+            openedFromTree: path === projectEntryPath($.props.selectedPath) ? "" : path,
           })
           .run(StampFilePress.make({ path, offset: $.model.offset }));
       }
@@ -750,11 +762,26 @@ export const FileBrowserNoDeps = Html.component({
       $.model.search.length > 0 || repeat
         ? $.evolve({ search: "" })
         : $.run(HtmlCommand.Blur.make({ ref: SearchInput }).pipe(Command.asNoop)),
-    SucceededDownload: ($) => $.send(Toast.Owner, Toast.close(DOWNLOAD_TOAST)),
+    ElapsedDownloadWait: ($) =>
+      $.model.downloads === 0
+        ? $
+        : $.send(
+            Toast.Owner,
+            Toast.add({
+              id: DOWNLOAD_TOAST,
+              variant: "loading",
+              title: messagesFor($.reads.i18n.locale)(msg("Preparing file download…")),
+            }),
+          ),
+    SucceededDownload: ($) =>
+      $.evolve({ downloads: (downloads) => Math.max(0, downloads - 1) }).send(
+        Toast.Owner,
+        Toast.close(DOWNLOAD_TOAST),
+      ),
     // Same id as the pending toast: the error takes its place, or shows again if it was dismissed.
     FailedDownload: ($, { message }) => {
       const m = messagesFor($.reads.i18n.locale);
-      return $.send(
+      return $.evolve({ downloads: (downloads) => Math.max(0, downloads - 1) }).send(
         Toast.Owner,
         Toast.add({
           id: DOWNLOAD_TOAST,
@@ -814,30 +841,31 @@ export const FileBrowserNoDeps = Html.component({
       if (value === "add-to-chat")
         return step.emit(FileBrowserEvents.RequestedMention({ path: menu.path }));
       if (value === "open-in-new-tab")
-        return step.emit(FileBrowserEvents.RequestedOpenFile({ path: menu.path, preview: false }));
+        return step.emit(
+          FileBrowserEvents.RequestedOpenFile({
+            path: projectPanelPath(menu.path),
+            preview: false,
+          }),
+        );
       if (value === "open-preview")
-        return step.emit(FileBrowserEvents.RequestedOpenPreview({ path: menu.path }));
+        return step.emit(
+          FileBrowserEvents.RequestedOpenPreview({ path: projectPanelPath(menu.path) }),
+        );
       if (value === "download") {
         // apps/web: the whole file is read into memory before the browser saves it.
-        const m = messagesFor($.reads.i18n.locale);
-        return step
-          .send(
-            Toast.Owner,
-            Toast.add({
-              id: DOWNLOAD_TOAST,
-              variant: "loading",
-              title: m(msg("Preparing file download…")),
+        return step.evolve({ downloads: (downloads) => downloads + 1 }).run(
+          WaitBeforeDownloadToast.make({}),
+          DownloadWorkspaceFile.make({
+            cwd: $.props.cwd,
+            relativePath: projectPanelPath(menu.path),
+          }).pipe(
+            Command.match({
+              onSuccess: () => FileBrowserMessage.SucceededDownload(),
+              onFailure: (error) =>
+                FileBrowserMessage.FailedDownload({ message: FilesApi.filesErrorText(error) }),
             }),
-          )
-          .run(
-            DownloadWorkspaceFile.make({ cwd: $.props.cwd, relativePath: menu.path }).pipe(
-              Command.match({
-                onSuccess: () => FileBrowserMessage.SucceededDownload(),
-                onFailure: (error) =>
-                  FileBrowserMessage.FailedDownload({ message: FilesApi.filesErrorText(error) }),
-              }),
-            ),
-          );
+          ),
+        );
       }
       if (value === "copy-mention" || value === "copy-path") {
         return step.evolve({ notice: messagesFor($.reads.i18n.locale)(msg("Copied")) }).run(
@@ -915,11 +943,14 @@ export const FileBrowserNoDeps = Html.component({
       }),
   },
   subscriptions: ({ props }) => [
-    props.selectedPath.length > 0 &&
+    projectEntryPath(props.selectedPath).length > 0 &&
       Subscription.make(
-        `reveal:${props.selectedPath}`,
+        `reveal:${projectEntryPath(props.selectedPath)}`,
         Stream.make(
-          FileBrowserMessage.RequestedReveal({ path: props.selectedPath, explicit: false }),
+          FileBrowserMessage.RequestedReveal({
+            path: projectEntryPath(props.selectedPath),
+            explicit: false,
+          }),
         ),
       ),
     props.revealRequest != null &&
@@ -927,7 +958,10 @@ export const FileBrowserNoDeps = Html.component({
       Subscription.make(
         `reveal-request:${props.revealRequest.seq}`,
         Stream.make(
-          FileBrowserMessage.RequestedReveal({ path: props.revealRequest.path, explicit: true }),
+          FileBrowserMessage.RequestedReveal({
+            path: projectEntryPath(props.revealRequest.path),
+            explicit: true,
+          }),
         ),
       ),
     Subscription.make(
@@ -989,7 +1023,7 @@ export const FileBrowserNoDeps = Html.component({
           });
     // apps/web reveals an open file's row and focuses it, so panel focus beside a file lands on
     // that row; with no file open it lands on the search, as apps/web's tree default.
-    const openFilePath = props.selectedPath.replace(/\/+$/, "");
+    const openFilePath = projectEntryPath(props.selectedPath).replace(/\/+$/, "");
     const focusesOpenFile =
       openFilePath.length > 0 &&
       rows.some((row) => row.entry.path === openFilePath && row.entry.kind === "file");
@@ -1011,7 +1045,7 @@ export const FileBrowserNoDeps = Html.component({
       const selected =
         model.selection.length > 0
           ? model.selection.includes(entry.path)
-          : entry.path === props.selectedPath.replace(/\/+$/, "");
+          : entry.path === projectEntryPath(props.selectedPath).replace(/\/+$/, "");
       const listing = data.listings.get(entry.path);
       const loading = isDirectory && listing !== undefined && AsyncResult.isInitial(listing);
       return (

@@ -120,3 +120,27 @@ it.effect("a double click's second press on the tree keeps the file open only wi
     assert.strictEqual(later.model.openedAt, 10_000);
   }),
 );
+
+it.effect(
+  "a file under a folder literally named ~ opens workspace-relative, as apps/web (#61666)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+      s.loaded("dirs", at(""), {
+        entries: [{ path: "~", kind: "directory", ignored: false }],
+        truncated: false,
+      }).click(HtmlLocator.role("treeitem", { name: "~" }));
+      s.resolve(SaveExpanded, Component.noop)
+        .loaded("dirs", at("~"), {
+          entries: [{ path: "~/notes.txt", kind: "file", ignored: false }],
+          truncated: false,
+        })
+        .click(HtmlLocator.role("treeitem", { name: "notes.txt" }))
+        .resolve(
+          StampFilePress,
+          FileBrowserMessage.StampedFilePress({ path: "~/notes.txt", offset: 0, at: 10_000 }),
+        )
+        .emitted(FileBrowserEvents.RequestedOpenFile({ path: "./~/notes.txt", preview: true }))
+        .resolve(PersistStoredValue, Component.noop);
+    }),
+);

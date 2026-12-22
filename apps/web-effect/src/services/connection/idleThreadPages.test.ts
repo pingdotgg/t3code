@@ -3,6 +3,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadShell,
   type ScopedThreadRef,
+  ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -121,6 +122,60 @@ it.effect(
         snapshot([tagged("hidden", false), shell("shown", false)]),
       );
       expect(yield* Queue.take(saved)).toEqual({ environmentId, threadId: "shown" });
+      expect(yield* Queue.size(saved)).toBe(0);
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "leaves a task listed under another machine's parent and a moved thread's copy unsaved, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const other = EnvironmentId.make("environment-idle-pages-other");
+      const copy = (working: boolean) => ({
+        ...shell("copy", working),
+        handoff: {
+          state: "departed" as const,
+          handoffId: "handoff-1",
+          environmentId: other,
+          label: "Other",
+          threadId: ThreadId.make("moved"),
+        },
+      });
+      const task = (working: boolean) => ({
+        ...shell("task", working),
+        delegatedFrom: { environmentId, threadId: ThreadId.make("parent"), title: "parent" },
+      });
+      const here = yield* SubscriptionRef.make(snapshot([shell("parent", false), copy(true)]));
+      const there = yield* SubscriptionRef.make(
+        snapshot([task(true), shell("moved", true), shell("flush", false)]),
+      );
+      const saved = yield* Queue.unbounded<ScopedThreadRef>();
+      const read = yield* Queue.unbounded<void>();
+      yield* startIdleThreadPageSaver({
+        environmentIds: SubscriptionRef.changes(
+          yield* SubscriptionRef.make([environmentId, other]),
+        ),
+        snapshots: (id) =>
+          SubscriptionRef.changes(id === environmentId ? here : there).pipe(
+            Stream.tap(() => Queue.offer(read, undefined)),
+          ),
+        hiddenTags: () => Stream.succeed(null),
+        save: (ref) => Queue.offer(saved, ref),
+      });
+      yield* Queue.take(read);
+      yield* Queue.take(read);
+      yield* SubscriptionRef.set(here, snapshot([shell("parent", false), copy(false)]));
+      yield* SubscriptionRef.set(
+        there,
+        snapshot([task(false), shell("moved", false), shell("flush", true)]),
+      );
+      expect(yield* Queue.take(saved)).toEqual({ environmentId: other, threadId: "moved" });
+      // Updates are handled in order, so once this later save lands every earlier one has.
+      yield* SubscriptionRef.set(
+        there,
+        snapshot([task(false), shell("moved", false), shell("flush", false)]),
+      );
+      expect(yield* Queue.take(saved)).toEqual({ environmentId: other, threadId: "flush" });
       expect(yield* Queue.size(saved)).toBe(0);
     }).pipe(Effect.scoped),
 );

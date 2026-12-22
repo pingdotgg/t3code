@@ -1226,6 +1226,11 @@ export function AppView(
                     thread: event.thread,
                     pinned: event.pinned,
                   });
+                case "RequestedUnpinThread":
+                  return AppMessage.RequestedConfirmUnpinThread({
+                    thread: event.thread,
+                    title: event.title,
+                  });
                 case "RequestedDeleteThread":
                   return AppMessage.RequestedDeleteThread({ thread: event.thread });
                 case "RequestedOpenSettings":

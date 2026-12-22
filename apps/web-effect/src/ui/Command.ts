@@ -77,8 +77,9 @@ export const Input = <M>(
             .attr("autofocus", "")
             .attr("aria-label", options.label)
             .attr("placeholder", options.placeholder)
+            .attr("dir", "auto")
             .class(
-              "h-full w-full min-w-0 bg-transparent ps-9 pe-3 text-base outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-sm",
+              "h-full w-full min-w-0 bg-transparent pl-9 pr-3 text-base outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-sm",
             ),
         ),
       ),

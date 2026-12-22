@@ -24,6 +24,7 @@ import {
   cleanUpTranscript,
   dictationAvailable,
   finishDictation,
+  interruptedVoiceError,
   startDictation,
 } from "./dictation.ts";
 
@@ -124,6 +125,16 @@ export const makeAnnotationVoice = Effect.gen(function* () {
               ? send(null)
               : Effect.void;
           }),
+          Effect.forkChild,
+        );
+
+        // apps/web's interruptRecording: a microphone that fails partway drops the take.
+        yield* api.voice.interruptions.pipe(
+          Stream.runForEach((code) =>
+            session.phase === "recording"
+              ? api.voice.cancel.pipe(Effect.andThen(fail(interruptedVoiceError(code).message)))
+              : Effect.void,
+          ),
           Effect.forkChild,
         );
 

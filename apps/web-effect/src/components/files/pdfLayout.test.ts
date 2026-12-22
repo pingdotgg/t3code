@@ -23,6 +23,22 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("Wi\u2011Fi only", "wi-fi")).toBe(true);
   });
 
+  it("finds a Turkish dotted capital I typed as a plain i and highlights its separate dot runs, as apps/web (#61963)", () => {
+    expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
+    expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
+    expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
+    expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "STANBUL"], "İSTANBUL")).toEqual([true, true, true]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "\u0307"], "i")).toEqual([true, true, false]);
+    expect(pdfFindMatchRuns(["İ", "\u0307"], "i")).toEqual([true, false]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "\u0301", "x"], "íx")).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
   it("joins Chinese and Japanese words wrapped across lines without a space, as apps/web (#56475, #56566)", () => {
     expect(pdfFindIncludes("季度\n报告", "季度报告")).toBe(true);
     expect(pdfFindIncludes("四半期\nレポート", "四半期レポート")).toBe(true);

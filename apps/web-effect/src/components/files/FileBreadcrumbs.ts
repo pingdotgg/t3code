@@ -1,4 +1,5 @@
 import { Command, Component, UiSchema } from "effect/ui";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { Html } from "effect/ui/html";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -130,7 +131,9 @@ export const FileBreadcrumbsNoDeps = Html.component({
       const [kind, ...rest] = value.split(":");
       const path = rest.join(":");
       if (kind === "file") {
-        return $.evolve({ menu: null }).emit(FileBreadcrumbsEvents.RequestedOpenFile({ path }));
+        return $.evolve({ menu: null }).emit(
+          FileBreadcrumbsEvents.RequestedOpenFile({ path: projectPanelPath(path) }),
+        );
       }
       if (kind === "retry") {
         return $.run(
@@ -156,7 +159,9 @@ export const FileBreadcrumbsNoDeps = Html.component({
     },
     PressedCrumb: ($, { path }) =>
       $.props.canNavigateFolder === true
-        ? $.evolve({ menu: null }).emit(FileBreadcrumbsEvents.RequestedNavigateFolder({ path }))
+        ? $.evolve({ menu: null }).emit(
+            FileBreadcrumbsEvents.RequestedNavigateFolder({ path: projectPanelPath(path) }),
+          )
         : $,
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
@@ -169,7 +174,9 @@ export const FileBreadcrumbsNoDeps = Html.component({
       onOpen: (id) => FileBreadcrumbsMessage.RequestedOpenTooltip({ id }),
       onClose: (id) => FileBreadcrumbsMessage.RequestedCloseTooltip({ id }),
     };
-    const parts = props.relativePath.split("/").filter(Boolean);
+    // apps/web: a file under a folder literally named `~` arrives as `./~/...`; it lists as `~/...`.
+    const entryPath = projectEntryPath(props.relativePath);
+    const parts = entryPath.split("/").filter(Boolean);
     const crumbs = [
       { label: props.projectName, path: "" },
       ...parts.map((part, index) => ({ label: part, path: parts.slice(0, index + 1).join("/") })),
@@ -197,7 +204,7 @@ export const FileBreadcrumbsNoDeps = Html.component({
         ...children.map((entry) => ({
           value: `${entry.kind === "directory" ? "dir" : "file"}:${entry.path}`,
           label: entry.label,
-          checked: entry.kind !== "directory" && entry.path === props.relativePath,
+          checked: entry.kind !== "directory" && entry.path === entryPath,
         })),
         ...(failed && listing !== undefined ? [{ value: "retry:", label: retryLabel }] : []),
       ];
@@ -308,7 +315,7 @@ export const FileBreadcrumbsNoDeps = Html.component({
                                   .key(entry.path)
                                   .attr(
                                     "aria-current",
-                                    entry.path === props.relativePath ? "page" : undefined,
+                                    entry.path === entryPath ? "page" : undefined,
                                   )
                                   .children(
                                     h.span.class("flex min-w-0 items-center gap-2").children(

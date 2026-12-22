@@ -220,3 +220,26 @@ it("highlights words on either side of a raw <br> tag, as apps/web (#60720)", as
   unregister();
   element.remove();
 });
+
+it("highlights an inline-code path inside a link label as written, as apps/web (#62010)", async () => {
+  const { controller, words } = wordsController();
+  const highlight = createReadAloudHighlight(controller);
+  const markdown = "See [`/tmp/a.ts`](https://example.com) then `/tmp/a.ts`";
+  const element = mountReply(
+    '<p>See <a href="https://example.com"><code>/tmp/a.ts</code></a> then <code>/tmp/a.ts</code></p>',
+  );
+  const unregister = highlight.root("reply", element);
+  void controller.start("reply", markdown, settings);
+  await expect.poll(() => controller.getSnapshot().status).toBe("playing");
+  const spoken = readAloudText(markdown, true);
+  expect(spoken).toBe("See /tmp/a.ts then a.ts.");
+  const pathAt = spoken.indexOf("/tmp/a.ts");
+  words.emit({ start: pathAt, end: pathAt + "/tmp/a.ts".length });
+  expect(painted("t3-read-aloud-word")).toEqual(["/tmp/a.ts"]);
+  const fileAt = spoken.lastIndexOf("a.ts");
+  words.emit({ start: fileAt, end: fileAt + "a.ts".length });
+  expect(painted("t3-read-aloud-word")).toEqual(["a.ts"]);
+  controller.stop();
+  unregister();
+  element.remove();
+});

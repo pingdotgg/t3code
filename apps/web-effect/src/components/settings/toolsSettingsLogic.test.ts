@@ -3,7 +3,6 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type McpServerConfig,
   type McpServerTransport,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
@@ -13,10 +12,6 @@ import {
   mcpStartupFailureRows,
   scopedMcpFailures,
 } from "./toolsSettingsLogic.ts";
-
-const saved = (transport: McpServerTransport): Record<string, McpServerConfig> => ({
-  tracker: { enabled: true, transport },
-});
 
 it("lists MCP startup failures from enabled agents, leaving out servers turned off, as apps/web (#54291)", () => {
   const failure = (name: string) => ({
@@ -68,7 +63,7 @@ it("keeps a project scope's own MCP failures and says what each Remove takes awa
   };
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
-    mcpServers: saved(http),
+    mcpServers: { tracker: { enabled: true, transport: http } },
     projectSettingsOverrides: {
       [app]: { mcpServers: { docs: { enabled: true, transport: http } } },
     },

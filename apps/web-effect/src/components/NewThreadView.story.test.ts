@@ -170,6 +170,7 @@ const ref = (name: string, fields: Partial<DraftRef> = {}): DraftRef => ({
 
 const appRefs = NewThreadMessage.LoadedRefs({
   cwd: "/workspace/app",
+  query: "",
   refs: [
     ref("main", { current: true, isDefault: true }),
     ref("origin/main", { isRemote: true }),
@@ -406,6 +407,7 @@ describe("NewThreadView", () => {
           .send(
             NewThreadMessage.LoadedRefs({
               cwd: "/workspace/app",
+              query: "",
               refs: [ref("feature")],
               nextCursor: null,
             }),
@@ -803,12 +805,13 @@ describe("NewThreadView", () => {
       s.loaded("status", onMain).send(
         NewThreadMessage.LoadedRefs({
           cwd: "/workspace/app",
+          query: "",
           refs: [ref("main", { current: true, isDefault: true })],
           nextCursor: 1,
         }),
       );
       s.send(NewThreadMessage.ReachedRefsEnd()).expectExact(
-        LoadMoreDraftRefs.make({ cwd: "/workspace/app", cursor: 1 }),
+        LoadMoreDraftRefs.make({ cwd: "/workspace/app", cursor: 1, query: "" }),
       );
       assert.isTrue(s.model.refsLoadingMore);
       // The end showing again while the page loads asks for nothing more.
@@ -820,6 +823,48 @@ describe("NewThreadView", () => {
         ["main", "feature", "fix"],
       );
       s.send(NewThreadMessage.ReachedRefsEnd()).expectNone();
+    }),
+  );
+
+  it.effect("the branch search finds refs on the server, as apps/web", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory();
+      s.loaded("status", onMain).send(NewThreadMessage.RequestedOpenPicker({ picker: "branch" }));
+      s.keepPending("sourceControlWrite").send(
+        NewThreadMessage.UpdatedBranchQuery({ query: "feature login" }),
+      );
+      // Git refs hold no whitespace, so the server searches `feature-login`.
+      assert.isTrue(s.subscriptions.some((key) => key.includes("feature-login")));
+      // The unfiltered list that lands late is not the search's.
+      s.send(
+        NewThreadMessage.LoadedRefs({
+          cwd: "/workspace/app",
+          query: "",
+          refs: [ref("main", { current: true, isDefault: true })],
+          nextCursor: 1,
+        }),
+      );
+      assert.deepStrictEqual(s.model.refs, []);
+      s.send(
+        NewThreadMessage.LoadedRefs({
+          cwd: "/workspace/app",
+          query: "feature-login",
+          refs: [ref("feature-login")],
+          nextCursor: 1,
+        }),
+      );
+      assert.deepStrictEqual(
+        s.model.refs.map((entry) => entry.name),
+        ["feature-login"],
+      );
+      s.send(NewThreadMessage.ReachedRefsEnd()).expectExact(
+        LoadMoreDraftRefs.make({ cwd: "/workspace/app", cursor: 1, query: "feature-login" }),
+      );
+      s.resolve(LoadMoreDraftRefs, { refs: [ref("feature-login-2")], nextCursor: null });
+      assert.deepStrictEqual(
+        s.model.refs.map((entry) => entry.name),
+        ["feature-login", "feature-login-2"],
+      );
     }),
   );
 
@@ -1029,6 +1074,7 @@ describe("NewThreadView", () => {
         s.send(
           NewThreadMessage.LoadedRefs({
             cwd: "/workspace/app",
+            query: "",
             refs: [ref("feature", { current: true }), ref("main", { isDefault: true })],
             nextCursor: null,
           }),

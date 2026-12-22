@@ -94,6 +94,11 @@ const watchRecording = (
       },
       { signal },
     );
+    // No event fires for a state the track already had when the stream arrived. The recording
+    // subscribes to interruptions once it starts, so this waits out the grace period too.
+    if (track.readyState === "ended" || track.muted) {
+      muteTimeout ??= setTimeout(() => report("microphone-disconnected"), MUTE_GRACE_MS);
+    }
   }
   // A context created suspended resumes on its own; only one that later leaves "running" fails.
   let ran = context.state === "running";

@@ -356,6 +356,8 @@ export const NewThreadModel = Schema.Struct({
   refsCwd: Schema.NullOr(Schema.String),
   /** Where the branch list's next page starts; null once every ref is listed. */
   refsNextCursor: Schema.NullOr(Schema.Number),
+  /** The search the server found `refs` by, as apps/web's paginated branch list. */
+  refsQuery: Schema.optional(Schema.String),
   refsLoadingMore: Schema.Boolean,
   /** The draft session this view persists to; null until minted or without draft routing. */
   draftId: Schema.NullOr(DraftId),
@@ -478,12 +480,17 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   HandledComposerRequest: { seq: Schema.Number },
   LoadedRefs: {
     cwd: Schema.String,
+    query: Schema.String,
     refs: Schema.Array(ComposerApi.DraftRef),
     nextCursor: Schema.NullOr(Schema.Number),
   },
   /** The branch list scrolled to its end. */
   ReachedRefsEnd: {},
-  LoadedMoreRefs: { cwd: Schema.String, page: Schema.NullOr(ComposerApi.DraftRefPage) },
+  LoadedMoreRefs: {
+    cwd: Schema.String,
+    query: Schema.String,
+    page: Schema.NullOr(ComposerApi.DraftRefPage),
+  },
   /** The New worktree's base, found by name while the branch menu's list is not loaded. */
   LoadedSelectedRef: { cwd: Schema.String, ref: ComposerApi.DraftRef },
   SubmittedComposerPrompt: Submission.fields,
@@ -731,7 +738,7 @@ export class EnsureScratch extends Command.Service<EnsureScratch>()("t3/NewThrea
 export class LoadMoreDraftRefs extends Command.Service<LoadMoreDraftRefs>()(
   "t3/NewThreadLoadMoreRefs",
   {
-    args: { cwd: Schema.String, cursor: Schema.Number },
+    args: { cwd: Schema.String, cursor: Schema.Number, query: Schema.String },
     success: Schema.NullOr(ComposerApi.DraftRefPage),
   },
 ) {
@@ -739,8 +746,16 @@ export class LoadMoreDraftRefs extends Command.Service<LoadMoreDraftRefs>()(
     Effect.map(
       ComposerApi.ComposerApi,
       (api) =>
-        ({ cwd, cursor }: { readonly cwd: string; readonly cursor: number }) =>
-          api.listDraftRefPage(cwd, cursor),
+        ({
+          cwd,
+          cursor,
+          query,
+        }: {
+          readonly cwd: string;
+          readonly cursor: number;
+          readonly query: string;
+        }) =>
+          api.listDraftRefPage(cwd, cursor, query),
     ),
   );
 }
@@ -1907,6 +1922,10 @@ const needsDefaultWorktreeBase = (
   !isScratchDraft(model, project, facts);
 
 /** The project checkout's refs are listed (null until then). */
+/** apps/web's branch search, sent to the server: a ref name cannot hold whitespace. */
+const refsQueryOf = (model: NewThreadModel) =>
+  model.picker === "branch" ? sanitizeNewRefName(model.branchQuery.trim()) : "";
+
 const listedRefsOf = (model: NewThreadModel, project: ProjectItem | undefined) =>
   project !== undefined && model.refsCwd === project.workspaceRoot ? model.refs : null;
 
@@ -2757,23 +2776,31 @@ export const NewThreadViewNoDeps = Html.component({
       }),
     HandledComposerRequest: ($, { seq }) =>
       $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
-    LoadedRefs: ($, { cwd, refs, nextCursor }) =>
-      cwd === projectOf($.model, $.props, environmentFactsOf($.queries))?.workspaceRoot
-        ? $.evolve({ refs, refsCwd: cwd, refsNextCursor: nextCursor, refsLoadingMore: false })
+    LoadedRefs: ($, { cwd, query, refs, nextCursor }) =>
+      cwd === projectOf($.model, $.props, environmentFactsOf($.queries))?.workspaceRoot &&
+      query === refsQueryOf($.model)
+        ? $.evolve({
+            refs,
+            refsCwd: cwd,
+            refsQuery: query,
+            refsNextCursor: nextCursor,
+            refsLoadingMore: false,
+          })
         : $.model,
     // apps/web BranchPicker's onEndReached: the next page of the checkout's refs.
     ReachedRefsEnd: ($) => {
       const cwd = $.model.refsCwd;
       const cursor = $.model.refsNextCursor;
       if (cwd === null || cursor === null || $.model.refsLoadingMore) return $.model;
+      const query = $.model.refsQuery ?? "";
       return $.evolve({ refsLoadingMore: true }).run(
-        LoadMoreDraftRefs.make({ cwd, cursor }).pipe(
-          Command.map((page) => NewThreadMessage.LoadedMoreRefs({ cwd, page })),
+        LoadMoreDraftRefs.make({ cwd, cursor, query }).pipe(
+          Command.map((page) => NewThreadMessage.LoadedMoreRefs({ cwd, query, page })),
         ),
       );
     },
-    LoadedMoreRefs: ($, { cwd, page }) => {
-      if (cwd !== $.model.refsCwd) return $.model;
+    LoadedMoreRefs: ($, { cwd, query, page }) => {
+      if (cwd !== $.model.refsCwd || query !== ($.model.refsQuery ?? "")) return $.model;
       // A failed page leaves the rest unlisted; scrolling back to the end asks again.
       if (page === null) return $.evolve({ refsLoadingMore: false });
       const listed = new Set($.model.refs.map((ref) => ref.name));
@@ -3262,29 +3289,35 @@ export const NewThreadViewNoDeps = Html.component({
       // default base; opening the menu lists them again.
       project !== undefined &&
         (model.picker === "branch" || needsDefaultBase) &&
-        Subscription.make("refs", [project.workspaceRoot, model.picker === "branch"], ([cwd]) =>
-          Stream.fromEffect(
-            Effect.gen(function* () {
-              const page = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
-                api.listDraftRefPage(cwd, 0),
-              );
-              if (page !== null && page.refs.length > 0)
+        Subscription.make(
+          "refs",
+          [project.workspaceRoot, model.picker === "branch", refsQueryOf(model)],
+          ([cwd, , query]) =>
+            Stream.fromEffect(
+              Effect.gen(function* () {
+                const page = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
+                  api.listDraftRefPage(cwd, 0, query),
+                );
+                // A search finds its refs on the server, as apps/web's; an empty result is no match.
+                if (page !== null && (page.refs.length > 0 || query !== ""))
+                  return NewThreadMessage.LoadedRefs({
+                    cwd,
+                    query,
+                    refs: [...page.refs],
+                    nextCursor: page.nextCursor,
+                  });
+                // Not a repository, or a host whose ComposerApi lists none (play tests): plain refs.
+                const plain = yield* Effect.flatMap(Effect.service(T3Server.T3Server), (server) =>
+                  server.listVcsRefs(cwd),
+                ).pipe(Effect.orElseSucceed(() => []));
                 return NewThreadMessage.LoadedRefs({
                   cwd,
-                  refs: [...page.refs],
-                  nextCursor: page.nextCursor,
+                  query,
+                  refs: plain.map((ref) => ({ ...ref, isDefault: false, worktreePath: null })),
+                  nextCursor: null,
                 });
-              // Not a repository, or a host whose ComposerApi lists none (play tests): plain refs.
-              const plain = yield* Effect.flatMap(Effect.service(T3Server.T3Server), (server) =>
-                server.listVcsRefs(cwd),
-              ).pipe(Effect.orElseSucceed(() => []));
-              return NewThreadMessage.LoadedRefs({
-                cwd,
-                refs: plain.map((ref) => ({ ...ref, isDefault: false, worktreePath: null })),
-                nextCursor: null,
-              });
-            }),
-          ),
+              }),
+            ),
         ),
       // This device's last choice of the project's repositories and base branch.
       project !== undefined &&

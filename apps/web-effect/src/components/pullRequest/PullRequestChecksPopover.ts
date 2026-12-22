@@ -213,7 +213,7 @@ export function CheckStatusIcon<M>(h: Html.H<M>, status: PullRequestCheckStatus)
   return LucideIcon(h, Icon, { size: 14 }).attr("class", `size-3.5 shrink-0 ${tone}`);
 }
 
-export const ChecksPopoverVariant = Schema.Literals(["icon", "count", "summary"]);
+export const ChecksPopoverVariant = Schema.Literals(["icon", "count"]);
 
 const ChecksPopoverMessage = UiSchema.TaggedEnum({
   RequestedOpen: {},
@@ -231,7 +231,7 @@ const ChecksPopoverProps = Schema.Struct({
   stale: Schema.Boolean,
   /**
    * `icon` shows the state's icon (with `label` beside it on a list row), `count` adds how many
-   * failed or run, `summary` the one-line summary.
+   * failed or run.
    */
   variant: ChecksPopoverVariant,
   /** Words beside the icon, for a row that states its status instead of only showing it. */
@@ -279,13 +279,9 @@ export const PullRequestChecksPopover = Html.component({
       const stateLabel = m(presentation.label);
       const summary = checks === null || stale ? null : summarizeChecks(checks, m);
       const variantLabel =
-        variant === "count" && checks !== null
-          ? checksCountLabel(checks, m)
-          : variant === "summary"
-            ? summary
-            : null;
+        variant === "count" && checks !== null ? checksCountLabel(checks, m) : null;
       const showsSpinner =
-        variant === "summary" &&
+        variant === "count" &&
         checksState === "pending" &&
         !stale &&
         checks !== null &&

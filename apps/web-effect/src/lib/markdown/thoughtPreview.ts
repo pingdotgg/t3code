@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { markdownProseDirection, type TextDirection } from "@t3tools/shared/textDirection";
+
 import { markdownMathRanges, renderWordsHtml } from "../wordsMarkdown.ts";
 
 // apps/web's thought previews (TimelineWorkEntryRow.logic, wordsHast flattenPreview): a reasoning
@@ -16,6 +18,15 @@ const MAX_LENGTH = 2_048;
 export function thoughtPreviewSource(text: string): string {
   const splitsPair = /[\uD800-\uDBFF]/.test(text.charAt(SOURCE_MAX_LENGTH - 1));
   return text.slice(0, splitsPair ? SOURCE_MAX_LENGTH - 1 : SOURCE_MAX_LENGTH);
+}
+
+/**
+ * apps/web thoughtPreviewDirection: reads only what the preview shows, so link targets and text
+ * cut from it cannot turn it around.
+ */
+export function thoughtPreviewDirection(source: string): TextDirection | undefined {
+  const shown = source.replace(/(?<=\])\([^()`\n]*\)/g, "").slice(0, MAX_LENGTH);
+  return markdownProseDirection(shown, { flatten: true });
 }
 
 /** apps/web escapeAsterisksOutsideMath: emphasis already resolved, `*` stays literal. */

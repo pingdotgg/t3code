@@ -518,3 +518,13 @@ export const voiceErrorOf = (
       return { message: error.message, code: null, recording };
   }
 };
+
+/** apps/web's interruptRecording: a recording the microphone failed partway is dropped. */
+export const interruptedVoiceError = (code: ComposerApi.VoiceInterruption): VoiceError => ({
+  message:
+    code === "microphone-disconnected"
+      ? msg("The microphone disconnected.")
+      : msg("Microphone processing failed."),
+  code,
+  recording: null,
+});

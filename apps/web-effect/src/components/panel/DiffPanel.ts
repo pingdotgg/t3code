@@ -816,6 +816,8 @@ const patchArgs = (
             path: file.path,
             previousPath: file.previousPath,
             reviewChangeType: file.reviewChangeType ?? "",
+            additions: file.additions,
+            deletions: file.deletions,
           },
         ]
       : [],

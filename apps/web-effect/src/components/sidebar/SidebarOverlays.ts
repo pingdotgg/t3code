@@ -1,3 +1,4 @@
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { Html } from "effect/ui/html";
 import { PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
@@ -1054,7 +1055,7 @@ export function ThreadPreviewCard(
                             ),
                       ),
                       options.listsPullRequests &&
-                        (thread.pullRequests?.length ?? 0) > 0 &&
+                        visibleThreadPullRequests(thread.pullRequests ?? []).length > 0 &&
                         h.div
                           .class(
                             "border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground",

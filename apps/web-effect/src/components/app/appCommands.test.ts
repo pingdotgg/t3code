@@ -3,7 +3,7 @@ import { type DesktopBridge, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { Router } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { TestHost } from "effect/ui/testing";
 import { Toaster } from "../../ui/Toaster.ts";
 
@@ -12,7 +12,7 @@ import { makePlayApp, PlayServers } from "../../../testkit/PlayApp.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import type { Question } from "../../ui/ConfirmDialog.ts";
-import { CheckAuth, DeleteThread } from "./appCommands.ts";
+import { CheckAuth, ConfirmUnpinThread, DeleteThread } from "./appCommands.ts";
 import { AppMessage } from "./appSchema.ts";
 
 const checkAuthAt = (url: string, desktop?: Partial<DesktopBridge>) => {
@@ -156,5 +156,44 @@ it.effect("deleting a thread keeps a worktree another thread started using meanw
     const removed = yield* run;
     assert.strictEqual(asked.length, 1);
     assert.deepStrictEqual(removed, []);
+  }),
+);
+
+it.effect("the palette's unpin asks first and unpins only on confirm, as apps/web", () =>
+  Effect.gen(function* () {
+    const thread = {
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      threadId: ThreadId.make("t1"),
+    };
+    const answering = (answer: boolean) => {
+      const asked: Array<Question> = [];
+      const run = ConfirmUnpinThread.make({ thread, title: "Plan", locale: "en" }).effect.pipe(
+        Effect.provide(
+          ConfirmUnpinThread.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                Confirmations,
+                Confirmations.of({
+                  ask: (question) => Effect.sync(() => (asked.push(question), answer)),
+                  answer: () => Effect.void,
+                  events: Stream.empty,
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      return Effect.map(run, (message) => ({ asked, message }));
+    };
+    const confirmed = yield* answering(true);
+    assert.deepStrictEqual(
+      confirmed.asked.map((question) => [question.title, question.confirmLabel]),
+      [['Unpin thread "Plan"?', "Unpin"]],
+    );
+    assert.deepStrictEqual(
+      confirmed.message,
+      AppMessage.RequestedTogglePinThread({ thread, pinned: false }),
+    );
+    assert.deepStrictEqual((yield* answering(false)).message, Component.noop);
   }),
 );

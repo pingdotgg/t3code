@@ -185,7 +185,9 @@ import {
   FocusOnEnter,
   DismissDetailsPopover,
   HighlightFindMatches,
+  LockSelectionDuringTimelineDrag,
   RevealCitation,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
   TrackChatCanvas,
 } from "./thread/mounts.ts";
 import { DeliverCitation, previewFilesOf } from "./preview/PreviewComposerInbox.ts";
@@ -258,7 +260,8 @@ import {
 } from "./thread/threadFind.ts";
 import { MinimapStripRef, minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { QueuedMessages } from "./thread/queuedMessages.ts";
+import { modelMentionLabels, QueuedMessages } from "./thread/queuedMessages.ts";
+import { markdownMentionsOf } from "../lib/markdown/mentions.ts";
 import { CodexFeedbackSubmissions, withFeedbackRows } from "./composer/codexFeedback.ts";
 import {
   DirectSendsInFlight,
@@ -4474,6 +4477,13 @@ const ThreadViewBase = Html.component({
             meta,
             canOperate: model.operateGranted !== false,
             pending: queuedSends,
+            models: modelMentionLabels(
+              markdownMentionsOf(
+                Option.getOrNull(AsyncResult.value(h.queries.config)),
+                undefined,
+                "",
+              ).models,
+            ),
             workspaceMissing: missingWorkspace !== null,
             showAll: model.showAllQueued,
             editingRunId: model.editingQueuedRunId,
@@ -4982,6 +4992,7 @@ const ThreadViewBase = Html.component({
 
                 h.div
                   .key("composer")
+                  .onMount(LockSelectionDuringTimelineDrag({}))
                   .attr("data-workspace-area", "composer")
                   .attr("data-workspace-order", "2")
                   .attr("tabindex", "-1")
@@ -4994,6 +5005,7 @@ const ThreadViewBase = Html.component({
                     // With the composer's own px-5, apps/web's 3rem lane padding plus the lane's shift;
                     // its bottom spacer clears the home indicator.
                     "ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end) pb-[env(safe-area-inset-bottom)] sm:ps-[calc(1.75rem+var(--chat-lane-inset-start))] sm:pe-[calc(1.75rem+var(--chat-lane-inset-end))]",
+                    TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                   )
                   .children(
                     meta?.providerSubagent != null

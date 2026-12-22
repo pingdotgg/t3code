@@ -352,31 +352,33 @@ export const TooltipContent = <M, C extends View.Children<M>>(
     readonly popupClass?: string | undefined;
   },
 ) =>
-  previewCard
-    .portal(h.div)
-    ?.children(
-      previewCard
-        .positioner(
-          h.div
-            .attr("data-slot", POSITIONER_SLOT)
-            .class(
-              mergeClasses("pointer-events-none z-[140] max-w-(--available-width)", ANCHOR_HIDDEN),
-            ),
-        )
-        .children(
-          previewCard
-            .popup(
-              h.div
-                .attr("data-slot", "tooltip-popup")
-                .class(
-                  mergeClasses(popupClass(options.variant ?? "default"), options.popupClass ?? ""),
-                ),
-            )
-            .children(
-              h.div
-                .attr("data-slot", "tooltip-viewport")
-                .class("min-w-0 px-2 py-1")
-                .children(options.children),
-            ),
-        ),
-    ) ?? null;
+  previewCard.portal(h.div)?.children(
+    previewCard
+      .positioner(
+        h.div
+          .attr("data-slot", POSITIONER_SLOT)
+          .class(
+            mergeClasses("pointer-events-none z-[140] max-w-(--available-width)", ANCHOR_HIDDEN),
+          ),
+      )
+      .children(
+        previewCard
+          .popup(
+            h.div
+              .attr("data-slot", "tooltip-popup")
+              .class(
+                mergeClasses(popupClass(options.variant ?? "default"), options.popupClass ?? ""),
+              ),
+          )
+          .children(
+            h.div
+              .attr("data-slot", "tooltip-viewport")
+              .class(
+                options.variant === "code"
+                  ? "min-w-0 px-2 py-1"
+                  : "min-w-0 px-2 py-1 [unicode-bidi:plaintext]",
+              )
+              .children(options.children),
+          ),
+      ),
+  ) ?? null;

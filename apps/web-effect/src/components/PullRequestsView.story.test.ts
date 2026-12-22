@@ -142,6 +142,22 @@ it("saved views keep apps/web's shape, show as modified, and update or rename in
   settle();
 });
 
+it("a view the list matched stays chosen, as modified, after a filter changes, as apps/web (#62182)", () => {
+  const s = Story.start(PullRequestsView, { theme: "dark" });
+  s.given((model) => ({
+    ...model,
+    savedViews: [
+      { id: "view-1-mine", name: "Mine", preferences: { involvement: "all", state: "open" } },
+    ],
+    activeViewId: "",
+  }))
+    .keepPending("restored")
+    .keepPending("list");
+  s.send(PullRequestsMessage.PickedSort({ sort: "newest" }));
+  s.resolve(PersistStoredValue, Component.noop);
+  assert.strictEqual(s.model.activeViewId, "view-1-mine");
+});
+
 it("a pasted pull request URL opens it instead of searching its text, as apps/web (#53159)", () => {
   const environmentId = EnvironmentId.make("build-box");
   const s = Story.start(PullRequestsView, {

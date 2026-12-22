@@ -90,7 +90,7 @@ const answeredBy = (frame: HTMLIFrameElement) =>
   });
 
 // A real frame can't reach the fake server's origin, so the app's document is minted as a data URL.
-const appLayer = (target: string) =>
+const appLayer = (target: string, local?: Record<string, string>) =>
   Layer.mergeAll(
     Layer.effect(
       ThreadApi.ThreadApi,
@@ -110,6 +110,7 @@ const appLayer = (target: string) =>
   ).pipe(
     Layer.provideMerge(
       makeBrowserApp({
+        ...(local === undefined ? {} : { storage: { local } }),
         primary: {
           answers: { [WS_METHODS.mcpAppsToolInfo]: () => ({ callable: true, readOnly: true }) },
         },
@@ -117,7 +118,10 @@ const appLayer = (target: string) =>
     ),
   );
 
-const openApp = (target: string) =>
+// This device opens links in the thread's browser; the server hosts browser tabs.
+const inAppLinks = { "t3code:client-settings:v1": `{"browserLinkTarget":"app"}` };
+
+const openApp = (target: string, local?: Record<string, string>) =>
   Effect.gen(function* () {
     const open = yield* Effect.acquireRelease(
       Effect.sync(() => vi.spyOn(window, "open").mockReturnValue(null)),
@@ -129,7 +133,7 @@ const openApp = (target: string) =>
       Effect.sync(() => document.body.appendChild(document.createElement("div"))),
       (container) => Effect.sync(() => container.remove()),
     );
-    const services = yield* Layer.build(appLayer(target));
+    const services = yield* Layer.build(appLayer(target, local));
     yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(Effect.provide(services));
     const frame = page.getByTitle("Demo app");
     // The app's reported height proves the bridge is up.
@@ -171,6 +175,15 @@ it.live("refuses a loopback link it cannot reach, naming the port, as apps/web (
     const open = yield* openApp("http://127.0.0.1:4978/#/f/123");
     expect(open).not.toHaveBeenCalled();
     expect(open.answer.error?.message).toContain("localhost:4978");
+  }),
+);
+
+it.live("opens a loopback link in the thread's in-app browser when this device prefers it", () =>
+  Effect.gen(function* () {
+    // The loopback link the case above refuses opens in the thread's browser here instead.
+    const open = yield* openApp("http://127.0.0.1:4978/#/f/123", inAppLinks);
+    expect(open).not.toHaveBeenCalled();
+    expect(open.answer.error).toBeUndefined();
   }),
 );
 

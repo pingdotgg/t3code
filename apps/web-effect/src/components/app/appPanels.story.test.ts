@@ -18,7 +18,12 @@ import {
 } from "./appCommands.ts";
 import { AppMessage } from "./appSchema.ts";
 import { RevealDesktopWindow } from "./threadPopout.ts";
-import { emptyStore, withRightPanelOpen, withTerminalOpen } from "./appState.ts";
+import {
+  emptyStore,
+  withRightPanelMaximized,
+  withRightPanelOpen,
+  withTerminalOpen,
+} from "./appState.ts";
 import { QueueAgentDevice } from "../device/agentOpenedDevices.ts";
 
 const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") };
@@ -95,6 +100,31 @@ describe("App panel stores", () => {
         .expectExact(opened)
         .resolve(opened, Component.noop);
     }),
+  );
+
+  it.effect(
+    "a sidebar terminal badge makes room for the drawer behind the panel, as apps/web (#61761)",
+    () =>
+      Effect.gen(function* () {
+        const reveal = AppMessage.RequestedRevealThreadTerminal({ thread, terminalId: "term-1" });
+        const maximized = withRightPanelMaximized(rightPanel, key, true);
+        const restored = RightPanelStore.set(withRightPanelMaximized(maximized, key, false));
+        const wide = yield* appStory({ rightPanel: maximized, terminal });
+        wide
+          .send(reveal)
+          .expectHas(restored)
+          .resolve(restored, Component.noop)
+          .resolve(Router.Push, "navigated");
+
+        const closed = RightPanelStore.set(withRightPanelOpen(rightPanel, key, false));
+        const sheet = yield* appStory({ rightPanel, terminal });
+        sheet
+          .send(AppMessage.ChangedPanelSheet({ sheet: true }))
+          .send(reveal)
+          .expectHas(closed)
+          .resolve(closed, Component.noop)
+          .resolve(Router.Push, "navigated");
+      }),
   );
 
   it.effect("opens a panel nothing was saved for as a store apps/web can read", () =>

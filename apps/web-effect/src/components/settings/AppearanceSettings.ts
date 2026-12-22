@@ -617,6 +617,8 @@ function ThemeImportDialog(
                 .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
                 .on("drop", ({ files }) => {
                   const file = files[0];
+                  if (files.length > 1)
+                    return CoreFormMessage.ChoseThemeFiles({ files: [...files] });
                   return file
                     ? CoreFormMessage.ChoseThemeFile({ file })
                     : CoreFormMessage.ChangedThemeDrop({ active: false });
@@ -646,11 +648,14 @@ function ThemeImportDialog(
                           h.input
                             .attr("type", "file")
                             .attr("accept", ".json,application/json")
+                            .attr("multiple", "")
                             .attr("aria-label", m(msg("Theme file")))
                             .class("sr-only")
                             .value("")
                             .on("change", ({ files }) => {
                               const file = files[0];
+                              if (files.length > 1)
+                                return CoreFormMessage.ChoseThemeFiles({ files: [...files] });
                               return file ? CoreFormMessage.ChoseThemeFile({ file }) : undefined;
                             }),
                         ),

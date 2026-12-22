@@ -1756,10 +1756,42 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     yield* updatePlanningFixtures([endedRun], "idle");
     assert.lengthOf((yield* readPlanning()).runs, 15);
     yield* updatePlanningFixtures(changed, "narrow");
+    const planning = traceSqlStatements();
     assert.deepEqual(
-      (yield* readPlanning()).runs.map((run) => run.ordinal),
+      (yield* readPlanning().pipe(Effect.withTracer(planning.tracer))).runs.map(
+        (run) => run.ordinal,
+      ),
       [1, 3, 4, 5, 6, 8, 13, 14, 15, 16],
     );
+    const sql = yield* SqlClient.SqlClient;
+    const runsQuery = planning.statements.find((statement) =>
+      /^\s*SELECT payload_json\s+FROM orchestration_v2_projection_runs/.test(statement),
+    );
+    assert.isDefined(runsQuery);
+    const planningPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${runsQuery}`,
+    )).map((row) => row.detail);
+    assert.match(
+      planningPlan[0]!,
+      /^SEARCH orchestration_v2_projection_runs USING INDEX \w+ \(run_id=\?\)/,
+    );
+    // Only the partial index of unfinished and exceptional runs is read by thread alone.
+    assert.deepEqual(
+      planningPlan.filter((detail) => /runs .*\(thread_id=\?\)/.test(detail)),
+      [
+        "SEARCH orchestration_v2_projection_runs USING INDEX orchestration_v2_projection_runs_turn_start_idx (thread_id=?)",
+      ],
+    );
+    // One run on another instance, on either side in index order, keeps the whole history.
+    const otherInstanceRun = storedRuns.find((run) => run.id === runId(7))!;
+    for (const instance of ["aa-other", "zz-other"]) {
+      yield* updatePlanningFixtures(
+        [{ ...otherInstanceRun, providerInstanceId: ProviderInstanceId.make(instance) }],
+        instance,
+      );
+      assert.lengthOf((yield* readPlanning()).runs, 15);
+    }
+    yield* updatePlanningFixtures([otherInstanceRun], "same-instance");
     yield* updatePlanningFixtures(
       storedRuns.filter((run) => changed.some((entry) => entry.id === run.id)),
       "restore",
@@ -1807,7 +1839,6 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     yield* updatePlanningFixtures([movedQueue, endedRun], "hidden-prompt");
     assert.lengthOf((yield* readPlanning()).runs, 15);
 
-    const sql = yield* SqlClient.SqlClient;
     yield* sql`UPDATE orchestration_v2_projection_provider_threads
       SET payload_json = json_set(payload_json, '$.nativeThreadRef',
         json_object('driver', 'codex', 'nativeId', 'session', 'strength', 'strong'))
@@ -1871,6 +1902,13 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     assert.deepEqual(
       latest.providerTurns.map((turn) => turn.ordinal),
       [15],
+    );
+    const running = yield* store
+      .getThreadRecords(threadId, ["providerTurns"], { runningProviderTurnsOnly: true })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      running.providerTurns.map((turn) => turn.ordinal),
+      [2, 15],
     );
     const start = yield* store.getTurnStartContext(threadId, runId(15)).pipe(tracePlanning);
     assert.deepEqual(
@@ -1957,6 +1995,64 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       assert.equal(after[i]!.rows, before[i]!.rows, query);
       assert.isBelow(after[i]!.steps, before[i]!.steps + 500, plan.join("\n"));
     }
+
+    // Older versions also stored delegated results as handoffs. Nothing ever delivers those rows.
+    const transferId = ContextTransferId.make("transfer:compacted:legacy");
+    const putTransfer = (type: "subagent_result" | "provider_handoff") =>
+      store.apply({
+        id: EventId.make(`event:compacted:transfer:${type}`),
+        type: "context-transfer.updated",
+        threadId,
+        occurredAt: created,
+        payload: {
+          id: transferId,
+          type,
+          sourceProviderInstanceId: providerInstanceId,
+          sourceThreadId: threadId,
+          sourcePoint: { threadId, runId: runId(3) },
+          basePoint: null,
+          targetThreadId: threadId,
+          targetProviderInstanceId: providerInstanceId,
+          targetRunId: runId(3),
+          status: "consumed",
+          resolution: null,
+          createdBy: "system",
+          error: null,
+          createdAt: created,
+          updatedAt: created,
+          consumedAt: created,
+        },
+      });
+    yield* store.apply({
+      id: EventId.make("event:compacted:legacy-handoff"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: created,
+      payload: {
+        id: ContextHandoffId.make("handoff:compacted:legacy"),
+        transferId,
+        threadId,
+        targetRunId: runId(3),
+        fromProviderThreadIds: [providerThreadId],
+        toProviderThreadId: providerThreadId,
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "manual_context",
+        status: "ready",
+        summaryMessageId: null,
+        summaryText: "Delegated result",
+        createdByProviderInstanceId: providerInstanceId,
+        createdAt: created,
+        updatedAt: created,
+      },
+    });
+    yield* putTransfer("provider_handoff");
+    assert.isFalse((yield* store.getTurnStartContext(threadId, runId(15))).omittedCompletedRuns);
+    yield* putTransfer("subagent_result");
+    const legacyStart = yield* store.getTurnStartContext(threadId, runId(15));
+    assert.deepEqual(
+      legacyStart.runs.map((run) => run.ordinal),
+      start.runs.map((run) => run.ordinal),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -2953,6 +3049,35 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     (yield* store.getThreadRecords(threadId, ["providerThreads"])).providerThreads,
     subagents.length,
   );
+  // A dispatch narrows to recent runs and still drops their settled tasks' nodes.
+  const dispatchTrace = traceSqlStatements();
+  const dispatchRecords = yield* store
+    .getThreadRecords(threadId, ["nodes", "subagents", "providerThreads"], {
+      omitSettledLeafNodes: true,
+      omitSettledSubagents: true,
+      omitSettledSubagentRecords: true,
+      recentCommandRuns: { keepRunIds: [settledRun.id] },
+    })
+    .pipe(Effect.withTracer(dispatchTrace.tracer));
+  assert.deepEqual(
+    dispatchRecords.nodes
+      .flatMap((node) => (node.kind === "subagent" ? [node.id.split(":").at(-1)] : []))
+      .toSorted(),
+    [...kept, "settled-subagent"],
+  );
+  // No read of a dispatch walks every task of the thread.
+  for (const table of ["nodes", "subagents", "provider_threads"]) {
+    const query = dispatchTrace.statements.find((statement) =>
+      statement.includes(`FROM orchestration_v2_projection_${table}`),
+    );
+    assert.isDefined(query);
+    const walks = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+    )).filter((row) =>
+      /subagents_\w+ \(thread_id=\?\)|SCAN \w*(subagent|task|settled)/.test(row.detail),
+    );
+    assert.deepEqual(walks, [], table);
+  }
   // Both reads stay inside their indexes: no scan of the thread's nodes or provider threads.
   // A dispatcher's statistics: the mostly NULL owner and session indexes match every row.
   yield* sql`ANALYZE orchestration_v2_projection_provider_threads`;
@@ -2966,6 +3091,11 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     yield* sql`INSERT INTO sqlite_stat1 VALUES ('orchestration_v2_projection_provider_threads', ${index}, ${stat})`;
   }
   yield* sql`ANALYZE sqlite_schema`;
+  const unsettledTaskSeeks = [
+    "subagents_settled_idx (thread_id=? AND status=?)",
+    "subagents_settled_idx (thread_id=? AND status=? AND completion_delivery_state=?)",
+    "subagents_settled_idx (thread_id=? AND status=? AND completion_delivery_state=? AND run_id=?)",
+  ];
   for (const [table, seeks] of [
     [
       "nodes",
@@ -2973,8 +3103,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
         "SEARCH node USING INTEGER PRIMARY KEY",
         "SEARCH settled USING COVERING INDEX",
         "SEARCH settled_node USING COVERING INDEX",
-        "subagents_settled_idx (thread_id=?)",
-        "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+        ...unsettledTaskSeeks,
       ],
     ],
     [
@@ -2982,7 +3111,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       [
         "SEARCH orchestration_v2_projection_provider_threads USING INTEGER PRIMARY KEY",
         "provider_threads_session_idx (provider_session_id=?)",
-        "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+        ...unsettledTaskSeeks,
       ],
     ],
   ] as const) {
@@ -2995,6 +3124,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       .join("\n");
     for (const seek of seeks) assert.include(plan, seek);
     assert.notInclude(plan, `SCAN orchestration_v2_projection_${table}`);
+    assert.notInclude(plan, "subagents_settled_idx (thread_id=?)");
   }
   const subagentNames = (records: {
     readonly subagents: ReadonlyArray<{ readonly title: string | null }>;
@@ -3900,6 +4030,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
       readonly settledDay: number | null;
       readonly project?: string;
       readonly subagent?: boolean;
+      readonly workflowStep?: boolean;
       readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
       readonly archived?: boolean;
       readonly snoozedUntilDay?: number;
@@ -3926,6 +4057,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
             parentThreadId: input.subagent === true ? id("b") : null,
             relationshipToParent: input.subagent === true ? "subagent" : null,
             rootThreadId: input.subagent === true ? id("b") : id(input.name),
+            ...(input.workflowStep === true ? { workflowStep: true } : {}),
           },
           delegatedFrom: input.delegatedFrom,
           forkedFrom: null,
@@ -4002,6 +4134,12 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    // Thread lists hide a workflow's steps, so a settled one is neither counted nor paged in.
+    yield* createThread({ name: "step", project: "project:b", settledDay: 4, workflowStep: true });
+    const step = (yield* store.listActiveShellIndex()).find((entry) => entry.id === id("step"));
+    assert.isTrue(step?.lineage.workflowStep);
+    assert.deepEqual(yield* list(before, 0, [ProjectId.make("project:b")]), scoped);
+    assert.notInclude((yield* list(before, 10)).threadIds, id("step"));
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -17383,7 +17521,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
         const bytecode = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
         assert.isFalse(
-          bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.delegatedFrom")),
+          bytecode.some(
+            (op) => typeof op.p4 === "string" && /\$\.(delegatedFrom|lineage)/.test(op.p4),
+          ),
         );
 
         const awarenessTrace = traceSqlStatements();

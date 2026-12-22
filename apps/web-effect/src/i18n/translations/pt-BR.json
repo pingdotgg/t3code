@@ -3375,6 +3375,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' excede o limite de anexo de ", ["size"], "."],
+  "2aabcddd7a2b2a6b": [
+    "'",
+    ["name"],
+    "' excede o limite de anexo de ",
+    ["limit"],
+    " MB pelo T3 Connect. Conecte-se por LAN ou Tailscale para anexar arquivos de até ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "'",
+    ["name"],
+    "' excede o limite de anexo de ",
+    ["limit"],
+    " MB nesta conexão. Conecte-se por LAN ou Tailscale para anexar arquivos de até ",
+    ["directLimit"],
+    " GB."
+  ],
   "b4761d662bed1fc9": "Não é possível criar um fork a partir da última resposta.",
   "7a852a806bf97a90": "Não foi possível acessar esse ambiente pelo T3 Connect com esta conta.",
   "2cab5cc58b8bf952": "As versões das ferramentas de dispositivo não foram verificadas.",
@@ -3796,6 +3814,7 @@
   "0a85b907cb9dc873": "Concluído",
   "7648cd8201317d85": "Falhou",
   "cfc3f175863ddf0f": "Parado",
+  "24d9cbd49d4a3685": "A conexão caiu antes de isto terminar.",
   "914c456caa0095e0": ["Carregando plugins do ", ["provider"]],
   "51922e4821d3a5fd": ["Iniciando servidores MCP do ", ["provider"]],
   "c357fbf49a743a2a": ["Carregando hooks do ", ["provider"]],
@@ -7579,6 +7598,9 @@
   "afdcf9a76edcdcff": [["additions"], " adições, ", ["deletions"], " remoções"],
   "d3d4906c67de01ee": "Explorador de Arquivos",
   "3a046338454e5d36": "Arquivos",
+  "9e0d01a5e08c6f0a": "Esta linha é longa demais para leitores de tela. Desative a quebra de linha para lê-la.",
+  "7e23a7462deca63c": "Removido",
+  "9aea542ec6a53fc9": "Adicionado",
   "d59edc0d2a9000c6": [
     "localhost:",
     ["port"],
@@ -9094,6 +9116,16 @@
       }
     ]
   ],
+  "09f1f528b665c4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[blob: ", ["count"], " byte]"],
+        "other": ["[blob: ", ["count"], " bytes]"]
+      }
+    ]
+  ],
   "2bee8f4618e777e8": "Voltar ao arquivo compactado",
   "f22992613247c387": "Pasta pai",
   "ab55ccd558b789f0": "Conteúdo do arquivo compactado",
@@ -9214,6 +9246,7 @@
   "e274c08be3f8a92b": "Não foi possível carregar o áudio.",
   "ae5369a4ed8ad286": "Carregando o arquivo",
   "af71994c57434a0f": "Conexão somente leitura. As edições não salvas são mantidas até o acesso de gravação voltar.",
+  "d5de5d0e774f5a2d": "O arquivo mudou no disco enquanto você editava. Salvar substitui essa alteração.",
   "9e2ee18abaf3ec2a": [
     [
       "count",
@@ -9538,6 +9571,7 @@
   "920a5aff23fb3601": "Não foi possível atualizar esta issue",
   "3ae8121f7b01bef0": "Título da issue",
   "ab72d114d0d156a9": "Salvar",
+  "9edae25b702b79af": "Carregar o arquivo e descartar minhas alterações",
   "133d7c7d7e275e56": "Editar título",
   "43fd78982dfdb01f": "Descrição",
   "5409427d66947407": "Editar descrição",
@@ -13833,6 +13867,7 @@
   "f1d6eafab620f7a8": "novo 1password cofre op cli conta",
   "bdf0ae3b21ae39bf": "restaurar reabrir excluídos histórico projetos",
   "1aec9d55bdf6d402": "O arquivo não tem temas.",
+  "824b47498a6fd7e9": "não é um arquivo de tema",
   "072c44b1534e2f1d": "Mais baixados",
   "dc494c6688b58d18": "Mais bem avaliados",
   "c1b811c0d252c23e": "Mais recentes",
@@ -14522,7 +14557,7 @@
   "79cca4d998390db3": "Não foi possível desativar o Tailscale HTTPS",
   "40c0719e5564bdfa": "Falha ao desativar o Tailscale HTTPS.",
   "8eb707d9834e4ba3": ["Acessível em ", ["url"]],
-  "e296d3b314d1ec4c": "Limitado a esta máquina.",
+  "f81210ecb91f54fd": "Somente esta máquina pode se conectar, além dos seus próprios dispositivos quando o T3 Connect está ativado.",
   "ceb45e2895196b36": [
     "Exposto em todas as interfaces. Os links de pareamento usam ",
     ["host"],
@@ -14877,7 +14912,7 @@
   "612cd1682e2c6ea7": "Execute workflows de várias etapas a partir de arquivos na pasta workflows da pasta T3 deste servidor. Abra-os pela paleta de comandos. Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente.",
   "1740c3938dd7faa9": "Quantas execuções ignoradas cada workflow mantém no histórico. Execuções ignoradas mais antigas são excluídas; execuções que fizeram algo são sempre mantidas.",
   "a8db80235fa5f820": "Redefinir execuções ignoradas mantidas para o padrão",
-  "4674823505f89562": "Os agentes acessam servidores MCP HTTP pelo T3 Code, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",
+  "26cd67453faa971d": "O T3 Code gerencia o login nos servidores MCP HTTP. Se você entrou em outro lugar, entre novamente aqui. Assim que o T3 Code identifica as ferramentas, o Claude inicia os servidores de comandos no primeiro uso. Para iniciar um servidor em todas as sessões, acesse Configurações → Ferramentas. As alterações entram em vigor quando o agente é reiniciado.",
   "a4a8bca881ee2460": [
     "Permita que o painel Dispositivo alugue simuladores e emuladores do seu próprio pool ",
     ["simlock"],
@@ -15651,6 +15686,8 @@
   "cc1a9b02fe13c9a9": "Roda nesta máquina. O T3 Code ainda mantém o login.",
   "4fb23f60717d69d3": "HTTP simples",
   "507dc2d8e54de112": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele. O T3 Code ainda mantém o login.",
+  "500ee9f256ddaf2f": "Certificado não confiável",
+  "75bda118b81be0be": "O T3 Code não conseguiu verificar o certificado TLS do servidor MCP ao consultar as opções de login. Se você usa uma autoridade certificadora privada, defina NODE_EXTRA_CA_CERTS com o caminho do arquivo PEM dessa autoridade e reinicie o servidor do T3 Code.",
   "eb18941d08cbd941": "Inacessível",
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
   "6e26e63dc5feafca": "Usa cabeçalhos",
@@ -15659,6 +15696,7 @@
   "599789f783e8fee1": "Sem login",
   "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe.",
   "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
+  "ad480c858a398334": "É executado nesta máquina.",
   "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
   "9707bea3eb79cb1a": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
   "87f474254f5564fe": "Desativado nas configurações.",
@@ -15727,10 +15765,12 @@
   "03266c0790a8be16": ["Você entrou em ", ["server"]],
   "7f29049c25857579": ["Você saiu de ", ["server"]],
   "f0636125267e255b": ["Não foi possível sair de ", ["server"]],
+  "5becedb2e595692c": ["Não foi possível alterar como ", ["server"], " inicia"],
   "bb4215a8be122d02": ["Não foi possível reativar ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " removido"],
   "50c4ca8304c74866": ["Não foi possível remover ", ["server"]],
   "a9a28873cfcc18bd": "Estes servidores se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
+  "737cf82c622fa96f": "Iniciar a cada sessão do Claude",
   "7acaee18e3a7470e": ["É preciso entrar em ", ["provider"]],
   "30a9a76e5bc07697": ["Falha ao iniciar em ", ["provider"]],
   "8459848bb2b3b3ec": "Verificando seus servidores MCP…",
@@ -17986,37 +18026,39 @@
   "28ad2a593c155fd9": "Texto de destaque",
   "93c2ccb847f8cbe9": "Texto da barra lateral",
   "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Provedor recuperado (", ["progress"], " tentativas)"],
+        "one": ["Provedor recuperado (", ["progress"], " tentativa)"],
         "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Limite de uso atingido após ", ["progress"], " tentativas"],
+        "one": ["Limite de uso atingido após ", ["progress"], " tentativa"],
         "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Erro do provedor após ", ["progress"], " tentativas"],
+        "one": ["Erro do provedor após ", ["progress"], " tentativa"],
         "other": ["Erro do provedor após ", ["progress"], " tentativas"]
       }
     ]
   ],
   "aa136a6a72e0aa8b": ["Novas tentativas no provedor interrompidas (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Tentando novamente em ", ["delay"], "ms."],
+  "6a566abbb26c0730": ["Tentando novamente em ", ["delay"], "s."],
   "087a8b438583ce99": "Pensando",
   "506b8c7398c3eba8": "Comando",
   "3e46100a6e6ab6cf": "Alteração de arquivo",
@@ -18359,15 +18401,29 @@
   "e5c53813e256fccc": "hoje",
   "9775810a912ece0a": ["há ", ["days"], " d"],
   "71d97f138542bbf4": [["field"], " é obrigatório em ", ["target"], "."],
+  "49a7a4ee4cebf518": "Os mapeamentos de modelos não podem formar um ciclo.",
   "e54f751c41b4342b": "Use números não negativos para os preços.",
+  "479fd7841e2bcf7c": [["field"], " é obrigatória."],
   "2ffd304d8c1d42b1": "Informe o ID de um modelo.",
   "851047236f2ca6d3": "Este modelo já tem uma linha. Edite os preços dele lá.",
   "bb2db27d3ed868e3": "Mapeie para outro modelo.",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " mapeia este modelo. Remova-o de \"Aplicar a\" ou limpe o mapeamento dele primeiro."
-  ],
   "ffcc98184d347eb2": ["Os mapeamentos de modelos não podem formar um ciclo em ", ["target"], "."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " mapeia este modelo. Remova-o de \"Aplicar a\" ou limpe o mapeamento dele primeiro."
+        ],
+        "other": [
+          ["target"],
+          " mapeiam este modelo. Remova-os de \"Aplicar a\" ou limpe os mapeamentos deles primeiro."
+        ]
+      }
+    ]
+  ],
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Nota",
   "721ed4a6fdc2fd3a": "Dica",
