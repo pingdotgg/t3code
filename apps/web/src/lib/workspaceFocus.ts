@@ -3,6 +3,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
+import { isShadowRootOfAnyWindow } from "./ownerWindow";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 // Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
@@ -33,7 +34,7 @@ function workspaceArea(element: Element): HTMLElement | null {
   const area = element.closest<HTMLElement>(AREA_SELECTOR);
   if (area) return area;
   const root = element.getRootNode();
-  return root instanceof ShadowRoot ? workspaceArea(root.host) : null;
+  return isShadowRootOfAnyWindow(root) ? workspaceArea(root.host) : null;
 }
 
 function isWorkspaceElementVisible(element: HTMLElement): boolean {
@@ -48,7 +49,7 @@ function isWorkspaceElementVisible(element: HTMLElement): boolean {
   if (style.display === "none" || style.visibility === "hidden") return false;
   const root = element.getRootNode();
   if (
-    root instanceof ShadowRoot &&
+    isShadowRootOfAnyWindow(root) &&
     root.host instanceof HTMLElement &&
     !isWorkspaceElementVisible(root.host)
   )
@@ -213,7 +214,7 @@ export function createWorkspaceFocusController(doc: Document) {
       if (!target) continue;
       target.focus({ preventScroll: true });
       const root = target.getRootNode();
-      const active = root instanceof ShadowRoot ? root.activeElement : doc.activeElement;
+      const active = isShadowRootOfAnyWindow(root) ? root.activeElement : doc.activeElement;
       if (active === target || (active && target.contains(active))) {
         if (target !== area && !isConversation && !keepScroll) revealInScrollers(target);
         // Focusing the already focused area fires no focusin, as when F6 has nowhere else to go.
