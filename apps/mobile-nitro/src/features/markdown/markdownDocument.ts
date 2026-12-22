@@ -332,7 +332,7 @@ const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
 const HTML_IMG_OPEN = /<img\b/iy;
-const HTML_IMG_ATTR_UNQUOTED = /(?:[^\s/>]|\/(?!>))+/y;
+const HTML_IMG_ATTR_UNQUOTED = /[^\s>]+/y;
 
 /** `indent` is the content column of the list item a fence opened in. */
 interface OpenFence {
@@ -658,6 +658,7 @@ function parseMarkdownImageAt(
           image: { alt, url: resolved },
         };
       }
+      return null;
     }
   }
 
@@ -1103,14 +1104,60 @@ const isTableDelimiterLine = (line: string): boolean =>
     .replace(/^\||\|$/g, "")
     .split("|")
     .every((c) => /^:?-+:?$/.test(c.trim()));
-const escapeLinkLabel = (text: string): string =>
-  text
-    .replace(/(`+)[\s\S]*?\1|!\[(?:\\.|[^\]\\])*\]\((?:<[^>\n]+>|[^)\s]+)\)|\\*[[\]]/g, (m) =>
-      m[0] === "`" || m.startsWith("![") || m.length % 2 === 0
-        ? m
-        : `${m.slice(0, -1)}\\${m.slice(-1)}`,
-    )
-    .replace(/\\+$/, (s) => (s.length % 2 ? `${s}\\` : s));
+function escapeLinkLabel(text: string, definitions: ReadonlyMap<string, string>): string {
+  if (!text.includes("[") && !text.includes("]") && !text.endsWith("\\")) return text;
+  let out = "";
+  let cursor = 0;
+  let pos = 0;
+  while (pos < text.length) {
+    const ch = text[pos]!;
+    if (ch === "\\") {
+      let end = pos + 1;
+      while (text[end] === "\\") end += 1;
+      if ((end - pos) % 2 === 1) {
+        if (end < text.length) {
+          pos = end + 1;
+          continue;
+        }
+        out += `${text.slice(cursor, end)}\\`;
+        cursor = end;
+        pos = end;
+        continue;
+      }
+      pos = end;
+      continue;
+    }
+    if (ch === "`") {
+      let ticks = 1;
+      while (text[pos + ticks] === "`") ticks += 1;
+      const delim = "`".repeat(ticks);
+      let s = pos + ticks;
+      let close = -1;
+      while ((s = text.indexOf(delim, s)) >= 0) {
+        if (text[s - 1] !== "`" && text[s + ticks] !== "`") {
+          close = s;
+          break;
+        }
+        s += 1;
+      }
+      pos = close >= 0 ? close + ticks : pos + ticks;
+      continue;
+    }
+    if (ch === "!" && text[pos + 1] === "[") {
+      const image = parseMarkdownImageAt(text, pos, definitions);
+      if (image !== null) {
+        pos = image.end;
+        continue;
+      }
+    }
+    if (ch === "[" || ch === "]") {
+      out += `${text.slice(cursor, pos)}\\${ch}`;
+      cursor = pos + 1;
+    }
+    pos += 1;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+}
 
 function stripContainerPrefix(line: string, stripLeadingIndent = false): string {
   let pos = 0;
@@ -1335,6 +1382,7 @@ function appendRewrittenHtmlGroup(
   source: string,
   from: number,
   tokens: ReadonlyArray<HtmlToken>,
+  definitions: ReadonlyMap<string, string>,
 ): number {
   const paired = new Map<HtmlToken, string>();
   const openAnchors: Array<{ token: HtmlToken; href: string | undefined }> = [];
@@ -1384,6 +1432,7 @@ function appendRewrittenHtmlGroup(
         openCount > 0
           ? escapeLinkLabel(
               normalizeLinkLabelText(text, Math.max(openQuoteDepths.at(-1) ?? 0, quoteDepth)),
+              definitions,
             )
           : text,
       );
@@ -1628,10 +1677,10 @@ function scanMarkdownHtml(
   onToken: (token: HtmlToken) => boolean | void,
   onFlush: () => void,
   stopOnOpenComment = false,
-): boolean {
-  const definitions = source.includes("]:")
+  definitions: ReadonlyMap<string, string> = source.includes("]:")
     ? collectReferenceDefinitions(scan.split(/\r?\n/))
-    : NO_REPLACEMENTS;
+    : NO_REPLACEMENTS,
+): boolean {
   let inTable = false;
   let commentStart = -1;
   let prevEnd = -1;
@@ -1798,21 +1847,27 @@ export const markdownWithHtml = cached((markdown: string): string => {
   if (!MAY_HOLD_HTML.test(markdown) || !markdown.includes(">")) return markdown;
   const source = markdownWithHtmlImages(markdown);
   if (!MAY_HOLD_HTML.test(source) || !source.includes(">")) return source;
+  const scan = htmlScanSource(source);
+  const definitions = source.includes("]:")
+    ? collectReferenceDefinitions(scan.split(/\r?\n/))
+    : NO_REPLACEMENTS;
   const out: string[] = [];
   let cursor = 0;
   let current: HtmlToken[] = [];
   const flush = () => {
     if (current.length === 0) return;
-    cursor = appendRewrittenHtmlGroup(out, source, cursor, current);
+    cursor = appendRewrittenHtmlGroup(out, source, cursor, current, definitions);
     current = [];
   };
   scanMarkdownHtml(
     source,
-    htmlScanSource(source),
+    scan,
     (token) => {
       current.push(token);
     },
     flush,
+    false,
+    definitions,
   );
   flush();
   return cursor === 0 ? source : out.join("") + source.slice(cursor);

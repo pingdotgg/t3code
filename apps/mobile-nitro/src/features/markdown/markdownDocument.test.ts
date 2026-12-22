@@ -381,6 +381,7 @@ describe("a streaming reply", () => {
       "<!-- hide `this\n-->\nlater ` text",
       "<!--\n```\n-->\n<kbd>visible</kbd>",
       "<!--\n[ref]: https://example.com -->\nKEEP ME",
+      '<a href="https://example.com">![Logo][logo]</a>\n\n[logo]: https://example.com/logo.png',
     ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
@@ -474,6 +475,32 @@ describe("a streaming reply", () => {
     );
     expect(markdownWithHtml("![<kbd>](\nhttps://example.com/users/<id>/a.png)")).toBe(
       "![<kbd>](\nhttps://example.com/users/<id>/a.png)",
+    );
+    expect(extractInlineMarkdownImageUrls("<img src=https://example.com/image/>")).toEqual([
+      "https://example.com/image/",
+    ]);
+    expect(
+      rewriteInlineMarkdownImageUrls(
+        "<img src=https://example.com/image/> <img src=https://example.com/image />",
+        new Map([
+          ["https://example.com/image/", "https://signed.example/slash/"],
+          ["https://example.com/image", "https://signed.example/plain"],
+        ]),
+      ),
+    ).toBe("![](<https://signed.example/slash/>) ![](<https://signed.example/plain>)");
+    expect(
+      markdownWithHtml(
+        '<a href="https://example.com">![Logo][logo] ![Logo][] ![Logo] [note]</a>\n\n[logo]: https://example.com/logo.png',
+      ),
+    ).toBe(
+      "[![Logo][logo] ![Logo][] ![Logo] \\[note\\]](<https://example.com>)\n\n[logo]: https://example.com/logo.png",
+    );
+    expect(
+      markdownWithHtml(
+        '<a href="https://example.com">![Logo][missing] ![Unknown]</a>\n\n[logo]: https://example.com/logo.png',
+      ),
+    ).toBe(
+      "[!\\[Logo\\]\\[missing\\] !\\[Unknown\\]](<https://example.com>)\n\n[logo]: https://example.com/logo.png",
     );
   });
 });
