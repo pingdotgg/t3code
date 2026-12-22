@@ -15,6 +15,7 @@ import * as Tracer from "effect/Tracer";
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
 import {
+  applyAntigravityUsageCacheChanges,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -669,6 +670,71 @@ describe("readAntigravityUsage", () => {
       cache.dirty = false;
       yield* readAntigravityUsage(dir, 0, cache);
       assert.isFalse(cache.dirty);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("saves only the databases that changed and restores them in the same order", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const seed = (name: string, responses: readonly string[]) =>
+        seedDatabase(path.join(dir, `${name}.db`), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [index, response] of responses.entries()) {
+              const generation = protoBytes(1, [
+                ...protoBytes(4, [...protoNumber(2, 100), ...protoText(11, response)]),
+                ...protoText(19, "Gemini 3 Pro"),
+                ...protoBytes(9, protoBytes(4, protoNumber(1, 1780000000))),
+              ]);
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                index,
+                new Uint8Array(generation),
+              ]);
+            }
+          }),
+        );
+      for (const name of ["a", "b", "c", "d"]) yield* seed(name, [`${name}-1`]);
+
+      const cache = makeAntigravityUsageCache();
+      yield* readAntigravityUsage(dir, 0, cache);
+      const snapshot = encodeAntigravityUsageCache(cache, "base");
+      cache.changes = { saved: new Set(), dropped: new Set() };
+
+      // `b` grows, `e` is new, and `a` is deleted with all its usage older than the cutoff.
+      yield* fs.remove(path.join(dir, "b.db"));
+      yield* seed("b", ["b-1", "b-2"]);
+      yield* seed("e", ["e-1"]);
+      yield* fs.remove(path.join(dir, "a.db"));
+      yield* readAntigravityUsage(dir, 0, cache, 1790000000000);
+
+      const changes = JSON.parse(encodeAntigravityUsageCache(cache, "base", cache.changes)) as {
+        readonly baseId: string;
+        readonly dropped: readonly string[];
+        readonly databases: Readonly<Record<string, unknown>>;
+      };
+      assert.strictEqual(changes.baseId, "base");
+      assert.deepStrictEqual(
+        Object.keys(changes.databases).map((file) => path.basename(file)),
+        ["b.db", "e.db"],
+      );
+      assert.deepStrictEqual(
+        changes.dropped.map((file) => path.basename(file)),
+        ["a.db"],
+      );
+
+      const reloaded = makeAntigravityUsageCache();
+      for (const [canonical, entry] of decodeAntigravityUsageCache(JSON.parse(snapshot))) {
+        reloaded.databases.set(canonical, entry);
+      }
+      applyAntigravityUsageCacheChanges(
+        reloaded,
+        changes.dropped,
+        decodeAntigravityUsageCache(changes),
+      );
+      assert.deepStrictEqual([...reloaded.databases], [...cache.databases]);
+      assert.deepStrictEqual(reloaded.changes, cache.changes);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

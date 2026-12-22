@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  applyScanCacheChanges,
   decodeScanCache,
   makeScanCacheWriter,
+  scanCacheBase,
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
@@ -375,5 +377,69 @@ describe("scan cache round trip", () => {
     expect(
       decodeScanCache({ version: 999, models: [], sessions: [], files: {} }, TEST_FORMAT_MAP).size,
     ).toBe(0);
+  });
+});
+
+describe("scanCacheBase", () => {
+  const files = (names: readonly string[]) =>
+    cacheWith(names.map((name) => [`/t/${name}.jsonl`, 1, [record({ sessionId: name })]]));
+  const saved = (cache: ScanCache, extra: Readonly<Record<string, unknown>> = {}) => {
+    const document = parse(makeScanCacheWriter()(cache, extra));
+    return { document, files: decodeScanCache(document, TEST_FORMAT_MAP) };
+  };
+  const reordered = (cache: ScanCache, names: readonly string[], added: ScanCache = new Map()) =>
+    new Map(
+      names.map((name) => {
+        const path = `/t/${name}.jsonl`;
+        return [path, (cache.get(path) ?? added.get(path))!] as const;
+      }),
+    );
+
+  it("saves a new path placed before retained ones, a move and a removal as changes", () => {
+    const names = Array.from({ length: 24 }, (_, index) => `p${String(index).padStart(2, "0")}`);
+    const original = files(names);
+    const base = scanCacheBase("base", original);
+    // `p02` was deleted on disk and moved behind the walked files, `n` is new, `p20` expired.
+    const current = reordered(
+      original,
+      [
+        ...names.slice(0, 2),
+        ...names.slice(3, 8),
+        "n",
+        ...names.slice(8, 20),
+        ...names.slice(21),
+        "p02",
+      ],
+      files(["n"]),
+    );
+    const changes = base.changes(current)!;
+    expect([...changes.files.keys()]).toEqual(["/t/n.jsonl"]);
+    expect(changes.order).toEqual([0, 2, 3, 5, -1, 1, 8, 12, 21, 3, 2, 1]);
+
+    const restored = applyScanCacheChanges(
+      saved(original),
+      saved(changes.files, { order: changes.order }),
+    );
+    expect([...restored.keys()]).toEqual([...current.keys()]);
+    expect(restored.get("/t/n.jsonl")?.records[0]?.sessionId).toBe("n");
+  });
+
+  it("leaves the order out when new paths only follow the saved ones", () => {
+    const original = files(["a", "b", "c", "d", "e", "f", "g", "h"]);
+    const current = new Map([...original, ...files(["n"])]);
+    const changes = scanCacheBase("base", original).changes(current)!;
+    expect(changes.order).toBeUndefined();
+    expect([...applyScanCacheChanges(saved(original), saved(changes.files)).keys()]).toEqual([
+      ...current.keys(),
+    ]);
+  });
+
+  it("ignores an order that points outside the saved paths", () => {
+    const original = files(["a", "b"]);
+    const restored = applyScanCacheChanges(
+      saved(original),
+      saved(files(["n"]), { order: [1, 5, -1, 1] }),
+    );
+    expect([...restored.keys()]).toEqual(["/t/a.jsonl", "/t/b.jsonl", "/t/n.jsonl"]);
   });
 });

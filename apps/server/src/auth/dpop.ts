@@ -112,6 +112,7 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
               `consumedAt=${DateTime.formatIso(now)}`,
             ].join("\n"),
           ),
+          { sync: false },
         )
         .pipe(
           Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>

@@ -155,7 +155,15 @@ export class ServerSecretStore extends Context.Service<
     readonly directory?: string;
     readonly get: (name: string) => Effect.Effect<Option.Option<Uint8Array>, SecretStoreError>;
     readonly set: (name: string, value: Uint8Array) => Effect.Effect<void, SecretStoreError>;
-    readonly create: (name: string, value: Uint8Array) => Effect.Effect<void, SecretStoreError>;
+    /**
+     * Fails with AlreadyExists when the name is taken. `sync: false` skips the forced flush, for
+     * one-use markers whose value is never read back.
+     */
+    readonly create: (
+      name: string,
+      value: Uint8Array,
+      options?: { readonly sync?: boolean },
+    ) => Effect.Effect<void, SecretStoreError>;
     readonly getOrCreateRandom: (
       name: string,
       bytes: number,
@@ -248,8 +256,27 @@ export const make = Effect.gen(function* () {
 
   // `link` publishes the fully written temp file under the final name, or fails with
   // AlreadyExists, so a concurrent reader never observes a partially written secret.
-  const create: ServerSecretStore["Service"]["create"] = (name, value) =>
-    resolveSecretPath(name).pipe(Effect.flatMap((secretPath) => createAt(name, secretPath, value)));
+  const create: ServerSecretStore["Service"]["create"] = (name, value, options) =>
+    resolveSecretPath(name).pipe(
+      Effect.flatMap((secretPath) =>
+        options?.sync === false
+          ? createUnsyncedAt(name, secretPath, value)
+          : createAt(name, secretPath, value),
+      ),
+    );
+
+  // Exclusive creation alone decides who owns the name. Neither path flushes the directory, so
+  // the name survives a restart but not a power cut, with or without the temp file's flush.
+  const createUnsyncedAt = (name: string, secretPath: string, value: Uint8Array) =>
+    Effect.scoped(
+      fileSystem
+        .open(secretPath, { flag: "wx", mode: 0o600 })
+        .pipe(Effect.flatMap((file) => file.writeAll(value))),
+    ).pipe(
+      Effect.mapError(
+        (cause) => new SecretStorePersistError({ resource: `secret ${name}`, cause }),
+      ),
+    );
 
   const createAt = (name: string, secretPath: string, value: Uint8Array) =>
     crypto.uuidV4().pipe(

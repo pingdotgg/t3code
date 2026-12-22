@@ -18,6 +18,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -25,6 +26,7 @@ import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
+  applyAntigravityUsageCacheChanges,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -63,23 +65,70 @@ const make = Effect.gen(function* () {
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
-  const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
-      Effect.flatMap((raw) => decodeCacheFile(raw)),
+  // Small updates go to a changes file beside the snapshot they were written against, so one
+  // conversation costs its own entry instead of the whole cache.
+  const changesPath = `${cachePath}.changes`;
+  let base: { readonly id: string; readonly length: number } | undefined;
+  const readDocument = (filePath: string) =>
+    fileSystem.readFileString(filePath).pipe(
+      Effect.flatMap((raw) =>
+        decodeCacheFile(raw).pipe(Effect.map((document) => ({ document, length: raw.length }))),
+      ),
       Effect.catchCause(() => Effect.succeed(null)),
-      Effect.map((document) => {
-        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
-          cache.databases.set(canonical, entry);
-        }
-      }),
-    ),
+    );
+  const readField = (document: unknown, field: "baseId" | "dropped"): unknown =>
+    typeof document === "object" && document !== null
+      ? (document as Readonly<Record<string, unknown>>)[field]
+      : undefined;
+
+  const ensureLoaded = yield* Effect.cached(
+    Effect.gen(function* () {
+      const snapshot = yield* readDocument(cachePath);
+      for (const [canonical, entry] of decodeAntigravityUsageCache(snapshot?.document ?? null)) {
+        cache.databases.set(canonical, entry);
+      }
+      const baseId = readField(snapshot?.document, "baseId");
+      if (snapshot === null || typeof baseId !== "string") return;
+      base = { id: baseId, length: snapshot.length };
+      const changes = yield* readDocument(changesPath);
+      if (changes === null || readField(changes.document, "baseId") !== baseId) return;
+      const dropped = readField(changes.document, "dropped");
+      applyAntigravityUsageCacheChanges(
+        cache,
+        Array.isArray(dropped)
+          ? dropped.filter((value): value is string => typeof value === "string")
+          : [],
+        decodeAntigravityUsageCache(changes.document),
+      );
+    }),
   );
 
   const persistNow = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
-    yield* Effect.sync(() => encodeAntigravityUsageCache(cache)).pipe(
-      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
+    // Only has to differ from the snapshots a leftover changes file could belong to.
+    const id = `${yield* Clock.currentTimeMillis}-${yield* Random.nextInt}`;
+    yield* Effect.suspend(() => {
+      const changes =
+        base === undefined ? undefined : encodeAntigravityUsageCache(cache, base.id, cache.changes);
+      // A changes file a quarter the size of its snapshot is folded into a new snapshot.
+      if (changes !== undefined && changes.length * 4 < base!.length) {
+        return writeFileStringAtomically({ filePath: changesPath, contents: changes });
+      }
+      const contents = encodeAntigravityUsageCache(cache, id);
+      // Until the new snapshot lands, a retry must write another one, not changes to this one.
+      base = undefined;
+      cache.changes = { saved: new Set(), dropped: new Set() };
+      return writeFileStringAtomically({ filePath: cachePath, contents }).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            base = { id, length: contents.length };
+          }),
+        ),
+        // Its id no longer matches, so a leftover file is ignored; removing it only frees space.
+        Effect.andThen(fileSystem.remove(changesPath, { force: true }).pipe(Effect.ignore)),
+      );
+    }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.catchCause(() =>

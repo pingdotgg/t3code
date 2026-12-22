@@ -718,7 +718,19 @@ describe("UsageService", () => {
           const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
             files: Record<string, unknown>;
           };
-          assert.strictEqual(document.files[originalPath], undefined);
+          // The removal is saved as an order that skips the path, not as a new snapshot.
+          const changes = decodeUnknownJsonString(
+            await NodeFSP.readFile(`${cachePath}.changes`, "utf8"),
+          ) as { order: number[] };
+          const saved = Object.keys(document.files);
+          const kept = changes.order.flatMap((start, index) =>
+            index % 2 === 0 && start !== -1
+              ? saved.slice(start, start + changes.order[index + 1]!)
+              : [],
+          );
+          assert.include(saved, originalPath);
+          assert.notInclude(kept, originalPath);
+          assert.lengthOf(kept, saved.length - 1);
           await NodeFSP.rm(compressedPath);
         });
         const removed = yield* UsageService.make;
@@ -2940,10 +2952,25 @@ describe("UsageService", () => {
           const changes = yield* Effect.promise(() => NodeFSP.stat(`${cachePath}.changes`));
           assert.isBelow(changes.size, base.size);
         }
-        yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.rm(file)));
+        // Deleted transcripts stay saved behind the live ones, so a new session lands before them.
+        yield* Effect.forEach(paths.slice(8), (file) => Effect.promise(() => NodeFSP.rm(file)));
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 20);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(NodePath.dirname(transcript), "added.jsonl"),
+            claudeLine(40, 3),
+          ),
+        );
+        const added = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* added.readSummary(WINDOW)), 23);
+        yield* added.awaitPersisted;
+        assert.strictEqual((yield* Effect.promise(() => NodeFSP.stat(cachePath))).ino, base.ino);
+        yield* Effect.forEach(paths.slice(0, 8), (file) => Effect.promise(() => NodeFSP.rm(file)));
         const restored = yield* UsageService.make;
-        assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 20);
+        assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 23);
         yield* restored.awaitPersisted;
+        assert.strictEqual((yield* Effect.promise(() => NodeFSP.stat(cachePath))).ino, base.ino);
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),

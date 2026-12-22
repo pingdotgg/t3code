@@ -333,7 +333,7 @@ export function consumeCloudReplayGuards(input: {
   return Effect.forEach(
     input.names,
     (name) =>
-      input.secrets.create(name, input.value).pipe(
+      input.secrets.create(name, input.value, { sync: false }).pipe(
         Effect.as(true),
         Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>
           ServerSecretStore.isSecretAlreadyExistsError(error)

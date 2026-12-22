@@ -76,6 +76,7 @@ import {
 import {
   decodeScanCache,
   dedupeWithinFile,
+  applyScanCacheChanges,
   LEGACY_SCAN_CACHE_FILE_NAMES,
   LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   makeScanCacheWriter,
@@ -986,7 +987,7 @@ export const make = Effect.gen(function* () {
         return;
       }
       const snapshot = decodeSnapshot(document);
-      const decoded = snapshot.files;
+      let decoded = snapshot.files;
       let complete = snapshot.complete;
       if (current && snapshot.id !== undefined) {
         if (complete) base = scanCacheBase(snapshot.id, decoded);
@@ -995,7 +996,10 @@ export const make = Effect.gen(function* () {
           const patch = decodeSnapshot(changes);
           if (patch.id === snapshot.id) {
             complete = complete && patch.complete;
-            for (const [path, entry] of patch.files) decoded.set(path, entry);
+            decoded = applyScanCacheChanges(
+              { document, files: decoded },
+              { document: changes, files: patch.files },
+            );
             document = changes;
           }
         }
@@ -1245,8 +1249,9 @@ export const make = Effect.gen(function* () {
         const changes = base?.changes(fileCache);
         const snapshot =
           changes === undefined ? scanCacheBase(NodeCrypto.randomUUID(), fileCache) : base!;
-        const contents = makeScanCacheWriter()(changes ?? fileCache, {
+        const contents = makeScanCacheWriter()(changes?.files ?? fileCache, {
           baseId: snapshot.id,
+          ...(changes?.order === undefined ? {} : { order: changes.order }),
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
         });

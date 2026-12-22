@@ -89,6 +89,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     }).pipe(Effect.provide(layerServerSecretStore())),
   );
 
+  it.effect("keeps an unsynced marker taken for a store rebuilt over the same directory", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const value = new TextEncoder().encode("consumed");
+      yield* secretStore.create("dpop-proof-once", value, { sync: false });
+
+      const rebuilt = yield* ServerSecretStore.make;
+      const replay = yield* rebuilt
+        .create("dpop-proof-once", value, { sync: false })
+        .pipe(Effect.flip);
+
+      assert.isTrue(ServerSecretStore.isSecretAlreadyExistsError(replay));
+      assert.deepEqual(yield* fileSystem.readDirectory(secretStore.directory!), [
+        "dpop-proof-once.bin",
+      ]);
+    }).pipe(Effect.provide(Layer.provideMerge(ServerSecretStore.layer, layerServerConfig()))),
+  );
+
   it.effect("replaces an empty persisted secret with a fresh random one", () =>
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;

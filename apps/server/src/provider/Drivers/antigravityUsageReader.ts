@@ -556,6 +556,42 @@ export interface AntigravityUsageCache {
   provisional: AntigravityProvisionalResolution | undefined;
   lastScannedAtMs: number;
   dirty: boolean;
+  /** Paths saved or dropped since the snapshot on disk, in the order a reload must replay them. */
+  changes: { readonly saved: Set<string>; readonly dropped: Set<string> };
+}
+
+function saveCachedDatabase(
+  cache: AntigravityUsageCache,
+  canonical: string,
+  entry: CachedDatabase,
+) {
+  cache.changes.saved.add(canonical);
+  cache.databases.set(canonical, entry);
+  cache.dirty = true;
+}
+
+/** A path dropped and saved again moves to the end of the map, so it leaves `saved` here too. */
+function dropCachedDatabase(cache: AntigravityUsageCache, canonical: string) {
+  if (!cache.databases.delete(canonical)) return;
+  cache.changes.saved.delete(canonical);
+  cache.changes.dropped.add(canonical);
+  cache.dirty = true;
+}
+
+/** Replays a saved changes document over the snapshot it was written against. */
+export function applyAntigravityUsageCacheChanges(
+  cache: AntigravityUsageCache,
+  dropped: ReadonlyArray<string>,
+  saved: ReadonlyMap<string, CachedDatabase>,
+) {
+  for (const canonical of dropped) {
+    cache.databases.delete(canonical);
+    cache.changes.dropped.add(canonical);
+  }
+  for (const [canonical, entry] of saved) {
+    cache.databases.set(canonical, entry);
+    cache.changes.saved.add(canonical);
+  }
 }
 
 /** Fingerprint canonical DB/WAL paths by size, mtime and ctime; WAL holds new rows, and ctime catches restored mtimes. */
@@ -565,6 +601,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   provisional: undefined,
   lastScannedAtMs: 0,
   dirty: false,
+  changes: { saved: new Set(), dropped: new Set() },
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
@@ -593,7 +630,12 @@ interface SerializedDatabaseEntry {
   readonly c?: readonly SerializedCandidate[];
 }
 
-export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): string {
+/** With `baseId` alone, the whole cache; with `changes`, only what they name. */
+export function encodeAntigravityUsageCache(
+  cache: AntigravityUsageCache,
+  baseId?: string,
+  changes?: AntigravityUsageCache["changes"],
+): string {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
   const intern = (value: string) => {
@@ -606,7 +648,14 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
     return index;
   };
   const databases: Record<string, SerializedDatabaseEntry> = {};
-  for (const [canonical, entry] of cache.databases) {
+  const entries =
+    changes === undefined
+      ? cache.databases
+      : Array.from(
+          changes.saved,
+          (canonical) => [canonical, cache.databases.get(canonical)!] as const,
+        );
+  for (const [canonical, entry] of entries) {
     if (entry.data === null) {
       databases[canonical] = { f: entry.fingerprint, n: true };
       continue;
@@ -635,7 +684,13 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
       ]),
     };
   }
-  return JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
+  return JSON.stringify({
+    version: ANTIGRAVITY_CACHE_VERSION,
+    ...(baseId === undefined ? {} : { baseId }),
+    ...(changes === undefined ? {} : { dropped: [...changes.dropped] }),
+    strings,
+    databases,
+  });
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
@@ -1154,8 +1209,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         retained.push({ root, canonical, data: entry.data });
         continue;
       }
-      cache.databases.delete(canonical);
-      cache.dirty = true;
+      dropCachedDatabase(cache, canonical);
     }
   }
 
@@ -1175,7 +1229,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     if (item.fingerprint === null) {
       errors.push(item.path);
       allCacheHit = false;
-      if (cache?.databases.delete(item.canonical)) cache.dirty = true;
+      if (cache !== undefined) dropCachedDatabase(cache, item.canonical);
       continue;
     }
     const cached = cache?.databases.get(item.canonical);
@@ -1196,13 +1250,12 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         }),
       );
       if (!read.ok) {
-        if (cache?.databases.delete(item.canonical)) cache.dirty = true;
+        if (cache !== undefined) dropCachedDatabase(cache, item.canonical);
         continue;
       }
       data = read.value;
       if (cache !== undefined) {
-        cache.databases.set(item.canonical, { fingerprint: item.fingerprint, data });
-        cache.dirty = true;
+        saveCachedDatabase(cache, item.canonical, { fingerprint: item.fingerprint, data });
       }
     }
     if (signatureParts !== undefined) {

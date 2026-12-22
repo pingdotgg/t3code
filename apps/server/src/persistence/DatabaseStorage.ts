@@ -22,7 +22,9 @@ import { forkParked } from "../serverActivation.ts";
 
 // Bound each reclaim pass to one minute of churn.
 const RECLAIM_PAGES_PER_PASS = 1024;
-const RECLAIM_BATCH_SIZE = 4;
+// Every batch is its own commit, rewriting the header and a free-list page however few pages
+// it frees. 32 holds the writer for well under a millisecond.
+const RECLAIM_BATCH_SIZE = 32;
 const COMPACTION_INTERVAL = Duration.hours(6);
 
 export class DatabaseStorage extends Context.Service<

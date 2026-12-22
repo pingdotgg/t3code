@@ -190,22 +190,37 @@ export function makeScanCacheWriter(): (
 }
 
 /**
- * Entries changed since the base snapshot, or undefined when the base must be rewritten: file
- * order carries dedupe precedence, so only appended paths are allowed, and large deltas compact.
+ * Entries changed since the base snapshot, or undefined when the base must be rewritten because
+ * the delta is large. File order carries dedupe precedence, so a changed order is saved as runs:
+ * pairs of a start index in the base's paths and a length, with -1 for paths the base lacks.
  */
 export function scanCacheBase(id: string, files: ScanCache) {
   const paths = [...files.keys()];
   const entries = new WeakSet(files.values());
+  // Only a cache whose order left the base's needs to look paths up.
+  let indexes: Map<string, number> | undefined;
   return {
     id,
-    changes(current: ScanCache): ScanCache | undefined {
+    changes(current: ScanCache): { files: ScanCache; order?: number[] } | undefined {
       const changes: ScanCache = new Map();
-      let index = 0;
+      const order: number[] = [];
+      let expected = 0;
       let totalRows = 0;
       let changedRows = 0;
       for (const [path, entry] of current) {
-        if (index < paths.length && paths[index] !== path) return undefined;
-        index += 1;
+        let at = expected;
+        if (paths[expected] !== path) {
+          indexes ??= new Map(paths.map((saved, index) => [saved, index]));
+          at = indexes.get(path) ?? -1;
+        }
+        if (at !== -1) expected = at + 1;
+        const start = order.at(-2);
+        const length = order.at(-1) ?? 0;
+        if (length > 0 && (at === -1 ? start === -1 : start !== -1 && start! + length === at)) {
+          order[order.length - 1] = length + 1;
+        } else {
+          order.push(at, 1);
+        }
         const rows =
           1 + entry.records.length + entry.tailRecords.length + entry.malformedRecords.length;
         totalRows += rows;
@@ -214,10 +229,51 @@ export function scanCacheBase(id: string, files: ScanCache) {
           changes.set(path, entry);
         }
       }
-      if (index < paths.length || changedRows * 4 >= totalRows) return undefined;
-      return changes;
+      if (changedRows * 4 >= totalRows || order.length * 2 >= paths.length + 8) return undefined;
+      // The base's paths in place, then new ones, is what a changes file means without an order.
+      const base = paths.length === 0 ? 0 : 2;
+      const inPlace =
+        order.length <= base + 2 &&
+        (base === 0 || (order[0] === 0 && order[1] === paths.length)) &&
+        (order.length === base || order[base] === -1);
+      return inPlace ? { files: changes } : { files: changes, order };
     },
   };
+}
+
+/** Overlays a changes document on its base, in the order it saved; without one, new paths go last. */
+export function applyScanCacheChanges(
+  base: { readonly document: unknown; readonly files: ScanCache },
+  changes: { readonly document: unknown; readonly files: ScanCache },
+): ScanCache {
+  const merged: ScanCache = new Map(base.files);
+  for (const [path, entry] of changes.files) merged.set(path, entry);
+  const saved = (document: unknown): Readonly<Record<string, unknown>> =>
+    (document as { readonly files?: Readonly<Record<string, unknown>> } | null)?.files ?? {};
+  const order = (changes.document as { readonly order?: unknown } | null)?.order;
+  if (!Array.isArray(order) || order.length % 2 !== 0) return merged;
+  const basePaths = Object.keys(saved(base.document));
+  const newPaths = Object.keys(saved(changes.document)).filter(
+    (path) => !Object.hasOwn(saved(base.document), path),
+  );
+  const ordered: ScanCache = new Map();
+  let nextNew = 0;
+  for (let index = 0; index < order.length; index += 2) {
+    const start: unknown = order[index];
+    const length: unknown = order[index + 1];
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(length)) return merged;
+    const from = start === -1 ? nextNew : (start as number);
+    const source = start === -1 ? newPaths : basePaths;
+    if (from < 0 || (length as number) < 1 || from + (length as number) > source.length) {
+      return merged;
+    }
+    if (start === -1) nextNew = from + (length as number);
+    for (let offset = from; offset < from + (length as number); offset++) {
+      const entry = merged.get(source[offset]!);
+      if (entry !== undefined) ordered.set(source[offset]!, entry);
+    }
+  }
+  return ordered;
 }
 
 function isRecordArray(value: unknown): value is readonly unknown[] {
