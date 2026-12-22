@@ -666,7 +666,18 @@ describe("chunked Markdown footnotes", () => {
       "| a | b |\n| --- | --- |\n| $$$ x|y$$$ | [^1] |",
       [],
     ],
-  ])("matches inline math footnote boundaries: %s", (_name, body, refs) => {
+    ["image alt text", "![a [^2]](i.png) ![^2](i.png) [![b [^2]](i.png) [^1]](u)", ["1"]],
+    [
+      "quoted image whose label and destination wrap",
+      "> ![a [^2]][my\n> img] ![b [^2]](\n> i.png) [^1]\n\n[my img]: i.png",
+      ["1"],
+    ],
+    ["quoted image cut off by a nested quote", "> ![a [^2]\n> > b](i.png) [^1]", ["2", "1"]],
+    ["quoted image cut off by a list item", "> ![a [^2]\n> - b](i.png) [^1]", ["2", "1"]],
+    ["list and definition markers inside a paragraph", "text\n2. [^1]: more", ["1"]],
+    ["image syntax that stays literal", "![a [^1]][missing] \\![b [^1]](u)", ["1", "1"]],
+    ["code span opening in an undefined caret label", "[^x`a](u`[^1])", ["1"]],
+  ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: hidden\n`;
     const parser = unified()
