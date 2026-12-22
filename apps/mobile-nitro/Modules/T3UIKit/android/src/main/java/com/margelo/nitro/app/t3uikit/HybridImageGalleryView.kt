@@ -3,6 +3,7 @@ package com.margelo.nitro.app.t3uikit
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -146,6 +147,7 @@ private class PagingGalleryScrollView(context: Context) : HorizontalScrollView(c
 }
 
 private class ZoomableImageView(context: Context) : ImageView(context) {
+  private val fittedBounds = RectF()
   private var zoomScale = 1f
   private var panX = 0f
   private var panY = 0f
@@ -203,8 +205,13 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
   private fun applyTransform() {
     scaleX = zoomScale
     scaleY = zoomScale
-    val maxX = (width * (zoomScale - 1f)) * 0.5f
-    val maxY = (height * (zoomScale - 1f)) * 0.5f
+    fittedBounds.setEmpty()
+    drawable?.let {
+      fittedBounds.set(it.bounds)
+      imageMatrix.mapRect(fittedBounds)
+    }
+    val maxX = max(0f, (fittedBounds.width() * zoomScale - width) / 2f)
+    val maxY = max(0f, (fittedBounds.height() * zoomScale - height) / 2f)
     panX = panX.coerceIn(-maxX, maxX)
     panY = panY.coerceIn(-maxY, maxY)
     translationX = panX
@@ -292,7 +299,10 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
       if (bitmap != null) {
         bitmapCache.put(urlString, bitmap)
         mainHandler.post {
-          if (loadGeneration == gen) setImageBitmap(bitmap)
+          if (loadGeneration == gen) {
+            setImageBitmap(bitmap)
+            if (isZoomed) applyTransform()
+          }
         }
       }
     }
