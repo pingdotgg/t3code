@@ -4,6 +4,8 @@ import { useLayoutEffect } from "react";
 import { useClientSettings, useClientSettingsHydrated } from "./useSettings";
 
 const textBlock = "p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
+// Not [contenteditable]: dictation makes the composer read-only, and the mask must not change then.
+const editor = ".ProseMirror";
 
 function inlineText(root: Node) {
   const block = isElementOfAnyWindow(root) && root.matches(textBlock);
@@ -42,7 +44,7 @@ const sensitive = new RegExp(
 export function maskBroadcastText(doc: Document) {
   const view = doc.defaultView;
   if (!view) return;
-  const { ShadowRoot, StaticRange } = view;
+  const { HTMLElement, PointerEvent, ShadowRoot, StaticRange } = view;
   const registry = view.CSS.highlights;
   const mask = registry && new view.Highlight();
   if (mask) {
@@ -54,6 +56,8 @@ export function maskBroadcastText(doc: Document) {
   const observers = new Map<Document | ShadowRoot, MutationObserver>();
   type MaskedRange = { range: StaticRange; owner: Element | null };
   const ranges = new Map<Node, MaskedRange[]>();
+  const maskedInEditors = new Set<Element>();
+  const hiddenEditors = new Set<HTMLElement>();
 
   // Rich text and syntax highlighting can split a single credential across inline spans.
   const dirty = new Set<Node>();
@@ -78,7 +82,25 @@ export function maskBroadcastText(doc: Document) {
       const { text, parts } = inlineText(root);
       if (!mask) {
         if (isElementOfAnyWindow(root) && !root.matches("input, textarea")) {
-          root.toggleAttribute("data-broadcast-mask", text.search(sensitive) >= 0);
+          const matched = text.search(sensitive) >= 0;
+          const host = root.closest(editor);
+          if (!host) {
+            root.toggleAttribute("data-broadcast-mask", matched);
+            continue;
+          }
+          // Editors ignore attribute changes only on their root, so the whole editor is hidden.
+          if (matched) maskedInEditors.add(root);
+          else maskedInEditors.delete(root);
+          let hidden = false;
+          for (const block of maskedInEditors) {
+            if (!block.isConnected) maskedInEditors.delete(block);
+            else if (host.contains(block)) hidden = true;
+          }
+          host.toggleAttribute("data-broadcast-mask", hidden);
+          if (host instanceof HTMLElement) {
+            if (hidden) hiddenEditors.add(host);
+            else hiddenEditors.delete(host);
+          }
         }
         continue;
       }
@@ -97,8 +119,11 @@ export function maskBroadcastText(doc: Document) {
               endOffset: Math.min(part.end, end) - part.start,
             });
             mask.add(range);
-            const owner =
+            const parent =
               part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+            // An editor redraws an element whose attributes change, and the redraw is masked again.
+            // broadcast.css styles editor text in forced colors without the attribute.
+            const owner = parent?.closest(editor) ? null : parent;
             owner?.toggleAttribute("data-broadcast-highlight", true);
             painted.push({ range, owner });
           }
@@ -143,6 +168,24 @@ export function maskBroadcastText(doc: Document) {
     if (isElementOfAnyWindow(event.target)) scanField(event.target);
   }
 
+  // A hidden editor is clipped away, so a press on it lands beneath; focus the editor instead.
+  function focusHiddenEditor(event: Event) {
+    if (!(event instanceof PointerEvent)) return;
+    for (const host of hiddenEditors) {
+      if (!host.isConnected) {
+        hiddenEditors.delete(host);
+        continue;
+      }
+      const box = host.getBoundingClientRect();
+      const { clientX: x, clientY: y } = event;
+      if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue;
+      // Without this, the press moves focus to the element beneath.
+      event.preventDefault();
+      host.focus();
+      return;
+    }
+  }
+
   function onChanges(changes: MutationRecord[]) {
     for (const change of changes) {
       if (change.type === "characterData") queue(change.target.parentNode);
@@ -172,6 +215,7 @@ export function maskBroadcastText(doc: Document) {
     root.addEventListener("input", input, true);
     // React blur handlers may restore an uncontrolled input's value without an input event.
     root.addEventListener("focusout", input);
+    if (!mask) root.addEventListener("pointerdown", focusHiddenEditor, true);
   }
 
   function disconnect(root: Document | ShadowRoot) {
@@ -180,6 +224,7 @@ export function maskBroadcastText(doc: Document) {
     root.adoptedStyleSheets = root.adoptedStyleSheets.filter((value) => value !== sheet);
     root.removeEventListener("input", input, true);
     root.removeEventListener("focusout", input);
+    root.removeEventListener("pointerdown", focusHiddenEditor, true);
     for (const field of root.querySelectorAll("[data-broadcast-mask]"))
       field.removeAttribute("data-broadcast-mask");
   }
