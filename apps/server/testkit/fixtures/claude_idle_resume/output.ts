@@ -6,6 +6,7 @@ import {
   assertBaseProjection,
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
+  assistantTexts,
   projectionFor,
 } from "../shared.ts";
 import { CLAUDE_IDLE_RESUME_PROMPT_1, CLAUDE_IDLE_RESUME_PROMPT_2 } from "./input.ts";
@@ -25,10 +26,7 @@ export function assertClaudeIdleResumeOutput(
   assertSemanticProjectionIntegrity(projection);
   assertUserMessagesInclude(projection, [CLAUDE_IDLE_RESUME_PROMPT_1, CLAUDE_IDLE_RESUME_PROMPT_2]);
 
-  const assistantTexts = projection.turnItems.flatMap((item) =>
-    item.type === "assistant_message" ? [item.text] : [],
-  );
-  assert.deepEqual(assistantTexts, [
+  assert.deepEqual(assistantTexts(projection.turnItems), [
     "idle resume first turn complete",
     "idle resume second turn complete",
   ]);

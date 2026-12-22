@@ -19,6 +19,7 @@ import {
   pullRequestHostAnswer,
   type PullRequestPendingEdit,
 } from "@t3tools/client-runtime/state/pull-requests";
+import { isAwaitingAnswer } from "@t3tools/client-runtime/state/runtime";
 
 export { newestPullRequestSummary };
 import {
@@ -1001,7 +1002,7 @@ function createMergedEnvironmentQuery<Input, A>(
       for (const target of targets) {
         const result = get(atomFor(target));
         isPending ||= result.waiting;
-        awaitingFirstAnswer ||= result.waiting && result._tag !== "Failure";
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result.waiting) pendingEnvironments.add(target.environmentId);
         if (result._tag === "Failure" && error === null) {
           error = {
@@ -1128,6 +1129,7 @@ export interface MergedPullRequestListView {
   readonly error: EnvironmentQueryError | null;
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>;
   readonly isPending: boolean;
+  readonly awaitingFirstAnswer: boolean;
   readonly observations: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult, number]>;
   readonly refresh: (targets?: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>) => void;
   readonly retry: () => void;
@@ -1145,6 +1147,7 @@ export function usePullRequestList(
     error: query.error,
     failed: query.failed,
     isPending: query.isPending,
+    awaitingFirstAnswer: query.awaitingFirstAnswer,
     observations: query.observations,
     refresh: query.refresh,
     retry: query.retry,
@@ -1161,6 +1164,7 @@ export function usePullRequestHostList(
     error: query.error,
     failed: query.failed,
     isPending: query.isPending,
+    awaitingFirstAnswer: query.awaitingFirstAnswer,
     observations: query.observations,
     refresh: query.refresh,
     retry: query.retry,
