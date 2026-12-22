@@ -88,6 +88,8 @@ const TEST_DIRS = new Set([
 
 const DOCS_NAME =
   /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
+// `LICENSE-MIT`, `COPYING.LESSER`. Case-sensitive: `license-check` is a script, `License.ts` is code.
+const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)(?:[-_][\w-]+(?:\.\d+)?|\.[A-Z]+)$/;
 // Plain-text files that tools read as config or input, not prose.
 const NOT_DOCS_NAME =
   /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;
@@ -119,7 +121,11 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(TEST_DIRS)
   )
     return "tests";
-  if (DOCS_NAME.test(name) && !NOT_DOCS_NAME.test(name) && !REQUIREMENTS_PATH.test(path))
+  if (
+    (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name)) &&
+    !NOT_DOCS_NAME.test(name) &&
+    !REQUIREMENTS_PATH.test(path)
+  )
     return "docs";
   return "code";
 }
