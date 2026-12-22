@@ -33,12 +33,12 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
           # Only the build of the newest main: an older one must not replace it.
           sha=$(gh api "$repo/commits/main" --jq .sha)
-          run=$(gh api "$repo/actions/workflows/fork-nightly.yml/runs?head_sha=$sha&per_page=20" \
+          run=$(gh api "$repo/actions/workflows/fork-nightly.yml/runs?event=workflow_run&head_sha=$sha&per_page=20" \
             --jq '[.workflow_runs[] | select(.conclusion != "skipped")][0]
               | select(.conclusion == "failure" and .run_attempt < 12) | .id')
           [[ -n "$run" ]] || { echo "::notice::No failed build of $sha."; exit 0; }
           jobs=$(gh api "$repo/actions/runs/$run/jobs" --paginate \
-            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
           [[ -n "$jobs" ]] || { echo "::notice::No job of run $run failed."; exit 0; }
           for job in $jobs; do
             if ! gh api "$repo/check-runs/$job/annotations" --jq '.[].message' \
