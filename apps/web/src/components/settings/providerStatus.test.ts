@@ -1,7 +1,11 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { getProviderSummary, getProviderVersionAdvisoryPresentation } from "./providerStatus";
+import {
+  getProviderSummary,
+  getProviderVersionAdvisoryPresentation,
+  providerAuthLabel,
+} from "./providerStatus";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -43,6 +47,18 @@ describe("getProviderSummary", () => {
       headline: "Not authenticated",
       detail: "Run codex login.",
     });
+  });
+
+  it("names Gray Cloud and Gray Client endpoints in customEndpoint auth labels", () => {
+    expect(providerAuthLabel({ type: "customEndpoint", endpoint: "https://api.gray.ai" })).toBe(
+      "Gray",
+    );
+    expect(providerAuthLabel({ type: "customEndpoint", endpoint: "http://127.0.0.1:8784" })).toBe(
+      "Gray Client",
+    );
+    expect(providerAuthLabel({ type: "customEndpoint", endpoint: "https://example.com" })).toBe(
+      "Custom API endpoint",
+    );
   });
 });
 

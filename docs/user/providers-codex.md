@@ -59,3 +59,7 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 ## OpenAI Chrome extension
 
 Using your signed-in Chrome profile via [OpenAI's Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) requires a browser connection for the Codex thread. For remote environments, forward the remote page's port or use a reachable URL—T3 Code's built-in preview browser uses its own separate session.
+
+## Gray
+
+To route Codex through [Gray](https://gray.ai/docs), open **Settings → Providers → Add provider**, choose **Codex**, and select **Set up with Gray**. T3 Code creates an isolated Codex instance targeting **Gray Cloud** (`https://api.gray.ai/v1`), local **Gray Client** (`http://127.0.0.1:8784/v1`), or an existing `-p gray` CLI profile (`~/.codex/gray.config.toml`) while keeping your default Codex login untouched.

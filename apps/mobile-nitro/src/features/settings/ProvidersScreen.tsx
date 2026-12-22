@@ -31,6 +31,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { promptSecret, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
+import { AddGrayProvider } from "./GrayProviderSetup.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import {
@@ -118,6 +119,7 @@ function EnvironmentProviders(props: {
         <ClaudeAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
       {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
+      <AddGrayProvider key="add-gray" environment={props.target} />
     </GroupedSection>
   );
 }

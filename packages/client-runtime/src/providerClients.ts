@@ -26,6 +26,18 @@ export const openRouterIcon: ProviderIcon = {
   ],
 };
 
+// Gray's brand mark from https://gray.ai.
+export const grayIcon: ProviderIcon = {
+  viewBox: "40 40 100 100",
+  fill: { light: "#0A0F0F", dark: "#F5F6F5" },
+  paths: [
+    {
+      fillRule: "evenodd",
+      d: "M40 40H46.25V140H40V40ZM58.75 40H65V140H58.75V40ZM77.5 40H83.75V140H73.3333V73.3333H77.5V40ZM96.25 40H102.5V140H92.0833V73.3333H96.25V40ZM115 40H121.25V106.667H129.583V73.3333H133.75V40H140V140H106.667V106.667H110.833V73.3333H115V40Z",
+    },
+  ],
+};
+
 // ElevenLabs' two-bar mark from https://elevenlabs.io/brand.
 export const elevenLabsIcon: ProviderIcon = {
   viewBox: "0 0 24 24",

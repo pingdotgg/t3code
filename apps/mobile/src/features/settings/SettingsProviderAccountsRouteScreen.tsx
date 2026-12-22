@@ -37,6 +37,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
+import { AddGrayProvider } from "./GrayProviderSetup";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
@@ -126,6 +127,7 @@ function EnvironmentProviders({
         />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
+      <AddGrayProvider environment={environment} />
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { grayEndpointLabel } from "@t3tools/client-runtime/gray-provider-setup";
 import type {
   ServerProvider,
   ServerProviderVersionAdvisory,
@@ -30,10 +31,12 @@ export type ProviderStatusKey = keyof typeof PROVIDER_STATUS_STYLES;
 
 /** The server names a custom endpoint in English; other auth labels are product or plan names. */
 export function providerAuthLabel(
-  auth: Pick<ServerProvider["auth"], "label" | "type">,
+  auth: Pick<ServerProvider["auth"], "label" | "type" | "endpoint">,
   resolve: MessageResolver = mSource,
 ): string | undefined {
-  if (auth.type === "customEndpoint") return resolve(msg("Custom API endpoint"));
+  if (auth.type === "customEndpoint") {
+    return grayEndpointLabel(auth.endpoint) ?? resolve(msg("Custom API endpoint"));
+  }
   return auth.label ?? auth.type;
 }
 

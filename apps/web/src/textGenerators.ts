@@ -1,5 +1,10 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  GRAY_CLOUD_OPENAI_BASE_URL,
+  grayEndpointLabel,
+  isGrayEndpointUrl,
+} from "@t3tools/client-runtime/gray-provider-setup";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   type EnvironmentId,
@@ -29,7 +34,7 @@ import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";
 
 export interface TextGeneratorPreset {
-  readonly id: "openai" | "openrouter" | "anthropic" | "custom";
+  readonly id: "openai" | "openrouter" | "anthropic" | "gray" | "custom";
   readonly label: string;
   readonly kind: TextGeneratorKind;
   /** Empty for a custom server, whose URL the user enters. */
@@ -51,6 +56,13 @@ export const TEXT_GENERATOR_PRESETS: ReadonlyArray<TextGeneratorPreset> = [
     baseUrl: "https://api.anthropic.com/v1",
   },
   {
+    id: "gray",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+    label: "Gray",
+    kind: "openaiCompatible",
+    baseUrl: GRAY_CLOUD_OPENAI_BASE_URL,
+  },
+  {
     id: "custom",
     label: msg("Custom (OpenAI-compatible)"),
     kind: "openaiCompatible",
@@ -67,6 +79,8 @@ export function textGeneratorDisplayName(
     (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
   );
   if (preset) return resolve(preset.label);
+  const grayLabel = grayEndpointLabel(config.baseUrl);
+  if (grayLabel) return grayLabel;
   try {
     return new URL(config.baseUrl).host;
   } catch {
@@ -80,6 +94,7 @@ export function textGeneratorDisplayName(
  */
 export function textGeneratorBrand(config: Pick<TextGeneratorConfig, "kind" | "baseUrl">) {
   if (config.kind === "anthropic") return ProviderDriverKind.make("anthropic");
+  if (isGrayEndpointUrl(config.baseUrl)) return ProviderDriverKind.make("gray");
   let url: URL | null = null;
   try {
     url = new URL(config.baseUrl);

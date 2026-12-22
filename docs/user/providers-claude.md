@@ -60,9 +60,11 @@ When the [Claude in Chrome extension](https://code.claude.com/docs/en/chrome) is
 - Turning off **Settings → Browser → Agent browser access** only stops T3 Code from turning it on automatically. Your explicit Claude in Chrome settings still apply. Project settings cannot turn it on.
 - Claude acts on sites under your normal Claude permissions. Your permission mode and rules decide when it asks first.
 
-## OpenRouter and local routers
+## Gray, OpenRouter, and local routers
 
-Create a separate Claude instance with its own config directory (e.g. `~/.claude_openrouter`, after running `/logout` if it had a cached Anthropic login) and set **Environment variables**:
+To route Claude Code through [Gray](https://gray.ai/docs), open **Settings → Providers → Add provider**, choose **Claude**, and select **Set up with Gray**. You can connect to **Gray Cloud** (`https://api.gray.ai`), your local **Gray Client** (`http://127.0.0.1:8784`), or an existing `~/.config/gray/claude-settings.json` profile without changing your plain `claude` login.
+
+For OpenRouter or other routers, create a separate Claude instance with its own config directory (e.g. `~/.claude_openrouter`, after running `/logout` if it had a cached Anthropic login) and set **Environment variables**:
 
 | Variable               | Value                                    |
 | ---------------------- | ---------------------------------------- |
@@ -70,4 +72,4 @@ Create a separate Claude instance with its own config directory (e.g. `~/.claude
 | `ANTHROPIC_AUTH_TOKEN` | Your OpenRouter API key (mark Sensitive) |
 | `ANTHROPIC_API_KEY`    | Explicitly empty                         |
 
-Add unlisted OpenRouter models via **Add custom model** in the instance settings. See the [OpenRouter Claude Code guide](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration) or [Claude Code Router](https://github.com/musistudio/claude-code-router) for local router setup.
+Add unlisted OpenRouter models via **Add custom model** in the instance settings. See the [Gray docs](https://gray.ai/docs/tools-and-agents), [OpenRouter Claude Code guide](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration), or [Claude Code Router](https://github.com/musistudio/claude-code-router) for router setup.

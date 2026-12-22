@@ -1,4 +1,12 @@
 import {
+  GRAY_CLIENT_OPENAI_BASE_URL,
+  GRAY_CLOUD_OPENAI_BASE_URL,
+  grayEndpointLabel,
+  grayTextGeneratorBaseUrl,
+  grayTextGeneratorModeFromUrl,
+  type GrayTextGeneratorMode,
+} from "@t3tools/client-runtime/gray-provider-setup";
+import {
   type EnvironmentId,
   isSecretReference,
   type ProviderInstanceId,
@@ -319,8 +327,11 @@ function TextGeneratorWizard({
     editing === "new" ? null : editing.id,
   );
 
-  // A saved literal key arrives redacted; sending the marker back keeps it.
-  const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
+  // A saved literal key arrives redacted; sending the marker back keeps it only for the same URL.
+  const storedKey =
+    existing !== null && existing.baseUrl === baseUrl.trim() && typeof existing.apiKey === "string"
+      ? existing.apiKey
+      : "";
   const apiKey = typeof keyDraft === "string" ? keyDraft.trim() || storedKey : keyDraft;
   const kind = existing?.kind ?? preset.kind;
   const config = decodeTextGenerator({
@@ -330,12 +341,16 @@ function TextGeneratorWizard({
     apiKey,
     enabled: existing?.enabled ?? true,
   });
-  const keyRequired = existing === null && preset.id !== "custom";
+  const isGray = existing === null ? preset.id === "gray" : textGeneratorBrand(existing) === "gray";
+  const grayMode: GrayTextGeneratorMode = grayTextGeneratorModeFromUrl(baseUrl) ?? "cloud";
+  const keyRequired =
+    (existing === null && preset.id !== "custom") ||
+    (existing !== null && isGray && existing.baseUrl !== baseUrl.trim());
   // Presets know their URL; only a custom endpoint, or one already saved as such, asks for it.
   const showBaseUrl =
     existing === null
       ? preset.id === "custom"
-      : !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing));
+      : !["openai", "anthropic", "openrouter", "gray"].includes(textGeneratorBrand(existing));
   const canConnect = keyValid && Option.isSome(config) && (!keyRequired || apiKey !== "");
   const name = Option.isSome(config)
     ? textGeneratorDisplayName(config.value, messages)
@@ -409,7 +424,7 @@ function TextGeneratorWizard({
                     <div
                       role="radiogroup"
                       aria-label={gt`Service`}
-                      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                      className="grid grid-cols-2 gap-2 sm:grid-cols-5"
                     >
                       {TEXT_GENERATOR_PRESETS.map((candidate) => {
                         const selected = candidate.id === preset.id;
@@ -446,6 +461,57 @@ function TextGeneratorWizard({
                     </div>
                   </div>
                 ) : null}
+                {isGray ? (
+                  <div className="grid gap-1.5">
+                    <span className="text-sm font-medium">
+                      <T>Connection</T>
+                    </span>
+                    <div
+                      role="radiogroup"
+                      aria-label={gt`Connection`}
+                      className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                    >
+                      {(
+                        [
+                          {
+                            mode: "cloud",
+                            title: gt`${{ provider: "Gray" }} Cloud`,
+                            endpoint: GRAY_CLOUD_OPENAI_BASE_URL.replace(/^https?:\/\//, ""),
+                          },
+                          {
+                            mode: "client",
+                            title: gt`${{ provider: "Gray Client" }} (local)`,
+                            endpoint: GRAY_CLIENT_OPENAI_BASE_URL.replace(/^https?:\/\//, ""),
+                          },
+                        ] as const
+                      ).map((option) => {
+                        const selected = grayMode === option.mode;
+                        return (
+                          <button
+                            key={option.mode}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            className={
+                              selected
+                                ? "flex flex-col items-start gap-0.5 rounded-lg border border-primary bg-primary/5 px-3 py-2 text-left text-sm font-medium text-foreground ring-1 ring-primary ring-inset outline-none focus-visible:ring-2 focus-visible:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+                                : "flex flex-col items-start gap-0.5 rounded-lg border bg-background px-3 py-2 text-left text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                            }
+                            onClick={() => {
+                              setBaseUrl(grayTextGeneratorBaseUrl(option.mode));
+                              setCheckError(null);
+                            }}
+                          >
+                            <span>{option.title}</span>
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {option.endpoint}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
                 {showBaseUrl ? (
                   <div className="grid gap-1.5">
                     <Label htmlFor="text-generator-url">
@@ -466,11 +532,15 @@ function TextGeneratorWizard({
                 ) : null}
                 <div className="grid gap-1.5">
                   <Label htmlFor="text-generator-key">
-                    {keyRequired ? gt`API key` : gt`API key (optional)`}
+                    {isGray && grayMode === "client"
+                      ? gt`Local API token`
+                      : keyRequired
+                        ? gt`API key`
+                        : gt`API key (optional)`}
                   </Label>
                   <SecretSourceInput
                     id="text-generator-key"
-                    aria-label={gt`API key`}
+                    aria-label={isGray && grayMode === "client" ? gt`Local API token` : gt`API key`}
                     value={keyDraft}
                     configured={storedKey !== ""}
                     sources={secretSources}
@@ -490,11 +560,13 @@ function TextGeneratorWizard({
                   <Input
                     id="text-generator-label"
                     placeholder={
-                      existing !== null
-                        ? textGeneratorDisplayName(existing, messages)
-                        : preset.id === "custom"
-                          ? gt`e.g. My local model`
-                          : messages(preset.label)
+                      isGray
+                        ? (grayEndpointLabel(baseUrl) ?? messages(preset.label))
+                        : existing !== null
+                          ? textGeneratorDisplayName(existing, messages)
+                          : preset.id === "custom"
+                            ? gt`e.g. My local model`
+                            : messages(preset.label)
                     }
                     value={label}
                     onChange={(event) => setLabel(event.target.value)}

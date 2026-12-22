@@ -1,5 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isGrayAgentDriver,
+  type GrayAgentDriver,
+} from "@t3tools/client-runtime/gray-provider-setup";
 
+import { GrayIcon } from "../Icons";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
@@ -61,6 +66,7 @@ import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearch
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
+import { GrayProviderSetupDialog } from "./GrayProviderSetupDialog";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
@@ -174,6 +180,7 @@ export function AddProviderInstanceDialog({
 
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
+  const [addingGrayDriver, setAddingGrayDriver] = useState<GrayAgentDriver | null>(null);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
   const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter((option) =>
@@ -457,6 +464,18 @@ export function AddProviderInstanceDialog({
     );
   }
 
+  if (addingGrayDriver !== null) {
+    return (
+      <GrayProviderSetupDialog
+        environmentId={environmentId}
+        environmentLabel={environmentLabel}
+        initialDriver={addingGrayDriver}
+        onClose={() => onOpenChange(false)}
+        {...(onCreated ? { onCreated } : {})}
+      />
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <WizardPopup size="wide">
@@ -512,18 +531,33 @@ export function AddProviderInstanceDialog({
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
-                {offerChatGptAccount &&
-                driver === "codex" &&
-                !driverLocks?.configKeys.has("setupMode") ? (
-                  <Button
-                    variant="ghost-muted"
-                    size="xs"
-                    className="w-fit"
-                    onClick={() => setAddingChatGptAccount(true)}
-                  >
-                    <T>Connect a ChatGPT account instead</T>
-                  </Button>
-                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  {offerChatGptAccount &&
+                  driver === "codex" &&
+                  !driverLocks?.configKeys.has("setupMode") ? (
+                    <Button
+                      variant="ghost-muted"
+                      size="xs"
+                      className="w-fit"
+                      onClick={() => setAddingChatGptAccount(true)}
+                    >
+                      <T>Connect a ChatGPT account instead</T>
+                    </Button>
+                  ) : null}
+                  {isGrayAgentDriver(driver) &&
+                  !driverLocks?.wholeEnvironment &&
+                  !driverLocks?.configKeys.has("launchArgs") ? (
+                    <Button
+                      variant="ghost-muted"
+                      size="xs"
+                      className="w-fit"
+                      onClick={() => setAddingGrayDriver(driver)}
+                    >
+                      <GrayIcon className="size-3.5" aria-hidden />
+                      <T>Set up with Gray</T>
+                    </Button>
+                  ) : null}
+                </div>
               </div>
 
               {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (

@@ -236,4 +236,30 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
     expect(signInStep()).toBeNull();
   });
+
+  it("creates a Gray-routed provider instance from Set up with Gray", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Set up with Gray");
+    await type("#gray-provider-api-key", "gray_key_test");
+    await click("Add instance");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "codex_gray",
+      instance: {
+        driver: "codex",
+        displayName: "Codex (Gray)",
+        enabled: true,
+        config: {
+          setupMode: "existing",
+          homePath: "~/.codex-gray",
+          launchArgs:
+            '-c "model_provider=\\"gray\\"" -c "model_providers.gray={name=\\"Gray\\",base_url=\\"https://api.gray.ai/v1\\",wire_api=\\"responses\\",env_key=\\"GRAY_API_KEY\\"}"',
+        },
+        environment: [{ name: "GRAY_API_KEY", value: "gray_key_test", sensitive: true }],
+      },
+    });
+    expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+  });
 });
