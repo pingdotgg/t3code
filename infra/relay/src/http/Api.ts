@@ -75,6 +75,7 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
+import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
@@ -212,6 +213,8 @@ const relayRequestDeadline = <E, R>(
     ),
   );
 
+const PRIVATE_REQUEST_HEADER =
+  /^(user-agent|cf-connecting-ip|cf-connecting-ipv6|cf-pseudo-ipv4|x-forwarded-for|x-real-ip|true-client-ip|forwarded)$/i;
 const SENDER_TRACE_HEADER = /^(traceparent|tracestate|b3|x-b3-.*)$/i;
 
 // Where the request entered Cloudflare's network. The Worker runs near its
@@ -248,7 +251,7 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
     headers: Headers.removeMany(
       request.headers,
       Object.keys(request.headers).filter(
-        (name) => name.toLowerCase() === "user-agent" || (isHook && SENDER_TRACE_HEADER.test(name)),
+        (name) => PRIVATE_REQUEST_HEADER.test(name) || (isHook && SENDER_TRACE_HEADER.test(name)),
       ),
     ),
     ...(isHook ? { url: redactRelayHookUrl(request.url) } : {}),
@@ -437,7 +440,16 @@ export const layerMetadataApi = HttpApiBuilder.group(
       RelayEnvironmentStatusScope,
       RelayMobileRegistrationScope,
     ] as const;
+    const cloudMint = yield* CloudMintSigner.CloudMintSigner;
     return handlers
+      .handle(
+        "cloudMintKeys",
+        Effect.fn("relay.api.cloudMintKeys")(function* () {
+          // A cached list could hide a successor or a retirement past a signing cutover.
+          yield* appendRelayCredentialResponseHeaders;
+          return { manifests: yield* cloudMint.manifests };
+        }),
+      )
       .handle("authorizationServer", () =>
         Effect.succeed({
           issuer,
@@ -995,6 +1007,7 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
               return yield* new HostRequests.HostRequestRateLimited({});
             }
             return yield* hostRequests.create({
+              clientIp,
               proof: payload.proof,
               observed: yield* observedHostNetwork,
             });
