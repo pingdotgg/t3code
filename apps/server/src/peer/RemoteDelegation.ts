@@ -379,9 +379,11 @@ const make = Effect.gen(function* () {
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
-          ...(input.isolation === "worktree"
-            ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
-            : {}),
+          // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
+          workspaceStrategy:
+            input.isolation === "worktree"
+              ? { type: "worktree" as const, startFromOrigin: true }
+              : { type: "root" as const },
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
@@ -850,6 +852,13 @@ const make = Effect.gen(function* () {
           ...(task.runId === null ? {} : { sourceRunId: task.runId }),
           outcome: "updated",
           summary: "Delegated task has a question",
+          threads: [
+            {
+              environmentId: remote.environmentId,
+              threadId: remote.threadId,
+              ...(remote.title === undefined ? {} : { title: remote.title }),
+            },
+          ],
         },
         attachments: [],
         dispatchMode: { type: "queue_after_active" },

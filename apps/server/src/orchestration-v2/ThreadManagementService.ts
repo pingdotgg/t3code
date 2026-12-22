@@ -32,6 +32,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2ThreadReference,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
@@ -109,6 +110,7 @@ export function withCreationProvenance(
       const {
         linkOrigin: _linkOrigin,
         delegatedFrom: _delegatedFrom,
+        launchedFrom: _launchedFrom,
         initialMessage: _initialMessage,
         reviewPullRequest: _reviewPullRequest,
         workflowRun: _workflowRun,
@@ -237,6 +239,8 @@ export interface ThreadManagementInterruptInput {
   /** Target the current restart continuation of the named run. */
   readonly followRestart?: boolean;
   readonly reason?: string;
+  /** The thread whose agent asked for the stop. */
+  readonly stoppedBy?: OrchestrationV2ThreadReference;
 }
 
 export type ThreadManagementInterruptResult =
@@ -617,6 +621,7 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
+    readonly stoppedBy?: OrchestrationV2ThreadReference | undefined;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -1278,24 +1283,11 @@ const make = Effect.gen(function* () {
         ["runs"],
         runIds === undefined ? undefined : { runIds, includeRestartContinuations: true },
       ).pipe(Effect.map(({ runs }) => runs));
-    // Send now cancels a queued run and moves its message into the running turn, which then
-    // answers for it.
-    let steeredIntoRunId: RunId | undefined;
-    const readRuns = Effect.gen(function* () {
-      if (steeredIntoRunId !== undefined && input.runId !== undefined) {
-        return yield* readRunsWith([input.runId, steeredIntoRunId]);
-      }
-      const runs = yield* readRunsWith(input.runId === undefined ? undefined : [input.runId]);
-      const requested = runs.find((candidate) => candidate.id === input.runId);
-      if (requested === undefined || requested.status !== "cancelled") return runs;
-      const { messages } = yield* getProjectThreadRecords(input, ["messages"], {
-        messageIds: [requested.userMessageId],
-      });
-      const movedTo = messages[0]?.runId;
-      if (movedTo == null || movedTo === requested.id) return runs;
-      steeredIntoRunId = movedTo;
-      return yield* readRunsWith([requested.id, movedTo]);
-    });
+    const messageRunId = (messageId: MessageId) =>
+      getProjectThreadRecords(input, ["messages"], { messageIds: [messageId] }).pipe(
+        Effect.map(({ messages }) => messages[0]?.runId),
+      );
+    const readRuns = readRunsWith(input.runId === undefined ? undefined : [input.runId]);
     const runs = yield* readRuns;
     const selectedRun =
       input.runId === undefined
@@ -1316,6 +1308,13 @@ const make = Effect.gen(function* () {
     const watchContinuation = (run: OrchestrationV2Run) => {
       Queue.offerUnsafe(continuations, run);
     };
+    // Stop discards an unread steer after its run ended, and a delivery effect settles without an
+    // event. Watched only while a steer blocks the wait, as turn items stream constantly.
+    const steerDeliveries = yield* Queue.sliding<{
+      readonly runId: RunId;
+      readonly afterSequence: number;
+    }>(1);
+    let watchedSteerRunId: RunId | undefined;
     // A restart cuts a run and continues it as a new run. Follow that chain,
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
@@ -1323,23 +1322,30 @@ const make = Effect.gen(function* () {
     // Work counts from the run that answers, so sends queued after it are left out.
     let anchorRun = selectedRun;
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
-      const found = runs.find((candidate) => candidate.id === targetRunId);
+      const requestedId = input.runId ?? targetRunId;
+      const found = runs.find((candidate) => candidate.id === requestedId);
       if (found === undefined) {
         return yield* new ThreadManagementRunNotFoundError({
           threadId: input.threadId,
-          runId: targetRunId,
+          runId: requestedId,
         });
       }
-      const current =
-        found.id === input.runId && steeredIntoRunId !== undefined
-          ? (runs.find((candidate) => candidate.id === steeredIntoRunId) ?? found)
-          : input.runId === undefined && found.status === "cancelled"
-            ? (latestUnheldRun(runs.filter((candidate) => candidate.ordinal <= found.ordinal)) ??
-              found)
-            : found;
-      if (current.id === steeredIntoRunId) anchorRun = current;
+      let current = found;
+      let chain = runs;
+      if (input.runId === undefined && found.status === "cancelled") {
+        current = latestUnheldRun(runs.filter((run) => run.ordinal <= found.ordinal)) ?? found;
+      } else if (found.status === "cancelled") {
+        // Send now cancels the queued run. Its message can move again if the turn
+        // declines it or ends without reading it, so follow the message on each read.
+        const movedTo = yield* messageRunId(found.userMessageId);
+        if (movedTo != null && movedTo !== found.id) {
+          chain = yield* readRunsWith([movedTo]);
+          current = chain.find((run) => run.id === movedTo) ?? found;
+        }
+        anchorRun = current;
+      }
       targetRunId = current.id;
-      const run = latestRestartContinuation(runs, current);
+      const run = latestRestartContinuation(chain, current);
       const pending =
         isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
       if (pending) watchContinuation(run);
@@ -1359,6 +1365,24 @@ const make = Effect.gen(function* () {
     const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
       // A named run removed before it started has no work; another run's reply is not its answer.
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
+      // The turn can end before an unread steer is requeued. Check ownership last so
+      // a requeue committed during the delivery check cannot pass for a read steer.
+      if (input.runId !== undefined && anchorRun.userMessageId !== selectedRun.userMessageId) {
+        const messageId = selectedRun.userMessageId;
+        const afterSequence = yield* orchestrator
+          .getThreadEventSequence(input.threadId)
+          .pipe(Effect.mapError(loadError));
+        const unread = yield* orchestrator
+          .hasUnreadSteer(input.threadId, messageId)
+          .pipe(Effect.mapError(loadError));
+        if (unread && watchedSteerRunId !== anchorRun.id) {
+          watchedSteerRunId = anchorRun.id;
+          Queue.offerUnsafe(steerDeliveries, { runId: anchorRun.id, afterSequence });
+        }
+        if (unread || (yield* messageRunId(messageId)) !== anchorRun.id) {
+          return { resultRun: undefined, runs: [] };
+        }
+      }
       const all = yield* getProjectThreadRecords(
         input,
         ["runs", "messages", "subagents", "providerThreads"],
@@ -1514,6 +1538,31 @@ const make = Effect.gen(function* () {
     const initial = yield* evaluate(runs);
     if (initial.settled) return settledResult(initial);
 
+    const steerDeliverySettled = Stream.fromQueue(steerDeliveries).pipe(
+      Stream.switchMap(({ runId, afterSequence }) => {
+        const messageId = selectedRun.userMessageId;
+        return Stream.merge(
+          Stream.fromEffect(
+            orchestrator.awaitActiveSteerDelivery(input.threadId, { messageId, runId }),
+          ),
+          orchestrator
+            .streamStoredEventsFrom({
+              threadId: input.threadId,
+              afterSequence,
+              eventType: "turn-item.updated",
+            })
+            .pipe(
+              Stream.mapError(loadError),
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.type === "user_message" &&
+                  event.payload.messageId === messageId,
+              ),
+            ),
+        );
+      }),
+    );
     const wait = Stream.merge(
       Stream.mergeAll(
         (
@@ -1551,6 +1600,7 @@ const make = Effect.gen(function* () {
         Stream.switchMap((run) => Stream.fromEffect(orchestrator.awaitRestartContinuation(run))),
       ),
     ).pipe(
+      Stream.merge(steerDeliverySettled),
       Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
       Stream.filter((current) => current.settled),
       Stream.runHead,
@@ -1749,6 +1799,7 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         runId: explicitRun.id,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
       });
       if (result.dispatch !== undefined) {
         return { type: "interrupt_requested", run: result.run, dispatch: result.dispatch } as const;
@@ -1803,6 +1854,7 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       runId: interruptibleRun.id,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
+      ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
     });
     return { type: "interrupt_requested", run: interruptibleRun, dispatch } as const;
   });
@@ -2290,10 +2342,16 @@ const make = Effect.gen(function* () {
             threadId,
             stopDelegatedTasks: false,
             ...(input.reason === undefined ? {} : { reason: input.reason }),
+            ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
           });
         }
         if (hasAppOwnedChildren) {
-          yield* stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason });
+          yield* stopDelegatedTasks({
+            threadId,
+            commandId: input.commandId,
+            reason: input.reason,
+            stoppedBy: input.stoppedBy,
+          });
         }
       }).pipe(
         Effect.catch((error) =>

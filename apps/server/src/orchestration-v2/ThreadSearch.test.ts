@@ -932,6 +932,96 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
       );
     }),
   );
+
+  it.effect("reads older settled candidates once while typing and follows every change", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:falcon");
+      yield* createProject(project);
+      const id = (name: string) => ThreadId.make(`thread:falcon-${name}`);
+      yield* Effect.forEach(
+        [
+          ...Array.from({ length: 12 }, (_, index) =>
+            thread(id(`fix-${index}`), project, {
+              title: `Fix auth falcon ${index % 3}`,
+              settledAt: at(10),
+              ...(index % 4 === 0 ? { createdBy: "agent" as const } : {}),
+            }),
+          ),
+          message(id("fix-1"), "falcon-1", "user", "fix it", { minute: 4 }),
+          message(id("fix-4"), "falcon-4", "user", "fix it", { minute: 2 }),
+          thread(id("other"), project, { title: "Falcon feathers", settledAt: at(10) }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const before = DateTime.formatIso(at(30));
+      const traced = traceSqlRouting();
+      const run = (
+        query: string,
+        options: {
+          readonly projectIds?: ReadonlyArray<ProjectId>;
+          readonly environmentLabel?: string;
+          readonly before?: string;
+        } = {},
+      ) =>
+        Effect.gen(function* () {
+          const input = { query, before, messageThreadIds: [id("other")], ...options };
+          const warm = yield* traced.trace(search.searchOlderSettled(input));
+          const fresh = yield* (yield* ThreadSearch.make).searchOlderSettled(input);
+          assert.deepEqual(warm, fresh, `warm and fresh results differ for "${query}"`);
+          return warm;
+        });
+      // Typing in one project, then across every project: each scope reads its candidates once.
+      for (const scope of [{ projectIds: [project] }, {}]) {
+        for (const query of ["f", "fi", "fix", "fix ", "fix a", "fix auth", "falcon 1"]) {
+          yield* run(query, scope);
+        }
+      }
+      const extracts = traced.queries.filter(({ query }) =>
+        /json_extract\(\s*threads\.payload_json,\s*'\$\.title'/.test(query),
+      ).length;
+      assert.equal(extracts, 2, "re-extracted older settled candidates for an unchanged database");
+      assert.include(yield* run("fix auth", { projectIds: [project] }), id("fix-1"));
+      // Scope (an empty one too), label and cut each read their own candidates.
+      assert.deepEqual(yield* run("falcon", { projectIds: [] }), []);
+      assert.include(yield* run("laptop falcon", { environmentLabel: "Laptop" }), id("fix-0"));
+      assert.deepEqual(yield* run("falcon", { before: DateTime.formatIso(at(5)) }), []);
+      // A rename, a direct project update and an archive show on the next search.
+      yield* projections.apply(
+        thread(id("other"), project, { title: "Osprey", settledAt: at(10) }),
+      );
+      assert.include(yield* run("osprey", { projectIds: [project] }), id("other"));
+      yield* sql`UPDATE projection_projects SET title = 'Kestrel' WHERE project_id = ${project}`;
+      assert.lengthOf(yield* run("kestrel", { projectIds: [project] }), 13);
+      yield* projections.apply(
+        thread(id("other"), project, { title: "Osprey", settledAt: at(10), archivedAt: at(11) }),
+      );
+      assert.notInclude(yield* run("osprey", { projectIds: [project] }), id("other"));
+      // A search inside a transaction that rolls back leaves nothing of it for the next one.
+      let inside: ReadonlyArray<ThreadId> = [];
+      const rolledBack = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`UPDATE projection_projects SET title = 'Heron' WHERE project_id = ${project}`;
+            inside = yield* search.searchOlderSettled({
+              query: "heron",
+              before,
+              projectIds: [project],
+              messageThreadIds: [],
+            });
+            return yield* Effect.fail("rollback" as const);
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(rolledBack, "rollback");
+      assert.lengthOf(inside, 12);
+      assert.deepEqual(yield* run("heron", { projectIds: [project] }), []);
+      assert.lengthOf(yield* run("kestrel", { projectIds: [project] }), 12);
+    }),
+  );
 });
 
 it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
