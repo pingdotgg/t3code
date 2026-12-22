@@ -66,6 +66,7 @@ import {
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2PendingThreadHandoff,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2StoredEvent,
@@ -508,7 +509,7 @@ export const TOOL_CALL_ITEM_TYPES = [
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
   /** Auto's move `handoffId` stops the run: refused unless nothing would be lost by it. */
-  readonly forMove?: string;
+  readonly forMove?: OrchestrationV2PendingThreadHandoff;
 };
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
@@ -12340,7 +12341,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
           );
         if (
-          stopped?.status !== "interrupted" ||
+          // A restart that cuts the stop short settles the run as cancelled.
+          (stopped?.status !== "interrupted" && stopped?.status !== "cancelled") ||
           !turnItems.some(
             (item) =>
               item.type === "run_interrupt_request" &&
@@ -16496,8 +16498,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     const handoff = open.thread.handoff;
     if (
-      handoff?.state !== "pending" ||
-      handoff.handoffId !== command.forMove ||
+      (handoff !== undefined && handoff.state !== "failed") ||
       open.runs.find((run) => run.id === command.runId)?.status !== "running" ||
       open.runs.some((run) => run.status === "queued") ||
       open.turnItems.length > 0 ||
@@ -19335,6 +19336,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           break;
         }
         cancelUnsettledEffects = yield* dispatchRunInterrupt(command, events, effects);
+        if (command.forMove !== undefined) {
+          // Recorded with the stop, so a move is never left waiting for a turn it cannot stop.
+          const { commandId, threadId, forMove } = command;
+          const { thread } = yield* loadProjectionForCommand(command, []);
+          yield* dispatchThreadHandoffUpdate(
+            {
+              type: "thread.handoff.update",
+              commandId,
+              threadId,
+              expected: thread.handoff?.state ?? null,
+              handoff: forMove,
+            },
+            events,
+          );
+        }
         if (command.holdQueue === true) {
           // Stop must still commit when a child can't be read, so a failed repair's
           // partial events are dropped.

@@ -570,8 +570,13 @@ export function startAutoPlacementRebalance(): () => void {
         },
         { reportFailure: false },
       );
-      if (started._tag === "Success") await reportMoving(ref, target);
-      return;
+      if (started._tag === "Success") {
+        await reportMoving(ref, target);
+        return;
+      }
+      // A thread whose turn cannot be stopped now, as with commands in the background, keeps no
+      // other from moving.
+      if (startRefusal(squashAtomCommandFailure(started)) !== "busy") return;
     }
   };
 
