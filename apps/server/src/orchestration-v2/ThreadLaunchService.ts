@@ -157,6 +157,8 @@ type PreparationInput = Pick<
   | "projectCheckStartedAt"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
+  /** This launch just made the thread's Scratch folder, so it holds no repository yet. */
+  readonly newScratchFolder?: boolean;
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
 };
@@ -1066,11 +1068,11 @@ const make = Effect.gen(function* () {
       // Do not rewrite reused worktrees; that could undo the original branch rename.
       if (reused === undefined) {
         // An existing worktree launched without a branch records its checkout's. Kept out of
-        // `branch` so a checkout on a temporary branch is not renamed below. Scratch is never
-        // in a repository, and a Git probe there can hold the run in preparing on a slow host.
+        // `branch` so a checkout on a temporary branch is not renamed below. A new Scratch
+        // folder has none, and a Git probe there can hold the run in preparing on a slow host.
         const recordedBranch =
           branch ??
-          (worktreePath === null || (yield* managedFolders.isScratchProject(input.projectId))
+          (worktreePath === null || input.newScratchFolder === true
             ? null
             : yield* git.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null)));
         yield* threads
@@ -1907,6 +1909,7 @@ const make = Effect.gen(function* () {
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
+              newScratchFolder: workspaceStrategy !== input.workspaceStrategy,
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),
