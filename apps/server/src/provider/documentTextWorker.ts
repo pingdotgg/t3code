@@ -3966,13 +3966,14 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       odfHiddenLayers?: Set<string>,
       partial?: boolean,
       linkedPart?: (reference: string) => XmlNode | undefined,
+      markup = extension,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
         return xml(
           data,
-          extension,
+          markup,
           wordStyles,
           odfTextStyles,
           odfHiddenLayers,
@@ -4026,7 +4027,16 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           .slice(1);
         if (seen.has(diagramPath)) return;
         seen.add(diagramPath);
-        const diagram = readText(diagramPath);
+        // Its runs are written as on a slide, in Word files too.
+        const diagram = read(
+          diagramPath,
+          undefined,
+          undefined,
+          undefined,
+          true,
+          undefined,
+          ".pptx",
+        );
         if (diagram.truncated) diagramsCut = true;
         const content = [...diagramParagraphs(diagram)];
         // Like a text box, it holds its own paragraphs inside the one that anchors it.
