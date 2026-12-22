@@ -81,6 +81,7 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
+  MoonStarIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -142,6 +143,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { useDreamingSupported } from "./learnings/useDreamingSupported";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
@@ -638,6 +640,7 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const dreamingSupported = useDreamingSupported();
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2144,6 +2147,19 @@ function OpenCommandPaletteDialog(props: {
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/workflows" });
+      },
+    });
+  }
+
+  if (dreamingSupported) {
+    actionItems.push({
+      kind: "action",
+      value: "action:learnings",
+      searchTerms: ["learnings", "learning", "dreaming", "memory", "corrections", "preferences"],
+      title: gt`Open learnings`,
+      icon: <MoonStarIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/learnings" });
       },
     });
   }

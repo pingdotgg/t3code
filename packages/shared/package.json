@@ -322,6 +322,10 @@
       "types": "./src/fileContentRevision.ts",
       "import": "./src/fileContentRevision.ts"
     },
+    "./secretText": {
+      "types": "./src/secretText.ts",
+      "import": "./src/secretText.ts"
+    },
     "./telemetryScrub": {
       "types": "./src/telemetryScrub.ts",
       "import": "./src/telemetryScrub.ts"

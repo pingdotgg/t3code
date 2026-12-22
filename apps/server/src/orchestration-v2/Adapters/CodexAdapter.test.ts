@@ -297,7 +297,7 @@ describe("CodexAdapter runtime policy", () => {
     }),
   );
 
-  it.effect("sends MCP app model context as untrusted Codex context", () =>
+  it.effect("sends MCP app model context and learnings as untrusted Codex context", () =>
     Effect.gen(function* () {
       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
       const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -308,8 +308,10 @@ describe("CodexAdapter runtime policy", () => {
         runtimePolicy: policy,
         modelSelection,
         appContext,
+        learnings: "Run the tests first",
       });
       assert.deepEqual(alone.additionalContext, {
+        t3_code_learnings: { kind: "untrusted", value: "Run the tests first" },
         "mcp_app_todos_list_todos_item-1": { kind: "untrusted", value: "Filtered to overdue" },
       });
       const withT3 = yield* CodexAdapter.buildCodexTurnStartParams({

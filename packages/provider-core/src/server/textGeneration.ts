@@ -121,6 +121,27 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface LearningsGenerationInput {
+  cwd: string;
+  prompt: string;
+  modelSelection: ModelSelection;
+}
+
+/** What a model claims it learned. Nothing in it is trusted until the server has checked it. */
+export interface LearningProposal {
+  action: string;
+  learningId: string;
+  kind: string;
+  situation: string;
+  guidance: string;
+  reason: string;
+  evidence: ReadonlyArray<{ sourceId: string; quote: string }>;
+}
+
+export interface LearningsGenerationResult {
+  learnings: ReadonlyArray<LearningProposal>;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -145,4 +166,8 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
+
+  readonly generateLearnings: (
+    input: LearningsGenerationInput,
+  ) => Effect.Effect<LearningsGenerationResult, TextGenerationError>;
 }

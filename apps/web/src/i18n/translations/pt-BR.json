@@ -6767,6 +6767,7 @@
   "6e63446be265174c": "Abrir issues",
   "c239ef746faef305": "Usar o T3 Code em outro app (MCP)",
   "c4a57796810f295b": "Abrir workflows",
+  "7305bc0c8d164374": "Abrir aprendizados",
   "cb786d50180baabf": "Abrir uso",
   "43bf8f748f083289": "Focar a próxima área do workspace",
   "b67bb846c01caafa": "Focar a área anterior do workspace",
@@ -8472,7 +8473,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8481,7 +8486,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13020,6 +13029,67 @@
   "c9cae7bac5f42342": "Carregar mais",
   "54f59582f641cbaf": "Issues",
   "5e187b57c02408b8": "Issues atribuídas a mim",
+  "ae2e2821aa3a8547": [["count"], " novos"],
+  "670a74b7043a1697": [["count"], " confirmados"],
+  "ef8b33daaca09530": [["count"], " substituídos"],
+  "efb1b67e9fd5812e": [["count"], " recorrentes"],
+  "2a8042cf2d21ce59": [["count"], " arquivados"],
+  "09d9818fd093a301": [["count"], " rejeitados"],
+  "7c02a5335cf8f909": "Falhou",
+  "69fedf4fb96fc1b3": "Nada foi revisado",
+  "be6eabd9944f8120": "Nada novo para revisar",
+  "bebe59bce98567e7": "Nada aprendido",
+  "b671f639f43b2e6c": "Iniciada por você",
+  "367f45991523f264": "Agendada",
+  "8cf638d78655e880": ["Threads: ", ["count"]],
+  "8e956952f89c895c": ["Entrada: cerca de ", ["count"], " tokens"],
+  "6c346f96c310671b": ["Threads deixadas de fora: ", ["count"]],
+  "e13b1028a4ad6046": ["Mensagens e comandos encurtados: ", ["count"]],
+  "31018b5ac3bf4dec": "O Dreaming não foi iniciado",
+  "9ecf0da5320f5019": "Dreaming",
+  "827163951d6a9ae7": ["Próxima execução: ", ["when"]],
+  "b4166304ef4c3c23": "Revisando suas threads…",
+  "06bb5f0571eea36b": "O Dreaming está desativado, então os agentes não recebem aprendizados. Os que você tem continuam aqui.",
+  "8bc827cc563e4dbb": "O Dreaming não pode ser executado até você escolher o modelo.",
+  "eae0120a8833207d": "O Dreaming está ativado.",
+  "67bd9a21c1e68b93": "Configurações do Dreaming",
+  "423a6c9cffc5202e": "Executar agora",
+  "ff5c24b8c3f8c00b": "Não foi possível carregar as execuções recentes",
+  "3d5c60c78666af61": "A última execução falhou. A próxima revisa as mesmas threads de novo.",
+  "41cc2f3966dc5a07": "Execuções recentes",
+  "d651e076a5c37707": "O que fazer",
+  "eefc7f31f5a26510": "Quando se aplica",
+  "9ef32def63de58cd": "Por quê",
+  "835e93968d69f8e8": "Editar aprendizado",
+  "efb7c898895f6719": "Abrir a thread de origem",
+  "294e2c03fae13388": "Não foi possível alterar o aprendizado",
+  "d1c98d4dfe0c998d": "Excluir este aprendizado? Não será possível recuperá-lo.",
+  "9426b5c621375bb4": "Não foi possível excluir o aprendizado",
+  "e5a5b8d8256acb13": ["Recorreu ", ["count"], "×"],
+  "400d05211c93b96d": "Vários projetos",
+  "c0d53d167ab6755d": "O projeto não está mais no T3 Code",
+  "67bd27d1b6b7e5ac": "Ainda não entregue",
+  "8fe354e7bac2ae6f": ["Entregue ", ["count"], "×"],
+  "34277a73f2c7290b": ["Confirmado ", ["count"], "×"],
+  "1f22d9462112e16b": ["Evidências (", ["count"], ")"],
+  "a221b2c1721d2028": "Comando",
+  "e682b067b22394c8": "Sua mensagem",
+  "0a4c45c7d080c42a": "Editar",
+  "efd32f9038c7abe8": "Desativar",
+  "e9f7d85bc8ae8299": "Ativar",
+  "ec89f94bada52964": "Restaurar",
+  "4bc261f199b74811": "Excluir",
+  "10ab3d1edeed606c": "Quando",
+  "0f781d7c8f839665": "Por quê",
+  "0357a3b30ed16053": "Um aprendizado mais recente substituiu este. Restaurá-lo faz a troca de volta.",
+  "2ec23e1fac456eef": [
+    "Aprendido ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c92a81b34ffec0d3": "Trilha de navegação de aprendizados",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Acesso",
   "11940688ec3a7047": "Conectar",
@@ -13727,7 +13797,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15396,7 +15476,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15429,10 +15516,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16125,7 +16226,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -17037,6 +17147,10 @@
   "90bdd3b254b5264a": "Span",
   "6b3e8bc1f3ded083": "Mensagem",
   "e638ba944fde98c2": "Trace",
+  "0b09045206228429": "Escolha primeiro um modelo para o Dreaming.",
+  "7d58fa3d34e57986": "Dreaming não ativado",
+  "19684968b903a567": "Lê suas threads. O Dreaming nunca muda para outro provedor: se este não puder ser executado, a execução falha e é tentada de novo.",
+  "eb265a80be45d5af": "Modelo do Dreaming",
   "b7081d2139dc9690": ["Conectado como ", ["account"], " com o token de acesso salvo aqui."],
   "093313bf5d058a1a": ["Conectado como ", ["account"], " com o EXPO_TOKEN do servidor."],
   "3c13e8661fe5ee4c": ["Conectado como ", ["account"], " com o eas login do servidor."],
@@ -17694,6 +17808,21 @@
   "a8db80235fa5f820": "Redefinir execuções ignoradas mantidas para o padrão",
   "b02798098387a77e": "Execuções ignoradas mantidas",
   "bb45f1f3e73b1a88": "Misto",
+  "0121a47ab090b7e4": "Modelo do Dreaming não salvo",
+  "8cf99fb20d953ca7": "No horário local deste servidor. Se o servidor estiver desligado, a execução começa quando ele voltar.",
+  "bf7a98f64737b64f": "Redefinir o horário do Dreaming para o padrão",
+  "5eabb9c3a0bcec55": "Horário do Dreaming",
+  "461f0d0a2f4bdcef": [
+    "Uma vez por dia, o modelo abaixo lê as threads daquele dia e salva o que os agentes devem saber nas novas. Isso envia suas threads ao provedor dele e usa sua cota lá.",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Abrir aprendizados"
+    }
+  ],
+  "b14a7165888055c5": "Nenhum modelo escolhido. O Dreaming não pode ser executado até você escolher um.",
+  "09e9cb32decbf889": "O provedor deste modelo não está disponível, então o Dreaming não pode ser executado.",
   "8c876bf61f962449": "Mostra uma próxima mensagem prevista no editor vazio após um turno, nos provedores que oferecem suporte. Tab a usa na web e no desktop, Espaço no celular. Cada uma é uma requisição extra em cache no seu plano. Threads abertas podem precisar ser reiniciadas para aplicar uma mudança.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "bfe8496c33b2169d": "Compactação em segundo plano",
@@ -21371,6 +21500,9 @@
   "88a0f175a2ee5030": "beta compartilhar convidado convite link colega acompanhar t3 connect túnel",
   "250a9fc4b7e8bbda": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "ad9c3407cab83d7a": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
+  "5e8c537b6d4e08f2": "beta dreaming aprendizados memória lembrar correções preferências noturno revisão threads anteriores",
+  "f48fe242b1847447": "beta aprendizados memória provedor noturno revisão cota",
+  "8b1b3e2499af9472": "beta aprendizados memória agendamento noturno diário horário",
   "ab8f35e31aabf233": "beta compactar compactação contexto janela de contexto resumir pausa codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autocompletar completar prever próximo prompt mensagem claude codex texto fantasma",
   "c6fcc247fc1ddb08": "Redefinir a sugestão do próximo prompt para o padrão",
@@ -22545,6 +22677,7 @@
   "a452844ccad82afd": "Não salvo. Nada mudou no servidor.",
   "aa9de22e6979bf06": "Não foi possível salvar",
   "eb70fb86f07d8766": [["name"], " não está conectado"],
+  "734ae9784c965256": "Os aprendizados dele voltam a aparecer quando ele se reconectar.",
   "afa988b92bfd930b": "Os fluxos de trabalho dele voltam a aparecer quando ele se reconectar. Escolha outro ambiente para ver as execuções dele.",
   "a35e203303a6dbf6": "Não foi possível ler os arquivos de workflow",
   "d06916c7f844b313": [
@@ -22976,10 +23109,40 @@
   "4963c6955bddfb92": "Carregando a thread…",
   "11dd359b78813cb2": "Trilha de navegação de workflows",
   "6dee991a67aeabcf": "Ambiente",
+  "88874c98237a8521": "Este servidor não tem aprendizados",
+  "053963086a0559b0": "Atualize o T3 Code neste servidor para usar o Dreaming.",
   "1cc2901cea59419c": "Como mostrar workflows",
   "5a91caa9e89d9378": "Definições",
   "97c2f81dfd3f97c7": "Os workflows estão desativados",
   "6b3d4937bd201f1a": "Nenhum ambiente conectado",
+  "8c879113ad34bb35": "Conecte um ambiente para ver os aprendizados dele.",
+  "85b22f604ad7fb54": "Aprendizados",
+  "f924b3d0cbbdc89c": "Carregando aprendizados…",
+  "747672223cc29fa6": "Buscar aprendizados",
+  "aca4bde2df4be1e8": "Tipo",
+  "9628b8334cb168c0": "Todos os tipos",
+  "70c8f6178f11410b": "Projeto",
+  "03eecd5e5206743e": "Status",
+  "55e0da62aa6070ab": "Qualquer status",
+  "cfdf3ea3505040aa": ["Aprendizados encontrados: ", ["count"]],
+  "67344e430138c617": "Nenhum aprendizado correspondente",
+  "653eabc008285928": "Nada aprendido ainda",
+  "eec89d99b2704ca3": "Tente outras palavras ou filtros.",
+  "a52b274fe6598946": "Correções, armadilhas, fatos do projeto e preferências das suas threads aparecem aqui após uma execução.",
+  "e44436361cc63717": "Aprendizados",
+  "62cf786f290eb04f": "Páginas de aprendizados",
+  "48a22ba9da48181a": ["Página ", ["page"], " de ", ["pages"]],
+  "e251757ab93cccd4": "Não foi possível carregar os aprendizados",
+  "9fd8164ee9eb14ee": "Anterior",
+  "52873fa6b1e07eac": "Próxima",
+  "6100fd05506113ba": "Correção",
+  "2ce21ddad1a592ad": "Armadilha",
+  "9cd1acbc7f752c3b": "Fato do projeto",
+  "24db4d153a8b2252": "Preferência",
+  "5c4ed03e5c60b315": "Ativo",
+  "960eed6051fe6a87": "Desativado",
+  "d3acf32290f3a53a": "Substituído",
+  "cf80323f46b3f27e": "Arquivado",
   "1f4cbbe2dbf718ea": "Conecte um ambiente para ver as execuções de workflow dele.",
   "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Definições",
@@ -23832,13 +23995,46 @@
       }
     ]
   ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pesquisou aprendizados ", ["count"], " vez"],
+        "other": ["Pesquisou aprendizados ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou pesquisar aprendizados ", ["count"], " vez"],
+        "other": ["Tentou pesquisar aprendizados ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "c9dfe145a351c5d0": "Widget da Tela de Início",
   "f50e3d0a2b067ba7": "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app T3 Code para celular poderá adicionar este widget.",
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
@@ -23862,11 +24058,21 @@
     " nas configurações de Controle de versão."
   ],
   "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Padrão (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Padrão (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Padrão",
   "9074ac3bf0bf490a": [
     "Este login não está mais conectado, então ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa a conta padrão."
   ],
   "4e1b110c75783939": "Remover substituição",

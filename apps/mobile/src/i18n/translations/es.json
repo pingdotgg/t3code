@@ -10527,6 +10527,7 @@
   "80aef62df7099103": "Previsualizar una página HTML",
   "adc1435d48c7bf60": "Renderizar una página HTML",
   "badd5d18a9ce67c5": "Enviar un mensaje",
+  "747672223cc29fa6": "Buscar aprendizajes",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": [
     "El color de \"",
@@ -14725,6 +14726,26 @@
       {
         "one": ["Intentó eliminar un widget de la pantalla de inicio ", ["count"], " vez"],
         "other": ["Intentó eliminar widgets de la pantalla de inicio ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Buscó aprendizajes ", ["count"], " vez"],
+        "other": ["Buscó aprendizajes ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó buscar aprendizajes ", ["count"], " vez"],
+        "other": ["Intentó buscar aprendizajes ", ["count"], " veces"]
       }
     ]
   ],

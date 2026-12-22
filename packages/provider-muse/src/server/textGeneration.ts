@@ -26,6 +26,8 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import {
   generatedThreadTitle,
   investigationUnsupported,
+  LEARNINGS_TIMEOUT_MS,
+  LearningsOutput,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
@@ -252,6 +254,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     prompt: string;
     outputSchema: S;
     modelSelection: ModelSelection;
+    timeoutMs?: number;
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
     const { operation } = input;
     if (!settings.enabled) {
@@ -315,7 +318,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
             cause,
           }),
       ),
-      Effect.timeoutOption(180_000),
+      Effect.timeoutOption(input.timeoutMs ?? 180_000),
       Effect.flatMap(
         Option.match({
           onNone: () =>
@@ -395,6 +398,17 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateLearnings: ProviderTextGeneration["generateLearnings"] = Effect.fn(
+    "MuseTextGeneration.generateLearnings",
+  )(function* (input) {
+    return yield* runMuseJson({
+      operation: "generateLearnings",
+      prompt: input.prompt,
+      outputSchema: LearningsOutput,
+      modelSelection: input.modelSelection,
+      timeoutMs: LEARNINGS_TIMEOUT_MS,
+    });
+  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -404,5 +418,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateLearnings,
   } satisfies ProviderTextGeneration;
 });

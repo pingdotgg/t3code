@@ -6704,6 +6704,7 @@
   "6e63446be265174c": "Öppna ärenden",
   "c239ef746faef305": "Använd T3 Code i en annan app (MCP)",
   "c4a57796810f295b": "Öppna arbetsflöden",
+  "7305bc0c8d164374": "Öppna lärdomar",
   "cb786d50180baabf": "Öppna användning",
   "43bf8f748f083289": "Fokusera nästa område i arbetsytan",
   "b67bb846c01caafa": "Fokusera föregående område i arbetsytan",
@@ -8378,7 +8379,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8387,7 +8392,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -12932,6 +12941,67 @@
   "c9cae7bac5f42342": "Läs in fler",
   "54f59582f641cbaf": "Ärenden",
   "5e187b57c02408b8": "Ärenden tilldelade till mig",
+  "ae2e2821aa3a8547": [["count"], " nya"],
+  "670a74b7043a1697": [["count"], " bekräftade"],
+  "ef8b33daaca09530": [["count"], " ersatta"],
+  "efb1b67e9fd5812e": [["count"], " återkom"],
+  "2a8042cf2d21ce59": [["count"], " arkiverade"],
+  "09d9818fd093a301": [["count"], " avvisade"],
+  "7c02a5335cf8f909": "Misslyckades",
+  "69fedf4fb96fc1b3": "Inget granskat",
+  "be6eabd9944f8120": "Inget nytt att gå igenom",
+  "bebe59bce98567e7": "Inget lärt",
+  "b671f639f43b2e6c": "Startad av dig",
+  "367f45991523f264": "Schemalagd",
+  "8cf638d78655e880": ["Trådar: ", ["count"]],
+  "8e956952f89c895c": ["Indata: cirka ", ["count"], " token"],
+  "6c346f96c310671b": ["Utelämnade trådar: ", ["count"]],
+  "e13b1028a4ad6046": ["Förkortade meddelanden och kommandon: ", ["count"]],
+  "31018b5ac3bf4dec": "Dreaming startade inte",
+  "9ecf0da5320f5019": "Dreaming",
+  "827163951d6a9ae7": ["Nästa körning: ", ["when"]],
+  "b4166304ef4c3c23": "Går igenom dina trådar…",
+  "06bb5f0571eea36b": "Dreaming är av, så agenter får inga lärdomar. De du har finns kvar här.",
+  "8bc827cc563e4dbb": "Dreaming kan inte köras förrän du väljer modell.",
+  "eae0120a8833207d": "Dreaming är på.",
+  "67bd9a21c1e68b93": "Dreaming-inställningar",
+  "423a6c9cffc5202e": "Kör nu",
+  "ff5c24b8c3f8c00b": "Kunde inte läsa in senaste körningar",
+  "3d5c60c78666af61": "Den senaste körningen misslyckades. Nästa går igenom samma trådar igen.",
+  "41cc2f3966dc5a07": "Senaste körningar",
+  "d651e076a5c37707": "Vad som ska göras",
+  "eefc7f31f5a26510": "När det gäller",
+  "9ef32def63de58cd": "Varför",
+  "835e93968d69f8e8": "Redigera lärdom",
+  "efb7c898895f6719": "Öppna källtråden",
+  "294e2c03fae13388": "Kunde inte ändra lärdomen",
+  "d1c98d4dfe0c998d": "Ta bort den här lärdomen? Den går inte att få tillbaka.",
+  "9426b5c621375bb4": "Kunde inte ta bort lärdomen",
+  "e5a5b8d8256acb13": ["Återkom ", ["count"], "×"],
+  "400d05211c93b96d": "Flera projekt",
+  "c0d53d167ab6755d": "Projektet finns inte längre i T3 Code",
+  "67bd27d1b6b7e5ac": "Inte levererad än",
+  "8fe354e7bac2ae6f": ["Levererad ", ["count"], "×"],
+  "34277a73f2c7290b": ["Bekräftad ", ["count"], "×"],
+  "1f22d9462112e16b": ["Belägg (", ["count"], ")"],
+  "a221b2c1721d2028": "Kommando",
+  "e682b067b22394c8": "Ditt meddelande",
+  "0a4c45c7d080c42a": "Redigera",
+  "efd32f9038c7abe8": "Inaktivera",
+  "e9f7d85bc8ae8299": "Aktivera",
+  "ec89f94bada52964": "Återställ",
+  "4bc261f199b74811": "Ta bort",
+  "10ab3d1edeed606c": "När",
+  "0f781d7c8f839665": "Varför",
+  "0357a3b30ed16053": "En nyare lärdom ersatte den här. Om du återställer den byter de plats igen.",
+  "2ec23e1fac456eef": [
+    "Lärt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c92a81b34ffec0d3": "Brödsmulor för lärdomar",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Åtkomst",
   "11940688ec3a7047": "Anslut",
@@ -13625,7 +13695,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15293,7 +15373,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15325,10 +15412,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -16010,7 +16111,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -16912,6 +17022,10 @@
   "90bdd3b254b5264a": "Spann",
   "6b3e8bc1f3ded083": "Meddelande",
   "e638ba944fde98c2": "Spårning",
+  "0b09045206228429": "Välj först en modell för Dreaming.",
+  "7d58fa3d34e57986": "Dreaming slogs inte på",
+  "19684968b903a567": "Läser dina trådar. Dreaming byter aldrig till en annan leverantör: om den här inte kan köras misslyckas körningen och görs om.",
+  "eb265a80be45d5af": "Dreaming-modell",
   "b7081d2139dc9690": ["Inloggad som ", ["account"], " med åtkomsttoken som sparats här."],
   "093313bf5d058a1a": ["Inloggad som ", ["account"], " med EXPO_TOKEN på servern."],
   "3c13e8661fe5ee4c": ["Inloggad som ", ["account"], " med serverns eas login."],
@@ -17562,6 +17676,21 @@
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
   "bb45f1f3e73b1a88": "Blandat",
+  "0121a47ab090b7e4": "Dreaming-modellen sparades inte",
+  "8cf99fb20d953ca7": "I serverns lokala tid. Om servern är avstängd då startar körningen när den är tillbaka.",
+  "bf7a98f64737b64f": "Återställ tiden för Dreaming till standard",
+  "5eabb9c3a0bcec55": "Tid för Dreaming",
+  "461f0d0a2f4bdcef": [
+    "En gång om dagen läser modellen nedan dagens trådar och sparar det agenter bör veta i nya. Dina trådar skickas till dess leverantör och använder din kvot där.",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Öppna lärdomar"
+    }
+  ],
+  "b14a7165888055c5": "Ingen modell vald. Dreaming kan inte köras förrän du väljer en.",
+  "09e9cb32decbf889": "Modellens leverantör är inte tillgänglig, så Dreaming kan inte köras.",
   "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
@@ -21233,6 +21362,9 @@
   "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
+  "5e8c537b6d4e08f2": "beta dreaming lärdomar minne komma ihåg rättelser preferenser nattlig genomgång tidigare trådar",
+  "f48fe242b1847447": "beta lärdomar minne leverantör nattlig genomgång kvot",
+  "8b1b3e2499af9472": "beta lärdomar minne schema nattlig daglig tid",
   "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext",
   "c6fcc247fc1ddb08": "Återställ förslag på nästa prompt till standard",
@@ -22376,6 +22508,7 @@
   "a452844ccad82afd": "Inte sparad. Inget ändrades på servern.",
   "aa9de22e6979bf06": "Kunde inte spara",
   "eb70fb86f07d8766": [["name"], " är inte ansluten"],
+  "734ae9784c965256": "Dess lärdomar visas igen när den ansluter igen.",
   "afa988b92bfd930b": "Dess arbetsflöden visas igen när den ansluter igen. Välj en annan miljö för att se dess körningar.",
   "a35e203303a6dbf6": "Kunde inte läsa arbetsflödesfilerna",
   "d06916c7f844b313": [
@@ -22805,10 +22938,40 @@
   "4963c6955bddfb92": "Läser in tråden…",
   "11dd359b78813cb2": "Brödsmulor för arbetsflöden",
   "6dee991a67aeabcf": "Miljö",
+  "88874c98237a8521": "Den här servern har inga lärdomar",
+  "053963086a0559b0": "Uppdatera T3 Code på den här servern för att använda Dreaming.",
   "1cc2901cea59419c": "Visning av arbetsflöden",
   "5a91caa9e89d9378": "Definitioner",
   "97c2f81dfd3f97c7": "Arbetsflöden är avstängda",
   "6b3d4937bd201f1a": "Ingen miljö ansluten",
+  "8c879113ad34bb35": "Anslut en miljö för att se dess lärdomar.",
+  "85b22f604ad7fb54": "Lärdomar",
+  "f924b3d0cbbdc89c": "Läser in lärdomar…",
+  "747672223cc29fa6": "Sök lärdomar",
+  "aca4bde2df4be1e8": "Typ",
+  "9628b8334cb168c0": "Alla typer",
+  "70c8f6178f11410b": "Projekt",
+  "03eecd5e5206743e": "Status",
+  "55e0da62aa6070ab": "Alla statusar",
+  "cfdf3ea3505040aa": ["Hittade lärdomar: ", ["count"]],
+  "67344e430138c617": "Inga matchande lärdomar",
+  "653eabc008285928": "Inget lärt än",
+  "eec89d99b2704ca3": "Prova andra ord eller filter.",
+  "a52b274fe6598946": "Rättelser, fallgropar, projektfakta och preferenser från dina trådar visas här efter en körning.",
+  "e44436361cc63717": "Lärdomar",
+  "62cf786f290eb04f": "Sidor med lärdomar",
+  "48a22ba9da48181a": ["Sida ", ["page"], " av ", ["pages"]],
+  "e251757ab93cccd4": "Kunde inte läsa in lärdomar",
+  "9fd8164ee9eb14ee": "Föregående",
+  "52873fa6b1e07eac": "Nästa",
+  "6100fd05506113ba": "Rättelse",
+  "2ce21ddad1a592ad": "Fallgrop",
+  "9cd1acbc7f752c3b": "Projektfakta",
+  "24db4d153a8b2252": "Preferens",
+  "5c4ed03e5c60b315": "Aktiv",
+  "960eed6051fe6a87": "Inaktiverad",
+  "d3acf32290f3a53a": "Ersatt",
+  "cf80323f46b3f27e": "Arkiverad",
   "1f4cbbe2dbf718ea": "Anslut en miljö för att se dess arbetsflödeskörningar.",
   "2d6107cb78382d08": "Arbetsflöden",
   "16f7df687349b399": "Definitioner",
@@ -23656,13 +23819,46 @@
       }
     ]
   ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte i lärdomar ", ["count"], " gång"],
+        "other": ["Sökte i lärdomar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka i lärdomar ", ["count"], " gång"],
+        "other": ["Försökte söka i lärdomar ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "c9dfe145a351c5d0": "Hemskärmswidget",
   "f50e3d0a2b067ba7": "Hemskärmswidgetar stöds inte på den här plattformen. Nästa version av T3 Code-appen för telefonen kan lägga till den här widgeten.",
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
@@ -23686,11 +23882,21 @@
     " i inställningarna för versionshantering."
   ],
   "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Den här inloggningen är inte längre inloggad, så ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " använder standardkontot."
   ],
   "4e1b110c75783939": "Ta bort åsidosättning",

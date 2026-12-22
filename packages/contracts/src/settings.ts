@@ -23,6 +23,7 @@ import {
   OmittedWhenNull,
   ProjectId,
   ThreadId,
+  TimeOfDay,
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
@@ -1492,6 +1493,8 @@ export const StorageCleanupSettings = Schema.Struct({
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
+const DEFAULT_DREAMING_TIME_OF_DAY = "22:00";
+
 export const DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT = 500;
 export const MAX_WORKFLOW_SKIPPED_RUNS_KEPT = 10_000;
 const WorkflowSkippedRunsKept = Schema.Int.check(
@@ -1664,6 +1667,18 @@ export const ServerSettings = Schema.Struct({
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Beta: review each day's threads and keep what they taught. Off reviews nothing and delivers nothing. */
+  dreamingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  dreamingTimeOfDay: TimeOfDay.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_DREAMING_TIME_OF_DAY)),
+  ),
+  /**
+   * Null means none was chosen, and Dreaming then fails instead of picking one: it sends whole
+   * conversations, which must never reach a provider the user did not choose for it.
+   */
+  dreamingModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
@@ -2445,6 +2460,9 @@ export const ServerSettingsPatch = Schema.Struct({
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
+  dreamingEnabled: Schema.optionalKey(Schema.Boolean),
+  dreamingTimeOfDay: Schema.optionalKey(TimeOfDay),
+  dreamingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),

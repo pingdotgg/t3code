@@ -94,6 +94,7 @@ import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
 import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
+import { LearningToolkit } from "../../mcp/toolkits/learning/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -941,6 +942,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(EnvironmentToolkit.tools),
       ...Object.values(ThemeToolkit.tools),
       ...Object.values(HomeWidgetToolkit.tools),
+      ...Object.values(LearningToolkit.tools),
       ...Object.values(PreviewControlsToolkit.tools),
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
@@ -1104,7 +1106,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.notInclude(encodeJsonString(logged), "secret-settings-key");
   });
 
-  it("gives native subagents browser and device blocks only with the corresponding access", async () => {
+  it("gives native subagents learnings, and browser and device blocks only with the corresponding access", async () => {
     const NOT_INSTALLED_BROWSER_RULE =
       "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.";
     const subagentContext = (input: {
@@ -1112,6 +1114,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       readonly deviceToolsAvailable: boolean;
       readonly browserToolsAvailable?: boolean;
       readonly agentFeedback?: "off" | "on-request" | "auto";
+      readonly learnings?: string;
     }) => {
       const opts = ClaudeAdapter.makeClaudeQueryOptions({
         modelSelection: {
@@ -1127,6 +1130,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         deviceToolsAvailable: input.deviceToolsAvailable,
         browserToolsAvailable: input.browserToolsAvailable ?? false,
         agentFeedback: input.agentFeedback ?? "off",
+        learnings: input.learnings,
         environment: {},
       });
       return Promise.all(
@@ -1182,6 +1186,21 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         browserToolsAvailable: true,
       }),
       [],
+    );
+    assert.deepEqual(
+      await subagentContext({
+        mcp: false,
+        deviceToolsAvailable: false,
+        learnings: "Run the tests first",
+      }),
+      [
+        {
+          hookSpecificOutput: {
+            hookEventName: "SubagentStart",
+            additionalContext: "Run the tests first",
+          },
+        },
+      ],
     );
     assert.notInclude(
       encodeJsonString(

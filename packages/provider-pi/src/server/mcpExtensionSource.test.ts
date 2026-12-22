@@ -12,6 +12,7 @@ import {
   PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_LEARNINGS_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -848,6 +849,24 @@ describe("Pi background compaction", () => {
     assert.isAtMost(visible.length, 2800);
     assert.equal(original.content[0]!.text, output);
     assert.deepEqual(preparation.messagesToSummarize, [result("short")]);
+  });
+
+  it("puts the learnings T3 hands over in the system prompt until they are cleared", async () => {
+    const { handlers, commands } = await load();
+    const start = (event: object) => handlers.get("before_agent_start")!(event, {});
+    const set = commands.get(PI_T3_LEARNINGS_COMMAND)!;
+    const sections = {};
+    const event = { systemPrompt: "base", systemPromptOptions: { sections } };
+    await set(Buffer.from("<past_learnings>\nUse “bun”\n</past_learnings>").toString("base64"));
+    assert.isUndefined(start(event));
+    assert.deepEqual(sections, {
+      t3_code_learnings: "<past_learnings>\nUse “bun”\n</past_learnings>",
+    });
+    assert.deepEqual(start({ systemPrompt: "base" }), {
+      systemPrompt: "base\n\n<past_learnings>\nUse “bun”\n</past_learnings>",
+    });
+    await set("");
+    assert.isUndefined(start({ systemPrompt: "base" }));
   });
 
   it("uses a prepared compaction only while its cut is still current", async () => {

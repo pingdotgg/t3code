@@ -480,6 +480,19 @@ import {
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
 import {
+  DreamingStatus,
+  DreamingUnavailableError,
+  Learning,
+  LearningContainsSecretError,
+  LearningDeleteInput,
+  LearningListInput,
+  LearningListResult,
+  LearningNotFoundError,
+  LearningSetStatusInput,
+  LearningStoreError,
+  LearningUpdateInput,
+} from "./learning.ts";
+import {
   ScheduledTaskDeleteInput,
   ScheduledTaskDeleteResult,
   ScheduledTaskError,
@@ -721,6 +734,12 @@ export const WS_METHODS = {
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  learningsList: "learnings.list",
+  learningsUpdate: "learnings.update",
+  learningsSetStatus: "learnings.setStatus",
+  learningsDelete: "learnings.delete",
+  dreamingSubscribe: "dreaming.subscribe",
+  dreamingRunNow: "dreaming.runNow",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
@@ -2677,6 +2696,48 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const WsLearningsListRpc = Rpc.make(WS_METHODS.learningsList, {
+  payload: LearningListInput,
+  success: LearningListResult,
+  error: Schema.Union([LearningStoreError, EnvironmentAuthorizationError]),
+});
+
+const LearningChangeRpcError = Schema.Union([
+  LearningNotFoundError,
+  LearningContainsSecretError,
+  LearningStoreError,
+  EnvironmentAuthorizationError,
+]);
+
+const WsLearningsUpdateRpc = Rpc.make(WS_METHODS.learningsUpdate, {
+  payload: LearningUpdateInput,
+  success: Learning,
+  error: LearningChangeRpcError,
+});
+
+const WsLearningsSetStatusRpc = Rpc.make(WS_METHODS.learningsSetStatus, {
+  payload: LearningSetStatusInput,
+  success: Learning,
+  error: LearningChangeRpcError,
+});
+
+const WsLearningsDeleteRpc = Rpc.make(WS_METHODS.learningsDelete, {
+  payload: LearningDeleteInput,
+  error: Schema.Union([LearningStoreError, EnvironmentAuthorizationError]),
+});
+
+const WsDreamingSubscribeRpc = Rpc.make(WS_METHODS.dreamingSubscribe, {
+  payload: Schema.Struct({}),
+  success: DreamingStatus,
+  error: Schema.Union([LearningStoreError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsDreamingRunNowRpc = Rpc.make(WS_METHODS.dreamingRunNow, {
+  payload: Schema.Struct({}),
+  error: Schema.Union([DreamingUnavailableError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2898,6 +2959,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
+  WsLearningsListRpc,
+  WsLearningsUpdateRpc,
+  WsLearningsSetStatusRpc,
+  WsLearningsDeleteRpc,
+  WsDreamingSubscribeRpc,
+  WsDreamingRunNowRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,

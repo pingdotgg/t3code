@@ -6834,6 +6834,7 @@
   "6e63446be265174c": "Issues öffnen",
   "c239ef746faef305": "T3 Code in einer anderen App verwenden (MCP)",
   "c4a57796810f295b": "Workflows öffnen",
+  "7305bc0c8d164374": "Erkenntnisse öffnen",
   "cb786d50180baabf": "Nutzung öffnen",
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
   "b67bb846c01caafa": "Vorherigen Arbeitsbereich fokussieren",
@@ -13118,6 +13119,67 @@
   "c9cae7bac5f42342": "Mehr laden",
   "54f59582f641cbaf": "Issues",
   "5e187b57c02408b8": "Mir zugewiesene Issues",
+  "ae2e2821aa3a8547": [["count"], " neu"],
+  "670a74b7043a1697": [["count"], " bestätigt"],
+  "ef8b33daaca09530": [["count"], " ersetzt"],
+  "efb1b67e9fd5812e": [["count"], " wiederholt"],
+  "2a8042cf2d21ce59": [["count"], " archiviert"],
+  "09d9818fd093a301": [["count"], " abgelehnt"],
+  "7c02a5335cf8f909": "Fehlgeschlagen",
+  "69fedf4fb96fc1b3": "Nichts geprüft",
+  "be6eabd9944f8120": "Nichts Neues zu prüfen",
+  "bebe59bce98567e7": "Nichts gelernt",
+  "b671f639f43b2e6c": "Von dir gestartet",
+  "367f45991523f264": "Geplant",
+  "8cf638d78655e880": ["Threads: ", ["count"]],
+  "8e956952f89c895c": ["Eingabe: etwa ", ["count"], " Tokens"],
+  "6c346f96c310671b": ["Ausgelassene Threads: ", ["count"]],
+  "e13b1028a4ad6046": ["Gekürzte Nachrichten und Befehle: ", ["count"]],
+  "31018b5ac3bf4dec": "Dreaming wurde nicht gestartet",
+  "9ecf0da5320f5019": "Dreaming",
+  "827163951d6a9ae7": ["Nächster Lauf: ", ["when"]],
+  "b4166304ef4c3c23": "Deine Threads werden durchgesehen…",
+  "06bb5f0571eea36b": "Dreaming ist aus, daher erhalten Agenten keine Erkenntnisse. Vorhandene bleiben hier.",
+  "8bc827cc563e4dbb": "Dreaming kann erst laufen, wenn du ein Modell dafür wählst.",
+  "eae0120a8833207d": "Dreaming ist an.",
+  "67bd9a21c1e68b93": "Dreaming-Einstellungen",
+  "423a6c9cffc5202e": "Jetzt ausführen",
+  "ff5c24b8c3f8c00b": "Letzte Läufe konnten nicht geladen werden",
+  "3d5c60c78666af61": "Der letzte Lauf ist fehlgeschlagen. Der nächste sieht dieselben Threads noch einmal durch.",
+  "41cc2f3966dc5a07": "Letzte Läufe",
+  "d651e076a5c37707": "Was zu tun ist",
+  "eefc7f31f5a26510": "Wann es gilt",
+  "9ef32def63de58cd": "Warum",
+  "835e93968d69f8e8": "Erkenntnis bearbeiten",
+  "efb7c898895f6719": "Ursprungs-Thread öffnen",
+  "294e2c03fae13388": "Die Erkenntnis konnte nicht geändert werden",
+  "d1c98d4dfe0c998d": "Diese Erkenntnis löschen? Sie lässt sich nicht wiederherstellen.",
+  "9426b5c621375bb4": "Die Erkenntnis konnte nicht gelöscht werden",
+  "e5a5b8d8256acb13": [["count"], "× wiederholt"],
+  "400d05211c93b96d": "Mehrere Projekte",
+  "c0d53d167ab6755d": "Projekt nicht mehr in T3 Code",
+  "67bd27d1b6b7e5ac": "Noch nicht weitergegeben",
+  "8fe354e7bac2ae6f": [["count"], "× weitergegeben"],
+  "34277a73f2c7290b": [["count"], "× bestätigt"],
+  "1f22d9462112e16b": ["Belege (", ["count"], ")"],
+  "a221b2c1721d2028": "Befehl",
+  "e682b067b22394c8": "Deine Nachricht",
+  "0a4c45c7d080c42a": "Bearbeiten",
+  "efd32f9038c7abe8": "Deaktivieren",
+  "e9f7d85bc8ae8299": "Aktivieren",
+  "ec89f94bada52964": "Wiederherstellen",
+  "4bc261f199b74811": "Löschen",
+  "10ab3d1edeed606c": "Wann",
+  "0f781d7c8f839665": "Warum",
+  "0357a3b30ed16053": "Eine neuere Erkenntnis hat diese ersetzt. Beim Wiederherstellen werden sie zurückgetauscht.",
+  "2ec23e1fac456eef": [
+    "Gelernt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c92a81b34ffec0d3": "Breadcrumb für Erkenntnisse",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Zugriff",
   "11940688ec3a7047": "Verbinden",
@@ -13839,7 +13901,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15428,7 +15500,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15457,10 +15536,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16160,7 +16253,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -17082,6 +17184,10 @@
   "90bdd3b254b5264a": "Span",
   "6b3e8bc1f3ded083": "Nachricht",
   "e638ba944fde98c2": "Trace",
+  "0b09045206228429": "Wähle zuerst ein Modell für Dreaming.",
+  "7d58fa3d34e57986": "Dreaming nicht aktiviert",
+  "19684968b903a567": "Liest deine Threads. Dreaming wechselt nie zu einem anderen Anbieter: Kann dieser nicht arbeiten, schlägt der Lauf fehl und wird wiederholt.",
+  "eb265a80be45d5af": "Dreaming-Modell",
   "b7081d2139dc9690": [
     "Angemeldet als ",
     ["account"],
@@ -17747,6 +17853,21 @@
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
   "bb45f1f3e73b1a88": "Gemischt",
+  "0121a47ab090b7e4": "Dreaming-Modell nicht gespeichert",
+  "8cf99fb20d953ca7": "In der Ortszeit dieses Servers. Ist der Server dann aus, startet der Lauf, sobald er wieder da ist.",
+  "bf7a98f64737b64f": "Dreaming-Uhrzeit auf Standard zurücksetzen",
+  "5eabb9c3a0bcec55": "Dreaming-Uhrzeit",
+  "461f0d0a2f4bdcef": [
+    "Einmal täglich liest das Modell unten die Threads des Tages und speichert, was Agenten in neuen wissen sollten. Dabei gehen deine Threads an dessen Anbieter und verbrauchen dort dein Kontingent.",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Erkenntnisse öffnen"
+    }
+  ],
+  "b14a7165888055c5": "Kein Modell gewählt. Dreaming kann erst laufen, wenn du eines auswählst.",
+  "09e9cb32decbf889": "Der Anbieter dieses Modells ist nicht verfügbar, daher kann Dreaming nicht laufen.",
   "8c876bf61f962449": "Nach einer Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen, sofern der Anbieter das unterstützt. Im Web und auf dem Desktop übernimmt Tab sie, auf Mobilgeräten die Leertaste. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Offene Threads übernehmen eine Änderung eventuell erst nach einem Neustart.",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
@@ -21426,6 +21547,9 @@
   "88a0f175a2ee5030": "beta teilen gast einladen link teammitglied zuschauen t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "ad9c3407cab83d7a": "workflow verlauf aufbewahrung löschen alte übersprungene läufe webhook history retention skipped runs",
+  "5e8c537b6d4e08f2": "beta dreaming erkenntnisse gedächtnis merken korrekturen vorlieben nächtlich durchsicht vergangene threads",
+  "f48fe242b1847447": "beta erkenntnisse gedächtnis anbieter nächtlich durchsicht kontingent",
+  "8b1b3e2499af9472": "beta erkenntnisse gedächtnis zeitplan nächtlich täglich uhrzeit",
   "ab8f35e31aabf233": "beta komprimieren komprimierung kontext kontextfenster zusammenfassen pause compact codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text",
   "c6fcc247fc1ddb08": "„Nächsten Prompt vorschlagen“ auf Standard zurücksetzen",
@@ -22614,6 +22738,7 @@
   "a452844ccad82afd": "Nicht gespeichert. Auf dem Server hat sich nichts geändert.",
   "aa9de22e6979bf06": "Speichern fehlgeschlagen",
   "eb70fb86f07d8766": [["name"], " ist nicht verbunden"],
+  "734ae9784c965256": "Ihre Erkenntnisse erscheinen wieder, sobald sie sich neu verbindet.",
   "afa988b92bfd930b": "Ihre Workflows erscheinen wieder, sobald sie sich neu verbindet. Wähle eine andere Umgebung, um deren Läufe zu sehen.",
   "a35e203303a6dbf6": "Die Workflow-Dateien konnten nicht gelesen werden",
   "d06916c7f844b313": [
@@ -23041,10 +23166,40 @@
   "4963c6955bddfb92": "Thread wird geladen…",
   "11dd359b78813cb2": "Workflows-Breadcrumb",
   "6dee991a67aeabcf": "Umgebung",
+  "88874c98237a8521": "Dieser Server hat keine Erkenntnisse",
+  "053963086a0559b0": "Aktualisiere T3 Code auf diesem Server, um Dreaming zu nutzen.",
   "1cc2901cea59419c": "Anzeige der Workflows",
   "5a91caa9e89d9378": "Definitionen",
   "97c2f81dfd3f97c7": "Workflows sind aus",
   "6b3d4937bd201f1a": "Keine Umgebung verbunden",
+  "8c879113ad34bb35": "Verbinde eine Umgebung, um ihre Erkenntnisse zu sehen.",
+  "85b22f604ad7fb54": "Erkenntnisse",
+  "f924b3d0cbbdc89c": "Erkenntnisse werden geladen…",
+  "747672223cc29fa6": "Erkenntnisse durchsuchen",
+  "aca4bde2df4be1e8": "Art",
+  "9628b8334cb168c0": "Alle Arten",
+  "70c8f6178f11410b": "Projekt",
+  "03eecd5e5206743e": "Status",
+  "55e0da62aa6070ab": "Jeder Status",
+  "cfdf3ea3505040aa": ["Gefundene Erkenntnisse: ", ["count"]],
+  "67344e430138c617": "Keine passenden Erkenntnisse",
+  "653eabc008285928": "Noch nichts gelernt",
+  "eec89d99b2704ca3": "Versuche andere Wörter oder Filter.",
+  "a52b274fe6598946": "Korrekturen, Fallstricke, Projektfakten und Vorlieben aus deinen Threads erscheinen hier nach einem Lauf.",
+  "e44436361cc63717": "Erkenntnisse",
+  "62cf786f290eb04f": "Seiten mit Erkenntnissen",
+  "48a22ba9da48181a": ["Seite ", ["page"], " von ", ["pages"]],
+  "e251757ab93cccd4": "Erkenntnisse konnten nicht geladen werden",
+  "9fd8164ee9eb14ee": "Zurück",
+  "52873fa6b1e07eac": "Weiter",
+  "6100fd05506113ba": "Korrektur",
+  "2ce21ddad1a592ad": "Fallstrick",
+  "9cd1acbc7f752c3b": "Projektfakt",
+  "24db4d153a8b2252": "Vorliebe",
+  "5c4ed03e5c60b315": "Aktiv",
+  "960eed6051fe6a87": "Deaktiviert",
+  "d3acf32290f3a53a": "Ersetzt",
+  "cf80323f46b3f27e": "Archiviert",
   "1f4cbbe2dbf718ea": "Verbinde eine Umgebung, um ihre Workflow-Ausführungen zu sehen.",
   "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Definitionen",
@@ -23895,13 +24050,46 @@
       }
     ]
   ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Erkenntnisse ", ["count"], "-mal durchsucht"],
+        "other": ["Erkenntnisse ", ["count"], "-mal durchsucht"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Erkenntnisse ", ["count"], "-mal zu durchsuchen"],
+        "other": ["Versucht, Erkenntnisse ", ["count"], "-mal zu durchsuchen"]
+      }
+    ]
+  ],
   "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
   "f50e3d0a2b067ba7": "Home-Bildschirm-Widgets werden auf dieser Plattform nicht unterstützt. Die nächste Version der T3 Code-App für Handys kann dieses Widget hinzufügen.",
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -23925,11 +24113,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",

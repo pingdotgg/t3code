@@ -206,6 +206,11 @@ import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
+import * as Dreaming from "./learning/Dreaming.ts";
+import * as LearningRecall from "./learning/LearningRecall.ts";
+import * as LearningStore from "./learning/LearningStore.ts";
+import * as Scheduler from "./scheduling/Scheduler.ts";
+import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
 import * as HeldHooksWaker from "./relay/HeldHooksWaker.ts";
@@ -851,6 +856,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
+  Dreaming.layer.pipe(
+    // Memoized by reference, so these are the instances the runtime uses.
+    Layer.provide(Layer.mergeAll(Scheduler.layer, ProjectionStoreV2.layer, TextGenerators.layer)),
+  ),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -890,7 +899,14 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      EnvironmentTheme.layer,
+      HomeWidgets.layer,
+      // Below the runtime, which gives new threads what LearningRecall picks.
+      LearningRecall.layer.pipe(Layer.provideMerge(LearningStore.layer)),
+    ),
+  ),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),

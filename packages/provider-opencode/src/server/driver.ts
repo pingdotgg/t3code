@@ -249,6 +249,11 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
       }),
+    generateLearnings: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.generateLearnings(input),
+        v2: v2.generateLearnings(input),
+      }),
   };
 }
 

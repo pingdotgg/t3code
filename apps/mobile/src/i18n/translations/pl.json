@@ -11313,6 +11313,7 @@
   "80aef62df7099103": "Wyświetl podgląd strony HTML",
   "adc1435d48c7bf60": "Wyrenderuj stronę HTML",
   "badd5d18a9ce67c5": "Wyślij wiadomość",
+  "747672223cc29fa6": "Szukaj wniosków",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": [
     "Kolor dla \"",
@@ -15841,6 +15842,30 @@
         "many": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"],
         "one": ["Próbowano usunąć widżet ekranu początkowego ", ["count"], " raz"],
         "other": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeszukano wnioski ", ["count"], " razy"],
+        "many": ["Przeszukano wnioski ", ["count"], " razy"],
+        "one": ["Przeszukano wnioski ", ["count"], " raz"],
+        "other": ["Przeszukano wnioski ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano przeszukać wnioski ", ["count"], " razy"],
+        "many": ["Próbowano przeszukać wnioski ", ["count"], " razy"],
+        "one": ["Próbowano przeszukać wnioski ", ["count"], " raz"],
+        "other": ["Próbowano przeszukać wnioski ", ["count"], " razy"]
       }
     ]
   ],

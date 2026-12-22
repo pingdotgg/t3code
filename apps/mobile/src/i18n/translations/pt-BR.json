@@ -10527,6 +10527,7 @@
   "80aef62df7099103": "Pré-visualizar uma página HTML",
   "adc1435d48c7bf60": "Renderizar uma página HTML",
   "badd5d18a9ce67c5": "Enviar uma mensagem",
+  "747672223cc29fa6": "Buscar aprendizados",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": [
     "A cor de \"",
@@ -14709,6 +14710,26 @@
       {
         "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"],
         "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pesquisou aprendizados ", ["count"], " vez"],
+        "other": ["Pesquisou aprendizados ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou pesquisar aprendizados ", ["count"], " vez"],
+        "other": ["Tentou pesquisar aprendizados ", ["count"], " vezes"]
       }
     ]
   ],

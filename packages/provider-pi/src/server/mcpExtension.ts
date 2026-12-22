@@ -2,6 +2,8 @@
 import {
   stripFrontmatter,
   type AgentToolResult,
+  type BeforeAgentStartEvent,
+  type BeforeAgentStartEventResult,
   type CompactionResult,
   type ExtensionAPI,
   type ExtensionContext,
@@ -643,6 +645,34 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
+  let learnings = "";
+  pi.registerCommand(piMcpConfig.LEARNINGS_COMMAND, {
+    description: "Give Pi the learnings T3 Code picked for this thread",
+    handler: async (args) => {
+      learnings = Buffer.from(args.trim(), "base64").toString("utf8");
+    },
+  });
+  // A full prompt override bypasses Pi's later section rendering.
+  const addToSystemPrompt = (
+    event: BeforeAgentStartEvent,
+    section: string,
+    text: string,
+  ): BeforeAgentStartEventResult | undefined => {
+    const sections = event.systemPromptOptions?.sections;
+    if (
+      sections &&
+      typeof sections === "object" &&
+      event.systemPromptOptions?.forceSystemPrompt === undefined
+    ) {
+      sections[section] = text;
+      return undefined;
+    }
+    return { systemPrompt: event.systemPrompt + "\n\n" + text };
+  };
+  pi.on("before_agent_start", (event) =>
+    learnings === "" ? undefined : addToSystemPrompt(event, "t3_code_learnings", learnings),
+  );
+
   const endpoint = env(piMcpConfig.URL_ENV);
   const token = env(piMcpConfig.TOKEN_ENV);
   if (endpoint === undefined || token === undefined) {
@@ -848,16 +878,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       "\n\n" +
       piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS +
       (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1" ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS : "");
-    const sections = event.systemPromptOptions?.sections;
-    if (
-      sections &&
-      typeof sections === "object" &&
-      event.systemPromptOptions?.forceSystemPrompt === undefined
-    ) {
-      // A full prompt override bypasses Pi's later section rendering.
-      sections.t3_code_orchestration = instructions;
-      return undefined;
-    }
-    return { systemPrompt: event.systemPrompt + "\n\n" + instructions };
+    return addToSystemPrompt(event, "t3_code_orchestration", instructions);
   });
 }

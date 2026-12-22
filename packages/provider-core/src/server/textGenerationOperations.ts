@@ -22,6 +22,21 @@ import {
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
+/** Plain strings, so one learning with a wrong kind is rejected alone, not the whole reply. */
+export const LearningsOutput = Schema.Struct({
+  learnings: Schema.Array(
+    Schema.Struct({
+      action: Schema.String,
+      learningId: Schema.String,
+      kind: Schema.String,
+      situation: Schema.String,
+      guidance: Schema.String,
+      reason: Schema.String,
+      evidence: Schema.Array(Schema.Struct({ sourceId: Schema.String, quote: Schema.String })),
+    }),
+  ),
+});
+
 // Only for runners that decode JSON from plain text: with an enforced schema, also asking for
 // a JSON object makes some models put a JSON string inside the "transcription" field.
 const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
@@ -38,6 +53,8 @@ export interface Request<S extends Schema.Top> {
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
   readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+  /** Replaces the runner's own limit, for a prompt that takes longer to answer than a title does. */
+  readonly timeoutMs?: number | undefined;
   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
   readonly investigate?:
     | {
@@ -49,6 +66,7 @@ export interface Request<S extends Schema.Top> {
 }
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
+export const LEARNINGS_TIMEOUT_MS = 10 * 60_000;
 
 export const investigationUnsupported = (operation: Operation, provider: string) =>
   new TextGenerationError({
@@ -244,6 +262,19 @@ export function fromRunner(
     });
   });
 
+  const generateLearnings: ProviderTextGeneration["generateLearnings"] = Effect.fn(
+    `${name}.generateLearnings`,
+  )(function* (input) {
+    return yield* run({
+      operation: "generateLearnings",
+      cwd: input.cwd,
+      prompt: input.prompt,
+      outputSchema: LearningsOutput,
+      modelSelection: input.modelSelection,
+      timeoutMs: LEARNINGS_TIMEOUT_MS,
+    });
+  });
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -251,5 +282,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateLearnings,
   } satisfies ProviderTextGeneration;
 }

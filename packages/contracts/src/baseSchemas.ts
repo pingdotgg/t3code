@@ -104,6 +104,10 @@ export type DpopFailureReason = typeof DpopFailureReason.Type;
 export const IsoDateTime = Schema.String;
 export type IsoDateTime = typeof IsoDateTime.Type;
 
+export const TimeOfDay = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
+).annotate({ description: "Local time as HH:MM, such as 09:30." });
+
 export const ForwardCompatibleOptional = <Value extends Schema.Top>(value: Value) => {
   const decodeValue = Schema.decodeUnknownOption(value as never);
   // Unreadable values drop the key: an own undefined property is not JSON and fails RPC encoding.
@@ -380,6 +384,10 @@ export type TurnItemId = typeof TurnItemId.Type;
 export const RuntimeRequestId = makeEntityId("RuntimeRequestId");
 export type RuntimeRequestId = typeof RuntimeRequestId.Type;
 export const ScheduledTaskId = makeEntityId("ScheduledTaskId");
+export const LearningId = makeEntityId("LearningId");
+export type LearningId = typeof LearningId.Type;
+export const DreamRunId = makeEntityId("DreamRunId");
+export type DreamRunId = typeof DreamRunId.Type;
 export const HomeWidgetId = makeEntityId("HomeWidgetId");
 export type HomeWidgetId = typeof HomeWidgetId.Type;
 /** A one-use handle to a secret the user entered for an agent; the agent never sees the value. */

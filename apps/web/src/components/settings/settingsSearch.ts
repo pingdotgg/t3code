@@ -668,6 +668,31 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "dreaming",
+    title: msg("Dreaming"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("beta learnings memory remember corrections preferences nightly review past threads"),
+    ],
+  },
+  {
+    id: "dreaming-model",
+    title: msg("Dreaming model"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta learnings memory provider nightly review quota")],
+  },
+  {
+    id: "dreaming-time",
+    title: msg("Dreaming time"),
+    to: "/settings/labs",
+    // Shown only while Dreaming is on, so search lands on the switch that turns it on.
+    targetId: "dreaming",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta learnings memory schedule nightly daily hour")],
+  },
+  {
     id: "background-compaction-beta",
     title: msg("Background compaction"),
     to: "/settings/labs",

@@ -170,6 +170,30 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("adds learnings to the conversation once, and again after compaction", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      const sent = Effect.fnUntraced(function* () {
+        const turn = yield* thread.startTurn("Hello Muse", { learnings: "Run the tests first" });
+        const { commandId, params } = yield* fake.takeCall("turn/start");
+        yield* fake.emit("turn/completed", { turnId: commandId, terminal: "completed" });
+        yield* turn.awaitTerminal();
+        return JSON.stringify(params.input).includes("Run the tests first");
+      });
+      assert.isTrue(yield* sent());
+      assert.isFalse(yield* sent());
+
+      const compaction = yield* thread.compact();
+      yield* fake.takeCall("session/compact");
+      yield* fake.emit("item/completed", {
+        item: { itemId: "compaction-1", kind: "compaction", revision: 1, status: "completed" },
+      });
+      yield* compaction.awaitTerminal();
+      assert.isTrue(yield* sent());
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>
     Effect.gen(function* () {
       for (const [runtimeMode, profile, approvalMode] of [

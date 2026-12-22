@@ -33,16 +33,19 @@ const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
+/** Whether any environment this app connects to is still starting up. */
+const anyEnvironmentStartingAtom = Atom.make((get) => {
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  if (!catalog.isReady) return true;
+  if (expectsPrimaryEnvironment() && get(primaryEnvironmentIdAtom) === null) return true;
+  return Array.from(enabledEnvironmentIds(catalog)).some((id) => get(environmentStartingAtom(id)));
+});
+
 const workflowsStartingAtom = Atom.family((asked: EnvironmentId | null) =>
   Atom.make((get) => {
     if (asked !== null) return get(environmentStartingAtom(asked));
     if (get(workflowEnvironmentIdsAtom).length > 0) return false;
-    const catalog = get(environmentCatalog.catalogValueAtom);
-    if (!catalog.isReady) return true;
-    if (expectsPrimaryEnvironment() && get(primaryEnvironmentIdAtom) === null) return true;
-    return Array.from(enabledEnvironmentIds(catalog)).some((id) =>
-      get(environmentStartingAtom(id)),
-    );
+    return get(anyEnvironmentStartingAtom);
   }),
 );
 
@@ -57,6 +60,11 @@ export function useWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
  */
 export function useWorkflowsStarting(asked: EnvironmentId | null): boolean {
   return useAtomValue(workflowsStartingAtom(asked));
+}
+
+/** The same for a page every server has: `asked` is still starting up, or any environment is. */
+export function useEnvironmentsStarting(asked: EnvironmentId | null): boolean {
+  return useAtomValue(asked === null ? anyEnvironmentStartingAtom : environmentStartingAtom(asked));
 }
 
 export function readWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {

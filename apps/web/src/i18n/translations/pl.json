@@ -7497,6 +7497,7 @@
   "6e63446be265174c": "Otwórz zgłoszenia",
   "c239ef746faef305": "Użyj T3 Code w innej aplikacji (MCP)",
   "c4a57796810f295b": "Otwórz przepływy pracy",
+  "7305bc0c8d164374": "Otwórz wnioski",
   "cb786d50180baabf": "Otwórz użycie",
   "43bf8f748f083289": "Przejdź do następnego obszaru workspace",
   "b67bb846c01caafa": "Przejdź do poprzedniego obszaru workspace",
@@ -9338,7 +9339,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9347,7 +9352,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9356,7 +9365,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9365,7 +9378,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -14098,6 +14115,67 @@
   "c9cae7bac5f42342": "Wczytaj więcej",
   "54f59582f641cbaf": "Zgłoszenia",
   "5e187b57c02408b8": "Zgłoszenia przypisane do mnie",
+  "ae2e2821aa3a8547": ["nowe: ", ["count"]],
+  "670a74b7043a1697": ["potwierdzone: ", ["count"]],
+  "ef8b33daaca09530": ["zastąpione: ", ["count"]],
+  "efb1b67e9fd5812e": ["powtórzone: ", ["count"]],
+  "2a8042cf2d21ce59": ["zarchiwizowane: ", ["count"]],
+  "09d9818fd093a301": ["odrzucone: ", ["count"]],
+  "7c02a5335cf8f909": "Niepowodzenie",
+  "69fedf4fb96fc1b3": "Nic nie sprawdzono",
+  "be6eabd9944f8120": "Brak nowej pracy do przejrzenia",
+  "bebe59bce98567e7": "Niczego się nie nauczono",
+  "b671f639f43b2e6c": "Uruchomione przez ciebie",
+  "367f45991523f264": "Zaplanowane",
+  "8cf638d78655e880": ["Wątki: ", ["count"]],
+  "8e956952f89c895c": ["Wejście: około ", ["count"], " tokenów"],
+  "6c346f96c310671b": ["Pominięte wątki: ", ["count"]],
+  "e13b1028a4ad6046": ["Skrócone wiadomości i polecenia: ", ["count"]],
+  "31018b5ac3bf4dec": "Dreaming nie wystartował",
+  "9ecf0da5320f5019": "Dreaming",
+  "827163951d6a9ae7": ["Następne uruchomienie: ", ["when"]],
+  "b4166304ef4c3c23": "Przeglądanie twoich wątków…",
+  "06bb5f0571eea36b": "Dreaming jest wyłączony, więc agenci nie dostają wniosków. Te, które masz, zostają tutaj.",
+  "8bc827cc563e4dbb": "Dreaming nie może działać, dopóki nie wybierzesz modelu.",
+  "eae0120a8833207d": "Dreaming jest włączony.",
+  "67bd9a21c1e68b93": "Ustawienia Dreaming",
+  "423a6c9cffc5202e": "Uruchom teraz",
+  "ff5c24b8c3f8c00b": "Nie udało się wczytać ostatnich uruchomień",
+  "3d5c60c78666af61": "Ostatnie uruchomienie się nie powiodło. Następne ponownie przejrzy te same wątki.",
+  "41cc2f3966dc5a07": "Ostatnie uruchomienia",
+  "d651e076a5c37707": "Co zrobić",
+  "eefc7f31f5a26510": "Kiedy to dotyczy",
+  "9ef32def63de58cd": "Dlaczego",
+  "835e93968d69f8e8": "Edytuj wniosek",
+  "efb7c898895f6719": "Otwórz wątek źródłowy",
+  "294e2c03fae13388": "Nie udało się zmienić wniosku",
+  "d1c98d4dfe0c998d": "Usunąć ten wniosek? Nie da się go odzyskać.",
+  "9426b5c621375bb4": "Nie udało się usunąć wniosku",
+  "e5a5b8d8256acb13": ["Powtórzone ", ["count"], "×"],
+  "400d05211c93b96d": "Kilka projektów",
+  "c0d53d167ab6755d": "Projektu nie ma już w T3 Code",
+  "67bd27d1b6b7e5ac": "Jeszcze nieprzekazane",
+  "8fe354e7bac2ae6f": ["Przekazano ", ["count"], "×"],
+  "34277a73f2c7290b": ["Potwierdzono ", ["count"], "×"],
+  "1f22d9462112e16b": ["Dowody (", ["count"], ")"],
+  "a221b2c1721d2028": "Polecenie",
+  "e682b067b22394c8": "Twoja wiadomość",
+  "0a4c45c7d080c42a": "Edytuj",
+  "efd32f9038c7abe8": "Wyłącz",
+  "e9f7d85bc8ae8299": "Włącz",
+  "ec89f94bada52964": "Przywróć",
+  "4bc261f199b74811": "Usuń",
+  "10ab3d1edeed606c": "Kiedy",
+  "0f781d7c8f839665": "Dlaczego",
+  "0357a3b30ed16053": "Nowszy wniosek zastąpił ten. Przywrócenie zamieni je z powrotem.",
+  "2ec23e1fac456eef": [
+    "Wyciągnięto ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c92a81b34ffec0d3": "Okruszek wniosków",
   "d10b9053652c352a": "Aplikacja",
   "e97ae06dbdd1bb66": "Dostęp",
   "11940688ec3a7047": "Połącz",
@@ -14840,7 +14918,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16705,7 +16793,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17484,7 +17579,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -18437,6 +18537,10 @@
   "90bdd3b254b5264a": "Span",
   "6b3e8bc1f3ded083": "Wiadomość",
   "e638ba944fde98c2": "Trace",
+  "0b09045206228429": "Najpierw wybierz model dla Dreaming.",
+  "7d58fa3d34e57986": "Nie włączono Dreaming",
+  "19684968b903a567": "Czyta twoje wątki. Dreaming nigdy nie przełącza się na innego dostawcę: jeśli ten nie może działać, uruchomienie kończy się niepowodzeniem i jest ponawiane.",
+  "eb265a80be45d5af": "Model Dreaming",
   "b7081d2139dc9690": ["Zalogowano jako ", ["account"], " z tokenem dostępu zapisanym tutaj."],
   "093313bf5d058a1a": ["Zalogowano jako ", ["account"], " z EXPO_TOKEN na serwerze."],
   "3c13e8661fe5ee4c": ["Zalogowano jako ", ["account"], " z loginem eas serwera."],
@@ -19129,6 +19233,21 @@
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
   "bb45f1f3e73b1a88": "Mieszane",
+  "0121a47ab090b7e4": "Nie zapisano modelu Dreaming",
+  "8cf99fb20d953ca7": "Według czasu lokalnego tego serwera. Jeśli serwer jest wtedy wyłączony, uruchomienie zacznie się po jego powrocie.",
+  "bf7a98f64737b64f": "Przywróć domyślną godzinę Dreaming",
+  "5eabb9c3a0bcec55": "Godzina Dreaming",
+  "461f0d0a2f4bdcef": [
+    "Raz dziennie poniższy model czyta wątki z danego dnia i zapisuje to, co agenci powinni wiedzieć w nowych. Twoje wątki trafiają do jego dostawcy i zużywają tam twój limit.",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Otwórz wnioski"
+    }
+  ],
+  "b14a7165888055c5": "Nie wybrano modelu. Dreaming nie może działać, dopóki go nie wybierzesz.",
+  "09e9cb32decbf889": "Dostawca tego modelu jest niedostępny, więc Dreaming nie może działać.",
   "8c876bf61f962449": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze, u dostawców, którzy to obsługują. W przeglądarce i na komputerze wpisuje ją Tab, na telefonie spacja. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Otwarte wątki mogą wymagać restartu, by uwzględnić zmianę.",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
@@ -22905,6 +23024,9 @@
   "88a0f175a2ee5030": "beta udostępnianie gość zaproszenie link współpracownik oglądaj t3 connect tunel",
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
+  "5e8c537b6d4e08f2": "beta dreaming wnioski pamięć zapamiętywanie poprawki preferencje nocny przegląd wątki",
+  "f48fe242b1847447": "beta wnioski pamięć dostawca nocny przegląd limit",
+  "8b1b3e2499af9472": "beta wnioski pamięć harmonogram nocny codziennie godzina",
   "ab8f35e31aabf233": "beta kompaktuj kompaktowanie kontekst okno kontekstu podsumowanie przerwa codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autouzupełnianie uzupełnianie przewiduj następny prompt wiadomość claude codex tekst widmo",
   "c6fcc247fc1ddb08": "Przywróć domyślne ustawienie sugerowania następnego promptu",
@@ -24225,6 +24347,7 @@
   "a452844ccad82afd": "Niezapisane. Na serwerze nic się nie zmieniło.",
   "aa9de22e6979bf06": "Nie udało się zapisać",
   "eb70fb86f07d8766": [["name"], " nie jest połączony"],
+  "734ae9784c965256": "Jego wnioski pokażą się ponownie po ponownym połączeniu.",
   "afa988b92bfd930b": "Jego workflowy pokażą się ponownie po ponownym połączeniu. Wybierz inne środowisko, aby zobaczyć jego uruchomienia.",
   "a35e203303a6dbf6": "Nie udało się odczytać plików workflowów",
   "d06916c7f844b313": [
@@ -24658,10 +24781,40 @@
   "4963c6955bddfb92": "Wczytywanie wątku…",
   "11dd359b78813cb2": "Okruszek workflowów",
   "6dee991a67aeabcf": "Środowisko",
+  "88874c98237a8521": "Ten serwer nie ma wniosków",
+  "053963086a0559b0": "Zaktualizuj T3 Code na tym serwerze, aby korzystać z Dreaming.",
   "1cc2901cea59419c": "Sposób wyświetlania workflowów",
   "5a91caa9e89d9378": "Definicje",
   "97c2f81dfd3f97c7": "Workflowy są wyłączone",
   "6b3d4937bd201f1a": "Brak połączonego środowiska",
+  "8c879113ad34bb35": "Połącz środowisko, aby zobaczyć jego wnioski.",
+  "85b22f604ad7fb54": "Wnioski",
+  "f924b3d0cbbdc89c": "Wczytywanie wniosków…",
+  "747672223cc29fa6": "Szukaj wniosków",
+  "aca4bde2df4be1e8": "Rodzaj",
+  "9628b8334cb168c0": "Wszystkie rodzaje",
+  "70c8f6178f11410b": "Projekt",
+  "03eecd5e5206743e": "Status",
+  "55e0da62aa6070ab": "Dowolny status",
+  "cfdf3ea3505040aa": ["Znalezione wnioski: ", ["count"]],
+  "67344e430138c617": "Brak pasujących wniosków",
+  "653eabc008285928": "Na razie brak wniosków",
+  "eec89d99b2704ca3": "Spróbuj innych słów lub filtrów.",
+  "a52b274fe6598946": "Po uruchomieniu pojawią się tu poprawki, pułapki, fakty o projekcie i preferencje z twoich wątków.",
+  "e44436361cc63717": "Wnioski",
+  "62cf786f290eb04f": "Strony z wnioskami",
+  "48a22ba9da48181a": ["Strona ", ["page"], " z ", ["pages"]],
+  "e251757ab93cccd4": "Nie udało się wczytać wniosków",
+  "9fd8164ee9eb14ee": "Poprzednia",
+  "52873fa6b1e07eac": "Następna",
+  "6100fd05506113ba": "Poprawka",
+  "2ce21ddad1a592ad": "Pułapka",
+  "9cd1acbc7f752c3b": "Fakt o projekcie",
+  "24db4d153a8b2252": "Preferencja",
+  "5c4ed03e5c60b315": "Aktywny",
+  "960eed6051fe6a87": "Wyłączony",
+  "d3acf32290f3a53a": "Zastąpiony",
+  "cf80323f46b3f27e": "Zarchiwizowany",
   "1f4cbbe2dbf718ea": "Połącz środowisko, aby zobaczyć jego uruchomienia workflowów.",
   "2d6107cb78382d08": "Workflowy",
   "16f7df687349b399": "Definicje",
@@ -25544,13 +25697,50 @@
       }
     ]
   ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeszukano wnioski ", ["count"], " razy"],
+        "many": ["Przeszukano wnioski ", ["count"], " razy"],
+        "one": ["Przeszukano wnioski ", ["count"], " raz"],
+        "other": ["Przeszukano wnioski ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano przeszukać wnioski ", ["count"], " razy"],
+        "many": ["Próbowano przeszukać wnioski ", ["count"], " razy"],
+        "one": ["Próbowano przeszukać wnioski ", ["count"], " raz"],
+        "other": ["Próbowano przeszukać wnioski ", ["count"], " razy"]
+      }
+    ]
+  ],
   "c9dfe145a351c5d0": "Widżet ekranu głównego",
   "f50e3d0a2b067ba7": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Następna wersja aplikacji T3 Code na telefon pozwoli dodać ten widżet.",
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -25574,11 +25764,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",

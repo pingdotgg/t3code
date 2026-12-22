@@ -72,6 +72,7 @@ import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_LEARNINGS_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -1151,6 +1152,27 @@ describe("PiAdapter", () => {
           .allRequests()
           .flatMap((r) => (String(r["message"]).startsWith(tierCmd) ? [r["message"]] : [])),
         [`${tierCmd} priority`, `${tierCmd} priority`, `${tierCmd} ultrafast`, tierCmd],
+      );
+    }),
+  );
+
+  piTest(
+    "hands Pi a thread's learnings before each prompt, and clears them once",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      for (const learnings of ["Use “bun”", "Use “bun”", undefined, undefined]) {
+        const turn = yield* thread.startTurn(
+          "Hello pi",
+          learnings === undefined ? {} : { learnings },
+        );
+        while (String((yield* fake.takeRequest("prompt"))["message"]).startsWith("/")) {}
+        yield* fake.emitTurnEnd();
+        yield* turn.awaitTerminal();
+      }
+      const set = `/${PI_T3_LEARNINGS_COMMAND} ${Buffer.from("Use “bun”").toString("base64")}`;
+      assert.deepEqual(
+        fake.allRequests().flatMap((r) => (r["type"] === "prompt" ? [r["message"]] : [])),
+        [set, "Hello pi", set, "Hello pi", `/${PI_T3_LEARNINGS_COMMAND}`, "Hello pi", "Hello pi"],
       );
     }),
   );

@@ -9,6 +9,7 @@ import {
   ScheduledTaskId,
   SecretRef,
   ThreadId,
+  TimeOfDay,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
@@ -19,10 +20,6 @@ import {
   OrchestrationV2ThreadReference,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
-
-const TimeOfDay = TrimmedNonEmptyString.check(
-  Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
-).annotate({ description: "Local time as HH:MM, such as 09:30." });
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
 

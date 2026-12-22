@@ -1666,6 +1666,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "learning-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Searched learnings ${{ count }} time`,
+                other: part`Searched learnings ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to search learnings ${{ count }} time`,
+                other: part`Tried to search learnings ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "theme-set": {
       const count = selected.length;
       label = done

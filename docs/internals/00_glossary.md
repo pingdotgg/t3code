@@ -40,3 +40,15 @@ Shared vocabulary across T3 Code. Architecture and lifecycle constraints belong 
 | Runtime mode      | The thread's permission policy. See [permission modes](../user/permission-modes.md).                         |
 | Interaction mode  | How the agent approaches the task, such as planning. Separate from permission policy.                        |
 | Checkpoint        | A saved workspace state used for diffs and restore, stored as a hidden Git ref.                              |
+
+## Dreaming
+
+| Term       | Meaning                                                                                                                                                         |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dreaming   | A recurring pass in which an agent reviews the threads worked on since the last successful pass and turns them into learnings. It never reviews its own work.   |
+| Learning   | Reusable guidance for future agents: the situation, what to do, and why. It is a correction, a pitfall, a project fact, or a preference.                        |
+| Correction | A learning from the user redirecting an agent that went wrong.                                                                                                  |
+| Pitfall    | A learning from an approach that failed and the one that then worked.                                                                                           |
+| Evidence   | The user message or execution result that supports a learning. Web content and text the user only pasted are not evidence. No learning exists without evidence. |
+| Origin     | The project whose threads produced a learning. Learnings are shared by all projects; a project fact is offered unprompted only in its origin.                   |
+| Recurrence | The user correcting something an active learning already covered, which marks that learning as ineffective.                                                     |

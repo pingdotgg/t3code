@@ -10574,6 +10574,7 @@
   "80aef62df7099103": "Prévisualiser une page HTML",
   "adc1435d48c7bf60": "Rendre une page HTML",
   "badd5d18a9ce67c5": "Envoyer un message",
+  "747672223cc29fa6": "Rechercher des apprentissages",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": [
     "La couleur de « ",
@@ -14770,6 +14771,26 @@
       {
         "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"],
         "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Apprentissages recherchés ", ["count"], " fois"],
+        "other": ["Apprentissages recherchés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche d’apprentissages ", ["count"], " fois"],
+        "other": ["Tentative de recherche d’apprentissages ", ["count"], " fois"]
       }
     ]
   ],

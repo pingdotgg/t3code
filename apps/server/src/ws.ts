@@ -173,6 +173,8 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
+import * as Dreaming from "./learning/Dreaming.ts";
+import * as LearningStore from "./learning/LearningStore.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -3442,6 +3444,8 @@ const layerWsRpc = (
         const threadViewers = yield* ThreadViewers.ThreadViewers;
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+        const learnings = yield* LearningStore.LearningStore;
+        const dreaming = yield* Dreaming.Dreaming;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -4036,6 +4040,12 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.setEnabled(input)),
             ),
+          [WS_METHODS.learningsList]: (input) => learnings.list(input),
+          [WS_METHODS.learningsUpdate]: (input) => learnings.update(input),
+          [WS_METHODS.learningsSetStatus]: (input) => learnings.setStatus(input),
+          [WS_METHODS.learningsDelete]: (input) => learnings.delete(input.id),
+          [WS_METHODS.dreamingSubscribe]: (_input) => dreaming.status,
+          [WS_METHODS.dreamingRunNow]: (_input) => dreaming.runNow,
           [WS_METHODS.homeWidgetsSubscribe]: (_input) => homeWidgets.subscribeList(),
           [WS_METHODS.homeWidgetsApplyEdits]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(

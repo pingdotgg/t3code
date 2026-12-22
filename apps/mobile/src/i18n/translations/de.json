@@ -10565,6 +10565,7 @@
   "80aef62df7099103": "Vorschau einer HTML-Seite anzeigen",
   "adc1435d48c7bf60": "HTML-Seite rendern",
   "badd5d18a9ce67c5": "Nachricht senden",
+  "747672223cc29fa6": "Erkenntnisse durchsuchen",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": [
     "Die Farbe für „",
@@ -14758,6 +14759,26 @@
       {
         "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal zu löschen"],
         "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal zu löschen"]
+      }
+    ]
+  ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Erkenntnisse ", ["count"], "-mal durchsucht"],
+        "other": ["Erkenntnisse ", ["count"], "-mal durchsucht"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Erkenntnisse ", ["count"], "-mal zu durchsuchen"],
+        "other": ["Versucht, Erkenntnisse ", ["count"], "-mal zu durchsuchen"]
       }
     ]
   ],

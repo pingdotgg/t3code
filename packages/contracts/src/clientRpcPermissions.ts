@@ -90,6 +90,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.learningsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.learningsSetStatus]: AuthOrchestrationOperateScope,
+  [WS_METHODS.learningsDelete]: AuthOrchestrationOperateScope,
+  // Sends the day's threads to a model on the user's subscription.
+  [WS_METHODS.dreamingRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.homeWidgetsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.homeWidgetsApplyEdits]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,

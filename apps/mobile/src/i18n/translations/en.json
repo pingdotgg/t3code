@@ -10358,6 +10358,7 @@
   "80aef62df7099103": "Preview an HTML page",
   "adc1435d48c7bf60": "Render an HTML page",
   "badd5d18a9ce67c5": "Send a message",
+  "747672223cc29fa6": "Search learnings",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": [
     "The color for \"",
@@ -14482,6 +14483,26 @@
       {
         "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
         "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched learnings ", ["count"], " time"],
+        "other": ["Searched learnings ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search learnings ", ["count"], " time"],
+        "other": ["Tried to search learnings ", ["count"], " times"]
       }
     ]
   ],

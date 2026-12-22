@@ -11,6 +11,8 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [pr-content](pr-content/)                 | Whether PR generation describes the diff when project instructions try to redirect it.               |
 | [prompt-suggestions](prompt-suggestions/) | Whether Tab predicts a human follow-up and stays quiet during routine PR updates.                    |
 | [voice-cleanup](voice-cleanup/)           | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.             |
+| [dreaming](dreaming/)                     | Whether Dreaming learns from corrections and failures, and from nothing else.                        |
+| [learning-use](learning-use/)             | Whether agents use what Dreaming learned, and which way of giving it to them works best.             |
 | [test-signal](test-signal/)               | Whether a cheap model running the test-signal check flags low-signal tests.                          |
 | [workflow-authoring](workflow-authoring/) | Whether a model writes a working workflow file from the `t3-workflows` skill alone.                  |
 

@@ -45,6 +45,8 @@ import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
+import * as LearningRecall from "../learning/LearningRecall.ts";
+import * as LearningStore from "../learning/LearningStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -54,6 +56,7 @@ import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as PullRequestProviderRegistry from "../pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
@@ -72,6 +75,8 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
+import * as LearningHandlers from "./toolkits/learning/handlers.ts";
+import { LearningToolkit } from "./toolkits/learning/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -1340,7 +1345,7 @@ it.effect("gives outside clients an upload URL on the origin their request reach
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("offers agent feedback tools only while the setting is on, to every client", () =>
+it.effect("offers feedback tools and learning search only while each is on, to whom may call", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const registryContext = yield* Layer.build(layerSessionRegistry);
@@ -1365,9 +1370,16 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
           McpHttpServer.toolkitRegistration(FeedbackToolkit, FeedbackHandlers.layer),
+          McpHttpServer.toolkitRegistration(LearningToolkit, LearningHandlers.layer),
           McpHttpServer.layerToolSearch,
         ),
       ).pipe(
+        Layer.provide(
+          Layer.merge(
+            LearningRecall.layer.pipe(Layer.provideMerge(LearningStore.layer)),
+            Layer.effect(ProjectService.ProjectService, ProjectService.ProjectService),
+          ).pipe(Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "learning-tools" }))),
+        ),
         Layer.provide(Layer.succeedContext(settingsContext)),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(
@@ -1438,12 +1450,10 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           Effect.map((body) => body.result?.tools?.map((tool) => tool.name)),
         );
       // Only provider sessions can search.
-      const found = rpc(agentToken, "tools/call", {
-        name: "tool_search",
-        arguments: { query: "t3_feedback feedback report" },
-      }).pipe(
-        Effect.map((body) => body.result?.structuredContent?.tools?.map((tool) => tool.name)),
-      );
+      const found = (query: string) =>
+        rpc(agentToken, "tools/call", { name: "tool_search", arguments: { query } }).pipe(
+          Effect.map((body) => body.result?.structuredContent?.tools?.map((tool) => tool.name)),
+        );
       const report = (token: string) =>
         rpc(token, "tools/call", {
           name: "t3_feedback",
@@ -1451,13 +1461,15 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
         });
 
       expect((yield* settings.getSettings).agentFeedback.mode).toBe("on-request");
-      expect(yield* found).toEqual(expect.arrayContaining(["t3_feedback"]));
+      expect(yield* found("t3_feedback feedback report")).toEqual(
+        expect.arrayContaining(["t3_feedback"]),
+      );
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual(["t3_feedback"]);
       }
 
       yield* settings.updateSettings({ agentFeedback: { mode: "off" } });
-      expect(yield* found).toEqual([]);
+      expect(yield* found("t3_feedback feedback report")).toEqual([]);
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual([]);
         // `t3 feedback` turns exactly this answer into the feedback-off message.
@@ -1465,6 +1477,16 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           error: { code: -32602, message: "Tool 't3_feedback' not found" },
         });
       }
+
+      const search = { name: "t3_learning_search", arguments: { query: "database" } };
+      const unavailable = { error: { message: "Tool 't3_learning_search' not found" } };
+      expect(yield* rpc(agentToken, "tools/call", search)).toMatchObject(unavailable);
+      yield* settings.updateSettings({ dreamingEnabled: true });
+      expect(yield* listed(agentToken)).toEqual(["t3_learning_search"]);
+      expect(yield* found("learnings from past threads")).toContain("t3_learning_search");
+      // Learnings quote every project, so no client outside a thread reads them.
+      expect(yield* listed("cliToken")).toEqual([]);
+      expect(yield* rpc("cliToken", "tools/call", search)).toMatchObject(unavailable);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

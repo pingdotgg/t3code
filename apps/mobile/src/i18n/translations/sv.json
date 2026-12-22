@@ -10456,6 +10456,7 @@
   "80aef62df7099103": "Förhandsvisa en HTML-sida",
   "adc1435d48c7bf60": "Rendera en HTML-sida",
   "badd5d18a9ce67c5": "Skicka ett meddelande",
+  "747672223cc29fa6": "Sök lärdomar",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": [
     "Färgen för ”",
@@ -14572,6 +14573,26 @@
       {
         "one": ["Försökte ta bort en hemskärmswidget ", ["count"], " gång"],
         "other": ["Försökte ta bort hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte i lärdomar ", ["count"], " gång"],
+        "other": ["Sökte i lärdomar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka i lärdomar ", ["count"], " gång"],
+        "other": ["Försökte söka i lärdomar ", ["count"], " gånger"]
       }
     ]
   ],

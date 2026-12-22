@@ -6631,6 +6631,7 @@
   "6e63446be265174c": "Open issues",
   "c239ef746faef305": "Use T3 Code in another app (MCP)",
   "c4a57796810f295b": "Open workflows",
+  "7305bc0c8d164374": "Open learnings",
   "cb786d50180baabf": "Open usage",
   "43bf8f748f083289": "Focus Next Workspace Area",
   "b67bb846c01caafa": "Focus Previous Workspace Area",
@@ -8301,7 +8302,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8310,7 +8315,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -12789,6 +12798,68 @@
   "c9cae7bac5f42342": "Load more",
   "54f59582f641cbaf": "Issues",
   "5e187b57c02408b8": "Issues Assigned to Me",
+  "ae2e2821aa3a8547": [["count"], " new"],
+  "670a74b7043a1697": [["count"], " confirmed"],
+  "ef8b33daaca09530": [["count"], " replaced"],
+  "efb1b67e9fd5812e": [["count"], " recurred"],
+  "2a8042cf2d21ce59": [["count"], " archived"],
+  "09d9818fd093a301": [["count"], " rejected"],
+  "7c02a5335cf8f909": "Failed",
+  "69fedf4fb96fc1b3": "Nothing reviewed",
+  "be6eabd9944f8120": "No new work to review",
+  "bebe59bce98567e7": "Nothing learned",
+  "b671f639f43b2e6c": "Started by you",
+  "367f45991523f264": "Scheduled",
+  "8cf638d78655e880": ["Threads: ", ["count"]],
+  "8e956952f89c895c": ["Input: about ", ["count"], " tokens"],
+  "6c346f96c310671b": ["Threads left out: ", ["count"]],
+  "e13b1028a4ad6046": ["Messages and commands shortened: ", ["count"]],
+  "31018b5ac3bf4dec": "Dreaming did not start",
+  "9ecf0da5320f5019": "Dreaming",
+  "827163951d6a9ae7": ["Next run: ", ["when"]],
+  "b4166304ef4c3c23": "Reviewing your threads…",
+  "06bb5f0571eea36b": "Dreaming is off, so agents get no learnings. The ones you have stay here.",
+  "8bc827cc563e4dbb": "Dreaming can't run until you choose its model.",
+  "eae0120a8833207d": "Dreaming is on.",
+  "67bd9a21c1e68b93": "Dreaming settings",
+  "423a6c9cffc5202e": "Run now",
+  "ff5c24b8c3f8c00b": "Could not load recent runs",
+  "3d5c60c78666af61": "The last run failed. The next one reviews the same threads again.",
+  "41cc2f3966dc5a07": "Recent runs",
+  "d651e076a5c37707": "What to do",
+  "eefc7f31f5a26510": "When it applies",
+  "9ef32def63de58cd": "Why",
+  "835e93968d69f8e8": "Edit learning",
+  "efb7c898895f6719": "Open source thread",
+  "294e2c03fae13388": "Could not change the learning",
+  "d1c98d4dfe0c998d": "Delete this learning? You can't get it back.",
+  "9426b5c621375bb4": "Could not delete the learning",
+  "e5a5b8d8256acb13": ["Recurred ", ["count"], "×"],
+  "400d05211c93b96d": "Several projects",
+  "c0d53d167ab6755d": "Project no longer in T3 Code",
+  "67bd27d1b6b7e5ac": "Not delivered yet",
+  "8fe354e7bac2ae6f": ["Delivered ", ["count"], "×"],
+  "34277a73f2c7290b": ["Confirmed ", ["count"], "×"],
+  "1f22d9462112e16b": ["Evidence (", ["count"], ")"],
+  "a221b2c1721d2028": "Command",
+  "e682b067b22394c8": "Your message",
+  "0a4c45c7d080c42a": "Edit",
+  "efd32f9038c7abe8": "Disable",
+  "e9f7d85bc8ae8299": "Enable",
+  "ec89f94bada52964": "Restore",
+  "4bc261f199b74811": "Delete",
+  "10ab3d1edeed606c": "When",
+  "0f781d7c8f839665": "Why",
+  "0357a3b30ed16053": "A newer learning replaced this one. Restoring it swaps them back.",
+  "2ec23e1fac456eef": [
+    "Learned",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c92a81b34ffec0d3": "Learnings breadcrumb",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Access",
   "11940688ec3a7047": "Connect",
@@ -13482,7 +13553,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15172,7 +15253,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15204,10 +15292,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15898,7 +16000,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -16799,6 +16910,10 @@
   "90bdd3b254b5264a": "Span",
   "6b3e8bc1f3ded083": "Message",
   "e638ba944fde98c2": "Trace",
+  "0b09045206228429": "Choose a model for Dreaming first.",
+  "7d58fa3d34e57986": "Dreaming not turned on",
+  "19684968b903a567": "Reads your threads. Dreaming never switches to another provider: if this one can't run, the run fails and is tried again.",
+  "eb265a80be45d5af": "Dreaming model",
   "b7081d2139dc9690": ["Signed in as ", ["account"], " with the access token saved here."],
   "093313bf5d058a1a": ["Signed in as ", ["account"], " with EXPO_TOKEN on the server."],
   "3c13e8661fe5ee4c": ["Signed in as ", ["account"], " with the server's eas login."],
@@ -17455,6 +17570,21 @@
   "a8db80235fa5f820": "Reset skipped runs kept to default",
   "b02798098387a77e": "Skipped runs kept",
   "bb45f1f3e73b1a88": "Mixed",
+  "0121a47ab090b7e4": "Dreaming model not saved",
+  "8cf99fb20d953ca7": "In this server's local time. If the server is off then, the run starts when it is back.",
+  "bf7a98f64737b64f": "Reset Dreaming time to default",
+  "5eabb9c3a0bcec55": "Dreaming time",
+  "461f0d0a2f4bdcef": [
+    "Once a day, the model below reads that day's threads and saves what agents should know in new ones. This sends your threads to its provider and uses your quota there.",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Open learnings"
+    }
+  ],
+  "b14a7165888055c5": "No model chosen. Dreaming can't run until you pick one.",
+  "09e9cb32decbf889": "This model's provider isn't available, so Dreaming can't run.",
   "8c876bf61f962449": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
   "bfe8496c33b2169d": "Background compaction",
@@ -21087,6 +21217,9 @@
   "88a0f175a2ee5030": "beta share guest invite link teammate watch t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
+  "5e8c537b6d4e08f2": "beta learnings memory remember corrections preferences nightly review past threads",
+  "f48fe242b1847447": "beta learnings memory provider nightly review quota",
+  "8b1b3e2499af9472": "beta learnings memory schedule nightly daily hour",
   "ab8f35e31aabf233": "beta compact compaction context window summarize pause codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autocomplete completion predict next prompt message claude codex ghost text",
   "c6fcc247fc1ddb08": "Reset suggest next prompt to default",
@@ -22248,6 +22381,7 @@
   "a452844ccad82afd": "Not saved. Nothing changed on the server.",
   "aa9de22e6979bf06": "Could not save",
   "eb70fb86f07d8766": [["name"], " is not connected"],
+  "734ae9784c965256": "Its learnings show again when it reconnects.",
   "afa988b92bfd930b": "Its workflows show again when it reconnects. Pick another environment to see its runs.",
   "a35e203303a6dbf6": "Could not read the workflow files",
   "d06916c7f844b313": ["Delete ", ["file"], "? The workflows it defines can no longer be started."],
@@ -22669,10 +22803,40 @@
   "4963c6955bddfb92": "Loading the thread…",
   "11dd359b78813cb2": "Workflows breadcrumb",
   "6dee991a67aeabcf": "Environment",
+  "88874c98237a8521": "This server has no learnings",
+  "053963086a0559b0": "Update T3 Code on this server to use Dreaming.",
   "1cc2901cea59419c": "How to show workflows",
   "5a91caa9e89d9378": "Definitions",
   "97c2f81dfd3f97c7": "Workflows are off",
   "6b3d4937bd201f1a": "No environment connected",
+  "8c879113ad34bb35": "Connect an environment to see its learnings.",
+  "85b22f604ad7fb54": "Learnings",
+  "f924b3d0cbbdc89c": "Loading learnings…",
+  "747672223cc29fa6": "Search learnings",
+  "aca4bde2df4be1e8": "Kind",
+  "9628b8334cb168c0": "All kinds",
+  "70c8f6178f11410b": "Project",
+  "03eecd5e5206743e": "Status",
+  "55e0da62aa6070ab": "Any status",
+  "cfdf3ea3505040aa": ["Learnings found: ", ["count"]],
+  "67344e430138c617": "No matching learnings",
+  "653eabc008285928": "Nothing learned yet",
+  "eec89d99b2704ca3": "Try other words or filters.",
+  "a52b274fe6598946": "Corrections, pitfalls, project facts and preferences from your threads show here after a run.",
+  "e44436361cc63717": "Learnings",
+  "62cf786f290eb04f": "Pages of learnings",
+  "48a22ba9da48181a": ["Page ", ["page"], " of ", ["pages"]],
+  "e251757ab93cccd4": "Could not load learnings",
+  "9fd8164ee9eb14ee": "Previous",
+  "52873fa6b1e07eac": "Next",
+  "6100fd05506113ba": "Correction",
+  "2ce21ddad1a592ad": "Pitfall",
+  "9cd1acbc7f752c3b": "Project fact",
+  "24db4d153a8b2252": "Preference",
+  "5c4ed03e5c60b315": "Active",
+  "960eed6051fe6a87": "Disabled",
+  "d3acf32290f3a53a": "Replaced",
+  "cf80323f46b3f27e": "Archived",
   "1f4cbbe2dbf718ea": "Connect an environment to see its workflow runs.",
   "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Definitions",
@@ -23519,13 +23683,48 @@
       }
     ]
   ],
+  "35f1a8579bc2b6a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched learnings ", ["count"], " time"],
+        "other": ["Searched learnings ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c2645a0e80622c35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search learnings ", ["count"], " time"],
+        "other": ["Tried to search learnings ", ["count"], " times"]
+      }
+    ]
+  ],
   "c9dfe145a351c5d0": "Home Screen widget",
   "f50e3d0a2b067ba7": "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.",
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
@@ -23549,11 +23748,21 @@
     " owner in Source control settings."
   ],
   "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Default (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Default (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Default",
   "9074ac3bf0bf490a": [
     "This login is no longer signed in, so ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " uses the default account."
   ],
   "4e1b110c75783939": "Clear override",

@@ -104,6 +104,7 @@ import {
   T3_PI_CACHE_SESSION_ID_ENV,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_LEARNINGS_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -742,6 +743,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const preparedHandOffPermit = Semaphore.makeUnsafe(1);
       // Whether this adapter turned on the extension's compaction point reports.
       let compactionPointReporting = false;
+      let learningsSet = false;
       const heldPrompts: Array<PiPromptSend> = [];
       // Prompts sent before the pump observed compaction_start are rejected
       // after it; they precede every prompt held since.
@@ -4184,6 +4186,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         );
       });
 
+      // Each turn, because a reloaded extension starts without them. Best effort.
+      const syncLearnings = Effect.fnUntraced(function* (learnings: string | undefined) {
+        if (learnings === undefined && !learningsSet) return;
+        const encoded = Buffer.from(learnings ?? "", "utf8").toString("base64");
+        yield* request({
+          type: "prompt",
+          message: `/${PI_T3_LEARNINGS_COMMAND} ${encoded}`.trimEnd(),
+        }).pipe(
+          Effect.tap(() => Effect.sync(() => (learningsSet = learnings !== undefined))),
+          Effect.ignore,
+        );
+      });
+
       const resolvePromptPayload = Effect.fnUntraced(function* (
         text: string,
         attachments: ReadonlyArray<ChatAttachment>,
@@ -4333,6 +4348,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turnInput.message.creationSource === "provider";
             if (!continuation) yield* applySelection(turnInput.modelSelection);
             yield* syncBackgroundCompaction(continuation);
+            if (!continuation) yield* syncLearnings(turnInput.learnings);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
                 type: "set_session_name",

@@ -37,9 +37,11 @@ export type {
   TranscriptionPostProcessingResult,
 } from "@t3tools/provider-core/server/textGeneration";
 
-export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
-  "t3/textGeneration/TextGeneration",
-) {}
+/** No `generateLearnings`: this service may switch provider, and Dreaming sends whole threads. */
+export class TextGeneration extends Context.Service<
+  TextGeneration,
+  Omit<ProviderTextGeneration, "generateLearnings">
+>()("t3/textGeneration/TextGeneration") {}
 
 type TextGenerationOp =
   | "generateCommitMessage"
