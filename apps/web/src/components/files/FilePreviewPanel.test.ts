@@ -1080,6 +1080,36 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows the checkboxes of an ODT task list, also on nested and individually ticked items", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>
+        <text:list-style style:name="Tasks">
+          <text:list-level-style-bullet text:level="1" text:bullet-char="☐"/>
+          <text:list-level-style-bullet text:level="2" text:bullet-char="☒"/>
+        </text:list-style>
+        <text:list-style style:name="Done"><text:list-level-style-bullet text:level="1" text:bullet-char="☑"/></text:list-style>
+        <text:list-style style:name="Plain"><text:list-level-style-bullet text:level="1" text:bullet-char="•"/></text:list-style>
+      </office:automatic-styles><office:body><office:text>
+        <text:list text:style-name="Tasks">
+          <text:list-item><text:p>Open</text:p>
+            <text:list><text:list-item><text:p>Dropped</text:p></text:list-item></text:list>
+          </text:list-item>
+          <text:list-item text:style-override="Done"><text:p>Ticked</text:p></text:list-item>
+          <text:list-item text:style-override="Plain"><text:p>Bullet</text:p></text:list-item>
+        </text:list>
+      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      '<ul><li data-odf-bullet="☐"><p>Open</p><ul><li data-odf-bullet="☒"><p>Dropped</p></li></ul></li>' +
+        '<li data-odf-bullet="☑"><p>Ticked</p></li><li><p>Bullet</p></li></ul>',
+    );
+  });
+
   it("keeps an EPUB stylesheet imported with a media type under a linked stylesheet's media", async () => {
     const archive = new JSZip()
       .file(
@@ -1465,10 +1495,16 @@ describe("document preview contents", () => {
     expect(book.contents).toEqual([{ index: 0, title: "Sulfate SO₄²⁻, x₁² and xi2" }]);
   });
 
-  it("keeps the two numbers of a MathML binomial apart in EPUB chapter titles", async () => {
+  it("keeps MathML binomials and matrix rows and cells apart in EPUB chapter titles", async () => {
     // Pandoc writes $\binom{6}{3}$ as a fraction without a bar between stretchy brackets.
     const binomial =
       '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mfrac linethickness="0"><mn>6</mn><mn>3</mn></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\\binom{6}{3}</annotation></semantics></math>';
+    // Pandoc writes $\begin{pmatrix}1 & 23\\ 4 & 5\end{pmatrix}$ this way.
+    const matrix =
+      '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr><mtr><mtd><mn>4</mn></mtd><mtd><mn>5</mn></mtd></mtr></mtable><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">A</annotation></semantics></math>';
+    // Its $\begin{aligned}a &= b\\ c &= d\end{aligned}$ closes the gap before each equals sign.
+    const aligned =
+      '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr><mtd columnalign="right" style="text-align: right; padding-right: 0"><mi>a</mi></mtd><mtd columnalign="left" style="text-align: left; padding-left: 0"><mo>=</mo><mi>b</mi></mtd></mtr><mtr><mtd columnalign="right" style="text-align: right; padding-right: 0"><mi>c</mi></mtd><mtd columnalign="left" style="text-align: left; padding-left: 0"><mo>=</mo><mi>d</mi></mtd></mtr></mtable></math>';
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1484,7 +1520,7 @@ describe("document preview contents", () => {
       .file(
         "nav.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
-          <li><a href="a.xhtml">Choosing ${binomial}</a></li>
+          <li><a href="a.xhtml">Choosing ${binomial} from ${matrix} when ${aligned}</a></li>
         </ol></nav></body></html>`,
       )
       .file(
@@ -1492,7 +1528,9 @@ describe("document preview contents", () => {
         '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>',
       );
     const book = await openEpub(archive);
-    expect(book.contents).toEqual([{ index: 0, title: "Choosing (6 3)" }]);
+    expect(book.contents).toEqual([
+      { index: 0, title: "Choosing (6 3) from (1 23; 4 5) when a=b; c=d" },
+    ]);
   });
 
   it("ignores formatting whitespace inside MathML scripts in EPUB chapter titles", async () => {
@@ -1712,6 +1750,27 @@ describe("document preview contents", () => {
       .file("a.xhtml", "<html><body><p>First</p></body></html>");
     const book = await openEpub(archive);
     expect(book.contents).toEqual([{ index: 0, title: "Chapter One" }]);
+  });
+
+  it("keeps hidden text inside a hidden element that names an EPUB contents link", async () => {
+    const archive = new JSZip()
+      .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml" aria-labelledby="r">Map</a></li>
+        </ol></nav><span id="r" aria-hidden="true">Route <b aria-hidden="true">North</b></span></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First</p></body></html>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Route North" }]);
   });
 
   it("keeps a line break in an EPUB contents label as a space", async () => {
