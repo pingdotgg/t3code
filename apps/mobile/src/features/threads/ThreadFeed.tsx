@@ -2744,6 +2744,38 @@ function renderFeedEntry(
         />
       );
     }
+    const messageStatus = message.projectedItem?.item.status;
+    const intentBadge =
+      entry.userMessageGrouping.continuesSteer &&
+      messageStatus !== "cancelled" &&
+      messageStatus !== "failed"
+        ? null
+        : resolveUserMessageIntentBadge(message.inputIntent, messageStatus, props.m);
+    const deliveryBadge = intentBadge ? (
+      <View
+        accessible
+        accessibilityLabel={intentBadge.accessibilityLabel}
+        className="flex-row items-center gap-1"
+      >
+        {intentBadge.label ? (
+          <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
+        ) : null}
+        <Text className="font-t3-medium text-xs text-foreground-secondary">
+          {intentBadge.label}
+          {intentBadge.problemLabel ? (
+            <>
+              {intentBadge.label ? " · " : null}
+              <Text className="font-t3-medium text-xs text-danger-foreground">
+                {intentBadge.problemLabel}
+              </Text>
+            </>
+          ) : null}
+        </Text>
+      </View>
+    ) : null;
+    const collapsedProblem = intentBadge?.problemLabel ? (
+      <View className="mt-1 flex-row justify-end pr-0.5">{deliveryBadge}</View>
+    ) : null;
     if (isUser && presentation.attribution === "automation") {
       const rowId = `automation:${message.id}`;
       return (
@@ -2765,7 +2797,12 @@ function renderFeedEntry(
           linkHandlers={props.markdownLinkHandlers}
           renderImage={props.renderMarkdownImage}
           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
-          note={modelSwitchNote}
+          note={
+            <>
+              {collapsedProblem}
+              {modelSwitchNote}
+            </>
+          }
         />
       );
     }
@@ -2781,13 +2818,6 @@ function renderFeedEntry(
           : null);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
-      const messageStatus = message.projectedItem?.item.status;
-      const intentBadge =
-        entry.userMessageGrouping.continuesSteer &&
-        messageStatus !== "cancelled" &&
-        messageStatus !== "failed"
-          ? null
-          : resolveUserMessageIntentBadge(message.inputIntent, messageStatus, props.m);
       const referenceIds = new Set(
         collectComposerContextReferences(renderedText).map((reference) => reference.contextId),
       );
@@ -3041,6 +3071,7 @@ function renderFeedEntry(
               ) : null}
             </View>
           ) : null}
+          {bubbleBodyVisible ? null : collapsedProblem}
           {modelSwitchNote}
           {bubbleBodyVisible ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
@@ -3051,28 +3082,7 @@ function renderFeedEntry(
                   linked={message.linkedSender !== undefined}
                 />
               ) : null}
-              {intentBadge ? (
-                <View
-                  accessible
-                  accessibilityLabel={intentBadge.accessibilityLabel}
-                  className="flex-row items-center gap-1"
-                >
-                  {intentBadge.label ? (
-                    <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
-                  ) : null}
-                  <Text className="font-t3-medium text-xs text-foreground-secondary">
-                    {intentBadge.label}
-                    {intentBadge.problemLabel ? (
-                      <>
-                        {intentBadge.label ? " · " : null}
-                        <Text className="font-t3-medium text-xs text-danger-foreground">
-                          {intentBadge.problemLabel}
-                        </Text>
-                      </>
-                    ) : null}
-                  </Text>
-                </View>
-              ) : null}
+              {deliveryBadge}
               {intentBadge ? (
                 <Text
                   accessible={false}
