@@ -181,13 +181,13 @@ export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSuba
   }
   const request = requestOf(thread);
   // A link card still asks the user after the run that posted it ends. So does a background agent
-  // that waits for an approval: the server closes the request when that agent's process ends.
+  // that waits for an approval.
+  const outlivesRun =
+    thread.pendingRuntimeRequest?.userOnly === true ||
+    (request === "approval" && (thread.runningSubagentCount ?? 0) > 0);
   return (
-    (request === "approval" ||
-    isChildRunLive(thread) ||
-    thread.pendingRuntimeRequest?.userOnly === true
-      ? request
-      : null) ?? (waitsOnUser(thread) ? "user_input" : null)
+    (isChildRunLive(thread) || outlivesRun ? request : null) ??
+    (waitsOnUser(thread) ? "user_input" : null)
   );
 }
 

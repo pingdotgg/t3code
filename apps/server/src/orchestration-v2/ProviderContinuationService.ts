@@ -89,51 +89,56 @@ export const layer = Layer.effectDiscard(
           : [],
       )[0];
       if (created === undefined) return;
-      const nextUpdate = (reached: (run: OrchestrationV2Run) => boolean) =>
-        threads
-          .streamStoredEventsFrom({
-            threadId: request.threadId,
-            afterSequence: dispatched.sequence,
-            eventType: "run.updated",
-          })
-          .pipe(
-            Stream.filterMap(({ event }) =>
-              event.type === "run.updated" &&
-              event.payload.id === created.id &&
-              reached(event.payload)
-                ? Result.succeed(event.payload)
-                : Result.failVoid,
-            ),
-            Stream.runHead,
-            Effect.catchCause((cause) =>
-              Effect.logWarning("orchestration-v2.provider-continuation.run-watch-failed", {
-                threadId: request.threadId,
-                providerThreadId: request.providerThreadId,
-                cause,
-              }).pipe(Effect.as(Option.none<OrchestrationV2Run>())),
-            ),
-          );
+      const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
       // It queues when the run before it has not closed yet. A held run waits for the user.
       const isOnItsWay = (run: OrchestrationV2Run) =>
         run.status === "queued" && run.queueHeld !== true;
-      if (isOnItsWay(created)) {
-        const settle = requests.track?.(request.threadId) ?? (() => {});
-        yield* nextUpdate((run) => !isOnItsWay(run)).pipe(
-          Effect.ensuring(Effect.sync(settle)),
+      let latest = created;
+      const track = () => (isOnItsWay(latest) ? requests.track?.(request.threadId) : undefined);
+      let settle = track();
+      if (settle === undefined && onRunEndedWithoutStarting === undefined) return;
+      yield* threads
+        .streamStoredEventsFrom({
+          threadId: request.threadId,
+          afterSequence: dispatched.sequence,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filterMap(({ event }) =>
+            event.type === "run.updated" ? Result.succeed(event.payload) : Result.failVoid,
+          ),
+          Stream.map((run) => {
+            if (run.id === created.id) latest = run;
+            // A run queued before it can start first, and a waiting tool can go on in that one.
+            const changed = settle;
+            settle = track();
+            changed?.();
+            return latest;
+          }),
+          Stream.filter((run) =>
+            onRunEndedWithoutStarting === undefined
+              ? !isOnItsWay(run)
+              : ThreadManagementService.isTerminalRunStatus(run.status),
+          ),
+          Stream.runHead,
+          // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
+          Effect.flatMap((ended) =>
+            onRunEndedWithoutStarting !== undefined &&
+            Option.isSome(ended) &&
+            ended.value.startedAt === null
+              ? onRunEndedWithoutStarting()
+              : Effect.void,
+          ),
+          Effect.ensuring(Effect.sync(() => settle?.())),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.provider-continuation.run-watch-failed", {
+              threadId: request.threadId,
+              providerThreadId: request.providerThreadId,
+              cause,
+            }),
+          ),
           Effect.forkScoped,
         );
-      }
-      // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
-      const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
-      if (onRunEndedWithoutStarting === undefined) return;
-      yield* nextUpdate((run) => ThreadManagementService.isTerminalRunStatus(run.status)).pipe(
-        Effect.flatMap((ended) =>
-          Option.isSome(ended) && ended.value.startedAt === null
-            ? onRunEndedWithoutStarting()
-            : Effect.void,
-        ),
-        Effect.forkScoped,
-      );
     });
 
     const readContinuation = Effect.fn("ProviderContinuationService.readContinuation")(function* (

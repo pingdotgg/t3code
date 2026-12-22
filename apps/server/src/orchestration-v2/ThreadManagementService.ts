@@ -1554,8 +1554,7 @@ const make = Effect.gen(function* () {
         });
         const activeNodes = new Set(
           nodes
-            // A question Claude asked before its turn had a run belongs to no run.
-            .filter((node) => node.runId === null || active.some((run) => run.id === node.runId))
+            .filter((node) => active.some((run) => run.id === node.runId))
             .map((node) => node.id),
         );
         for (const question of questions) {

@@ -2727,7 +2727,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         ],
       },
     },
-  ])("shows $card Claude asks in a turn T3 has no run for yet", ({ toolName, toolInput }) =>
+  ])("asks for $card in the run of a turn Claude started on its own", ({ toolName, toolInput }) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
       yield* h.startTurn("Start the build.");
@@ -2739,25 +2739,17 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         wakeTurnInit,
         F.assistantToolUse({ id: toolUseID, name: toolName, input: toolInput }),
       ]);
+      // Claude asks before T3 opens the run.
       const answer = yield* h.claude
         .requestToolPermission({ toolName, toolInput, toolUseID })
         .pipe(Effect.forkScoped);
+      yield* h.awaitContinuation(1);
+      yield* h.startWakeTurn(undefined, { attemptId: RunAttemptId.make("attempt-wake") });
       const request = yield* Effect.raceFirst(
         h.harness.awaitRequest(),
         Fiber.join(answer).pipe(Effect.map((refused) => assert.fail(JSON.stringify(refused)))),
       );
-      assert.isNull(request.providerTurnId);
-
-      // The run opens while the user decides. It shows the call, and the request stays open.
-      yield* h.awaitContinuation(1);
-      const wake = yield* h.startWakeTurn(undefined, {
-        attemptId: RunAttemptId.make("attempt-wake"),
-      });
-      const call = yield* h.harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.nativeItemRef?.nativeId === toolUseID && e.turnItem.runId !== null,
-      );
-      assert.equal(call.turnItem.runId, wake.runId);
+      assert.equal(request.providerTurnId, h.lastProviderTurn().id);
       yield* h.runtime.respondToRuntimeRequest({
         requestId: request.id,
         ...(toolName === "Bash"
@@ -2765,10 +2757,6 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           : { answers: { "Where should this deploy?": "Staging" } }),
       });
       assert.equal((yield* Fiber.join(answer))?.behavior, "allow");
-      assert.lengthOf(
-        new Set(h.harness.eventsOf("runtime_request.updated").map((e) => e.runtimeRequest.id)),
-        1,
-      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
