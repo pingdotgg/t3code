@@ -52,8 +52,6 @@ export interface RouteConnection {
 export interface EnvironmentConnectionLease extends RouteConnection {
   /** Saved routes whose host refused this device's credential before another route connected. */
   readonly refusedRouteIds: ReadonlyArray<string>;
-  /** Saved routes that were dialed during this attempt. */
-  readonly attemptedRouteIds?: ReadonlyArray<string>;
 }
 
 export type RouteCheck = "answered" | "silent" | "unchecked";
@@ -77,7 +75,7 @@ export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
-// that misses it connects over relay, then upgrades with a second reconnect.
+// that misses it connects over relay, then upgrades beside the live session.
 const ROUTE_CHECK_HEAD_START_MS = 500;
 
 export interface ConnectionConnectOptions {
@@ -85,8 +83,10 @@ export interface ConnectionConnectOptions {
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
   readonly silentRouteOffset?: number;
-  /** Remembered or switch-target route that keeps its own head start ahead of same-kind peers. */
+  /** Remembered route that keeps its own head start ahead of same-kind peers. */
   readonly prioritizedRouteId?: string;
+  /** Dials this route alone; the others stay in the entry for a credential it borrows. */
+  readonly onlyRouteId?: string;
 }
 
 export class ConnectionDriver extends Context.Service<
@@ -115,7 +115,10 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   routeOrder: RouteOrder = "responsive",
   options?: ConnectionConnectOptions,
 ) {
-  const allRoutes = usableRoutes(entry);
+  const allRoutes = usableRoutes(entry).filter(
+    (route) =>
+      options?.onlyRouteId === undefined || connectionRouteId(route.target) === options.onlyRouteId,
+  );
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -123,10 +126,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
-  const attemptedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
-    attemptedRouteIds.push(connectionRouteId(route.target));
     const routeScope = yield* Scope.fork(attemptScope);
     const result = yield* connectRoute(route).pipe(
       Scope.provide(routeScope),
@@ -169,8 +170,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       ((blocked ?? relayRefused) === undefined || transient !== undefined)
     ) {
       const result = yield* attemptInTier(routes[0]!);
-      if (result._tag === "Success")
-        return { ...result.success, refusedRouteIds, attemptedRouteIds };
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
     }
@@ -203,7 +203,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         } else {
           const result = yield* attemptInTier(route);
           if (result._tag === "Success") {
-            return { ...result.success, refusedRouteIds, attemptedRouteIds };
+            return { ...result.success, refusedRouteIds };
           }
           // An incompatible server is the same server on every route.
           if (result.failure.reason === "unsupported") return yield* result.failure;
@@ -235,7 +235,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           }
           const result = yield* attemptInTier(raced.candidate.route);
           if (result._tag === "Success") {
-            return { ...result.success, refusedRouteIds, attemptedRouteIds };
+            return { ...result.success, refusedRouteIds };
           }
           if (result.failure.reason === "unsupported") return yield* result.failure;
         }
@@ -256,8 +256,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         continue;
       }
       const result = yield* attemptInTier(candidate.route);
-      if (result._tag === "Success")
-        return { ...result.success, refusedRouteIds, attemptedRouteIds };
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
     }
     stillSilent.sort((left, right) => left.index - right.index);
@@ -274,8 +273,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (tierHasTransient) break;
       const hadTransientBefore = transient !== undefined;
       const result = yield* attemptInTier(route);
-      if (result._tag === "Success")
-        return { ...result.success, refusedRouteIds, attemptedRouteIds };
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       // A route that never answered cannot explain why a host that answered refused,
       // but it must not discard a transient error already recorded before this silent attempt.
@@ -472,7 +470,9 @@ export const make = Effect.gen(function* () {
               expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
               ...(prepared.httpAuthorization.directConnection
                 ? { directConnection: prepared.httpAuthorization.directConnection }
-                : {}),
+                : prepared.target._tag === "RelayConnectionTarget"
+                  ? {}
+                  : { directHttpBaseUrl: prepared.httpBaseUrl }),
             })
             .pipe(
               Effect.catch((error) =>
