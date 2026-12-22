@@ -15,10 +15,10 @@ import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
-  appImageUrlHandlerPath,
-  renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
+  renderUrlHandlerScript,
   replacedVersionedAppImagePath,
+  urlHandlerScriptPath,
 } from "./DesktopLinuxUrlHandler.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
@@ -155,10 +155,19 @@ export const make = Effect.gen(function* () {
             }
           } catch {}
         }
-        let execTarget =
-          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
-        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
-          const handlerPath = appImageUrlHandlerPath(
+        let execTarget = Option.getOrElse(
+          linuxDesktopEntryConfig.launcherPath,
+          () => process.execPath,
+        );
+        const script = renderUrlHandlerScript({
+          launcherPath: linuxDesktopEntryConfig.launcherPath,
+          appImagePath,
+          executablePath: process.execPath,
+          pid: process.pid,
+          t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
+        });
+        if (script !== null) {
+          const handlerPath = urlHandlerScriptPath(
             applicationsDir,
             linux.linuxDesktopEntryName,
             NodePath.posix.join,
@@ -166,16 +175,7 @@ export const make = Effect.gen(function* () {
           // Only the instance holding the single-instance lock records itself, after startup.
           if (!NodeFS.existsSync(handlerPath)) {
             NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
-            NodeFS.writeFileSync(
-              handlerPath,
-              renderAppImageUrlHandler({
-                appImagePath: appImagePath.value,
-                executablePath: process.execPath,
-                pid: process.pid,
-                t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
-              }),
-              { encoding: "utf8", mode: 0o755 },
-            );
+            NodeFS.writeFileSync(handlerPath, script, { encoding: "utf8", mode: 0o755 });
           }
           execTarget = handlerPath;
         }

@@ -306,6 +306,8 @@ describe("DesktopLinuxUrlHandler", () => {
       const command = /^Exec=(\S+)/mu.exec(entry)?.[1];
       assert.match(command ?? "", /^\/[^"]*\/[^/"]+$/u);
       assert.notEqual(command, "/opt/T3");
+      assert.deepEqual(recorded.renames, [{ from: recorded.files[0]?.path, to: HANDLER_PATH }]);
+      assert.include(recorded.files[0]?.content, `exec '/opt/T3 Code (Beta)/t3code' "$@"`);
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
