@@ -1320,4 +1320,50 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
     }),
   );
+
+  it.effect("emits readinessChanged when a connector enters crash-loop backoff", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      const changed = yield* Queue.unbounded<void>();
+      yield* runtime.readinessChanged.pipe(
+        Stream.runForEach(() => Queue.offer(changed, undefined)),
+        Effect.forkScoped,
+      );
+
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+
+      // First unregistered exit restarts immediately (delay 0) and arms the backoff delay.
+      yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(1));
+      yield* Queue.take(changed);
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+
+      // Second unregistered exit emits readinessChanged while still sleeping in backoff.
+      yield* Deferred.succeed(fixture.exits[1]!, ChildProcessSpawner.ExitCode(1));
+      yield* Queue.take(changed);
+      expect(fixture.spawned).toHaveLength(2);
+    }),
+  );
+
+  it.effect("does not emit readinessChanged when applyConfig(null) stops the connector", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      const changed = yield* Queue.unbounded<void>();
+      yield* runtime.readinessChanged.pipe(
+        Stream.runForEach(() => Queue.offer(changed, undefined)),
+        Effect.forkScoped,
+      );
+
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+
+      yield* runtime.applyConfig(null);
+      yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(0));
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.millis(10));
+      expect(yield* Queue.size(changed)).toBe(0);
+    }),
+  );
 });

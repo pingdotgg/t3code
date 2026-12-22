@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tools/shared/shell";
 import { describe, expect, it } from "@effect/vitest";
@@ -43,7 +44,7 @@ const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   managedTunnelConfigured: true,
   connector: connected,
   endpoint: null,
-  edgeReachable: null,
+  edge: null,
   exitNode: null,
   ...overrides,
 });
@@ -53,10 +54,51 @@ describe("classifyReachability", () => {
     [{ kind: "status", status: 502 }, "origin_unreachable"],
     [{ kind: "network_error" }, "timeout"],
   ] as const)("maps endpoint result %o to %s", (endpoint, cause) => {
-    expect(classifyReachability(facts({ endpoint, edgeReachable: true }), checkedAt)).toMatchObject(
-      { status: "unreachable", cause },
-    );
+    expect(classifyReachability(facts({ endpoint, edge: "reachable" }), checkedAt)).toMatchObject({
+      status: "unreachable",
+      cause,
+    });
   });
+
+  it("reports argotunnel.com DNS failure instead of blocked port 7844", () => {
+    const result = classifyReachability(
+      facts({ connector: notConnected, edge: "dns_failed" }),
+      checkedAt,
+    );
+    expect(result).toMatchObject({
+      status: "unreachable",
+      cause: "dns_failed",
+      reason: expect.stringContaining("argotunnel.com"),
+      fix: expect.stringContaining("DNS"),
+    });
+  });
+
+  it("reports argotunnel.com DNS failure and network unreachable when no connector is running", () => {
+    expect(
+      classifyReachability(facts({ connector: null, edge: "dns_failed" }), checkedAt),
+    ).toMatchObject({
+      status: "unreachable",
+      cause: "dns_failed",
+      reason: expect.stringContaining("argotunnel.com"),
+    });
+    expect(
+      classifyReachability(facts({ connector: null, edge: "network_unreachable" }), checkedAt),
+    ).toMatchObject({
+      status: "unreachable",
+      cause: "timeout",
+      reason: "The network is unreachable from this machine.",
+    });
+  });
+
+  it.each(["reachable", "unreachable", null] as const)(
+    "keeps connector_not_running when connector is null and edge is %s",
+    (edge) => {
+      expect(classifyReachability(facts({ connector: null, edge }), checkedAt)).toMatchObject({
+        status: "unreachable",
+        cause: "connector_not_running",
+      });
+    },
+  );
 });
 
 interface ServedResponse {
@@ -76,11 +118,14 @@ const reachabilityLayer = (
   respond: Served | ((request: HttpClientRequest.HttpClientRequest) => Served),
   restartConnector: (pid: number, stillDead: Effect.Effect<boolean>) => Effect.Effect<boolean>,
   options: {
-    readonly connector?: ManagedEndpointRuntime.ConnectorFacts;
+    readonly managedTunnelConfigured?: boolean;
+    readonly connector?: ManagedEndpointRuntime.ConnectorFacts | null;
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly resolveExecutable?: SpawnExecutableResolver;
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
-    readonly edgeReachable?: boolean;
+    readonly edge?:
+      | ConnectReachability.EdgeProbe
+      | ((host: string) => ConnectReachability.EdgeProbe);
   } = {},
 ) =>
   ConnectReachability.layer.pipe(
@@ -90,7 +135,9 @@ const reachabilityLayer = (
           ManagedEndpointRuntime.CloudManagedEndpointRuntime,
           ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
             applyConfig: () => Effect.die("unused"),
-            inspectConnector: Effect.succeed(options.connector ?? connected),
+            inspectConnector: Effect.succeed(
+              options.connector === undefined ? connected : options.connector,
+            ),
             readinessChanged: Stream.never,
             recoveryRequests: Stream.never,
             requestRecovery: () => Effect.void,
@@ -102,18 +149,22 @@ const reachabilityLayer = (
         ),
         ServerSecretStore.layer.pipe(
           Layer.tap((context) =>
-            Context.get(context, ServerSecretStore.ServerSecretStore).set(
-              CLOUD_ENDPOINT_RUNTIME_CONFIG,
-              new Uint8Array(),
-            ),
+            options.managedTunnelConfigured === false
+              ? Effect.void
+              : Context.get(context, ServerSecretStore.ServerSecretStore).set(
+                  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+                  new Uint8Array(),
+                ),
           ),
           Layer.provide(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-connect-reachability-" }),
           ),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
-        Layer.succeed(ConnectReachability.TcpConnector, () =>
-          Effect.succeed(options.edgeReachable ?? true),
+        Layer.succeed(ConnectReachability.TcpConnector, (host) =>
+          Effect.succeed(
+            typeof options.edge === "function" ? options.edge(host) : (options.edge ?? "reachable"),
+          ),
         ),
         options.httpClient ??
           Layer.succeed(
@@ -500,11 +551,142 @@ describe("ConnectReachability tailscale and edge probes", () => {
           connector: notConnected,
           spawner,
           resolveExecutable: tailscaleOnPath,
-          edgeReachable: false,
+          edge: "unreachable",
         }),
       );
       expect(result).toMatchObject({ cause: "edge_unreachable", hint: exitNodeHint });
       expect(counter.spawns).toBe(1);
+    }),
+  );
+
+  it.effect("names the exit node when edge DNS fails and exposes it while connector is down", () =>
+    Effect.gen(function* () {
+      const { counter, spawner } = countingSpawner();
+      const layer = reachabilityLayer(Effect.succeed({ status: 200, body: "" }), noRestart, {
+        connector: null,
+        spawner,
+        resolveExecutable: tailscaleOnPath,
+        edge: "dns_failed",
+      });
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        const result = yield* reachability.check;
+        expect(result).toMatchObject({
+          cause: "dns_failed",
+          reason: expect.stringContaining("argotunnel.com"),
+          hint: exitNodeHint,
+        });
+        expect(counter.spawns).toBe(1);
+        expect(
+          Option.getOrNull(yield* reachability.latest({ configured: true, connectorPid: null })),
+        ).toEqual(result);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not query the exit node when connector is down without edge DNS failure", () =>
+    Effect.gen(function* () {
+      for (const edge of ["reachable", "unreachable"] as const) {
+        const { counter, spawner } = countingSpawner();
+        const result = yield* runCheck(
+          reachabilityLayer(Effect.succeed({ status: 200, body: "" }), noRestart, {
+            connector: null,
+            spawner,
+            resolveExecutable: tailscaleOnPath,
+            edge,
+          }),
+        );
+        expect(result).toMatchObject({ cause: "connector_not_running" });
+        expect(counter.spawns).toBe(0);
+      }
+    }),
+  );
+
+  it.effect("combines partial edge probe results without falsely reporting DNS failure", () =>
+    Effect.gen(function* () {
+      const mixedFailure = yield* runCheck(
+        reachabilityLayer(Effect.succeed({ status: 200, body: "" }), noRestart, {
+          connector: notConnected,
+          edge: (host) => (host.startsWith("region1.") ? "dns_failed" : "unreachable"),
+        }),
+      );
+      expect(mixedFailure).toMatchObject({ cause: "edge_unreachable" });
+
+      const mixedSuccess = yield* runCheck(
+        reachabilityLayer(Effect.succeed({ status: 200, body: "" }), noRestart, {
+          connector: notConnected,
+          edge: (host) => (host.startsWith("region1.") ? "dns_failed" : "reachable"),
+        }),
+      );
+      expect(mixedSuccess).toMatchObject({ cause: "connector_not_ready" });
+    }),
+  );
+
+  it.effect("skips edge and exit-node probes when T3 Connect is not linked", () =>
+    Effect.gen(function* () {
+      const { counter, spawner } = countingSpawner();
+      let probed = false;
+      const result = yield* ConnectReachability.ConnectReachability.use(
+        (reachability) => reachability.check,
+      ).pipe(
+        Effect.provide(
+          reachabilityLayer(Effect.succeed({ status: 200, body: "" }), noRestart, {
+            managedTunnelConfigured: false,
+            connector: null,
+            spawner,
+            resolveExecutable: tailscaleOnPath,
+            edge: () => {
+              probed = true;
+              return "dns_failed";
+            },
+          }),
+        ),
+      );
+      expect(result).toMatchObject({ cause: "not_linked" });
+      expect(probed).toBe(false);
+      expect(counter.spawns).toBe(0);
+    }),
+  );
+});
+
+describe("probeTcp", () => {
+  it.effect("distinguishes DNS failures from post-lookup TCP outcomes", () =>
+    Effect.gen(function* () {
+      const unresolvable = yield* ConnectReachability.probeTcp("this-does-not-exist.invalid", 7844);
+      expect(unresolvable).toBe("dns_failed");
+
+      const hangingDns = yield* ConnectReachability.probeTcp("region1.v2.argotunnel.com", 7844, {
+        timeoutMs: 50,
+        lookup: () => {},
+      });
+      expect(hangingDns).toBe("dns_failed");
+
+      const listeningPort = yield* Effect.acquireUseRelease(
+        Effect.promise(
+          () =>
+            new Promise<NodeNet.Server>((resolve, reject) => {
+              const server = NodeNet.createServer();
+              server.once("error", reject);
+              server.listen(0, "127.0.0.1", () => resolve(server));
+            }),
+        ),
+        (server) =>
+          Effect.gen(function* () {
+            const address = server.address();
+            if (address === null || typeof address === "string") {
+              return yield* Effect.die("expected TCP address");
+            }
+            expect(yield* ConnectReachability.probeTcp("127.0.0.1", address.port)).toBe(
+              "reachable",
+            );
+            return address.port;
+          }),
+        (server) =>
+          Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+      );
+
+      expect(yield* ConnectReachability.probeTcp("localhost", listeningPort)).toBe("unreachable");
+      expect(yield* ConnectReachability.probeTcp("127.0.0.1", listeningPort)).toBe("unreachable");
     }),
   );
 });

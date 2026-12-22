@@ -66,12 +66,14 @@ export type EndpointProbe =
     }
   | { readonly kind: "timeout" | "network_error" | "network_unreachable" };
 
+export type EdgeProbe = "reachable" | "unreachable" | "dns_failed" | "network_unreachable";
+
 /** Everything one check learned. `null` means that step did not run. */
 export interface ReachabilityFacts {
   readonly managedTunnelConfigured: boolean;
   readonly connector: ManagedEndpointRuntime.ConnectorFacts | null;
   readonly endpoint: EndpointProbe | null;
-  readonly edgeReachable: boolean | null;
+  readonly edge: EdgeProbe | null;
   readonly exitNode: TailscaleExitNode | null;
 }
 
@@ -106,6 +108,21 @@ export function classifyReachability(
     );
   }
   if (connector === null) {
+    if (facts.edge === "network_unreachable") {
+      return fail(
+        "timeout",
+        "The network is unreachable from this machine.",
+        "Wait for this machine to reconnect to the network.",
+      );
+    }
+    if (facts.edge === "dns_failed") {
+      return fail(
+        "dns_failed",
+        "Cloudflare's tunnel address (argotunnel.com) does not resolve from this machine.",
+        "Check the DNS settings on this machine or its VPN.",
+        exitNodeHint(exitNode),
+      );
+    }
     return fail(
       "connector_not_running",
       "The tunnel client (cloudflared) is not running.",
@@ -130,12 +147,26 @@ export function classifyReachability(
   }
   // The edge test is TCP only. With QUIC connections up, a 502 from a working tunnel, or
   // DNS already failing, a failed TCP test would hide the real cause.
-  if (
-    facts.edgeReachable === false &&
+  const edgeBlocker =
     status !== 502 &&
     !(connector.readyConnections && connector.readyConnections > 0) &&
-    endpoint?.kind !== "dns_failed"
-  ) {
+    endpoint?.kind !== "dns_failed";
+  if (edgeBlocker && facts.edge === "network_unreachable") {
+    return fail(
+      "timeout",
+      "The network is unreachable from this machine.",
+      "Wait for this machine to reconnect to the network.",
+    );
+  }
+  if (edgeBlocker && facts.edge === "dns_failed") {
+    return fail(
+      "dns_failed",
+      "Cloudflare's tunnel address (argotunnel.com) does not resolve from this machine.",
+      "Check the DNS settings on this machine or its VPN.",
+      exitNodeHint(exitNode),
+    );
+  }
+  if (edgeBlocker && facts.edge === "unreachable") {
     return fail(
       "edge_unreachable",
       `Cloudflare's tunnel port (${TUNNEL_EDGE_PORT}) times out from this machine.`,
@@ -261,23 +292,67 @@ const NOT_FOUND_CODES = new Set(["ENOTFOUND", "EAI_NONAME", "EBUSY"]);
 
 const DnsJsonAnswer = Schema.Struct({ Status: Schema.Number });
 
-const canOpenTcp = (host: string, port: number) =>
-  Effect.callback<boolean>((resume) => {
-    const socket = NodeNet.connect({ host, port });
-    const finish = (connected: boolean) => {
+export const probeTcp = (
+  host: string,
+  port: number,
+  options?: { readonly timeoutMs?: number; readonly lookup?: NodeNet.LookupFunction },
+): Effect.Effect<EdgeProbe> =>
+  Effect.callback<EdgeProbe>((resume) => {
+    const socket = NodeNet.connect({
+      host,
+      port,
+      ...(options?.lookup ? { lookup: options.lookup } : {}),
+    });
+    let resolved = NodeNet.isIP(host) !== 0;
+    let lookupFailed = false;
+    let settled = false;
+    const finish = (result: EdgeProbe) => {
+      if (settled) return;
+      settled = true;
       socket.destroy();
-      resume(Effect.succeed(connected));
+      resume(Effect.succeed(result));
     };
-    socket.setTimeout(Duration.toMillis(EDGE_CONNECT_TIMEOUT), () => finish(false));
-    socket.once("connect", () => finish(true));
-    socket.once("error", () => finish(false));
+    socket.on("lookup", (error) => {
+      if (error) {
+        lookupFailed = true;
+      } else {
+        resolved = true;
+        lookupFailed = false;
+      }
+    });
+    socket.setTimeout(options?.timeoutMs ?? Duration.toMillis(EDGE_CONNECT_TIMEOUT), () =>
+      finish(resolved ? "unreachable" : "dns_failed"),
+    );
+    socket.once("connect", () => finish("reachable"));
+    socket.once("error", (error) => {
+      if (lookupFailed || dnsLookupErrorCode(error) !== null) {
+        finish("dns_failed");
+        return;
+      }
+      if (networkUnreachable(error)) {
+        finish("network_unreachable");
+        return;
+      }
+      finish("unreachable");
+    });
     return Effect.sync(() => socket.destroy());
   });
 
+function combineEdgeProbes(results: ReadonlyArray<EdgeProbe>): EdgeProbe {
+  if (results.includes("reachable")) return "reachable";
+  if (results.length > 0 && results.every((result) => result === "dns_failed")) {
+    return "dns_failed";
+  }
+  if (results.length > 0 && results.every((result) => result === "network_unreachable")) {
+    return "network_unreachable";
+  }
+  return "unreachable";
+}
+
 export const TcpConnector = Context.Reference<
-  (host: string, port: number) => Effect.Effect<boolean>
+  (host: string, port: number) => Effect.Effect<EdgeProbe>
 >("t3/cloud/ConnectReachability/TcpConnector", {
-  defaultValue: () => canOpenTcp,
+  defaultValue: () => probeTcp,
 });
 
 const isRuntimeConnectTunnel = Schema.is(RuntimeConnectTunnel);
@@ -457,11 +532,11 @@ const make = Effect.gen(function* () {
       managedTunnelConfigured,
       connector,
       endpoint,
-      edgeReachable: null,
+      edge: null,
       exitNode: null,
     };
     if (
-      connector === null ||
+      !managedTunnelConfigured ||
       endpoint?.kind === "network_unreachable" ||
       (endpoint?.kind === "status" && endpoint.status === 200)
     ) {
@@ -470,26 +545,28 @@ const make = Effect.gen(function* () {
     // Run only the probes classifyReachability can use for this endpoint result.
     const status = endpoint?.kind === "status" ? endpoint.status : null;
     const needsEdgeProbe =
-      status !== 502 && (connector.readyConnections ?? 0) === 0 && endpoint?.kind !== "dns_failed";
+      status !== 502 && (connector?.readyConnections ?? 0) === 0 && endpoint?.kind !== "dns_failed";
     const endpointUsesExitNode =
       endpoint?.kind === "timeout" ||
       endpoint?.kind === "network_error" ||
       (endpoint?.kind === "dns_failed" && endpoint.existsPublicly !== false);
     const probeEdge = Effect.forEach(TUNNEL_EDGE_HOSTS, (host) => openTcp(host, TUNNEL_EDGE_PORT), {
       concurrency: "unbounded",
-    }).pipe(Effect.map((results) => results.some(Boolean)));
-    const [edgeReachable, exitNode] = yield* Effect.all(
+    }).pipe(Effect.map(combineEdgeProbes));
+    const [edge, exitNode] = yield* Effect.all(
       [
         needsEdgeProbe ? probeEdge : Effect.succeed(null),
         endpointUsesExitNode ? readExitNode : Effect.succeed(null),
       ],
       { concurrency: 2 },
     );
+    const edgeUsesExitNode =
+      edge === "dns_failed" || (connector !== null && edge === "unreachable");
     return {
       ...facts,
-      edgeReachable,
-      // An unreachable edge names the exit node in its fix.
-      exitNode: endpointUsesExitNode || edgeReachable !== false ? exitNode : yield* readExitNode,
+      edge,
+      // An unreachable edge or edge DNS failure names the exit node in its fix.
+      exitNode: endpointUsesExitNode || !edgeUsesExitNode ? exitNode : yield* readExitNode,
     };
   });
 
@@ -588,7 +665,12 @@ const make = Effect.gen(function* () {
     }
     // The edge can catch up after registration, or the route can return after wake,
     // without cloudflared ever changing readiness.
-    if (retryNetwork && (dead !== null || facts.endpoint?.kind === "network_unreachable")) {
+    if (
+      retryNetwork &&
+      (dead !== null ||
+        facts.endpoint?.kind === "network_unreachable" ||
+        facts.edge === "network_unreachable")
+    ) {
       yield* Effect.sleep(NETWORK_RECHECK_DELAY).pipe(
         Effect.andThen(Ref.get(checkCounter)),
         Effect.flatMap((latest) => (latest === order ? runCheck(false) : Effect.void)),
