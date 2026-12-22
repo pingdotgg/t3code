@@ -28,7 +28,12 @@ const issue = {
   },
 };
 const settings = { key: "settings", name: "Settings" };
-const available = { thread: () => true, pullRequest: () => true, issue: () => true };
+const available = {
+  thread: () => true,
+  draft: () => true,
+  pullRequest: () => true,
+  issue: () => true,
+};
 const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
 
@@ -134,7 +139,7 @@ describe("opening a workspace tab", () => {
   });
 
   it("falls back to the list for a chat that no longer exists, or an unknown Settings page", () => {
-    const missing = { thread: () => false, pullRequest: () => true, issue: () => false };
+    const missing = { ...available, thread: () => false, issue: () => false };
     expect(
       names(
         workspaceTabNavigationState(
