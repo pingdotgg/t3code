@@ -201,6 +201,23 @@ describe("SurfacePolicy", () => {
       }),
     ).toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "1Password" })).not.toBeNull();
+    for (const target of [
+      "com.apple.Passwords",
+      "com.apple.LocalAuthentication.UIAgent",
+      "com.apple.ScreenSaver.Engine",
+      "me.proton.pass.electron",
+      "in.sinew.Enpass-Desktop",
+      "com.nordsec.nordpass",
+      "com.keepersecurity.passwordmanager",
+    ]) {
+      expect(checkHardDeny({ surface: "computer", target }), target).not.toBeNull();
+    }
+    const deniedTitle = (target: string, windowTitle: string) =>
+      checkHardDeny({ surface: "computer", target, windowTitle }) !== null;
+    expect(deniedTitle("com.apple.Safari", "Vaults | Bitwarden Web vault")).toBe(true);
+    expect(deniedTitle("ApplicationFrameHost", "Windows Security")).toBe(true);
+    expect(deniedTitle("com.hnc.Discord", "#1password | Work - Discord")).toBe(false);
+    expect(deniedTitle("com.apple.Notes", "Windows Security checklist")).toBe(false);
     expect(checkHardDeny({ surface: "computer", target: "onepassword" })).not.toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "SecurityAgent" })).not.toBeNull();
     expect(

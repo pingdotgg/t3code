@@ -59,35 +59,57 @@ const TIER_RANK: Readonly<Record<SurfaceAccessTier, number>> = {
   full: 3,
 };
 
+// Browsers show the web version of a protected app under the browser's own ID.
+const BROWSER_APP =
+  /\b(?:browser|safari|chrome|chromium|msedge|edgemac|microsoft[\s-]edge|firefox|librewolf|waterfox|floorp|brave|vivaldi|opera|helium|arc|zen|orion|kagimacos|comet|atlas|dia|epiphany)\b/i;
+// Windows reports every Store app's window as this shared host.
+const WINDOWS_FRAME_HOST = /application\s*frame\s*host/i;
+
+const PASSWORD_MANAGER_NAMES =
+  /1password|onepassword|bitwarden|keepass|dashlane|lastpass|proton\s*pass|nordpass|enpass|keeper\s*(?:password|security|vault)/i;
+
 interface HardDenyRule {
-  readonly pattern: RegExp;
+  /** Matches an app's bundle ID, or its name where the platform has no IDs (Windows, Linux). */
+  readonly apps: ReadonlyArray<RegExp>;
+  /**
+   * Titles count only in apps that host other apps' windows. Anywhere else the words are content,
+   * such as the Discord server "#prs | T3Code (dev) - Discord".
+   */
+  readonly hosted: { readonly by: RegExp; readonly title: RegExp };
   readonly label: string;
 }
 
-const HARD_DENY_APP_PATTERNS: readonly [HardDenyRule, ...ReadonlyArray<HardDenyRule>] = [
+const HARD_DENY_APPS: ReadonlyArray<HardDenyRule> = [
   {
-    pattern: /(?:com\.t3tools\.t3code|\bt3[\s-]?code\b|\bapp\.t3\.codes\b)/i,
+    apps: [/com\.t3tools\.t3code|\bt3[\s-]?code\b|\bapp\.t3\.codes\b/i],
+    hosted: {
+      by: BROWSER_APP,
+      // The web app ends its title with its name. The browser may add its own after it.
+      title: /\bapp\.t3\.codes\b|\bT3 Code(?: \([^)]*\))?(?=\s*$|\s+[-—–]\s)/i,
+    },
     label: "T3 Code cannot drive its own window (prevents self-approval loops).",
   },
   {
-    pattern:
-      /(?:1password|onepassword|bitwarden|keychain\s*access|com\.apple\.keychainaccess|securityagent|keepass|dashlane|lastpass|proton\s*pass|gnome-keyring|kwallet|seahorse)/i,
+    apps: [
+      PASSWORD_MANAGER_NAMES,
+      /^com\.apple\.(?:passwords|keychainaccess)\b|^passwords$|keychain\s*access/i,
+      /^me\.proton\.pass\b|^in\.sinew\.enpass|^com\.keepersecurity\./i,
+      /gnome-keyring|kwallet|seahorse/i,
+    ],
+    hosted: { by: BROWSER_APP, title: PASSWORD_MANAGER_NAMES },
     label: "Password managers and system keychains are always protected.",
   },
   {
-    pattern:
-      /(?:windows\s+security|loginwindow|screensaverengine|lockapp|consent\.exe|credentialuibroker|polkit|pkexec|gcr-prompter|gnome-screensaver)/i,
+    apps: [
+      /^com\.apple\.(?:securityagent|loginwindow|screensaver\.engine|localauthentication)/i,
+      /securityagent|loginwindow|screensaverengine|^coreauth/i,
+      /windows\s+security|sechealthui|lockapp|consent\.exe|^consent$|credentialuibroker/i,
+      /polkit|pkexec|gcr-prompter|gnome-screensaver/i,
+    ],
+    hosted: { by: WINDOWS_FRAME_HOST, title: /^windows\s+security$/i },
     label: "System security prompts and lock screens cannot be controlled by agents.",
   },
 ];
-
-// T3 Code is recognized by its app ID or name. A browser showing the web app has the browser's ID,
-// so only there does the title count. In any other app the words are content, such as the Discord
-// server "#prs | T3Code (dev) - Discord".
-const BROWSER_APP =
-  /\b(?:browser|safari|chrome|chromium|msedge|edgemac|microsoft[\s-]edge|firefox|librewolf|waterfox|floorp|brave|vivaldi|opera|helium|arc|zen|orion|kagimacos|comet|atlas|dia|epiphany)\b/i;
-// The web app ends its title with its name. The browser may add its own name or profile after it.
-const T3_CODE_WEB_TITLE = /\bapp\.t3\.codes\b|\bT3 Code(?: \([^)]*\))?(?=\s*$|\s+[-—–]\s)/i;
 
 const HARD_DENY_BROWSER_PREFIXES = [
   "chrome://",
@@ -228,19 +250,13 @@ export const checkHardDeny = (input: HardDenyInput): string | null => {
   }
 
   const names = [rawTarget.trim(), targetLabel?.trim() ?? ""].filter((value) => value.length > 0);
-  for (const name of names) {
-    for (const rule of HARD_DENY_APP_PATTERNS) {
-      if (rule.pattern.test(name)) {
-        return rule.label;
-      }
-    }
-  }
   const title = windowTitle?.trim() ?? "";
-  const [t3Code, ...protectedApps] = HARD_DENY_APP_PATTERNS;
-  if (T3_CODE_WEB_TITLE.test(title) && names.some((name) => BROWSER_APP.test(name))) {
-    return t3Code.label;
-  }
-  return protectedApps.find((rule) => rule.pattern.test(title))?.label ?? null;
+  const denied =
+    HARD_DENY_APPS.find((rule) => names.some((name) => rule.apps.some((app) => app.test(name)))) ??
+    HARD_DENY_APPS.find(
+      ({ hosted }) => hosted.title.test(title) && names.some((name) => hosted.by.test(name)),
+    );
+  return denied?.label ?? null;
 };
 
 const grantMatches = (
