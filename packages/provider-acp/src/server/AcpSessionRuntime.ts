@@ -141,7 +141,7 @@ export interface AcpSessionRuntimeOptions {
   readonly onOutgoingResponse?: EffectAcpClient.AcpClientOptions["onOutgoingResponse"];
   readonly onUndecodableNotification?: EffectAcpClient.AcpClientOptions["onUndecodableNotification"];
   /** Unadvertised model IDs accepted by the config option; the agent validates them. */
-  readonly customModels?: ReadonlyArray<string>;
+  readonly customModels?: Effect.Effect<ReadonlyArray<string>>;
 }
 
 export interface AcpSessionRequestLogEvent {
@@ -764,7 +764,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       }
       if (
         configOption === findModelConfigOption(configOptions) &&
-        options.customModels?.includes(value)
+        options.customModels !== undefined &&
+        (yield* options.customModels).includes(value)
       ) {
         return;
       }

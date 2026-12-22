@@ -1475,7 +1475,7 @@ it.effect.each([false, true])(
 );
 
 it.effect.each([true, false])(
-  "a model-list edit keeps a running background command through the next turn if it ends with the process (%s)",
+  "a model-list edit keeps a running background command through the next turn (runtime declares that work ends with its process: %s)",
   (endsWithProcess) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -1508,7 +1508,7 @@ it.effect.each([true, false])(
         assert.isTrue(yield* manager.isLive(providerSessionId));
 
         yield* manager.open(input);
-        assert.equal((yield* Ref.get(state)).closeCount, endsWithProcess ? 0 : 1);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
       }).pipe(
         Effect.provide(
           layerTest({

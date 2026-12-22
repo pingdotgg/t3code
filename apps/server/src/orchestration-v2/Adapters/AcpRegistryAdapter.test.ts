@@ -273,6 +273,7 @@ const claudeUnrelated: ReadonlyArray<EmitItem> = [
 ];
 
 interface OpenRegistryHarnessOptions {
+  readonly customModels?: Effect.Effect<ReadonlyArray<string>>;
   readonly settings?: string | Record<string, unknown>;
   readonly environment?: NodeJS.ProcessEnv;
   readonly runtime?:
@@ -344,6 +345,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
     selfInvocation: yield* resolveSelfInvocation(),
     instanceId,
     settings,
+    ...(options.customModels && { customModels: options.customModels }),
     environment: options.environment ?? {},
     ...(options.continuationEnabled === false ? {} : { continuationRequests }),
     makeRuntime: (runtimeInput) =>
@@ -506,6 +508,7 @@ describe("AcpRegistryAdapter", () => {
     const openPicks = Effect.fn("openPicks")(function* (input: {
       readonly agentId?: string;
       readonly customModels?: ReadonlyArray<string>;
+      readonly currentCustomModels?: Effect.Effect<ReadonlyArray<string>>;
       readonly runtime?: FakeAcpRuntimeOptions;
       readonly storedModel?: string;
       readonly storedModePick?: string;
@@ -524,6 +527,7 @@ describe("AcpRegistryAdapter", () => {
             authMethodId: "test",
             customModels: input.customModels ?? [],
           },
+          ...(input.currentCustomModels && { customModels: input.currentCustomModels }),
           storedModel: input.storedModel ?? "default",
           ...(input.storedOptions !== undefined
             ? { storedOptions: input.storedOptions }
@@ -725,6 +729,46 @@ describe("AcpRegistryAdapter", () => {
               [["hermes", "auto", "default"], "default"],
               [[], "hermes"],
             ],
+          );
+        }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect.each(["config option", "session model"])(
+      "an open session accepts a custom model added to the settings since (%s)",
+      (kind) =>
+        Effect.gen(function* () {
+          let customModels: ReadonlyArray<string> = [];
+          const { controller } = yield* openPicks({
+            currentCustomModels: Effect.sync(() => customModels),
+            storedModel: "listed",
+            turnModels: ["listed", "added"],
+            runtime: {
+              ...(kind === "config option"
+                ? {
+                    configOptions: [modelOpt("model", "listed", false, ["listed"])],
+                    onSetConfigOption: (_id: string, value: unknown) =>
+                      Effect.succeed({
+                        configOptions: [modelOpt("model", String(value), false, ["listed"])],
+                      }),
+                  }
+                : {
+                    models: {
+                      currentModelId: "listed",
+                      availableModels: [{ modelId: "listed", name: "Listed" }],
+                    },
+                  }),
+              onPrompt: () =>
+                Effect.sync(() => {
+                  customModels = ["added"];
+                  return END_TURN;
+                }),
+            },
+          });
+          assert.equal(
+            kind === "config option"
+              ? controller.configWrites().at(-1)?.value
+              : controller.modelWrites().at(-1),
+            "added",
           );
         }).pipe(Effect.provide(layerTest)),
     );

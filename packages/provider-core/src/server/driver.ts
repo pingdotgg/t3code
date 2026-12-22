@@ -133,6 +133,11 @@ export interface ProviderDriverCreateInput<Config> {
    * allowed. Read it on each probe: it changes without recreating the instance.
    */
   readonly usageAccess?: Effect.Effect<boolean>;
+  /**
+   * Custom model IDs in the current settings. Read it on each use: sessions kept open for their
+   * background work outlive an edit of `config.customModels`.
+   */
+  readonly customModels?: Effect.Effect<ReadonlyArray<string>>;
   readonly config: Config;
 }
 

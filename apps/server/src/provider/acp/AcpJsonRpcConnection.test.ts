@@ -851,7 +851,7 @@ describe("AcpSessionRuntime", () => {
             args: mockAgentArgs,
             env: { T3_ACP_REQUEST_LOG_PATH: requestLogPath },
           },
-          customModels: ["cline-free/custom-model"],
+          customModels: Effect.succeed(["cline-free/custom-model"]),
         }),
       ),
       Effect.scoped,

@@ -549,7 +549,8 @@ export interface AcpAdapterFlavor {
     EffectAcpErrors.AcpError,
     ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
   >;
-  readonly customModels?: ReadonlyArray<string>;
+  /** Read on each selection, so a session kept open through a model-list edit takes new models. */
+  readonly customModels?: Effect.Effect<ReadonlyArray<string>>;
   /** The agent may run another model than session/new reports, so the model is always written. */
   readonly alwaysSetModel?: boolean;
   /** Values the client shows for options a new session's selection leaves unset. */
@@ -9713,6 +9714,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return activated;
         });
 
+        const isCustomModel = (model: string) =>
+          (flavor.customModels ?? Effect.succeed([])).pipe(
+            Effect.map((models) => models.includes(model)),
+          );
+
         const validateModelSelection = Effect.fn("AcpAdapter.validateModelSelection")(function* (
           modelSelection: ModelSelection,
         ) {
@@ -9722,7 +9728,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             model.length === 0 ||
             model === "default" ||
             model === "auto" ||
-            flavor.customModels?.includes(model) === true
+            (yield* isCustomModel(model))
           )
             return;
           const option = findModelConfigOption(yield* runtime.getConfigOptions);
@@ -9775,12 +9781,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const applyCatalogModel = Effect.fnUntraced(function* () {
             // Stored catalog choices can expire; explicitly configured custom IDs
             // are validated by the agent instead.
-            const isCustomModel = flavor.customModels?.includes(requestedModel) === true;
+            const isCustom = yield* isCustomModel(requestedModel);
             const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
             const modelState = startResult.sessionSetupResult.models;
             if (modelOption?.type === "select") {
               if (
-                !isCustomModel &&
+                !isCustom &&
                 !flattenSelectChoices(modelOption.options).some(
                   (choice) => choice.value === requestedModel,
                 )
@@ -9794,7 +9800,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 .pipe(Effect.mapError(rejectedModel));
             } else if (
               modelState != null &&
-              (isCustomModel ||
+              (isCustom ||
                 modelState.availableModels.some((model) => model.modelId === requestedModel))
             ) {
               if (modelState.currentModelId !== requestedModel) {

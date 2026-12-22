@@ -68,11 +68,17 @@ import {
 export const ACP_REGISTRY_PROVIDER = ProviderDriverKind.make("acpRegistry");
 export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_REGISTRY_PROVIDER);
 
+const currentCustomModels = (options: AcpRegistryAdapterOptions) =>
+  options.customModels ??
+  Effect.succeed(readCustomModelEntries(options.settings.customModels).map(({ slug }) => slug));
+
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 export interface AcpRegistryAdapterOptions {
   readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: AcpRegistrySettings;
+  /** The current custom model IDs; absent means those in `settings`. */
+  readonly customModels?: Effect.Effect<ReadonlyArray<string>>;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
@@ -170,9 +176,7 @@ function makeAcpRegistryRuntime(
                   env: { ...resolved.spawn.env, ...processEnvironment },
                 },
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
-          customModels: readCustomModelEntries(options.settings.customModels).map(
-            (entry) => entry.slug,
-          ),
+          customModels: currentCustomModels(options),
         }),
       );
       return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
@@ -266,7 +270,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           turns: { ...AcpProviderCapabilities.turns, supportsSteeringByInterruptRestart: false },
         }
       : AcpProviderCapabilities,
-    customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
+    customModels: currentCustomModels(options),
     compactViaAdvertisedCommand: true,
     // Claude Code has native ToolSearch; Copilot uses dynamic tools/list_changed; other ACP agents defer via tool_search/tool_call.
     ...(isClaude ? {} : { deferMcpTools: "proxy" as const }),
@@ -464,6 +468,7 @@ export const AcpRegistryAdapterDriver: ProviderAdapterDriver<
       return yield* makeAcpRegistryAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
+        ...(input.customModels && { customModels: input.customModels }),
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         selfInvocation,
         continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,

@@ -673,6 +673,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     accentColor,
     environment,
     enabled,
+    customModels,
     config,
   }) {
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
@@ -721,6 +722,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           accentColor,
           environment,
           enabled,
+          ...(customModels && { customModels }),
           config,
         }),
     });

@@ -27,6 +27,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
@@ -60,6 +61,7 @@ interface LiveEntry {
   readonly secrets: InstanceSecrets;
   readonly drain: (onClosed: () => void) => Effect.Effect<boolean>;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
+  readonly setCustomModels: (entry: ProviderInstanceConfig) => void;
 }
 
 interface RegistryState {
@@ -100,6 +102,11 @@ function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): bool
     runtimeEqual({ ...a, config: omitModels(a.config) }, { ...b, config: omitModels(b.config) })
   );
 }
+
+const customModelSlugs = ({ config }: ProviderInstanceConfig): ReadonlyArray<string> =>
+  typeof config === "object" && config !== null && "customModels" in config
+    ? readCustomModelEntries(config.customModels).map(({ slug }) => slug)
+    : [];
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
@@ -401,6 +408,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
 
   const childScope = yield* Scope.fork(parentScope);
   let usageAccess = entry.usageAccess === "allowed";
+  let customModels = customModelSlugs(entry);
 
   const createResult = yield* driver
     .create({
@@ -410,6 +418,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       environment: secrets.environment,
       enabled,
       usageAccess: Effect.sync(() => usageAccess),
+      customModels: Effect.sync(() => customModels),
       config:
         secrets.config.length === 0
           ? typedConfig
@@ -495,6 +504,9 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       entry,
       secrets,
       setPresentation: setLiveEntry,
+      setCustomModels: (next) => {
+        customModels = customModelSlugs(next);
+      },
       drain: (onClosed) =>
         Effect.suspend(() => {
           onDrained = onClosed;
@@ -531,7 +543,10 @@ const makeReconcile = <R>(input: {
       for (const live of draining) {
         const id = live.instance.instanceId;
         const next = configMap[id];
-        if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
+        if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) {
+          live.setCustomModels(next);
+          continue;
+        }
         draining.delete(live);
         yield* Scope.close(live.scope, Exit.void);
       }
@@ -681,7 +696,9 @@ const makeReconcile = <R>(input: {
         yield* Ref.set(state.entries, builtEntries);
         // Stop admission on every old adapter before waiting for any driver's finalizers.
         const closing: Array<Scope.Closeable> = [];
-        for (const live of catalogChanges.values()) {
+        for (const [id, live] of catalogChanges) {
+          const next = configMap[id];
+          if (next) live.setCustomModels(next);
           if (yield* live.drain(() => draining.delete(live))) draining.add(live);
           else closing.push(live.scope);
         }

@@ -362,9 +362,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
       let failCreate = false;
+      let firstCustomModels: Effect.Effect<ReadonlyArray<string>> | undefined;
       const driver: typeof CodexDriver = {
         ...CodexDriver,
         create: (input) => {
+          firstCustomModels ??= input.customModels;
           if (failCreate) {
             return Effect.fail(
               new ProviderDriverError({
@@ -428,6 +430,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* mutator.reconcile({ [instanceId]: next });
       expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).not.toBe(first);
       yield* first.superseded!;
+      expect(yield* firstCustomModels!).toEqual(["new"]);
       yield* Fiber.interrupt(a);
       expect(ended.pollUnsafe()).toBeUndefined();
       expect(yield* Effect.flip(open("stale"))).toMatchObject({
