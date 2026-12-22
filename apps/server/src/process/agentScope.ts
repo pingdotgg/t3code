@@ -102,15 +102,14 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
 // An emptied OOMPolicy=continue scope unloads as a success and takes memory.events with it.
-// This sleeper keeps it loaded until stop() has read the count, and only a kill of the
-// whole scope ends it sooner. System directories come first so a hung mount in the
-// inherited PATH cannot stall the launch.
-const HOLD_SECONDS = "2147483647";
-const HOLD_CMDLINE = `sleep\x00${HOLD_SECONDS}\x00`;
+// This sleeper keeps it loaded until stop() has read the count. System directories come
+// first so a hung mount in the inherited PATH cannot stall the launch.
 const HOLD_SCRIPT = [
-  `PATH=/usr/bin:/bin\${PATH:+:$PATH} setsid sleep ${HOLD_SECONDS} </dev/null >/dev/null 2>&1 &`,
+  "PATH=/usr/bin:/bin${PATH:+:$PATH} setsid sleep 2147483647 </dev/null >/dev/null 2>&1 &",
   'exec "$@"',
 ].join("\n");
+// SD_MESSAGE_UNIT_OOMD_KILL, which the user manager logs for a unit systemd-oomd killed.
+const OOMD_KILL_MESSAGE_ID = "d989611b15e44c9dbf31e3c81256e4ed";
 const STOP_RETRY_INTERVAL = "5 seconds";
 const STOP_RETRY_ATTEMPTS = 5;
 const STOPPING_POLL_INTERVAL = "100 millis";
@@ -441,24 +440,25 @@ export const make = Effect.gen(function* () {
     if (scopeByThread.size > MAX_TRACKED_THREADS) yield* evictOldest(systemctl);
   });
 
-  const readPids = (controlGroup: string) =>
-    readCgroupFile(controlGroup, "cgroup.procs").pipe(
-      Effect.map((procs) => procs.split("\n").filter((pid) => pid.length > 0)),
-    );
-
   /**
-   * systemd-oomd kills every process in a scope, which a continuing scope records nowhere.
-   * Large tools can still be exiting then, so look for the holder, not for an empty scope.
+   * systemd-oomd kills a whole scope, and a continuing one then unloads as after anyone's
+   * SIGKILL. Only the journal tells them apart, once the last process has exited.
    */
-  const holderGone = Effect.fn("agentScope.holderGone")(function* (state: ScopeState) {
-    if (state.populated !== true) return true;
-    for (const pid of yield* readPids(state.controlGroup)) {
-      const cmdline = yield* fileSystem
-        .readFileString(`/proc/${pid}/cmdline`)
-        .pipe(Effect.orElseSucceed(() => ""));
-      if (cmdline === HOLD_CMDLINE) return false;
+  const oomdKilled = Effect.fn("agentScope.oomdKilled")(function* (unit: string) {
+    for (let attempt = 0; attempt < STOPPING_POLL_ATTEMPTS; attempt++) {
+      const logged = yield* run("journalctl", [
+        "--user",
+        `--user-unit=${unit}`,
+        "--quiet",
+        "--output=cat",
+        "--lines=1",
+        `MESSAGE_ID=${OOMD_KILL_MESSAGE_ID}`,
+      ]);
+      if (logged._tag === "None" || logged.value.code !== 0) return false;
+      if (logged.value.stdout.trim().length > 0) return true;
+      yield* Effect.sleep(STOPPING_POLL_INTERVAL);
     }
-    return true;
+    return false;
   });
 
   /** Whether a continuing scope's agent still runs; undefined when that cannot be told. */
@@ -467,7 +467,8 @@ export const make = Effect.gen(function* () {
     state: ScopeState,
   ) {
     if (state.oomPolicy !== "continue" || tracked.pid === undefined) return undefined;
-    const alive = (yield* readPids(state.controlGroup)).includes(String(tracked.pid));
+    const procs = yield* readCgroupFile(state.controlGroup, "cgroup.procs");
+    const alive = procs.split("\n").includes(String(tracked.pid));
     if (alive) tracked.toolOomKills = state.oomKills ?? tracked.toolOomKills;
     return alive;
   });
@@ -523,18 +524,15 @@ export const make = Effect.gen(function* () {
     const state = yield* readScope(scope.systemctl, unit);
     if (state === undefined) return false;
     const owner = findByUnit(unit);
-    if (owner !== undefined && scope.supportsOomPolicy) {
+    if (owner !== undefined && scope.supportsOomPolicy && !owner[1].diagnosed) {
       const [threadId, tracked] = owner;
-      // memory.events names no victim: only a SIGKILL T3 did not send, with a kill counted
-      // since the agent was last seen alive, is the agent's own.
-      if (
-        options?.sigkill === true &&
-        !tracked.forceKilled &&
-        (((yield* agentAlive(tracked, state)) === false &&
-          (state.oomKills ?? 0) > tracked.toolOomKills) ||
-          (yield* holderGone(state)))
-      ) {
-        yield* markOomKilled(threadId, tracked);
+      if (options?.sigkill === true && !tracked.forceKilled) {
+        // memory.events names no victim: a kill counted since the agent was last seen
+        // alive is taken for the agent's own.
+        const kernelKilled =
+          (yield* agentAlive(tracked, state)) === false &&
+          (state.oomKills ?? 0) > tracked.toolOomKills;
+        if (kernelKilled || (yield* oomdKilled(unit))) yield* markOomKilled(threadId, tracked);
       }
       tracked.diagnosed = true;
     }
@@ -557,7 +555,8 @@ export const make = Effect.gen(function* () {
       return true;
     if (options?.stopDelay !== undefined) yield* Effect.sleep(options.stopDelay);
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
-    return stopped._tag === "Some" && stopped.value.code === 0;
+    // systemctl exits 5 for a unit that has unloaded since the read above.
+    return stopped._tag === "Some" && (stopped.value.code === 0 || stopped.value.code === 5);
   });
 
   const stop: AgentScopeShape["stop"] = Effect.fn("AgentScope.stop")(function* (unit, options) {
