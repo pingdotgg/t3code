@@ -85,11 +85,11 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         data-composer-context-control
       >
         {activeWorktreePath ? (
-          <FolderGitIcon className="size-3" />
+          <FolderGitIcon className="size-3 shrink-0" />
         ) : effectiveEnvMode === "worktree" ? (
-          <FolderGit2Icon className="size-3" />
+          <FolderGit2Icon className="size-3 shrink-0" />
         ) : (
-          <FolderIcon className="size-3" />
+          <FolderIcon className="size-3 shrink-0" />
         )}
         <ComposerContextLabel>
           {forceNewWorktree ? (

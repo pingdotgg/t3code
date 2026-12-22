@@ -271,12 +271,26 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef`)).toBe(true);
     expect(isTemporaryWorktreeBranch(` ${WORKTREE_BRANCH_PREFIX}/deadbeef `)).toBe(true);
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/DEADBEEF`)).toBe(true);
+    expect(isTemporaryWorktreeBranch("t3-multi-08dc5553-1234-4abc-8def-8fabd35e3449")).toBe(true);
+    expect(isTemporaryWorktreeBranch("t3-multi-08dc5553-1234-4abc-8def-8fabd35e3449-2")).toBe(true);
+    expect(
+      isTemporaryWorktreeBranch("lg/deadbeef", { mode: "static", prefix: "lg", instructions: "" }),
+    ).toBe(true);
+    expect(
+      isTemporaryWorktreeBranch("lg-deadbeef", { mode: "static", prefix: "lg", instructions: "" }),
+    ).toBe(true);
+    expect(
+      isTemporaryWorktreeBranch("deadbeef", { mode: "custom", prefix: "", instructions: "" }),
+    ).toBe(true);
   });
 
   it("rejects non-temporary refName names", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/feature/demo`)).toBe(false);
     expect(isTemporaryWorktreeBranch("main")).toBe(false);
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef-extra`)).toBe(false);
+    expect(
+      isTemporaryWorktreeBranch("lg/fix-login", { mode: "static", prefix: "lg", instructions: "" }),
+    ).toBe(false);
   });
 });
 
