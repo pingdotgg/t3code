@@ -145,7 +145,7 @@ export function SettingsLabsRouteScreen() {
           icon="trash"
           capability="deleteOldToolCalls"
           setting="deleteOldToolCalls"
-          description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
+          description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
         />
         <MachineBetaSection
           title={gt`Background compaction`}

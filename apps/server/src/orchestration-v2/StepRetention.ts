@@ -30,17 +30,52 @@ const encodeItem = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnIt
 /** Names the row that holds the newest compaction whose earlier output is already gone. */
 export const expiredOutputMark = (threadId: string) => `expired-output:${threadId}`;
 
+/** CTE of threads whose history a live run fork, or a fork of it, still shows, or a pending merge-back reads. */
+export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) AS (
+    SELECT CASE WHEN json_valid(payload_json)
+      THEN json_extract(payload_json, '$.forkedFrom.threadId') END
+    FROM orchestration_v2_projection_threads
+    WHERE deleted_at IS NULL
+      AND (CASE WHEN json_valid(payload_json)
+        THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
+    UNION
+    SELECT transfer.source_thread_id
+    FROM orchestration_v2_projection_context_transfers AS transfer
+    JOIN orchestration_v2_projection_threads AS target
+      ON target.thread_id = transfer.target_thread_id
+    WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
+      AND target.deleted_at IS NULL
+    UNION
+    SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+    FROM shown
+    JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
+    WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+  )`;
+
 /**
  * Deletes tool calls, their output and reasoning that nobody reads anymore. Messages, answers,
  * failed steps, checkpoints and anything the timeline shows inline stay.
  */
 export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   const stepTypes = sql.in(DEFERRED_WORK_ITEM_TYPES);
-  const unfinishedRun = sql`
-    SELECT 1 FROM orchestration_v2_projection_runs AS run
-    WHERE run.thread_id = thread.thread_id
-      AND run.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
-  `;
+  // A provider's own subagent works in turns without a run.
+  const inUse = sql`(
+    EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs AS run
+      WHERE run.thread_id = thread.thread_id
+        AND run.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+    )
+    OR EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_nodes AS root
+        INDEXED BY orchestration_v2_projection_nodes_live_idx
+      WHERE root.thread_id = thread.thread_id AND root.kind = 'root_turn' AND root.run_id IS NULL
+        AND root.status IN ('pending', 'starting', 'running', 'waiting')
+    )
+    OR thread.thread_id IN (
+      WITH RECURSIVE ${shownThreads(sql)}
+      SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
+    )
+  )`;
 
   // Deleting a thread frees the recording that a preview_recording_stop result names.
   const unread = sql`status IN ('completed', 'interrupted', 'cancelled')
@@ -70,16 +105,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                 OR json_type(thread.payload_json, '$.delegatedFrom') = 'object'
               THEN ${idleSince(SUBAGENT_IDLE_DAYS)} ELSE ${idleSince(THREAD_IDLE_DAYS)}
             END
-            AND NOT EXISTS (${unfinishedRun})
-            -- A live fork shows this thread's steps as its own history.
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_threads AS fork
-              WHERE fork.deleted_at IS NULL
-                AND (CASE WHEN json_valid(fork.payload_json)
-                  THEN json_extract(fork.payload_json, '$.forkedFrom.type') END) = 'run'
-                AND (CASE WHEN json_valid(fork.payload_json)
-                  THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END) = thread.thread_id
-            ) AS idle
+            AND NOT ${inUse} AS idle
         FROM orchestration_v2_projection_threads AS thread
         WHERE thread.rowid > ${cursor}
         ORDER BY thread.rowid LIMIT ${THREAD_PAGE_SIZE}
@@ -98,12 +124,12 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                   WHERE thread_id = ${thread.thread_id} AND type IN ${stepTypes} AND ${unread}
                   LIMIT ${STEP_BATCH_SIZE}
                 )
-                  -- The thread may have woken since it was read.
+                  -- The thread may have woken or been forked since it was read.
                   AND EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_threads AS thread
                     WHERE thread.thread_id = ${thread.thread_id}
                       AND thread.updated_at = ${thread.updated_at}
-                      AND NOT EXISTS (${unfinishedRun})
+                      AND NOT ${inUse}
                   )
                 RETURNING turn_item_id AS id, node_id
               `;
@@ -138,6 +164,13 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
     betweenPages: Effect.Effect<void>,
   ) {
     const cutoff = DateTime.formatIso(DateTime.subtract(now, { days: COMPACTED_OUTPUT_DAYS }));
+    const oldCompaction = sql`
+      compaction.type = 'compaction' AND compaction.status = 'completed'
+      AND compaction.updated_at <= ${cutoff}
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs AS run
+        WHERE run.run_id = compaction.run_id AND run.status = 'rolled_back'
+      )`;
     const threads = yield* sql<{
       readonly thread_id: string;
       readonly after: number;
@@ -150,17 +183,15 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
             WHERE projection_name = ${expiredOutputMark("")} || thread.thread_id
           ), -1) AS after,
           (
-            SELECT MAX(item.ordinal) FROM orchestration_v2_projection_turn_items AS item
+            SELECT MAX(compaction.ordinal) FROM orchestration_v2_projection_turn_items AS compaction
               INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
-            WHERE item.thread_id = thread.thread_id AND item.type = 'compaction'
-              AND item.status = 'completed' AND item.updated_at <= ${cutoff}
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runs AS run
-                WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
-              )
+            WHERE compaction.thread_id = thread.thread_id AND ${oldCompaction}
           ) AS before
         FROM orchestration_v2_projection_threads AS thread
-        WHERE thread.deleted_at IS NULL
+        WHERE thread.deleted_at IS NULL AND thread.thread_id NOT IN (
+          WITH RECURSIVE ${shownThreads(sql)}
+          SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
+        )
       ) WHERE before > after
     `.pipe(NodeSqliteClient.readOnly);
     let expired = 0;
@@ -183,12 +214,20 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
           readonly payload_json: string;
         }>`
           SELECT rowid AS row_id, ordinal, payload_json
-          FROM orchestration_v2_projection_turn_items
+          FROM orchestration_v2_projection_turn_items AS item
             INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
           WHERE thread_id = ${threadId} AND ordinal > ${cursor} AND ordinal < ${before}
             AND inline_work_output >= 0
             AND type IN ('command_execution', 'dynamic_tool')
             AND octet_length(payload_json) > ${MIN_EXPIRED_ITEM_BYTES} AND ${unread}
+            -- A scheduled task or another provider compacts only its own conversation.
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items AS compaction
+                INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+              WHERE compaction.thread_id = item.thread_id AND ${oldCompaction}
+                AND compaction.provider_thread_id IS item.provider_thread_id
+                AND compaction.ordinal > item.ordinal
+            )
           ORDER BY ordinal LIMIT ${OUTPUT_PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
         const updates = rows.flatMap((row) => {

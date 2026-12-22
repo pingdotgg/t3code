@@ -27,6 +27,7 @@ const RECLAIM_BATCH_SIZE = 4;
 const COMPACTION_INTERVAL = Duration.hours(6);
 // Below this, old steps cost too little to delete.
 const MIN_BYTES_TO_PRUNE_STEPS = 1024 ** 3;
+const NO_STEPS_PRUNED = { deletedStepCount: 0, expiredOutputCount: 0, deletedNodeCount: 0 };
 
 export class DatabaseStorage extends Context.Service<
   DatabaseStorage,
@@ -179,8 +180,18 @@ const make = Effect.gen(function* () {
     const { deleteOldToolCalls } = yield* settings.getSettings;
     const steps =
       deleteOldToolCalls && databaseBytes - reclaimableBytes >= MIN_BYTES_TO_PRUNE_STEPS
-        ? yield* maintenance.pruneSteps({ betweenPages })
-        : { deletedStepCount: 0, expiredOutputCount: 0, deletedNodeCount: 0 };
+        ? yield* maintenance.pruneSteps({ betweenPages }).pipe(
+            // A pass can take hours at this pace, so turning the setting off ends it.
+            Effect.raceFirst(
+              settings.streamChanges.pipe(
+                Stream.filter((next) => !next.deleteOldToolCalls),
+                Stream.concat(Stream.never),
+                Stream.runHead,
+                Effect.as(NO_STEPS_PRUNED),
+              ),
+            ),
+          )
+        : NO_STEPS_PRUNED;
     const result = { ...events, ...steps };
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);

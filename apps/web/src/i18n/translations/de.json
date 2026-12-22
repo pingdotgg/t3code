@@ -9251,7 +9251,7 @@
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
-  "8e9716bd9791ecd0": "Löscht Tool-Aufrufe und Denkschritte dauerhaft, wenn ein Subagent 2 Tage oder ein anderer Thread 30 Tage inaktiv war, und Ausgaben von vor einer Komprimierung nach 2 Tagen. Nachrichten und Antworten bleiben. Läuft nur, wenn die Datenbank größer als 1 GiB ist.",
+  "770555c758a61386": "Löscht Tool-Aufrufe und Denkschritte dauerhaft, wenn ein Subagent 2 Tage oder ein anderer Thread 30 Tage inaktiv war, und lange Tool-Eingaben und -Ausgaben von vor einer Komprimierung nach 2 Tagen. Nachrichten und Antworten bleiben. Läuft nur, wenn die Datenbank größer als 1 GiB ist.",
   "5d4bc25be26e6736": "Alte Tool-Aufrufe löschen",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
   "81db114dcfa23e26": "Agenten-Feedback",

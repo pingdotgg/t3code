@@ -515,15 +515,26 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
     yield* start("side", { lineage: lineage(true) });
     yield* start("working", { lineage: lineage(false) });
     yield* start("forked");
-    yield* ingest([
+    const forkOf = (source: string, id: string, deletedAt: DateTime.Utc | null) =>
       threadCreatedEvent(
-        "event:fork",
-        makeFixtureThread(ThreadId.make("thread:fork"), now, {
+        `event:${id}`,
+        makeFixtureThread(ThreadId.make(`thread:${id}`), now, {
+          deletedAt,
           forkedFrom: {
             type: "run",
-            threadId: ThreadId.make("thread:forked"),
-            runId: RunId.make("run:forked"),
+            threadId: ThreadId.make(`thread:${source}`),
+            runId: RunId.make(`run:${source}`),
           },
+        }),
+      );
+    yield* ingest([forkOf("forked", "fork", now), forkOf("fork", "fork-of-fork", null)]);
+    yield* start("native", { lineage: lineage(false) });
+    yield* ingest([
+      nodeUpdatedEvent(
+        "event:native:root",
+        makeNode(ThreadId.make("thread:native"), NodeId.make("node:native"), now, {
+          kind: "root_turn",
+          status: "running",
         }),
       ),
     ]);
@@ -537,23 +548,25 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
     ]);
     const all = ["read", "unnamed", "failed", "page", "recording", "answer"];
     const kept = all.slice(2);
-    const remaining = Effect.forEach(["child", "main", "side", "working", "forked"], (id) =>
-      Effect.map(itemIds(ThreadId.make(`thread:${id}`)), (ids) =>
-        ids.map((itemId) => itemId.slice(id.length + 1)),
-      ),
+    const remaining = Effect.forEach(
+      ["child", "main", "side", "working", "forked", "native"],
+      (id) =>
+        Effect.map(itemIds(ThreadId.make(`thread:${id}`)), (ids) =>
+          ids.map((itemId) => itemId.slice(id.length + 1)),
+        ),
     );
 
     yield* TestClock.adjust("47 hours");
     yield* pruneSteps;
-    assert.deepEqual(yield* remaining, [all, all, all, all, all]);
+    assert.deepEqual(yield* remaining, [all, all, all, all, all, all]);
     yield* TestClock.adjust("1 hour");
     assert.equal((yield* pruneSteps).deletedStepCount, 2);
-    assert.deepEqual(yield* remaining, [kept, all, all, all, all]);
+    assert.deepEqual(yield* remaining, [kept, all, all, all, all, all]);
     yield* TestClock.adjust("28 days");
     yield* pruneSteps;
-    // A file restore reads a side chat's steps, a running thread is not idle, and a live fork shows
-    // its source's steps.
-    assert.deepEqual(yield* remaining, [kept, kept, all, all, all]);
+    // A file restore reads a side chat's steps, a running thread is not idle, and a live fork of a
+    // deleted fork still shows the first thread's steps.
+    assert.deepEqual(yield* remaining, [kept, kept, all, all, all, all]);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -584,8 +597,13 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
         toolName: "mcp__t3-code__preview_recording_stop",
         output: { id: "recording", note: log },
       }),
-      { ...base("compaction", 4), type: "compaction", driver: TEST_PROVIDER_DRIVER },
-      { ...base("later", 5), type: "command_execution", input: "make", output: log },
+      makeDynamicToolItem(threadId, TurnItemId.make("other-conversation"), now, {
+        ordinal: 4,
+        providerThreadId: ProviderThreadId.make("provider-thread:other"),
+        output: log,
+      }),
+      { ...base("compaction", 5), type: "compaction", driver: TEST_PROVIDER_DRIVER },
+      { ...base("later", 6), type: "command_execution", input: "make", output: log },
     ];
     yield* ingest([
       threadCreatedEvent("event:compacted", makeFixtureThread(threadId, now)),
