@@ -216,7 +216,18 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
     start: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:start",
       tag: WS_METHODS.threadHandoffStart,
-      concurrency: sameThread,
+      concurrency: {
+        mode: "singleFlight",
+        // Auto's request can wait minutes for its moment; the user's own must not join it.
+        key: ({ environmentId, input }) =>
+          JSON.stringify([
+            environmentId,
+            input.threadId,
+            input.environmentId,
+            input.turnItemId ?? null,
+            input.midTurn === true,
+          ]),
+      },
       // The user who moved the thread makes it theirs where it landed, when this client has
       // its own connection there. Otherwise the thread offers that itself once they open it.
       onSuccess: (_target, registry, moved) =>

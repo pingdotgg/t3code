@@ -134,7 +134,7 @@ export class ThreadHandoff extends Context.Service<
       readonly autoPlaced?: boolean | undefined;
       /**
        * With `autoPlaced`, does not wait for a running turn to end: stops it between tool calls
-       * and goes on there. A turn that ends first moves the thread idle.
+       * and goes on there. Refused as `busy`, with nothing changed, when that finds no moment.
        */
       readonly midTurn?: boolean | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
@@ -359,7 +359,7 @@ const make = Effect.gen(function* () {
     expected: HandoffState | null,
     handoff: OrchestrationV2ThreadHandoff | null,
     step: string,
-    /** The move a clear ends, so clearing a later one is its own command. */
+    /** The move a clear ends; one that took its place stays. */
     clearing?: string,
     acceptRequestId?: TurnItemId,
   ) =>
@@ -372,6 +372,7 @@ const make = Effect.gen(function* () {
         threadId,
         expected,
         handoff,
+        ...(clearing === undefined ? {} : { clears: clearing }),
         ...(acceptRequestId === undefined ? {} : { acceptRequestId }),
       })
       .pipe(
@@ -1776,12 +1777,15 @@ const make = Effect.gen(function* () {
               type === "interrupt_requested" ? ("stopped" as const) : ("over" as const),
             ),
             Effect.orElseSucceed(() => undefined),
+            // Running out of time must not report a stop that commits as one that did not.
+            Effect.uninterruptible,
           );
       }),
       Stream.filter((end) => end !== undefined),
       Stream.runHead,
       Effect.timeoutOption(MID_TURN_WAIT),
-      Effect.map((end) => Option.getOrUndefined(Option.flatten(end)) === "stopped"),
+      Effect.andThen(threads.getThreadRecords(threadId, [])),
+      Effect.map((now) => now.thread.handoff?.handoffId === move.handoffId),
     );
   });
 
@@ -1890,7 +1894,10 @@ const make = Effect.gen(function* () {
           const stopped = yield* stopBetweenToolCalls(input.threadId, move).pipe(
             Effect.mapError(notFound),
           );
-          if (stopped) return move;
+          if (stopped) {
+            yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
+            return move;
+          }
           return yield* new ThreadHandoffError({
             reason: "refused",
             message: "This thread's turn cannot be stopped without losing work.",

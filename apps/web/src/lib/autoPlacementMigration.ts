@@ -472,6 +472,7 @@ export function startAutoPlacementMigration(): () => void {
 }
 
 const REBALANCE_CHECK_MS = 60_000;
+const BUSY_THREAD_PAUSE_MS = 10 * 60_000;
 
 /**
  * Moves working Auto threads, one at a time, off a machine that stays overloaded while another has
@@ -480,6 +481,8 @@ const REBALANCE_CHECK_MS = 60_000;
 export function startAutoPlacementRebalance(): () => void {
   let watch: OverloadWatch | null = null;
   const lastTryFrom = new Map<EnvironmentId, number>();
+  /** Threads whose turn could not be stopped, as with commands in the background, and when. */
+  const busySince = new Map<string, number>();
   let checking = false;
   /** The agent works on while its project is cloned; the check after that decides anew. */
   let cloning = false;
@@ -518,6 +521,7 @@ export function startAutoPlacementRebalance(): () => void {
     lastTryFrom.set(move.threads[0]!.environmentId, now);
     for (const thread of move.threads) {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
+      if (now - (busySince.get(scopedThreadKey(ref)) ?? 0) < BUSY_THREAD_PAUSE_MS) continue;
       const listed = await listMoveTargets(ref);
       if (!listed.ok) continue;
       const eligible = eligibleMigrationTargets(listed.value, {
@@ -533,13 +537,13 @@ export function startAutoPlacementRebalance(): () => void {
       if (target === undefined) continue;
       // The lookup took a while: the user may have pinned the thread or changed Auto since.
       const latest = readThreadShell(ref);
-      const now = getClientSettings();
+      const settingsNow = getClientSettings();
       if (
         latest === null ||
         !threadIsWorthMoving(latest, Date.now()) ||
-        !now.loadBalancingEnabled ||
-        !isAvailableForAuto(now.loadBalancingWeights, ref.environmentId) ||
-        !isAvailableForAuto(now.loadBalancingWeights, target.environmentId)
+        !settingsNow.loadBalancingEnabled ||
+        !isAvailableForAuto(settingsNow.loadBalancingWeights, ref.environmentId) ||
+        !isAvailableForAuto(settingsNow.loadBalancingWeights, target.environmentId)
       ) {
         return;
       }
@@ -574,9 +578,12 @@ export function startAutoPlacementRebalance(): () => void {
         await reportMoving(ref, target);
         return;
       }
-      // A thread whose turn cannot be stopped now, as with commands in the background, keeps no
-      // other from moving.
-      if (startRefusal(squashAtomCommandFailure(started)) !== "busy") return;
+      // The answer can take minutes, so the next check decides afresh whether another thread moves.
+      if (startRefusal(squashAtomCommandFailure(started)) === "busy") {
+        busySince.set(scopedThreadKey(ref), Date.now());
+        lastTryFrom.delete(ref.environmentId);
+      }
+      return;
     }
   };
 
