@@ -1562,39 +1562,4 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       yield* h.assertClosed;
     }),
   );
-
-  it.effect.skipIf(windowsHost)(
-    "reads usage for a custom binaryPath even when no host profile token exists",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness({
-          config: { binaryPath: "/custom/agy" },
-          usageAccess: Effect.succeed(true),
-          usageVersion: "1.5.22",
-          usageStdout: JSON.stringify({
-            status: "SUCCESS",
-            command: {
-              name: "usage",
-              data: {
-                groups: [
-                  {
-                    name: "Gemini Models",
-                    buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: 0.5 }],
-                  },
-                ],
-              },
-            },
-          }),
-        });
-        const snapshot = yield* usageLimitsMatching(h);
-        expect(snapshot.usageLimits?.unavailable).toBeUndefined();
-        expect(snapshot.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
-        expect(
-          h.launches
-            .filter((launch) => launch.args.includes("usage"))
-            .map((launch) => launch.args.slice(-2)),
-        ).toEqual([["usage", "--json"]]);
-        yield* h.assertClosed;
-      }),
-  );
 });

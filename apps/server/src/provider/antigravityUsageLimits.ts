@@ -135,7 +135,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
-  readonly hasCustomBinaryPath?: boolean;
+  /** A custom executable can keep its sign-in elsewhere, such as in a container or VM. */
+  readonly hasCustomBinaryPath: boolean;
   /** The executable sessions use, held for the duration of the read. */
   readonly executable: Effect.Effect<
     { readonly executablePath: string; readonly version: string | null },
@@ -158,14 +159,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   );
   // agy 1.5.30 can keep both accounts. Only the session marker selects the unified one.
   const activeToken = Effect.gen(function* () {
-    if (allowUnified && (yield* fs.exists(path.join(profile, marker)))) return unified;
-    return (yield* fs.exists(path.join(profile, legacy))) ? legacy : undefined;
-  });
-  const activeTokenFile = Effect.gen(function* () {
-    const token = yield* activeToken;
-    if (!token) return undefined;
-    if (token === unified && !(yield* fs.exists(path.join(profile, token)))) return undefined;
-    return token;
+    const token = allowUnified && (yield* fs.exists(path.join(profile, marker))) ? unified : legacy;
+    return (yield* fs.exists(path.join(profile, token))) ? token : undefined;
   });
   const tokenIdentity = Effect.fn("AntigravityUsage.tokenIdentity")(function* (file: string) {
     const text = yield* fs.readFileString(file);
@@ -199,10 +194,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
     yield* removeOldCopy;
-    const token = yield* activeTokenFile;
+    const token = yield* activeToken;
     // Sessions force profile-local file token storage, so a missing profile token must not fall
-    // through to the host Keychain or a terminal login. A custom binaryPath may manage its own
-    // credentials outside the host profile directory (for example a container, VM, or wrapper).
+    // through to the host Keychain or a terminal login. A custom executable is still asked: the
+    // empty home and forced file storage below keep a plain agy signed out.
     if (!token && !input.hasCustomBinaryPath) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
@@ -224,16 +219,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
     const logFile = path.join(usageHome, "usage.log");
-    let stored: { readonly email: string | undefined; readonly fingerprint: string } | undefined;
-    if (token) {
+    const copySignIn = Effect.fn("AntigravityUsage.copySignIn")(function* (file: string) {
       const dir = path.join(usageHome, ".gemini", "antigravity-cli");
       yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
-      const copy = path.join(dir, token);
-      yield* fs.copyFile(path.join(profile, token), copy);
+      const copy = path.join(dir, file);
+      yield* fs.copyFile(path.join(profile, file), copy);
       yield* fs.chmod(copy, 0o600);
-      if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
-      stored = yield* tokenIdentity(copy);
-    }
+      if (file === unified) yield* fs.writeFileString(path.join(dir, marker), "");
+      return yield* tokenIdentity(copy);
+    });
+    const stored = token ? yield* copySignIn(token) : undefined;
     const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
     const args = ["--log-file", logFile, "usage", "--json"];
     const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
@@ -258,10 +253,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     // The CLI used a private copy. A session may have replaced the original while it ran,
     // even when neither credential carries an email.
     if (
-      (yield* activeTokenFile) !== token ||
+      (yield* activeToken) !== token ||
       (token &&
-        stored &&
-        (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored.fingerprint)
+        (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored?.fingerprint)
     ) {
       lastRead = undefined;
       return yield* Effect.fail("credentialChanged" as const);
@@ -270,8 +264,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
       if (!limits.windows.length) return limits;
       if (!token || !stored) {
+        // These windows have no known owner, so an address from an earlier sign-in must go.
         lastRead = undefined;
-        return limits;
+        return { ...limits, cliEmail: undefined };
       }
 
       // The JSON omits identity; prefer this invocation's auth log over a token file without an email.
@@ -285,7 +280,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       lastRead = { token, fingerprint: stored.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
-    if (/please sign in|not signed in/i.test(stderr.text)) {
+    if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,

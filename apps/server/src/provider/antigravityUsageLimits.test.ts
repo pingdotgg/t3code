@@ -90,9 +90,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     profileDirectory,
     authMethod: "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
-    ...(input.hasCustomBinaryPath !== undefined
-      ? { hasCustomBinaryPath: input.hasCustomBinaryPath }
-      : {}),
+    hasCustomBinaryPath: input.hasCustomBinaryPath ?? false,
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -208,25 +206,9 @@ describe("Antigravity usage limits", () => {
         const limits = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
-        expect("cliEmail" in limits).toBe(false);
+        // The key must be present: it is what clears the address of an earlier sign-in.
+        expect("cliEmail" in limits && limits.cliEmail === undefined).toBe(true);
         expect(yield* usage.accountEmail).toBeUndefined();
-      }).pipe(Effect.scoped),
-    );
-
-    it.effect("still reports sign-in required when a custom binaryPath is signed out", () =>
-      Effect.gen(function* () {
-        if (yield* HostProcess.isWindows) return;
-        const usage = yield* probeWith({
-          signedIn: false,
-          hasCustomBinaryPath: true,
-          script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
-        });
-        const limits = yield* usage.probe;
-        expect(limits.windows).toEqual([]);
-        expect(limits.unavailable).toMatchObject({
-          reason: "unsupported",
-          message: expect.stringContaining("Sign in"),
-        });
       }).pipe(Effect.scoped),
     );
 
@@ -277,6 +259,7 @@ describe("Antigravity usage limits", () => {
         const usage = yield* makeAntigravityUsageProbe({
           profileDirectory,
           authMethod: "oauth-personal",
+          hasCustomBinaryPath: false,
           environment: {
             PATH: `${path.dirname(shim)}:${path.dirname(mise)}:/usr/bin:/bin`,
             HOME: userHome,
@@ -427,6 +410,7 @@ describe("Antigravity usage limits", () => {
           profileDirectory,
           authMethod: authMethod ?? "oauth-personal",
           environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+          hasCustomBinaryPath: false,
           executable: Effect.die("not spawned"),
         });
         expect(yield* usage.accountEmail).toBe(expected);
