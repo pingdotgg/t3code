@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
+  resolveReportedProviderEnabled,
   type ScopedThreadRef,
   type ServerConfig,
   ThreadId,
@@ -136,16 +137,21 @@ export function createDiskCleanupCommand<R, E, ScratchError, TurnError, FamilyEr
         const project = yield* deps.openScratch.run(registry, { environmentId, input: {} });
         const config = registry.get(deps.configValueAtom(environmentId));
         // The machine's own defaults: the scratch project can override both, even to a looser mode.
-        const modelSelection = config
-          ? resolveNewThreadModelSelection({
-              defaultSelection: scheduledTaskDefaultModel(config, null),
-              fallbackSelection: config.settings.fallbackModelSelection,
-              providers: config.providers,
-              settings: config.settings,
-              projectId: project.id,
-              now: yield* Clock.currentTimeMillis,
-            }).selection
-          : null;
+        // The server still refuses a provider that is off for that project.
+        const providers = config?.providers.filter((provider) =>
+          resolveReportedProviderEnabled(config.settings, project.id, provider),
+        );
+        const modelSelection =
+          config && providers
+            ? resolveNewThreadModelSelection({
+                defaultSelection: scheduledTaskDefaultModel({ ...config, providers }, null),
+                fallbackSelection: config.settings.fallbackModelSelection,
+                providers: config.providers,
+                settings: config.settings,
+                projectId: project.id,
+                now: yield* Clock.currentTimeMillis,
+              }).selection
+            : null;
         if (!config || !modelSelection) {
           return yield* new DiskCleanupError(
             translatableMessage(msg("No model is available on this environment.")),

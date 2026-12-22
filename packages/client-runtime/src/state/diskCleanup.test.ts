@@ -33,6 +33,7 @@ import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2Test
 const environmentId = EnvironmentId.make("env");
 const input = { environmentId, creationSource: "web" } as const;
 const codex = ProviderInstanceId.make("codex");
+const claude = ProviderInstanceId.make("claudeAgent");
 const running = { latestRunId: RunId.make("run"), status: "running" } as const;
 const cleanup = (extra: Partial<OrchestrationV2ThreadShell>) => ({
   ...v2ThreadShell,
@@ -66,21 +67,19 @@ const setup = Effect.fn(function* (options: {
     settings: { ...DEFAULT_SERVER_SETTINGS, ...options.settings },
     providers: options.noModel
       ? []
-      : [
-          {
-            instanceId: codex,
-            driver: "codex",
-            enabled: true,
-            installed: true,
-            auth: { status: "authenticated" },
-            models: ["model", "scratch-model"].map((slug) => ({
-              slug,
-              isDefault: slug === "model",
-              isCustom: false,
-              capabilities: null,
-            })),
-          },
-        ],
+      : [codex, claude].map((instanceId) => ({
+          instanceId,
+          driver: instanceId,
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: ["model", "scratch-model"].map((slug) => ({
+            slug,
+            isDefault: slug === "model",
+            isCustom: false,
+            capabilities: null,
+          })),
+        })),
   } as unknown as ServerConfig;
   let randomCalls = 0;
   const runtime = Atom.runtime(
@@ -294,6 +293,21 @@ describe("createDiskCleanupCommand", () => {
       const { text } = launches[0]!.message;
       expect(text).toContain(JSON.stringify(["/busy", v2Project.workspaceRoot, "/watching"]));
       expect(text).not.toMatch(/\/archived|\/idle|\/listed/);
+    }),
+  );
+
+  it.effect("skips a provider that is off for threads without a project", () =>
+    Effect.gen(function* () {
+      const { launches, start } = yield* setup({
+        settings: {
+          defaultModelSelection: { instanceId: codex, model: "model" },
+          projectSettingsOverrides: {
+            [v2Project.id]: { providerInstances: { [codex]: { enabled: false } } },
+          },
+        },
+      });
+      yield* start;
+      expect(launches[0]!.modelSelection).toEqual({ instanceId: claude, model: "model" });
     }),
   );
 
