@@ -201,7 +201,7 @@ export function BotDetailsPanel(props: BotDetailsPanelProps) {
                 }
               />
 
-              <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:border-t group-has-[[data-thread-details-block]:not(:empty)]/details-items:border-border/60">
+              <div className="p-2 group-has-[[data-thread-details-block]>*]/details-items:border-t group-has-[[data-thread-details-block]>*]/details-items:border-border/60">
                 <ThreadDetailsControl
                   size="xs"
                   variant="ghost"
