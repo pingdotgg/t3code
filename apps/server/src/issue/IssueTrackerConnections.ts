@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
 import {
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
@@ -61,6 +62,7 @@ const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+  const sql = yield* SqlClient.SqlClient;
   // Account checks, credential writes, and removals run one at a time, so a removal cannot land
   // between a check and the write that relied on it.
   const accountLock = yield* Semaphore.make(1);
@@ -209,25 +211,40 @@ const make = Effect.gen(function* () {
   ) {
     const secretName = issueTrackerSecretName(api.kind, accountId);
     const previous = yield* secrets.get(secretName).pipe(Effect.catch(() => Effect.succeedNone));
-    yield* secrets
-      .remove(secretName)
-      .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
-    // Bindings to an account nobody is signed into would only produce errors in every listing.
-    yield* bindings.removeAccount({ tracker: api.kind, accountId }).pipe(
-      Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
-      Effect.tapCause((bindingCause) => {
-        if (Option.isNone(previous)) return Effect.void;
-        const restoreFailed = secretFailure(
-          api.kind,
-          "Could not clear project bindings or restore the credential. Reconnect this account.",
-        );
-        return secrets
-          .set(secretName, previous.value)
+    const clearFailed = secretFailure(api.kind, "The project bindings could not be cleared.");
+    // An unreadable credential cannot be written back, so it goes last, and a failed removal
+    // rolls the bindings back. Only a failed commit has a removed credential to restore.
+    yield* sql
+      .withTransaction(
+        // Bindings to an account nobody is signed into would only produce errors in every listing.
+        bindings
+          .removeAccount({ tracker: api.kind, accountId })
           .pipe(
-            Effect.mapError((error) => restoreFailed(new AggregateError([bindingCause, error]))),
-          );
-      }),
-    );
+            Effect.mapError(clearFailed),
+            Effect.andThen(
+              secrets
+                .remove(secretName)
+                .pipe(
+                  Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")),
+                ),
+            ),
+          ),
+      )
+      .pipe(
+        Effect.catchTags({
+          SqlError: (sqlError) => {
+            if (Option.isNone(previous)) return Effect.fail(clearFailed(sqlError));
+            const restoreFailed = secretFailure(
+              api.kind,
+              "Could not clear project bindings or restore the credential. Reconnect this account.",
+            );
+            return secrets.set(secretName, previous.value).pipe(
+              Effect.mapError((error) => restoreFailed(new AggregateError([sqlError, error]))),
+              Effect.andThen(Effect.fail(clearFailed(sqlError))),
+            );
+          },
+        }),
+      );
     if (accountId === null) {
       primaryDisconnectEpochs.set(api.kind, (primaryDisconnectEpochs.get(api.kind) ?? 0) + 1);
     }
