@@ -36,8 +36,10 @@ export function pastedSecretParts(text: string): ReadonlyArray<string | PastedSe
 }
 
 /** Display text where each saved key reads as its name. */
+export function pastedSecretPartsText(parts: ReturnType<typeof pastedSecretParts>): string {
+  return parts.map((part) => (typeof part === "string" ? part : part.name)).join("");
+}
+
 export function withPastedSecretNames(text: string): string {
-  return pastedSecretParts(text)
-    .map((part) => (typeof part === "string" ? part : part.name))
-    .join("");
+  return pastedSecretPartsText(pastedSecretParts(text));
 }

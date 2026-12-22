@@ -1010,6 +1010,7 @@ describe("MessagesTimeline work rows", () => {
   it("names a saved key in an answer without its file path or agent instruction", async () => {
     setup();
     const file = `/srv/t3/userdata/secrets/files/${"0123456789abcdef".repeat(2)}`;
+    const answer = `Use it_now:\n${pastedSecretReference("STAGING_KEY", file)} please`;
     await using screen = await renderTimeline(
       deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: [
@@ -1019,7 +1020,7 @@ describe("MessagesTimeline work rows", () => {
             questions: [{ id: "key", header: "Key", question: "Which staging key?", options: [] }],
             questionAnswer: {
               requestId: "question",
-              answers: { key: `Use ${pastedSecretReference("STAGING_KEY", file)}` },
+              answers: { key: answer },
               attachmentsByQuestionId: {},
               questionTextById: { key: "Which staging key?" },
             },
@@ -1032,8 +1033,18 @@ describe("MessagesTimeline work rows", () => {
     expect.soft(row.textContent).toContain("STAGING_KEY");
     expect.soft(row.textContent).not.toMatch(/secrets\/files|never print it/);
     await click(row);
-    await vi.waitFor(() => expect(screen.text()).toMatch(/Which staging key\?Use\s*STAGING_KEY/));
+    await vi.waitFor(() =>
+      expect(screen.text()).toMatch(/Which staging key\?Use it_now:\s*STAGING_KEY/),
+    );
     expect(screen.text()).not.toMatch(/secrets\/files|never print it/);
+
+    const paragraph = document.querySelector("[data-markdown-copy]")!.closest("p")!;
+    window.getSelection()!.selectAllChildren(paragraph);
+    const clipboardData = new DataTransfer();
+    paragraph.dispatchEvent(
+      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+    );
+    expect(clipboardData.getData("text/plain")).toBe(answer);
   });
 });
 

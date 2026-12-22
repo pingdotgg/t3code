@@ -32,9 +32,18 @@ import {
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
+import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+} from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -988,6 +997,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   );
 }
 
+// A copied key keeps its file reference. Other answers are plain text, which this would escape.
+function copyAnswerWithSecrets(event: ClipboardEvent<HTMLElement>) {
+  const selection = event.currentTarget.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed) return;
+  const chips = event.currentTarget.querySelectorAll("[data-markdown-copy]");
+  if (!Array.from(chips).some((chip) => selection.containsNode(chip, true))) return;
+  const payload = chatMarkdownClipboardPayload(selection);
+  if (!payload) return;
+  event.preventDefault();
+  event.clipboardData.setData("text/plain", payload.text);
+  event.clipboardData.setData("text/html", payload.html);
+}
+
 function QuestionAnswerHistory({
   answer,
   questions,
@@ -1014,6 +1036,7 @@ function QuestionAnswerHistory({
       hidden={hidden}
       className="ms-7.5 mt-2 space-y-2"
       onClick={stopRowToggle}
+      onCopy={copyAnswerWithSecrets}
       data-thread-find-text="true"
     >
       {entries.map((entry) => {

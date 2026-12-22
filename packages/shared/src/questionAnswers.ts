@@ -3,7 +3,7 @@ import type {
   UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
 import { composerContextProviderTextForDisplay } from "./composerContextReferences.ts";
-import { pastedSecretParts, withPastedSecretNames } from "./pastedSecretReferences.ts";
+import { pastedSecretParts, pastedSecretPartsText } from "./pastedSecretReferences.ts";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -99,12 +99,12 @@ export function questionAnswerEntries(
   return Array.from(ids, (id) => {
     const question = questions?.find((candidate) => candidate.id === id);
     const value = stripAttachmentPathLines(answer.answers[id], answer.attachmentsByQuestionId[id]);
-    const text = getQuestionAnswerText(value, question);
+    const parts = pastedSecretParts(getQuestionAnswerText(value, question));
     return {
       id,
       question: answer.questionTextById?.[id] || question?.question,
-      text: withPastedSecretNames(text),
-      parts: pastedSecretParts(text),
+      text: pastedSecretPartsText(parts),
+      parts,
       // Shown as translated copy, not as the answer's own text.
       noneSelected: Boolean(
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0,
