@@ -295,8 +295,8 @@ catalogs:
       specifier: 8.23.1
       version: 8.23.1
     plist:
-      specifier: 3.1.1
-      version: 3.1.1
+      specifier: 5.0.1
+      version: 5.0.1
     react:
       specifier: 19.3.0
       version: 19.3.0
@@ -3280,7 +3280,7 @@ importers:
         version: 1.64.1
       plist:
         specifier: 'catalog:'
-        version: 3.1.1
+        version: 5.0.1
       pngjs:
         specifier: 7.0.0
         version: 7.0.0
@@ -13845,6 +13845,10 @@ packages:
   plist@3.1.1:
     resolution: {integrity: sha512-ZIfcLJC+7E7FBFnDxm9MPmt7D+DidyQ26lewieO75AdhA2ayMtsJSES0iWzqJQbcVRSrTufQoy0DR94xHue0oA==}
     engines: {node: '>=10.4.0'}
+
+  plist@5.0.1:
+    resolution: {integrity: sha512-glEmKqNrWpLJAf7VSUxAUTCQ1eh3R4lm6uOYyiSx/eLSlzh+X/Zw59cJCB5IXVTb7AAr3QKNHo1RF+ZK58MdtA==}
+    engines: {node: '>=18'}
 
   pngjs@3.4.0:
     resolution: {integrity: sha512-NCrCHhWmnQklfH4MtJMRjZ2a8c80qXeMlQMv2uVp9ISJMTt562SbGd6n2oq0PaPgKm7Z6pL9E2UlLIhC+SHL3w==}
@@ -27242,6 +27246,11 @@ snapshots:
     dependencies:
       '@xmldom/xmldom': 0.9.12
       base64-js: 1.5.1
+      xmlbuilder: 15.1.1
+
+  plist@5.0.1:
+    dependencies:
+      '@xmldom/xmldom': 0.9.12
       xmlbuilder: 15.1.1
 
   pngjs@3.4.0: {}

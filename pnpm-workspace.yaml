@@ -92,7 +92,7 @@ catalog:
   pele: ^1.8.0
   # The relay deploy runs Alchemy migrations, whose Postgres executor needs the raw pg driver.
   pg: 8.23.1
-  plist: 3.1.1
+  plist: 5.0.1
   react: 19.3.0
   react-dom: 19.3.0
   tailwindcss: 4.3.3
