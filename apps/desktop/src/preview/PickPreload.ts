@@ -229,12 +229,12 @@ window.addEventListener("keydown", reportHumanKeyInput, true);
 const ASSISTIVE_FOCUS_POLL_MS = 100;
 // Screen readers focus each new document themselves, which activates it as its scripts autofocus.
 const ASSISTIVE_FOCUS_LOAD_MS = 1_000;
-// Long enough for a page to act on the activation after a short wait of its own.
+// Long enough for a page to act on a click or key after a short wait of its own.
 const ACTIVATION_KEEP_MS = 1_000;
 let assistiveFocusTimer: ReturnType<typeof setInterval> | undefined;
 let lastFocused: Element | null = null;
 let inputInFlight = false;
-let lastInputAt = 0;
+let lastInputAt = Number.NEGATIVE_INFINITY;
 let scriptOnStack = true;
 
 const markInput = (event: Event): void => {
@@ -254,10 +254,8 @@ const reportAssistiveFocus = (event: FocusEvent): void => {
   const moved = event.target !== lastFocused;
   lastFocused = document.activeElement;
   if (scriptOnStack || inputInFlight || !moved) return;
-  setTimeout(() => {
-    if (navigator.userActivation.isActive && performance.now() >= ASSISTIVE_FOCUS_LOAD_MS)
-      ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, true);
-  });
+  if (navigator.userActivation.isActive && performance.now() >= ASSISTIVE_FOCUS_LOAD_MS)
+    ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, true);
 };
 const ASSISTIVE_FOCUS_LISTENERS = [
   ["pointerdown", markInput],
@@ -279,19 +277,17 @@ ipcRenderer.on(ASSISTIVE_FOCUS_WATCH_CHANNEL, (_event, enabled: unknown) => {
     window.addEventListener(type, listener as EventListener, true);
   lastFocused = document.activeElement;
   let wasActivated = navigator.userActivation.isActive;
-  let activatedAt = performance.now();
-  let checkedAt = activatedAt;
+  let checkedAt = performance.now();
   assistiveFocusTimer = setInterval(() => {
     const focused = document.activeElement;
     const activated = navigator.userActivation.isActive;
     const now = performance.now();
     const hadInput = lastInputAt >= checkedAt;
     const moved = focused !== lastFocused || !wasActivated;
-    if (hadInput || (activated && !wasActivated)) activatedAt = now;
     lastFocused = focused;
     wasActivated = activated;
     checkedAt = now;
-    if (activated && now - activatedAt >= ACTIVATION_KEEP_MS) {
+    if (activated && now - lastInputAt >= ACTIVATION_KEEP_MS) {
       // Uses up the activation, so a screen reader entering the same element again shows as a new
       // one. Nothing opens: a text input has no picker. Documents that are not HTML throw.
       try {
