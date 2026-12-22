@@ -33,6 +33,7 @@ import {
   newChatMovesTriage,
   updateNewChat,
 } from "../../state/newChat.ts";
+import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -203,7 +204,8 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     dismissKeyboard();
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
-  const choose = async (project: EnvironmentProject) => {
+  const choose = async (picked: EnvironmentProject) => {
+    const project = readNewThreadProject(picked);
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();

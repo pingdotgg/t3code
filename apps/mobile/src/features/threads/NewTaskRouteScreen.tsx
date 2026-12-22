@@ -35,6 +35,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useProjects, useServerConfigs } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -338,7 +339,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     cancelPendingScratch();
     const request = new AbortController();
     pendingScratchRef.current = request;
-    void selectProject(project, request.signal).finally(() => {
+    void selectProject(readNewThreadProject(project), request.signal).finally(() => {
       if (pendingScratchRef.current === request) pendingScratchRef.current = null;
     });
   }
