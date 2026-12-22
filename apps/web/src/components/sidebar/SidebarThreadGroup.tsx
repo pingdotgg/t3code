@@ -1,9 +1,15 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  foldWorkingMembers,
   threadGroupPinnable,
+  threadGroupCollapseKey,
+  threadGroupCollapsed,
   threadGroupPullRequestCount,
   threadGroups,
+  toggleThreadGroupCollapse,
+  workingThreadGroupExpanded,
+  workingThreadGroupId,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   canSnooze,
@@ -12,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
+  isQuietlyWorkingThread,
   resolveThreadListRowStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -87,6 +94,8 @@ interface Outline {
   readonly active: boolean;
   readonly collapsed: boolean;
   readonly sharedWakeAt: string | null;
+  /** Members that are busy but need nothing, folded under the group's Working heading. */
+  readonly workingKeys: ReadonlySet<string>;
 }
 
 // Lower is more urgent. A status left out, like offline, leaves the heading its count.
@@ -131,17 +140,6 @@ export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowI
 /** The section a heading's row id lists in. */
 export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
 
-// Snoozed and Settled hold threads set aside, so their groups start collapsed.
-const startsCollapsed = (section: SidebarSection) => section === "snoozed" || section === "settled";
-
-// A saved key is a group toggled away from how its section starts. Pinned and Active cannot
-// list the same group together, so sharing the bare group id preserves the state across
-// pin/unpin and keeps existing saved entries working. Parked shelves keep section-scoped keys
-// so toggling there never collapses or expands the same group above the viewport.
-function collapseKey(section: SidebarSection, groupId: string) {
-  return startsCollapsed(section) ? `${section}:${groupId}` : groupId;
-}
-
 // One outline for each group in each section. `toggled` holds collapse keys.
 function sidebarOutlines(
   sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>,
@@ -172,17 +170,21 @@ function sidebarOutlines(
         partial:
           section === "settled" && (settledGroups.get(groupId)?.length ?? 0) > members.length,
         active: activeKey !== null && keys.includes(activeKey),
-        collapsed: toggled.has(collapseKey(section, groupId)) !== startsCollapsed(section),
+        collapsed: threadGroupCollapsed(section, groupId, toggled),
         sharedWakeAt:
           section === "snoozed" && members.every((t) => t.snoozedUntil === members[0]!.snoozedUntil)
             ? (members[0]!.snoozedUntil ?? null)
             : null,
+        workingKeys: new Set(keys.filter((_, index) => isQuietlyWorkingThread(members[index]!))),
       };
       for (const key of keys) result.set(key, outline);
     }
   }
   return result;
 }
+
+/** The row id of a group's Working heading, expanded or not. */
+export const workingSubgroupId = (outlineId: string) => `${outlineId}:working`;
 
 const COLLAPSED_GROUPS_KEY = "t3code:sidebar:collapsed-groups";
 const CollapsedGroupIds = Schema.Array(Schema.String);
@@ -210,8 +212,9 @@ export function useSidebarOutlines(input: {
     NO_COLLAPSED_GROUPS,
     CollapsedGroupIds,
   );
+  const toggled = new Set(stored);
   const toggleGroup = (section: SidebarSection, groupId: string) => {
-    const key = collapseKey(section, groupId);
+    const key = threadGroupCollapseKey(section, groupId);
     // The list can hide a group's threads, so ids it does not show stay saved. The cap bounds storage.
     setStored((ids) =>
       ids.includes(key)
@@ -221,11 +224,44 @@ export function useSidebarOutlines(input: {
   };
   const outlines = sidebarOutlines(
     input.sections,
-    new Set(stored),
+    toggled,
     routeKey,
     input.settledThreads,
     input.loadedThreads,
   );
+  // Interaction order follows the displayed rows: a group's block lists at its first member's
+  // place in partition order, so range selection and sweeps walk what the user sees. A collapsed
+  // group still shows the open thread's row, and a folded Working subgroup keeps its other rows
+  // out; an all-working group has no subgroup, so every member stays.
+  const keyOfThread = (thread: Thread) =>
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const listedThreadKeys = new Set(threadKeys);
+  const seenOutlines = new Set<Outline>();
+  const displayedOrderedThreadKeys: string[] = [];
+  for (const key of threadKeys) {
+    const outline = outlines.get(key);
+    if (outline === undefined) {
+      displayedOrderedThreadKeys.push(key);
+      continue;
+    }
+    if (seenOutlines.has(outline)) continue;
+    seenOutlines.add(outline);
+    if (outline.collapsed) {
+      if (routeKey !== null && outline.members.some((m) => keyOfThread(m) === routeKey))
+        displayedOrderedThreadKeys.push(routeKey);
+      continue;
+    }
+    const fold = foldWorkingMembers(outline.members, {
+      isWorking: (member) => outline.workingKeys.has(keyOfThread(member)),
+      expanded: workingThreadGroupExpanded(outline.section, outline.group.id, toggled),
+      selectedKey: routeKey,
+      keyOf: keyOfThread,
+    });
+    for (const member of fold.visible) {
+      const memberKey = keyOfThread(member);
+      if (listedThreadKeys.has(memberKey)) displayedOrderedThreadKeys.push(memberKey);
+    }
+  }
   return {
     /** By thread key. */
     outlines,
@@ -236,10 +272,12 @@ export function useSidebarOutlines(input: {
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
     toggleGroup,
-    // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
-    orderedThreadKeys: threadKeys.filter(
-      (key) => key === routeKey || !outlines.get(key)?.collapsed,
-    ),
+    /** The Working heading shares the group collapse state, under its own id. */
+    workingSubgroupExpanded: (section: SidebarSection, groupId: string) =>
+      workingThreadGroupExpanded(section, groupId, toggled),
+    toggleWorkingSubgroup: (section: SidebarSection, groupId: string) =>
+      setStored((ids) => toggleThreadGroupCollapse(ids, section, workingThreadGroupId(groupId))),
+    orderedThreadKeys: displayedOrderedThreadKeys,
   };
 }
 
@@ -336,13 +374,14 @@ export function SidebarThreadGroup(props: {
     const keys = new Set(
       members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id))),
     );
-    for (
-      let row = node.current?.nextElementSibling;
-      row instanceof HTMLElement && keys.has(row.dataset.threadItem ?? "");
-      row = row.nextElementSibling
-    ) {
+    for (let row = node.current?.nextElementSibling; row instanceof HTMLElement;) {
+      // The Working heading is part of the block too, but it lists as a row without a thread.
+      const inBlock =
+        keys.has(row.dataset.threadItem ?? "") || row.dataset.sidebarSubgroup !== undefined;
+      if (!inBlock) break;
       if (offset === null) row.style.removeProperty(SIDEBAR_GROUP_DRAG_OFFSET);
       else row.style.setProperty(SIDEBAR_GROUP_DRAG_OFFSET, `${offset}px`);
+      row = row.nextElementSibling;
     }
   }, [members, node, offset]);
   return (

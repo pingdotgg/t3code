@@ -16,6 +16,14 @@ function makeRow(id: string, environmentId: string, key: string | null, pinned: 
     createdAt: "2026-01-01T00:00:00.000Z",
     unsettledAt: "2026-01-01T00:00:00.000Z",
     pinnedAt: pinned ? "2026-01-01T00:00:00.000Z" : null,
+    runtime: null,
+    blockedOnThreadWait: false,
+    remoteWorking: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    latestRun: null,
   };
 }
 
@@ -133,6 +141,122 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
         ).toEqual(answer);
       }
     }
+  });
+
+  it("never steps across a group's Working heading", () => {
+    const group = { id: "g1", name: "Group" };
+    const member = (id: string, key: string, working: boolean): OrderRow => ({
+      ...makeRow(id, "env-w", key, true),
+      group,
+      runtime: { status: working ? "running" : "idle" } as OrderRow["runtime"],
+    });
+    // Stored order: two idle members, then a quietly working one the list folds last.
+    const rows = [member("i1", "a", false), member("i2", "b", false), member("w1", "c", true)];
+    const planner = createThreadMovePlanner({
+      ordered: rows,
+      section: "pinned",
+      reorderableEnvironmentIds: WRITABLE,
+      respectWorkingBoundaries: true,
+    });
+    // Within the rows above the heading a step still swaps visibly...
+    expect(planner("env-w:i1", "down")).not.toBeNull();
+    // ...but crossing the heading would only swap stored places the partition undoes.
+    expect(planner("env-w:i2", "down")).toBeNull();
+    expect(planner("env-w:w1", "up")).toBeNull();
+    const batch = computeThreadMoveAvailability({
+      ordered: rows,
+      section: "pinned",
+      reorderableEnvironmentIds: WRITABLE,
+      respectWorkingBoundaries: true,
+    });
+    expect(batch.get("env-w:i2")).toEqual({ canMoveUp: true, canMoveDown: false });
+    expect(batch.get("env-w:w1")).toEqual({ canMoveUp: false, canMoveDown: false });
+  });
+
+  it("steps to the nearest drawn neighbor when stored order interleaves segments", () => {
+    const group = { id: "g2", name: "Mixed" };
+    const member = (id: string, key: string, working: boolean): OrderRow => ({
+      ...makeRow(id, "env-w", key, true),
+      group,
+      runtime: { status: working ? "running" : "idle" } as OrderRow["runtime"],
+    });
+    // Stored idleA, working, idleB draws as idleA, idleB, then the Working heading.
+    const rows = [member("i1", "a", false), member("w1", "b", true), member("i2", "c", false)];
+    const planner = createThreadMovePlanner({
+      ordered: rows,
+      section: "pinned",
+      reorderableEnvironmentIds: WRITABLE,
+      respectWorkingBoundaries: true,
+    });
+    expect(planner("env-w:i1", "down")).not.toBeNull();
+    expect(planner("env-w:i2", "up")).not.toBeNull();
+    // The folded row has no drawn neighbor on either side within its segment.
+    expect(planner("env-w:w1", "up")).toBeNull();
+    expect(planner("env-w:w1", "down")).toBeNull();
+    const batch = computeThreadMoveAvailability({
+      ordered: rows,
+      section: "pinned",
+      reorderableEnvironmentIds: WRITABLE,
+      respectWorkingBoundaries: true,
+    });
+    expect(batch.get("env-w:i1")?.canMoveDown).toBe(true);
+    expect(batch.get("env-w:i2")?.canMoveUp).toBe(true);
+    expect(batch.get("env-w:w1")).toEqual({ canMoveUp: false, canMoveDown: false });
+  });
+
+  it("keeps plain stored-order steps for a flat sheet that draws no heading", () => {
+    const group = { id: "g3", name: "Flat" };
+    const member = (id: string, key: string, working: boolean): OrderRow => ({
+      ...makeRow(id, "env-w", key, true),
+      group,
+      runtime: { status: working ? "running" : "idle" } as OrderRow["runtime"],
+    });
+    const rows = [member("i1", "a", false), member("w1", "b", true), member("i2", "c", false)];
+    const planner = createThreadMovePlanner({
+      ordered: rows,
+      section: "pinned",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+    // No heading row is drawn, so the stored neighbor is the displayed neighbor.
+    expect(planner("env-w:i1", "down")).not.toBeNull();
+    expect(planner("env-w:w1", "up")).not.toBeNull();
+    expect(planner("env-w:w1", "down")).not.toBeNull();
+  });
+
+  it("resolves group edges from the displayed partition", () => {
+    const group = { id: "g4", name: "Partitioned" };
+    const member = (id: string, key: string, working: boolean, withGroup = true): OrderRow => ({
+      ...makeRow(id, "env-w", key, true),
+      ...(withGroup ? { group } : {}),
+      runtime: { status: working ? "running" : "idle" } as OrderRow["runtime"],
+    });
+    // Stored [X, W, I, Y] draws [X, I, Working, W, Y] with Working expanded.
+    const rows = [
+      member("x", "a", false, false),
+      member("w", "b", true),
+      member("i", "c", false),
+      member("y", "d", false, false),
+    ];
+    const planner = createThreadMovePlanner({
+      ordered: rows,
+      section: "pinned",
+      reorderableEnvironmentIds: WRITABLE,
+      respectWorkingBoundaries: true,
+    });
+    // Displayed inner edges cross the heading: no visible change.
+    expect(planner("env-w:i", "down")).toBeNull();
+    expect(planner("env-w:w", "up")).toBeNull();
+    // Displayed outer edges move the whole group, anchored on its stored leader.
+    expect(planner("env-w:w", "down")).not.toBeNull();
+    expect(planner("env-w:i", "up")).not.toBeNull();
+    const batch = computeThreadMoveAvailability({
+      ordered: rows,
+      section: "pinned",
+      reorderableEnvironmentIds: WRITABLE,
+      respectWorkingBoundaries: true,
+    });
+    expect(batch.get("env-w:i")).toEqual({ canMoveUp: true, canMoveDown: false });
+    expect(batch.get("env-w:w")).toEqual({ canMoveUp: false, canMoveDown: true });
   });
 
   it("locks every row while a pending reorder is in flight", () => {

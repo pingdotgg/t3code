@@ -1761,3 +1761,152 @@ describe("sidebar thread project name", () => {
       .toBeInTheDocument();
   });
 });
+
+describe("sidebar thread group working subgroup", () => {
+  it("folds a quietly working member away until its heading is opened", async () => {
+    using stack = new DisposableStack();
+    // The Working heading shares the group collapse state, under its own id.
+    const storageKey = "t3code:sidebar:collapsed-groups";
+    const previous = window.localStorage.getItem(storageKey);
+    stack.defer(() =>
+      previous === null
+        ? window.localStorage.removeItem(storageKey)
+        : window.localStorage.setItem(storageKey, previous),
+    );
+    window.localStorage.removeItem(storageKey);
+
+    const proj = project("t3code");
+    const group = { id: "working-group", name: "Swarm" };
+    const thread = (id: string, overrides: Record<string, unknown> = {}) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        group,
+        ...overrides,
+      });
+    const idle = thread("idle");
+    // Busy, but asking nothing: it belongs under the Working heading, not beside the idle one.
+    const running = thread("running", { runtime: { status: "running", activeRunId: null } });
+    // Busy and asking: it stays above the heading until answered.
+    const needsInput = thread("needs-input", { hasPendingUserInput: true });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([running, needsInput, idle]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[560px] w-80 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const row = (id: string) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-thread-item="${proj.environmentId}:${id}"]`,
+      );
+    const heading = () =>
+      screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-row="group:active:working-group:working"]',
+      );
+    await vi.waitFor(() => expect(row("idle")).not.toBeNull());
+    expect(heading()).not.toBeNull();
+    expect(heading()!.textContent).toContain("1");
+    expect(row("running")).toBeNull();
+    expect(row("needs-input")).not.toBeNull();
+
+    await userEvent.click(heading()!);
+    await vi.waitFor(() => expect(row("running")).not.toBeNull());
+    expect(JSON.parse(window.localStorage.getItem(storageKey)!)).toContain("working-group:working");
+  });
+
+  it("selects the displayed range across the Working heading", async () => {
+    using stack = new DisposableStack();
+    const storageKey = "t3code:sidebar:collapsed-groups";
+    const previous = window.localStorage.getItem(storageKey);
+    stack.defer(() => {
+      if (previous === null) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, previous);
+      useThreadSelectionStore.getState().clearSelection();
+    });
+    window.localStorage.removeItem(storageKey);
+    useThreadSelectionStore.getState().clearSelection();
+
+    const proj = project("t3code");
+    const group = { id: "range-group", name: "Range" };
+    const thread = (id: string, activeOrderKey: string, overrides: Record<string, unknown> = {}) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        group,
+        activeOrderKey,
+        ...overrides,
+      });
+    // Stored first, but the partition draws it last, below the Working heading.
+    const running = thread("running", "a", { runtime: { status: "running", activeRunId: null } });
+    const idleA = thread("idle-a", "b");
+    const idleB = thread("idle-b", "c");
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([running, idleA, idleB]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    // The range anchor is the open thread, so idle-a starts open.
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: { environmentId: proj.environmentId, threadId: idleA.id },
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[560px] w-80 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const subgroupHeading = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="group:active:range-group:working"]',
+    );
+    await vi.waitFor(() => expect(subgroupHeading).not.toBeNull());
+    await userEvent.click(subgroupHeading!);
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector(`[data-thread-item="${proj.environmentId}:running"]`),
+      ).not.toBeNull(),
+    );
+
+    await userEvent.click(screen.getByText("idle-a", { exact: true }));
+    await userEvent.keyboard("{Shift>}");
+    await userEvent.click(screen.getByText("running", { exact: true }));
+    await userEvent.keyboard("{/Shift}");
+    // The displayed range idle-a to running passes idle-b; the stored order would skip it.
+    const keyOf = (id: string) => `${proj.environmentId}:${id}`;
+    expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+      new Set([keyOf("idle-a"), keyOf("idle-b"), keyOf("running")]),
+    );
+  });
+});

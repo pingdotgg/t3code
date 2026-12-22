@@ -687,6 +687,677 @@ describe("Working shelf (beta)", () => {
         expect(listed.map(({ key }) => key)).toEqual(target.activeOrder);
       });
 
+      // A group whose members all fold lists its Working heading first; the drop must still
+      // resolve bounds to threads that hold order keys.
+      it("joins a group whose members all folded, bounding by threads", () => {
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-divider"),
+          heading("G"),
+          {
+            kind: "subgroup",
+            key: "group:active:G:working",
+            section: "active",
+            group: "G",
+            count: 2,
+          },
+          member("g1", "G"),
+          member("g2", "G"),
+          row("a", "active"),
+        ];
+        const target = resolveSidebarDropTarget(listed, "a", "g2")!;
+        expect(target.group).toBe("G");
+        // Bounds name threads, never the heading that lists first among them.
+        expect(target.bounds?.before).toBe("g1");
+        expect(target.bounds?.after).toBe("g2");
+        const plan = planSidebarThreadDrop({
+          activeKey: "a",
+          activeSection: "active",
+          target,
+          pinnedOrder: [],
+          activeOrder: ["g1", "g2", "a"],
+          pinnedKeysById: new Map(),
+          activeKeysById: new Map([
+            ["g1", "h"],
+            ["g2", "p"],
+            ["a", "q"],
+          ]),
+          reorderableKeys: new Set(["g1", "g2", "a"]),
+        });
+        expect(plan.kind).not.toBe("none");
+      });
+
+      // The stored leader can sit below the Working heading while an idle member draws first.
+      // Bounds and the heir read stored order, not the partition's drawn adjacency.
+      it("bounds a drop above a group by its stored leader, and heirs only from the leader", () => {
+        const pinnedMember = (
+          key: string,
+          group: string,
+          extra: Partial<Extract<SidebarListItem, { kind: "thread" }>> = {},
+        ): SidebarListItem => ({ kind: "thread", key, section: "pinned", group, ...extra });
+        const pinnedHeading = (
+          group: string,
+          extra: Partial<Extract<SidebarListItem, { kind: "group" }>> = {},
+        ): SidebarListItem => ({
+          kind: "group",
+          key: `heading:${group}`,
+          section: "pinned",
+          group,
+          ...extra,
+        });
+        const subgroup: SidebarListItem = {
+          kind: "subgroup",
+          key: "group:pinned:G:working",
+          section: "pinned",
+          group: "G",
+          count: 1,
+          collapsed: true,
+        };
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          { ...pinnedHeading("G", { leader: "w", successor: "n" }) },
+          // Drawn first, but stored second and keyless: the group sits at `w`, not here.
+          pinnedMember("n", "G"),
+          subgroup,
+          pinnedMember("w", "G"),
+          pinnedHeading("H"),
+          pinnedMember("m", "H"),
+          row("x", "pinned"),
+        ];
+        const keysById = new Map<string, string | null>([
+          ["w", "h"],
+          ["n", null],
+          ["m", "q"],
+          ["x", "t"],
+        ]);
+        // Dropping above the group bounds by the leader's key, so the drop is not rejected.
+        const above = resolveSidebarDropTarget(listed, "x", "n")!;
+        expect(above.bounds?.after).toBe("w");
+        const abovePlan = planSidebarThreadDrop({
+          activeKey: "x",
+          activeSection: "pinned",
+          target: above,
+          pinnedOrder: ["w", "n", "m", "x"],
+          activeOrder: [],
+          pinnedKeysById: keysById,
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(keysById.keys()),
+        });
+        expect(abovePlan.kind).toBe("reorder-pinned");
+        // Moving the drawn-first member out leaves the group at the leader: no heir.
+        expect(resolveSidebarDropTarget(listed, "n", "m")?.heir).toBeUndefined();
+        // Moving the leader out hands its place to its stored successor.
+        expect(resolveSidebarDropTarget(listed, "w", "m")?.heir).toBe("n");
+      });
+
+      it("bounds an internal reorder between working rows by their neighbor", () => {
+        const pinnedMember = (
+          key: string,
+          group: string,
+          extra: Partial<Extract<SidebarListItem, { kind: "thread" }>> = {},
+        ): SidebarListItem => ({ kind: "thread", key, section: "pinned", group, ...extra });
+        // H sits above G. w1 is G's stored leader (drawn below the heading), w2 drawn after it.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          { kind: "group", key: "heading:H", section: "pinned", group: "H" },
+          pinnedMember("m", "H"),
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "w1",
+            successor: "n",
+          },
+          { kind: "thread", key: "n", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 2,
+          },
+          pinnedMember("w1", "G", { working: true }),
+          pinnedMember("w2", "G", { working: true }),
+        ];
+        // Dropping w2 above w1 stays inside the group: the bound is w1, not the leader's row,
+        // and the lower bound is H's unit, so G keeps its place.
+        const target = resolveSidebarDropTarget(listed, "w2", "w1")!;
+        expect(target.bounds).toEqual({ before: "m", after: "w1" });
+        const plan = planSidebarThreadDrop({
+          activeKey: "w2",
+          activeSection: "pinned",
+          target,
+          pinnedOrder: ["m", "w1", "n", "w2"],
+          activeOrder: [],
+          pinnedKeysById: new Map([
+            ["m", "f"],
+            ["w1", "h"],
+            ["n", "p"],
+            ["w2", "t"],
+          ]),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(["m", "n", "w1", "w2"]),
+        });
+        expect(plan.kind).toBe("reorder-pinned");
+        if (plan.kind !== "reorder-pinned") return;
+        const w2Key = plan.assignments.find((assignment) => assignment.id === "w2")?.orderKey;
+        // Between H and the old leader: only the member moves, the group keeps its position.
+        expect(w2Key !== undefined && w2Key > "f" && w2Key < "h").toBe(true);
+        expect(plan.assignments.map((assignment) => assignment.id)).toEqual(["w2"]);
+      });
+
+      it("joins below a Working heading with compatible stored bounds", () => {
+        // Stored w=h, n=p: the idle member draws first but sorts after the leader.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          { kind: "group", key: "heading:H", section: "pinned", group: "H" },
+          { kind: "thread", key: "m", section: "pinned", group: "H" },
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "w",
+            successor: "n",
+          },
+          { kind: "thread", key: "n", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 1,
+          },
+          { kind: "thread", key: "w", section: "pinned", group: "G" },
+          { kind: "thread", key: "x", section: "pinned" },
+        ];
+        const target = resolveSidebarDropTarget(listed, "x", "w")!;
+        expect(target.group).toBe("G");
+        // The drawn row above the heading sorts after the leader, so bound by H's unit.
+        expect(target.bounds).toEqual({ before: "m", after: "w" });
+        const plan = planSidebarThreadDrop({
+          activeKey: "x",
+          activeSection: "pinned",
+          target,
+          pinnedOrder: ["m", "w", "n", "x"],
+          activeOrder: [],
+          pinnedKeysById: new Map([
+            ["m", "f"],
+            ["w", "h"],
+            ["n", "p"],
+            ["x", "t"],
+          ]),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(["m", "n", "w", "x"]),
+        });
+        expect(plan.kind).not.toBe("none");
+      });
+
+      it("heirs the stored successor when the leader moves above its own heading", () => {
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "n",
+            successor: "w1",
+          },
+          { kind: "thread", key: "n", section: "pinned", group: "G" },
+          { kind: "thread", key: "m", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 1,
+          },
+          { kind: "thread", key: "w1", section: "pinned", group: "G" },
+        ];
+        // Drawn next is m, but the stored successor is w1: it takes the leader's place.
+        expect(resolveSidebarDropTarget(listed, "n", "heading:G")?.heir).toBe("w1");
+      });
+
+      it("reorders within the working segment past a keyless member", () => {
+        // Stored w1=h, w2=t, n=null: n draws first but holds no key, and sorts last stored.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "w1",
+            successor: "w2",
+          },
+          { kind: "thread", key: "n", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 2,
+          },
+          { kind: "thread", key: "w1", section: "pinned", group: "G", working: true },
+          { kind: "thread", key: "w2", section: "pinned", group: "G", working: true },
+        ];
+        const target = resolveSidebarDropTarget(listed, "w2", "w1")!;
+        // The keyless member across the heading is not part of the drop's segment.
+        expect(target.above).toEqual([]);
+        const plan = planSidebarThreadDrop({
+          activeKey: "w2",
+          activeSection: "pinned",
+          target,
+          pinnedOrder: ["n", "w1", "w2"],
+          activeOrder: [],
+          pinnedKeysById: new Map([
+            ["w1", "h"],
+            ["w2", "t"],
+            ["n", null],
+          ]),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(["w1", "w2"]),
+        });
+        expect(plan.kind).toBe("reorder-pinned");
+        if (plan.kind !== "reorder-pinned") return;
+        const w2Key = plan.assignments.find((assignment) => assignment.id === "w2")?.orderKey;
+        expect(w2Key !== undefined && w2Key < "h").toBe(true);
+      });
+
+      it("bounds a member leaving above its group by the stored leader", () => {
+        const pinnedMember = (key: string, group: string): SidebarListItem => ({
+          kind: "thread",
+          key,
+          section: "pinned",
+          group,
+        });
+        // G's leader w draws below the heading; x is dragged out above the heading.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          { kind: "group", key: "heading:H", section: "pinned", group: "H" },
+          pinnedMember("m", "H"),
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "w",
+            successor: "n",
+          },
+          pinnedMember("n", "G"),
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 2,
+          },
+          pinnedMember("w", "G"),
+          pinnedMember("x", "G"),
+        ];
+        const target = resolveSidebarDropTarget(listed, "x", "heading:G")!;
+        expect(target.group).toBeNull();
+        // The group it leaves still bounds by its stored leader, not the drawn-first member.
+        expect(target.bounds).toEqual({ before: "m", after: "w" });
+        const plan = planSidebarThreadDrop({
+          activeKey: "x",
+          activeSection: "pinned",
+          target,
+          pinnedOrder: ["m", "n", "w", "x"],
+          activeOrder: [],
+          pinnedKeysById: new Map([
+            ["m", "f"],
+            ["n", "p"],
+            ["w", "h"],
+            ["x", "t"],
+          ]),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(["m", "n", "w", "x"]),
+        });
+        expect(plan.kind).toBe("reorder-pinned");
+        if (plan.kind !== "reorder-pinned") return;
+        const xKey = plan.assignments.find((assignment) => assignment.id === "x")?.orderKey;
+        // Above the group's leader, so the drop reads above G.
+        expect(xKey !== undefined && xKey > "f" && xKey < "h").toBe(true);
+      });
+
+      it("reorders within a keyless segment below the group's leader", () => {
+        // Stored w=h, x=t, n1=null, n2=null; only w works, so n1 and n2 draw before it.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "w",
+            successor: "x",
+          },
+          { kind: "thread", key: "x", section: "pinned", group: "G" },
+          { kind: "thread", key: "n1", section: "pinned", group: "G" },
+          { kind: "thread", key: "n2", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 1,
+          },
+          { kind: "thread", key: "w", section: "pinned", group: "G" },
+        ];
+        const target = resolveSidebarDropTarget(listed, "x", "n1")!;
+        // Only keyless n1 draws above the drop, so the target carries the leader to anchor it.
+        expect(target.above).toEqual(["n1"]);
+        expect(target.leader).toBe("w");
+        const plan = planSidebarThreadDrop({
+          activeKey: "x",
+          activeSection: "pinned",
+          target,
+          pinnedOrder: ["x", "n1", "n2", "w"],
+          activeOrder: [],
+          pinnedKeysById: new Map([
+            ["w", "h"],
+            ["x", "t"],
+            ["n1", null],
+            ["n2", null],
+          ]),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(["w", "x", "n1"]),
+        });
+        expect(plan.kind).toBe("reorder-pinned");
+        if (plan.kind !== "reorder-pinned") return;
+        const keys = new Map(plan.assignments.map(({ id, orderKey }) => [id, orderKey]));
+        // n1 then x materialize above w's key, so they draw the n.
+        const n1Key = keys.get("n1");
+        const xKey = keys.get("x");
+        expect(n1Key !== undefined && n1Key > "h").toBe(true);
+        expect(xKey !== undefined && n1Key !== undefined && xKey > n1Key).toBe(true);
+      });
+
+      it("bounds a drop on the Working heading by the first working row", () => {
+        // Stored n=h, w1=p, w2=t: n draws first, the working rows after the heading.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "n",
+            successor: "w1",
+          },
+          { kind: "thread", key: "n", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 2,
+          },
+          { kind: "thread", key: "w1", section: "pinned", group: "G", working: true },
+          { kind: "thread", key: "w2", section: "pinned", group: "G", working: true },
+        ];
+        const target = resolveSidebarDropTarget(listed, "w2", "group:pinned:G:working")!;
+        expect(target.bounds).toEqual({ before: "n", after: "w1" });
+        const plan = planSidebarThreadDrop({
+          activeKey: "w2",
+          activeSection: "pinned",
+          target,
+          pinnedOrder: ["n", "w1", "w2"],
+          activeOrder: [],
+          pinnedKeysById: new Map([
+            ["n", "h"],
+            ["w1", "p"],
+            ["w2", "t"],
+          ]),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(["n", "w1", "w2"]),
+        });
+        expect(plan.kind).toBe("reorder-pinned");
+        if (plan.kind !== "reorder-pinned") return;
+        const w2Key = plan.assignments.find((assignment) => assignment.id === "w2")?.orderKey;
+        // Between n and w1: the preview put w2 above w1, and the key agrees.
+        expect(w2Key !== undefined && w2Key > "h" && w2Key < "p").toBe(true);
+      });
+
+      it("keeps an idle-member reorder above Working unbounded", () => {
+        // n2 sorts after the working row w1; a reorder between idle rows must still commit.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "w1",
+            successor: "n1",
+          },
+          { kind: "thread", key: "n1", section: "pinned", group: "G" },
+          { kind: "thread", key: "n2", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 1,
+          },
+          { kind: "thread", key: "w1", section: "pinned", group: "G" },
+        ];
+        // Dragging n1 below n2 leaves the drop right above the heading.
+        const target = resolveSidebarDropTarget(listed, "n1", "n2")!;
+        expect(target.bounds).toEqual({ before: "n2", after: null });
+        expect(target.heir).toBeUndefined();
+        const plan = planSidebarThreadDrop({
+          activeKey: "n1",
+          activeSection: "pinned",
+          target,
+          // The order before the drag, so the no-op guard sees a real change.
+          pinnedOrder: ["n1", "n2", "w1"],
+          activeOrder: [],
+          pinnedKeysById: new Map([
+            ["n1", "q"],
+            ["n2", "r"],
+            ["w1", "p"],
+          ]),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(["n1", "n2", "w1"]),
+        });
+        expect(plan.kind).toBe("reorder-pinned");
+        if (plan.kind !== "reorder-pinned") return;
+        // Only the dragged row is written: no spurious heir write to n2.
+        expect(plan.assignments.map(({ id }) => id)).not.toContain("n2");
+      });
+
+      it("bounds a join from another group above Working by the first working row", () => {
+        // H's working x draws above G's heading; dropping it on idle n joins G below the heading.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          { kind: "group", key: "heading:H", section: "pinned", group: "H" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:H:working",
+            section: "pinned",
+            group: "H",
+            count: 1,
+          },
+          { kind: "thread", key: "x", section: "pinned", group: "H", working: true },
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "w1",
+            successor: "n",
+          },
+          { kind: "thread", key: "n", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 1,
+          },
+          { kind: "thread", key: "w1", section: "pinned", group: "G" },
+        ];
+        const target = resolveSidebarDropTarget(listed, "x", "n")!;
+        expect(target.group).toBe("G");
+        // x was drawn above the heading but belongs to H: it is not the idle segment's row.
+        expect(target.bounds?.after).toBe("w1");
+      });
+
+      it("keeps an idle entrant from another group unbounded above Working", () => {
+        // H's idle x joins G below the heading; the idle segment needs no upper bound.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          { kind: "group", key: "heading:H", section: "pinned", group: "H" },
+          { kind: "thread", key: "x", section: "pinned", group: "H" },
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "w",
+            successor: "n",
+          },
+          { kind: "thread", key: "n", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 1,
+          },
+          { kind: "thread", key: "w", section: "pinned", group: "G" },
+        ];
+        const target = resolveSidebarDropTarget(listed, "x", "n")!;
+        expect(target.group).toBe("G");
+        // Stored w=h, n=p: bounding by w would make the pair incompatible.
+        expect(target.bounds).toEqual({ before: "n", after: null });
+        const plan = planSidebarThreadDrop({
+          activeKey: "x",
+          activeSection: "pinned",
+          target,
+          pinnedOrder: ["x", "n", "w"],
+          activeOrder: [],
+          pinnedKeysById: new Map([
+            ["x", "f"],
+            ["n", "p"],
+            ["w", "h"],
+          ]),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(["x", "n", "w"]),
+        });
+        expect(plan.kind).not.toBe("none");
+      });
+
+      it("rejects a drop that the Working partition would immediately reverse", () => {
+        // Stored idle n=h, working w1=p, w2=t; expanded draws n, Working, w1, w2.
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+            leader: "n",
+            successor: "w1",
+          },
+          { kind: "thread", key: "n", section: "pinned", group: "G" },
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 2,
+          },
+          { kind: "thread", key: "w1", section: "pinned", group: "G", working: true },
+          { kind: "thread", key: "w2", section: "pinned", group: "G", working: true },
+        ];
+        // Dropping idle n onto working w1 would persist new keys yet draw the original order.
+        expect(resolveSidebarDropTarget(listed, "n", "w1")).toBeNull();
+        // A working row dropped above the heading over an idle row is likewise reversed.
+        expect(resolveSidebarDropTarget(listed, "w1", "n")).toBeNull();
+      });
+
+      it("never heirs a same-group thread from another section", () => {
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          {
+            kind: "group",
+            key: "heading:G",
+            section: "pinned",
+            group: "G",
+          },
+          { kind: "thread", key: "g1", section: "pinned", group: "G" },
+          marker("pinned-divider"),
+          row("a", "active"),
+          marker("snoozed-header"),
+          { kind: "thread", key: "g2", section: "snoozed", group: "G" },
+        ];
+        // The fallback stops at the section marker: `g2` keeps its snoozed place untouched.
+        // Without the section filter it would take `g1`'s key and wake into Pinned.
+        expect(resolveSidebarDropTarget(listed, "g1", "a")?.heir).toBeUndefined();
+      });
+
+      it("bounds a join below a Working heading by the group's outer unit", () => {
+        const pinnedMember = (key: string, group?: string): SidebarListItem => ({
+          kind: "thread",
+          key,
+          section: "pinned",
+          ...(group === undefined ? {} : { group }),
+        });
+        const listed: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          { kind: "group", key: "heading:G", section: "pinned", group: "G" },
+          pinnedMember("g1", "G"),
+          pinnedMember("g2", "G"),
+          {
+            kind: "subgroup",
+            key: "group:pinned:G:working",
+            section: "pinned",
+            group: "G",
+            count: 1,
+          },
+          pinnedMember("w1", "G"),
+          pinnedMember("x"),
+        ];
+        const target = resolveSidebarDropTarget(listed, "x", "w1")!;
+        expect(target.group).toBe("G");
+        // Nothing sits above the group, so the lower bound is the section start, not the drawn
+        // member across the heading, whose key can sort above the upper bound.
+        expect(target.bounds).toEqual({ before: null, after: "w1" });
+        const keysById = new Map<string, string | null>([
+          ["g1", "d"],
+          ["g2", "p"],
+          ["w1", "z"],
+          ["x", "t"],
+        ]);
+        const plan = planSidebarThreadDrop({
+          activeKey: "x",
+          activeSection: "pinned",
+          target,
+          pinnedOrder: ["g1", "g2", "w1", "x"],
+          activeOrder: [],
+          pinnedKeysById: keysById,
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(keysById.keys()),
+        });
+        expect(plan.kind).toBe("reorder-pinned");
+        if (plan.kind !== "reorder-pinned") return;
+        const xKey = plan.assignments.find((assignment) => assignment.id === "x")?.orderKey;
+        expect(xKey !== undefined && xKey < "z").toBe(true);
+        const sorted = [...keysById.entries()]
+          .map(([id, key]) => ({
+            id,
+            key: plan.assignments.find((assignment) => assignment.id === id)?.orderKey ?? key,
+          }))
+          .sort((left, right) => (left.key! < right.key! ? -1 : 1));
+        // The thread lands inside the group, which keeps its stored first and last members.
+        expect(sorted[0]!.id).toBe("g1");
+        expect(sorted.at(-1)!.id).toBe("w1");
+      });
+
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
         const collapsed = (open: string): readonly SidebarListItem[] => [
           marker("pinned-divider"),

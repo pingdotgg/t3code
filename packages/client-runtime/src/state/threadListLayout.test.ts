@@ -22,6 +22,7 @@ import {
   threadTitleActions,
   type ThreadListItem,
 } from "./threadList.ts";
+import { layoutThreadGroupSection } from "./threadListLayout.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
@@ -30,6 +31,87 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   now: Date.parse(NOW),
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
+
+it("folds a group's quietly working members under a Working heading", () => {
+  const group = { id: "group-working", name: "Swarm" };
+  const member = (id: string, overrides: Record<string, unknown> = {}) => ({
+    ...active!,
+    id: ThreadId.make(id),
+    group,
+    runtime: null,
+    latestRun: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    blockedOnThreadWait: false,
+    remoteWorking: false,
+    connectionPhase: undefined,
+    ...overrides,
+  });
+  const idle = member("idle");
+  const running = member("running", { runtime: { status: "running" } as never });
+  const input = {
+    groupIcons: new Map(),
+    threads: [running, idle],
+    section: "active" as const,
+    startIndex: 0,
+    toggledGroupKeys: undefined,
+    selectedThreadKey: null,
+  };
+  const folded = layoutThreadGroupSection(input);
+  expect(folded.threads.map((thread) => thread.id)).toEqual(["idle"]);
+  expect(
+    folded.headings.map(({ heading }) => [heading.key, heading.working, heading.count]),
+  ).toEqual([
+    ["group:active:group-working", undefined, 2],
+    ["group:active:group-working:working", true, 1],
+  ]);
+  // The terminal folded heading ends the group, so the idle row above keeps its rail.
+  expect([...folded.ends]).toEqual([]);
+  expect(folded.headings[1]!.heading.groupEnd).toBe(true);
+  const opened = layoutThreadGroupSection({
+    ...input,
+    toggledGroupKeys: new Set(["group-working:working"]),
+  });
+  expect(opened.threads.map((thread) => thread.id)).toEqual(["idle", "running"]);
+  // The open thread keeps its row under a folded heading, and the group's rail ends at it.
+  const selected = layoutThreadGroupSection({
+    ...input,
+    selectedThreadKey: `${running.environmentId}:${running.id}`,
+  });
+  expect(selected.threads.map((thread) => thread.id)).toEqual(["idle", "running"]);
+  expect([...selected.ends].map((thread) => thread.id)).toEqual(["running"]);
+});
+
+it("lists an all-working group without a nested heading", () => {
+  const group = { id: "group-all-working", name: "Solo" };
+  const member = (id: string) => ({
+    ...active!,
+    id: ThreadId.make(id),
+    group,
+    runtime: { status: "running" } as never,
+    latestRun: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    blockedOnThreadWait: false,
+    remoteWorking: false,
+    connectionPhase: undefined,
+  });
+  const folded = layoutThreadGroupSection({
+    groupIcons: new Map(),
+    threads: [member("one"), member("two")],
+    section: "active",
+    startIndex: 0,
+    toggledGroupKeys: undefined,
+    selectedThreadKey: null,
+  });
+  // The group heading already summarizes them, so nothing nests.
+  expect(folded.threads.map((thread) => thread.id)).toEqual(["one", "two"]);
+  expect(folded.headings.some(({ heading }) => heading.working === true)).toBe(false);
+});
 
 it("offers the matching pin action in the title menu only for eligible threads", () => {
   const thread = active!;

@@ -117,6 +117,15 @@ export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): Th
   return hasUnseenRunFailure(thread) ? status : "ready";
 }
 
+/**
+ * A thread that is busy but asks nothing of the user right now, so a group can fold it away
+ * under its Working heading and surface it when it finishes or needs an answer.
+ */
+export function isQuietlyWorkingThread(thread: ThreadListRowStatusInput): boolean {
+  const status = resolveThreadListRowStatus(thread);
+  return status === "working" || status === "preparing";
+}
+
 /** Whether a row steps back visually: it is busy, or it is read and has nothing new. */
 export function shouldRecedeThreadListRow(input: {
   readonly status: ThreadListStatus;

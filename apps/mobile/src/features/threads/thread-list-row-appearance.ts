@@ -21,6 +21,8 @@ export const THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE = {
 export const THREAD_LIST_GROUP_INSETS = {
   headingClassName: "pl-5",
   railClassName: "left-5",
+  /** The rail's left offset in px, for drawing that must not read a class string. */
+  railInset: 20,
   marginLeft: 0,
 };
 

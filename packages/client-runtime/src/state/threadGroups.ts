@@ -35,6 +35,45 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
 // Each block takes its highest member's position in the shelf order. With `groupsFirst`, the
 // blocks keep that order but list before every ungrouped thread. Pinned keeps the order of its
 // pins, and Settled the order it pages in, so neither asks for it.
+/**
+ * One group's members split for its Working heading: attention first, busy-but-quiet after.
+ * An all-working group has no heading. Callers draw `visible`, so every list's order matches.
+ */
+export function foldWorkingMembers<T>(
+  members: readonly T[],
+  input: {
+    readonly isWorking: (member: T) => boolean;
+    readonly expanded: boolean;
+    readonly selectedKey: string | null;
+    readonly keyOf: (member: T) => string;
+  },
+): {
+  readonly leading: readonly T[];
+  readonly working: readonly T[];
+  readonly hasHeading: boolean;
+  readonly rowsFollow: boolean;
+  readonly visible: readonly T[];
+} {
+  const leading = members.filter((member) => !input.isWorking(member));
+  const working = members.filter((member) => input.isWorking(member));
+  const hasHeading = working.length > 0 && leading.length > 0;
+  if (!hasHeading) {
+    return { leading, working, hasHeading, rowsFollow: false, visible: members };
+  }
+  const selectedWorking = working.find((member) => input.keyOf(member) === input.selectedKey);
+  return {
+    leading,
+    working,
+    hasHeading,
+    rowsFollow: input.expanded || selectedWorking !== undefined,
+    visible: input.expanded
+      ? [...leading, ...working]
+      : selectedWorking
+        ? [...leading, selectedWorking]
+        : leading,
+  };
+}
+
 export function adjacentGroupMembers<T extends Grouped>(
   threads: readonly T[],
   groupsFirst = false,
@@ -275,8 +314,20 @@ const threadGroupStartsCollapsed = (section: ThreadListSection) =>
 // list the same group together, so sharing the bare group id preserves the state across
 // pin/unpin. Parked shelves keep section-scoped keys so toggling there never collapses or
 // expands the same group above.
-function threadGroupCollapseKey(section: ThreadListSection, groupId: string) {
+export function threadGroupCollapseKey(section: ThreadListSection, groupId: string) {
   return threadGroupStartsCollapsed(section) ? `${section}:${groupId}` : groupId;
+}
+
+/** The id a group's Working heading toggles under, beside its group's own collapse state. */
+export const workingThreadGroupId = (groupId: string) => `${groupId}:working`;
+
+/** Whether a group's Working heading is open. It starts folded. */
+export function workingThreadGroupExpanded(
+  section: ThreadListSection,
+  groupId: string,
+  toggled: ReadonlySet<string> | undefined,
+): boolean {
+  return toggled?.has(threadGroupCollapseKey(section, workingThreadGroupId(groupId))) ?? false;
 }
 
 export function threadGroupCollapsed(

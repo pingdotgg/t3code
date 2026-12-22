@@ -7312,6 +7312,8 @@
   "0b27c2ea7684e0ce": [["project"], ", con errores"],
   "14f5d6a341385b4b": [["project"], ", terminado"],
   "330909a8f9f827e3": [["project"], ", en curso"],
+  "2ef2dc978b7dfdb1": "Muestra los hilos en curso del grupo.",
+  "d2e32f10fd7cc81e": "Oculta los hilos en curso del grupo.",
   "ef49c6f22f633457": "Fijados",
   "aeb972e11dbabcdc": "Otros entornos",
   "58781dc210c29b9b": "Fijar",

@@ -31,6 +31,14 @@ import { alert } from "../../ui/uikit.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { runThreadGroupHeadingAction, ungroupThreadGroup } from "./threadGroupActions.ts";
 import { chooseCustomSnooze } from "./threadListActions.ts";
+import {
+  CARD_CONTAINER_LAYOUT,
+  GROUP_RAIL_ANDROID_LIGHT_OPACITY,
+  GROUP_RAIL_OPACITY,
+  GROUP_RAIL_STROKE,
+  SIDEBAR_CARD_CONTAINER_LAYOUT,
+  ThreadGroupRail,
+} from "./ThreadListRow.tsx";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
@@ -148,6 +156,10 @@ export function ThreadGroupHeader(props: {
   const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
   const mutedColor = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
   const inactiveNameColor = flattenThemeColor(themeColorWithAlpha(titleColor, 0.25), mutedColor);
+  const railOpacity =
+    theme.appearance === "dark" || Platform.OS !== "android"
+      ? GROUP_RAIL_OPACITY
+      : GROUP_RAIL_ANDROID_LIGHT_OPACITY;
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -158,6 +170,74 @@ export function ThreadGroupHeader(props: {
   const customSnoozeTitle = m(msg({ context: "custom snooze time" })`Custom…`);
   // Resolved when the long-press menu opens, so the presets' times are current there.
   const shownSnoozePresets = useRef<ReturnType<typeof resolveThreadListSnoozePresets>>([]);
+
+  if (heading.working) {
+    // A group's Working heading folds busy members that need nothing: no menu, icon, or status.
+    return (
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          marginTop: 4,
+          paddingLeft: 20,
+          paddingRight: sidebarPane ? 12 : 4,
+        }}
+      >
+        {/* It bridges the group's rail to the rows below it, or ends it when nothing follows. */}
+        {heading.rowsFollow !== true && heading.groupEnd !== true ? null : (
+          <View
+            layout={{
+              position: "absolute",
+              left:
+                (sidebarPane
+                  ? SIDEBAR_CARD_CONTAINER_LAYOUT.paddingLeft
+                  : CARD_CONTAINER_LAYOUT.paddingLeft) + 6,
+              top: 0,
+              bottom: 0,
+              width: GROUP_RAIL_STROKE,
+            }}
+            style={{
+              background: titleColor,
+              opacity: heading.active ? railOpacity.active : railOpacity.idle,
+            }}
+          />
+        )}
+        {/* The terminal heading draws the same elbow a row does, so the rail ends at it. */}
+        {heading.groupEnd !== true ? null : (
+          <ThreadGroupRail end active={heading.active} sidebarPane={sidebarPane} theme={theme} />
+        )}
+        <Pressable onPress={props.onToggle} layout={GROUP_PRESSABLE_LAYOUT}>
+          <View layout={GROUP_CHEVRON_LAYOUT}>
+            <Icon
+              name={heading.collapsed ? "chevron.right" : "chevron.down"}
+              size={12}
+              color={mutedColor}
+            />
+          </View>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={inactiveNameColor}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={GROUP_TITLE_LAYOUT}
+          >
+            {m(msg("Working"))}
+          </Text>
+          <Text
+            fontSize={12}
+            color={mutedColor}
+            textAlign="center"
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={GROUP_COUNT_LAYOUT}
+          >
+            {countLabel}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
   const leadingEntries: ReadonlyArray<MenuEntry> = [
     ...(threadGroupPinnable(heading.section)
       ? [

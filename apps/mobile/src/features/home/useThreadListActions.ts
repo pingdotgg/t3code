@@ -287,7 +287,7 @@ export function useThreadListActions(): {
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
-    options?: { readonly skipActiveReorder?: boolean },
+    options?: { readonly skipActiveReorder?: boolean; readonly respectWorkingBoundaries?: boolean },
   ) => Promise<boolean>;
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -826,7 +826,7 @@ export function useThreadListActions(): {
   const moveThread = async (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
-    options?: { readonly skipActiveReorder?: boolean },
+    options?: { readonly skipActiveReorder?: boolean; readonly respectWorkingBoundaries?: boolean },
   ) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not move thread")))) return false;
     if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
@@ -887,7 +887,9 @@ export function useThreadListActions(): {
       now: new Date().toISOString(),
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
     });
+    const respectWorkingBoundaries = options?.respectWorkingBoundaries === true;
     const assignments = createThreadMovePlanner({
+      respectWorkingBoundaries,
       allThreads: shells,
       ordered,
       section,
@@ -919,6 +921,7 @@ export function useThreadListActions(): {
             movedId: scopedThreadKey(thread.environmentId, thread.id),
             direction,
             assignments,
+            respectWorkingBoundaries,
           }),
         );
     const reorder = section === "pinned" ? reorderPinnedMutation : reorderActiveMutation;

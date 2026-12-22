@@ -7472,6 +7472,8 @@
   "0b27c2ea7684e0ce": [["project"], ", fehlgeschlagen"],
   "14f5d6a341385b4b": [["project"], ", fertig"],
   "330909a8f9f827e3": [["project"], ", arbeitet"],
+  "2ef2dc978b7dfdb1": "Zeigt die arbeitenden Threads der Gruppe.",
+  "d2e32f10fd7cc81e": "Blendet die arbeitenden Threads der Gruppe aus.",
   "ef49c6f22f633457": "Angeheftet",
   "aeb972e11dbabcdc": "Andere Umgebungen",
   "58781dc210c29b9b": "Anheften",

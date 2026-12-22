@@ -3,6 +3,7 @@ import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
+import { isQuietlyWorkingThread } from "./threadStatus.ts";
 import {
   activeOrderKeyAt,
   activeSortKeys,
@@ -61,7 +62,32 @@ export type OrderRow = Pick<
 > &
   // A group member's move is dated, so it does not drag members created before it.
   Partial<Pick<EnvironmentThreadShell, "activeOrderAt">> &
-  Partial<Pick<EnvironmentThreadShell, "group">>;
+  Partial<Pick<EnvironmentThreadShell, "group">> &
+  // Status inputs, so a step can tell a group's Working segment from the rows above its heading.
+  Pick<
+    EnvironmentThreadShell,
+    | "runtime"
+    | "blockedOnThreadWait"
+    | "connectionPhase"
+    | "remoteWorking"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "pendingGuestMessageCount"
+    | "latestRun"
+  > &
+  Partial<Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "source">>;
+
+/** Whether a row sits below its group's Working heading. */
+function isQuietlyWorkingRow(row: OrderRow): boolean {
+  return isQuietlyWorkingThread({
+    ...row,
+    blockedOnThreadWait: row.blockedOnThreadWait ?? false,
+    remoteWorking: row.remoteWorking ?? false,
+    pendingSubagentRequest: row.pendingSubagentRequest ?? null,
+    pendingGuestMessageCount: row.pendingGuestMessageCount ?? 0,
+  });
+}
 
 /**
  * The list keeps a group's members together at its first member's place, so
@@ -72,6 +98,11 @@ function resolveStep(
   movedId: string,
   direction: ThreadMoveDestination,
   index = ordered.findIndex((row) => rowId(row) === movedId),
+  /**
+   * Whether the caller's list draws a Working heading. A flat list (the arrangement sheet) shows
+   * the group's stored order, so it steps plain; a list with the heading shows the partition.
+   */
+  respectWorkingBoundaries = false,
 ): { readonly movedId: string; readonly destination: ThreadMoveDestination } | null {
   if (typeof direction !== "string") return { movedId, destination: direction };
   if (index < 0) return null;
@@ -82,6 +113,61 @@ function resolveStep(
     return start;
   };
   const group = groupAt(index);
+  // Inside a group the list draws non-working members first, then working ones, each in stored
+  // relative order. Resolve steps from that displayed order: a same-segment neighbor gives a
+  // normal step, the other segment is a segment edge (no visible change), and no displayed
+  // neighbor is the group's outer edge, which moves the whole group.
+  if (group !== undefined && respectWorkingBoundaries) {
+    const blockStart = lead(index);
+    let blockEnd = index;
+    while (groupAt(blockEnd + 1) === group) blockEnd += 1;
+    const members: number[] = [];
+    for (let i = blockStart; i <= blockEnd; i += 1)
+      if (!isQuietlyWorkingRow(ordered[i]!)) members.push(i);
+    for (let i = blockStart; i <= blockEnd; i += 1)
+      if (isQuietlyWorkingRow(ordered[i]!)) members.push(i);
+    const pos = members.indexOf(index);
+    const neighbor = (step: 1 | -1) => members[pos + step];
+    const drawn = neighbor(direction === "up" ? -1 : 1);
+    if (
+      drawn !== undefined &&
+      isQuietlyWorkingRow(ordered[drawn]!) !== isQuietlyWorkingRow(ordered[index]!)
+    )
+      // The Working heading separates the two segments: a stored swap there changes nothing.
+      return null;
+    if (drawn !== undefined) {
+      if (direction === "up")
+        return drawn === index - 1
+          ? { movedId, destination: "up" }
+          : { movedId, destination: { targetId: rowId(ordered[drawn]!), placement: "before" } };
+      return drawn === index + 1
+        ? blockStart === index
+          ? { movedId: rowId(ordered[index + 1]!), destination: "up" }
+          : { movedId, destination: "down" }
+        : blockStart === index
+          ? {
+              movedId: rowId(ordered[drawn]!),
+              destination: { targetId: movedId, placement: "before" },
+            }
+          : { movedId, destination: { targetId: rowId(ordered[drawn]!), placement: "after" } };
+    }
+    // Outer group edge: the group keeps its stored leader as the placement anchor.
+    const leader = rowId(ordered[blockStart]!);
+    if (direction === "up") {
+      const above = lead(blockStart - 1);
+      if (blockStart === 0) return null;
+      const targetId = rowId(ordered[above]!);
+      return above === blockStart - 1
+        ? { movedId: leader, destination: "up" }
+        : { movedId: leader, destination: { targetId, placement: "before" } };
+    }
+    const next = ordered[blockEnd + 1];
+    if (next === undefined) return null;
+    return {
+      movedId: rowId(next),
+      destination: { targetId: leader, placement: "before" },
+    };
+  }
   if (direction === "up") {
     if (index === 0) return null;
     const above = group !== undefined && groupAt(index - 1) === group ? index - 1 : lead(index - 1);
@@ -152,6 +238,8 @@ export function createThreadMovePlanner(input: {
   readonly allThreads?: readonly OrderRow[];
   readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
+  /** Set when the caller's list draws a Working heading (see `resolveStep`). */
+  readonly respectWorkingBoundaries?: boolean;
 }) {
   const orderedIds = input.ordered.map(rowId);
   // Hidden rows keep their stored key: only stored keys can collide with a write.
@@ -170,7 +258,13 @@ export function createThreadMovePlanner(input: {
   );
   return (movedId: string, direction: ThreadMoveDestination) => {
     if (!writableIds.has(movedId)) return null;
-    const step = resolveStep(input.ordered, movedId, direction);
+    const step = resolveStep(
+      input.ordered,
+      movedId,
+      direction,
+      undefined,
+      input.respectWorkingBoundaries === true,
+    );
     if (step === null) return null;
     const nextIds = threadOrderAfterMove(orderedIds, step.movedId, step.destination);
     if (nextIds === null) return null;
@@ -201,6 +295,8 @@ export function computeThreadMoveAvailability(input: {
   readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pendingOrder?: PendingThreadOrder | null;
+  /** Set when the caller's list draws a Working heading (see `resolveStep`). */
+  readonly respectWorkingBoundaries?: boolean;
 }): Map<string, ThreadMoveAvailability> {
   const result = new Map<string, ThreadMoveAvailability>();
   if (input.pendingOrder != null) return result;
@@ -281,7 +377,13 @@ export function computeThreadMoveAvailability(input: {
       continue;
     }
     const available = (direction: "up" | "down"): boolean => {
-      const step = resolveStep(rows, movedId, direction, index);
+      const step = resolveStep(
+        rows,
+        movedId,
+        direction,
+        index,
+        input.respectWorkingBoundaries === true,
+      );
       if (!step) return false;
       const from = indexById.get(step.movedId)!;
       const to =
@@ -315,8 +417,16 @@ export function createPendingThreadOrder(input: {
   readonly movedId: string;
   readonly direction: ThreadMoveDestination;
   readonly assignments: readonly { readonly id: string; readonly orderKey: string }[];
+  /** Set when the caller's list draws a Working heading (see `resolveStep`). */
+  readonly respectWorkingBoundaries?: boolean;
 }): PendingThreadOrder {
-  const step = resolveStep(input.ordered, input.movedId, input.direction);
+  const step = resolveStep(
+    input.ordered,
+    input.movedId,
+    input.direction,
+    undefined,
+    input.respectWorkingBoundaries === true,
+  );
   const orderedIds =
     step && threadOrderAfterMove(input.ordered.map(rowId), step.movedId, step.destination);
   if (!orderedIds) throw new Error("Cannot begin an invalid thread move");

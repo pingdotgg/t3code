@@ -50,8 +50,13 @@ function groupDragOver(
   const start = items.indexOf(heading);
   let end = start + 1;
   let height = home.height;
-  for (let item = items[end]; item?.kind === "thread" && item.group === heading.group;) {
-    height = Math.max(height, (rects.get(item.key)?.bottom ?? home.bottom) - home.top);
+  // The Working heading lists inside the block too, so the walk follows the group, not threads.
+  for (
+    let item = items[end];
+    item !== undefined && item.kind !== "marker" && item.group === heading.group;
+  ) {
+    const rect = rects.get(sidebarListItemId(item));
+    if (rect) height = Math.max(height, rect.bottom - home.top);
     item = items[++end];
   }
   const up = collisionRect.top < home.top;
@@ -200,11 +205,11 @@ export function createSidebarSortingStrategy(input: {
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
     const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
     if (!target) return [];
-    // A heading drags its members with it.
+    // A heading drags its members with it, including the Working heading between them.
     const block: Row[] = [active];
     if (active.kind === "group") {
       for (const item of items.slice(activeIndex + 1)) {
-        if (item.kind !== "thread" || item.group !== active.group) break;
+        if (item.kind === "marker" || item.group !== active.group) break;
         block.push(item);
       }
     }

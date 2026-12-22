@@ -7278,6 +7278,8 @@
   "0b27c2ea7684e0ce": [["project"], ", falhou"],
   "14f5d6a341385b4b": [["project"], ", pronto"],
   "330909a8f9f827e3": [["project"], ", trabalhando"],
+  "2ef2dc978b7dfdb1": "Mostra os threads em andamento do grupo.",
+  "d2e32f10fd7cc81e": "Oculta os threads em andamento do grupo.",
   "ef49c6f22f633457": "Fixados",
   "aeb972e11dbabcdc": "Outros ambientes",
   "58781dc210c29b9b": "Fixar",

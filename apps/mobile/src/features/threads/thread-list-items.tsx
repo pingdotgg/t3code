@@ -806,6 +806,10 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
   const theme = useUniwindTheme();
+  const railOpacity =
+    useControlTheme().colorScheme === "dark"
+      ? { idle: 0.2, active: 0.4 }
+      : THREAD_LIST_GROUP_RAIL_LIGHT_OPACITY;
   const inactiveNameColor = flattenThemeColor(
     themeColorWithAlpha(
       theme[sidebarPane ? "--color-drawer-foreground" : "--color-foreground"],
@@ -818,6 +822,87 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
+  if (heading.working) {
+    // A group's Working heading folds busy members that need nothing: no menu, icon, or status.
+    return (
+      <View
+        className={cn(
+          "mt-1 flex-row items-center pr-1",
+          !sidebarPane && THREAD_LIST_GROUP_INSETS.headingClassName,
+        )}
+        style={{
+          marginLeft: THREAD_LIST_GROUP_INSETS.marginLeft,
+          ...(sidebarPane ? { paddingLeft: THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
+        }}
+      >
+        {/* It bridges the group's rail to the rows below it, or ends it when nothing follows. */}
+        {heading.rowsFollow !== true && heading.groupEnd !== true ? null : (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left:
+                (sidebarPane
+                  ? THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal
+                  : THREAD_LIST_GROUP_INSETS.railInset) + 6,
+              top: 0,
+              bottom: 0,
+              width: 1,
+              backgroundColor:
+                theme[sidebarPane ? "--color-drawer-foreground" : "--color-foreground"],
+              // The same opacities the member rail uses, so the segments read as one line.
+              opacity: heading.active ? railOpacity.active : railOpacity.idle,
+            }}
+          />
+        )}
+        {/* The terminal heading draws the same elbow a row does, so the rail ends at it. */}
+        {heading.groupEnd !== true ? null : (
+          <ThreadGroupRail end active={heading.active} sidebarPane={sidebarPane} />
+        )}
+        <Pressable
+          accessibilityHint={
+            heading.collapsed
+              ? gt`Shows the group's working threads.`
+              : gt`Hides the group's working threads.`
+          }
+          accessibilityLabel={[
+            gt`Working`,
+            gt`${plural(
+              { count: heading.count },
+              {
+                one: part`${{ shown: countLabel }} thread`,
+                other: part`${{ shown: countLabel }} threads`,
+              },
+            )}`,
+          ].join(", ")}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: !heading.collapsed }}
+          className="min-h-[44px] w-full flex-row items-center gap-2 pr-1 android:min-h-[48px]"
+          onPress={() => props.onToggle(heading)}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+        >
+          {/* As wide as a row's project icon, so the name starts where row titles do. */}
+          <View style={{ width: projectIconSize, alignItems: "flex-start" }}>
+            <SymbolView
+              name="chevron.down"
+              size={12}
+              tintColorClassName={mutedTint}
+              type="monochrome"
+              style={{ transform: [{ rotate: heading.collapsed ? "-90deg" : "0deg" }] }}
+            />
+          </View>
+          <Text
+            className="min-w-0 flex-1 text-sm font-t3-medium"
+            style={{ color: inactiveNameColor }}
+            numberOfLines={1}
+          >
+            {gt`Working`}
+          </Text>
+          <Text className={cn("text-sm tabular-nums", mutedText)}>{countLabel}</Text>
+        </Pressable>
+      </View>
+    );
+  }
   const menuActions: MenuAction[] = [
     ...(threadGroupPinnable(heading.section)
       ? [

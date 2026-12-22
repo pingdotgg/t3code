@@ -23,6 +23,8 @@ export const THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE = {
 export const THREAD_LIST_GROUP_INSETS = {
   headingClassName: "pl-3",
   railClassName: "left-3",
+  /** The rail's left offset in px, for drawing that must not read a class string. */
+  railInset: 12,
   // Match the inset around each Android row so the chevron stays above the rail.
   marginLeft: THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE.marginHorizontal,
 };

@@ -245,6 +245,7 @@ export function useThreadList(input: {
       ordered.length === 0
         ? []
         : computeThreadMoveAvailability({
+            respectWorkingBoundaries: true,
             allThreads: threads,
             section,
             pendingOrder: input.pendingOrder,

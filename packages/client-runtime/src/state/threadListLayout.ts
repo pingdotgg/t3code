@@ -10,11 +10,14 @@ import {
   threadGroupPullRequestCount,
   pinnedThreadsByGroup,
   threadGroupPinTargets,
+  workingThreadGroupExpanded,
+  foldWorkingMembers,
 } from "./threadGroups.ts";
+import { isQuietlyWorkingThread } from "./threadStatus.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
-  type ThreadGroup,
   sameThreadGroup,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
@@ -593,6 +596,12 @@ export interface ThreadListGroupHeading {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   /** `<environment id>:<thread id>` of the threads under the heading, also while collapsed. */
   readonly threadKeys: ReadonlyArray<string>;
+  /** A group's Working heading: it folds members that are busy but need nothing. */
+  readonly working?: true;
+  /** Rows list after this heading, so its rail bridges to them even while folded. */
+  readonly rowsFollow?: true;
+  /** The last row its group draws, where the rail ends when nothing follows. */
+  readonly groupEnd?: true;
 }
 
 export type ThreadGroupHeadingAction = "pin" | "settle" | "snooze" | "wake";
@@ -700,6 +709,9 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
   return (
     a.key === b.key &&
     sameThreadGroup(a.group, b.group) &&
+    a.working === b.working &&
+    a.rowsFollow === b.rowsFollow &&
+    a.groupEnd === b.groupEnd &&
     a.count === b.count &&
     a.partial === b.partial &&
     a.collapsed === b.collapsed &&
@@ -717,7 +729,7 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
  * theirs. A collapsed group still lists the selected thread. `loaded` is every loaded thread of
  * the shelf when `threads` shows part of it.
  */
-function layoutThreadGroupSection(input: {
+export function layoutThreadGroupSection(input: {
   readonly groupIcons: ReturnType<typeof threadGroupIcons>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
@@ -737,49 +749,84 @@ function layoutThreadGroupSection(input: {
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
   const outlines = threadGroupRows(threads, input.groupIcons);
   const shown: EnvironmentThreadShell[] = [];
-  const collapsedIds = new Set<string>();
   for (const thread of threads) {
-    const key = `${thread.environmentId}:${thread.id}`;
     const group = thread.group;
     if (!group) {
       shown.push(thread);
       continue;
     }
     const members = groups.get(group.id);
-    if (members) {
-      groups.delete(group.id);
-      const collapsed = threadGroupCollapsed(section, group.id, input.toggledGroupKeys);
-      if (collapsed) collapsedIds.add(group.id);
-      const wake = members[0]!.snoozedUntil ?? null;
-      const selected = members.find(
-        (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
-      );
-      const last = collapsed ? selected : members.at(-1);
-      if (last) ends.add(last);
-      if (selected) activeIds.add(group.id);
-      const icon = input.groupIcons.get(group.id);
+    // One block per group, listed at its first member's place.
+    if (!members) continue;
+    groups.delete(group.id);
+    const blockStart = shown.length;
+    const collapsed = threadGroupCollapsed(section, group.id, input.toggledGroupKeys);
+    const wake = members[0]!.snoozedUntil ?? null;
+    const selected = members.find(
+      (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
+    );
+    if (selected) activeIds.add(group.id);
+    const icon = input.groupIcons.get(group.id);
+    const shared = {
+      group: icon ? { ...group, icon } : group,
+      section,
+      partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
+      active: selected !== undefined,
+      environmentIds: [...new Set(members.map((member) => member.environmentId))].sort(),
+    };
+    headings.push({
+      index: input.startIndex + shown.length,
+      heading: {
+        ...shared,
+        key: `group:${section}:${group.id}`,
+        count: members.length,
+        collapsed,
+        dot: collapsed ? resolveProjectFolderDot(members) : null,
+        pullRequestCount: threadGroupPullRequestCount(members),
+        sharedWakeAt:
+          section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
+            ? wake
+            : null,
+        threadKeys: members.map((member) => `${member.environmentId}:${member.id}`),
+      },
+    });
+    if (collapsed) {
+      // A collapsed group still lists the selected thread.
+      if (selected) shown.push(selected);
+      ends.add(selected ?? members.at(-1)!);
+      continue;
+    }
+    // Members that are busy but need nothing fold under a Working heading, after the rest.
+    const expanded = workingThreadGroupExpanded(section, group.id, input.toggledGroupKeys);
+    const fold = foldWorkingMembers(members, {
+      isWorking: isQuietlyWorkingThread,
+      expanded,
+      selectedKey: input.selectedThreadKey,
+      keyOf: (member) => `${member.environmentId}:${member.id}`,
+    });
+    if (fold.hasHeading) {
       headings.push({
-        index: input.startIndex + shown.length,
+        index: input.startIndex + shown.length + fold.leading.length,
         heading: {
-          key: `group:${section}:${group.id}`,
-          group: icon ? { ...group, icon } : group,
-          section,
-          count: members.length,
-          partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
-          collapsed,
+          ...shared,
+          key: `group:${section}:${group.id}:working`,
+          working: true,
+          count: fold.working.length,
+          collapsed: !expanded,
           active: selected !== undefined,
-          dot: collapsed ? resolveProjectFolderDot(members) : null,
-          pullRequestCount: threadGroupPullRequestCount(members),
-          sharedWakeAt:
-            section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
-              ? wake
-              : null,
-          environmentIds: [...new Set(members.map((member) => member.environmentId))].sort(),
-          threadKeys: members.map((member) => `${member.environmentId}:${member.id}`),
+          dot: null,
+          pullRequestCount: 0,
+          sharedWakeAt: null,
+          threadKeys: fold.working.map((member) => `${member.environmentId}:${member.id}`),
+          ...(fold.rowsFollow ? { rowsFollow: true as const } : { groupEnd: true as const }),
         },
       });
     }
-    if (!collapsedIds.has(group.id) || key === input.selectedThreadKey) shown.push(thread);
+    shown.push(...fold.visible);
+    // Only this block's own row ends the group: a folded heading with nothing drawn after it
+    // is the terminal row, so the preceding member keeps its rail continuous.
+    const last = shown.length > blockStart ? shown.at(-1) : undefined;
+    if (last && !(fold.hasHeading && !fold.rowsFollow)) ends.add(last);
   }
   return { threads: shown, outlines, headings, ends, activeIds };
 }

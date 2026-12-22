@@ -117,7 +117,7 @@ const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
 const TITLE_INSET = PROJECT_ICON_SIZE + 8;
 
-const CARD_CONTAINER_LAYOUT = {
+export const CARD_CONTAINER_LAYOUT = {
   paddingLeft: 20,
   paddingRight: 20,
   paddingTop: 10,
@@ -137,7 +137,7 @@ const SLIM_CONTAINER_LAYOUT = {
 // from the column edges with 12 pt of their own padding, and no dividers.
 const SIDEBAR_ROW_RADIUS = Platform.OS === "android" ? 20 : 12;
 const SIDEBAR_ROW_LAYOUT = { marginLeft: 8, marginRight: 8 } as const;
-const SIDEBAR_CARD_CONTAINER_LAYOUT = {
+export const SIDEBAR_CARD_CONTAINER_LAYOUT = {
   ...CARD_CONTAINER_LAYOUT,
   paddingLeft: 12,
   paddingRight: 12,
@@ -156,7 +156,7 @@ const SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT = {
 const GROUP_CONTENT_LAYOUT = { paddingLeft: TITLE_INSET } as const;
 const GROUP_RAIL_ELBOW_WIDTH = 8;
 const GROUP_RAIL_RADIUS = 4;
-const GROUP_RAIL_STROKE = 1;
+export const GROUP_RAIL_STROKE = 1;
 const GROUP_RAIL_SCREEN_LAYOUT = {
   position: "absolute" as const,
   left: CARD_CONTAINER_LAYOUT.paddingLeft + 6,
@@ -1224,10 +1224,10 @@ function defaultThreadCard(
   );
 }
 
-const GROUP_RAIL_OPACITY = { idle: 0.2, active: 0.4 } as const;
-const GROUP_RAIL_ANDROID_LIGHT_OPACITY = { idle: 0.3, active: 0.5 } as const;
+export const GROUP_RAIL_OPACITY = { idle: 0.2, active: 0.4 } as const;
+export const GROUP_RAIL_ANDROID_LIGHT_OPACITY = { idle: 0.3, active: 0.5 } as const;
 
-function ThreadGroupRail(props: {
+export function ThreadGroupRail(props: {
   readonly end: boolean;
   readonly active: boolean;
   readonly sidebarPane: boolean;
@@ -1380,10 +1380,10 @@ function ThreadListRowView(props: ThreadRowData) {
         void Actions.setThreadAutoSettle(thread, false);
         return;
       case "move-up":
-        void Actions.moveThread(thread, "up");
+        void Actions.moveThread(thread, "up", { respectWorkingBoundaries: true });
         return;
       case "move-down":
-        void Actions.moveThread(thread, "down");
+        void Actions.moveThread(thread, "down", { respectWorkingBoundaries: true });
         return;
       case "arrange":
         navigation.push("ThreadArrangement", undefined);

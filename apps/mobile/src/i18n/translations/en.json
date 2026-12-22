@@ -6824,6 +6824,8 @@
   "0b27c2ea7684e0ce": [["project"], ", failed"],
   "14f5d6a341385b4b": [["project"], ", done"],
   "330909a8f9f827e3": [["project"], ", working"],
+  "2ef2dc978b7dfdb1": "Shows the group's working threads.",
+  "d2e32f10fd7cc81e": "Hides the group's working threads.",
   "ef49c6f22f633457": "Pinned",
   "aeb972e11dbabcdc": "Other environments",
   "58781dc210c29b9b": "Pin",

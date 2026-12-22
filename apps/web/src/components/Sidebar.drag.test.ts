@@ -42,11 +42,13 @@ function layout(
     const height =
       item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
         ? 36 * scale
-        : item.kind === "thread"
-          ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-          : boundary
-            ? 24 * scale
-            : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
+        : item.kind === "subgroup"
+          ? 32 * scale
+          : item.kind === "thread"
+            ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
+            : boundary
+              ? 24 * scale
+              : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
     const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
     top += height + (boundary || height === 0 ? 0 : 1);
     return rect;

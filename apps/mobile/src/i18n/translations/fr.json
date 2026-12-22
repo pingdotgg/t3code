@@ -7336,6 +7336,8 @@
   "0b27c2ea7684e0ce": [["project"], ", en échec"],
   "14f5d6a341385b4b": [["project"], ", terminé"],
   "330909a8f9f827e3": [["project"], ", en cours"],
+  "2ef2dc978b7dfdb1": "Affiche les conversations en cours du groupe.",
+  "d2e32f10fd7cc81e": "Masque les conversations en cours du groupe.",
   "ef49c6f22f633457": "Épinglés",
   "aeb972e11dbabcdc": "Autres environnements",
   "58781dc210c29b9b": "Épingler",

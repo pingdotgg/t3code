@@ -1328,15 +1328,39 @@ describe("Working section beta", () => {
       assistantMessageId: null,
     });
     const phases = [
-      { runtime: running, latestRun: run("running") },
-      { runtime: running, latestRun: run("running"), hasPendingApprovals: true },
-      { runtime: running, latestRun: run("running") },
-      { runtime: null, latestRun: run("completed") },
+      // A busy member that needs nothing folds under the group's Working heading; one that
+      // asks for an approval stays listed among the members that matter.
+      {
+        input: { runtime: running, latestRun: run("running") },
+        ids: ["origin", "remote", "newer", "older"],
+        working: true,
+      },
+      {
+        input: { runtime: running, latestRun: run("running"), hasPendingApprovals: true },
+        ids: ["origin", "child", "remote", "newer", "older"],
+        working: false,
+      },
+      {
+        input: { runtime: running, latestRun: run("running") },
+        ids: ["origin", "remote", "newer", "older"],
+        working: true,
+      },
+      {
+        input: { runtime: null, latestRun: run("completed") },
+        ids: ["origin", "child", "remote", "newer", "older"],
+        working: false,
+      },
     ];
     for (const phase of phases) {
-      const layout = build({ threads: [older, { ...child, ...phase }, newer, remote, origin] });
+      const layout = build({
+        threads: [older, { ...child, ...phase.input }, newer, remote, origin],
+      });
       expect(layout.workingCount).toBe(0);
-      expect(ids(layout)).toEqual(["origin", "child", "remote", "newer", "older"]);
+      expect(ids(layout)).toEqual(phase.ids);
+      // A busy member that needs nothing folds under the group's Working heading.
+      expect(layout.groupHeadings?.some(({ heading }) => heading.working === true) ?? false).toBe(
+        phase.working,
+      );
     }
     const listed = build({
       threads: [older, child, newer, remote, origin, member("latest", NOW)],
