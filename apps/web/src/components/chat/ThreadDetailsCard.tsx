@@ -27,6 +27,7 @@ export function ThreadDetailsCard({
   handle,
   contentKey,
   onContextMenu,
+  below,
   children,
 }: {
   threadRef: ScopedThreadRef;
@@ -35,6 +36,8 @@ export function ThreadDetailsCard({
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
+  /** A second card pinned to the bottom of the column; it may render nothing. */
+  below?: ReactNode;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
   const gt = useGT();
@@ -75,6 +78,7 @@ export function ThreadDetailsCard({
     panels.setThreadPanelOpen(threadRef, "inline", true);
   }, [mode, popoverOpen, threadRef]);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
+  const [belowElement, setBelowElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
   // Re-measures when the density or measurement key changes, so each density's
   // height is measured once it renders.
@@ -104,14 +108,16 @@ export function ThreadDetailsCard({
         measureDetailsCard?.({
           threadRef: { environmentId, threadId },
           width: cardWidth,
-          fullContentHeight: next,
+          // The card below reaches the canvas bottom, so previews must clear the whole column.
+          fullContentHeight: belowElement?.offsetHeight ? Number.POSITIVE_INFINITY : next,
         });
       }
     };
     measure();
-    return observeResize(element, measure);
+    return observeResize(belowElement ? [element, belowElement] : [element], measure);
   }, [
     contentElement,
+    belowElement,
     density,
     measurementKey,
     cardWidth,
@@ -122,7 +128,7 @@ export function ThreadDetailsCard({
   const card = (
     <div
       className={cn(
-        "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
+        "dropdown-glass pointer-events-auto isolate contain-paint grid max-h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
@@ -135,6 +141,17 @@ export function ThreadDetailsCard({
       </ScrollArea>
     </div>
   );
+  const belowCard = below ? (
+    <div
+      ref={setBelowElement}
+      className={cn(
+        "pointer-events-auto flex shrink-0 flex-col empty:hidden",
+        mode === "inline" ? "max-h-1/2" : "max-h-[40dvh]",
+      )}
+    >
+      {below}
+    </div>
+  ) : null;
   return (
     <Popover
       handle={handle}
@@ -170,7 +187,7 @@ export function ThreadDetailsCard({
           data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
           // Skip the return transition to avoid overlapping the rising preview.
           className={cn(
-            "absolute z-20",
+            "pointer-events-none absolute z-20 flex flex-col justify-between gap-3",
             topInset > 0 && "transition-[top] duration-150 ease-out motion-reduce:transition-none",
           )}
           style={{
@@ -178,11 +195,13 @@ export function ThreadDetailsCard({
             top: placement.y,
             width: placement.width,
             maxHeight: height,
+            height: below ? height : undefined,
           }}
           data-density={density}
           data-thread-details-panel="inline"
         >
           {card}
+          {belowCard}
         </aside>
       ) : null}
       {/* Rendered in both modes: base-ui keeps a popup that unmounts mid-open
@@ -207,8 +226,13 @@ export function ThreadDetailsCard({
         padding="none"
       >
         {mode === "popover" ? (
-          <div data-density={density} data-thread-details-panel="popover">
+          <div
+            className="flex max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))] flex-col gap-3"
+            data-density={density}
+            data-thread-details-panel="popover"
+          >
             {card}
+            {belowCard}
           </div>
         ) : null}
       </PopoverPopup>
