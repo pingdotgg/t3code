@@ -678,7 +678,7 @@ const surfaceCopyTarget = (
       threadId: props.threadId,
       cwd: props.cwd,
       diffSelection:
-        surface.kind === "diff" ? keptDiffSelection(props.threadId || props.cwd) : null,
+        surface.kind === "diff" ? keptDiffSelection(props.environmentId, props.threadId) : null,
     },
     m,
   );

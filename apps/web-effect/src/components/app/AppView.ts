@@ -128,7 +128,8 @@ const panelCopyOf = (
       environmentId: thread.environmentId,
       threadId: thread.threadId,
       cwd,
-      diffSelection: surface.kind === "diff" ? keptDiffSelection(thread.threadId || cwd) : null,
+      diffSelection:
+        surface.kind === "diff" ? keptDiffSelection(thread.environmentId, thread.threadId) : null,
     },
     m,
   );

@@ -1,11 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { M } from "gt-i18n";
 
 import { panelCopyTarget, type PanelCopy } from "../../lib/copyReference.ts";
 import { storedJson } from "../../lib/storage.ts";
-import { type DiffSelection, isTurnScope, storedDiffSelection } from "./diffSelection.ts";
+import { type DiffSelection, isTurnScope, readDiffSelection } from "./diffSelection.ts";
 import { rightPanelStorageKey } from "./panelFront.ts";
 import { PanelSurface } from "./panelSurface.ts";
 
@@ -22,7 +22,7 @@ export const panelSurfaceCopy = (
     readonly environmentId: EnvironmentId;
     readonly threadId: string;
     readonly cwd: string;
-    /** The Diff tab's kept selection (`storedDiffSelection`), for a diff tab. */
+    /** The Diff tab's kept selection (`readDiffSelection`), for a diff tab. */
     readonly diffSelection?: Pick<DiffSelection, "scope" | "file"> | null | undefined;
   },
   m: M,
@@ -79,9 +79,9 @@ const SavedPanel = Schema.Struct({
   activeId: Schema.String,
 });
 
-/** The Diff tab's kept selection for a thread (`threadId`, or its folder without one). */
-export const keptDiffSelection = (threadKey: string) =>
-  Option.getOrNull(storedDiffSelection(threadKey).read());
+/** The Diff tab's kept selection for a thread; none for a folder without one. */
+export const keptDiffSelection = (environmentId: EnvironmentId, threadId: string) =>
+  threadId === "" ? null : readDiffSelection({ environmentId, threadId: ThreadId.make(threadId) });
 
 /** The tab in front of a thread's right panel, as DiffView last saved it. */
 export const rightPanelFrontSurface = (threadId: string): PanelSurface | null =>

@@ -2,15 +2,17 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
+import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { makePlayApp } from "../testkit/PlayApp.ts";
 import type { ReviewOptions } from "../testkit/server/Review.ts";
 
@@ -53,10 +55,12 @@ const diffApp = (
   review: ReviewOptions,
   url = "/local/thread-1",
   threadTimelines: Record<string, unknown> = timelines,
+  local: Readonly<Record<string, string>> = {},
 ) =>
   Layer.mergeAll(
     makePlayApp({
       url,
+      storage: { local },
       primary: {
         shell: {
           threads: [
@@ -247,4 +251,58 @@ it.effect("an edit's Open diff shows only that edit, named relative to the works
       }),
     ),
   ),
+);
+
+const DIFF_STORE_KEY = "t3code:diff-panel-state:v1";
+const decodeSaved = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+const threadKey = "local:thread-1";
+
+it.effect(
+  "the Diff opens on the scope apps/web saved for the thread, and a new pick is saved where apps/web reads it",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openDiff;
+      yield* play.expect(scope("Uncommitted")).toExist();
+      yield* play.expect(region("src/math.ts")).toExist();
+
+      yield* play.click(scope("Uncommitted"));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Commits" }));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: /^Add usage view/ }));
+      yield* play.expect(scope("Add usage view")).toExist();
+      const saved = (yield* storedLocally).local?.[DIFF_STORE_KEY] ?? "";
+      assert.deepStrictEqual(yield* decodeSaved(saved), {
+        state: {
+          byThreadKey: {
+            [threadKey]: { kind: "commit", sha: "abc1234", baseRef: "origin/release" },
+          },
+          defaultScope: "branch",
+          branchBaseRefByThreadKey: { [threadKey]: "origin/release" },
+          gitRepositoryPathByThreadKey: {},
+        },
+        version: 2,
+      });
+    }).pipe(
+      Effect.provide(
+        diffApp(
+          {
+            workingTree: { files: [{ path: "src/math.ts", hunks: hunk("clamp") }] },
+            commits: [{ sha: "abc1234", subject: "Add usage view", files: [] }],
+          },
+          "/local/thread-1",
+          timelines,
+          {
+            // As apps/web's diffPanelStore saves it (version 2).
+            [DIFF_STORE_KEY]: JSON.stringify({
+              state: {
+                byThreadKey: { [threadKey]: { kind: "unstaged" } },
+                defaultScope: "branch",
+                branchBaseRefByThreadKey: { [threadKey]: "origin/release" },
+                gitRepositoryPathByThreadKey: {},
+              },
+              version: 2,
+            }),
+          },
+        ),
+      ),
+    ),
 );

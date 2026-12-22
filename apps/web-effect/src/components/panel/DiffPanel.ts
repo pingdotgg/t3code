@@ -128,8 +128,8 @@ import {
   readDiffDefaultScope,
   readDiffSelection,
   RUN_SCOPE_PREFIX,
-  storedDiffDefaultScope,
-  storedDiffSelection,
+  SaveDiffDefaultScope,
+  SaveDiffSelection,
 } from "./diffSelection.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
 import {
@@ -1049,21 +1049,36 @@ const commitsArgs = (
 });
 
 // apps/web keeps a thread's diff selection across sessions, and its folds and scroll per tab.
-const storedSelection = (props: DiffPanelProps) => storedDiffSelection(threadKey(props));
+// A folder's Diff, with no thread, keeps none.
 const persistSelection = (
   props: DiffPanelProps,
-  selection: Pick<DiffPanelModel, "scope" | "baseOverride" | "repository" | "gitRepositoryPath"> &
+  selection: Pick<
+    DiffPanelModel,
+    "scope" | "baseOverride" | "repository" | "gitRepositoryPath" | "turns"
+  > &
     Partial<Pick<DiffPanelModel, "treeSelected">>,
 ) =>
-  storedSelection(props).save({
-    scope: selection.scope,
-    baseRef: selection.baseOverride,
-    repository: selection.repository,
-    gitRepository: selection.gitRepositoryPath,
-    ...(isTurnScope(selection.scope) && selection.treeSelected != null
-      ? { file: selection.treeSelected }
-      : {}),
-  });
+  props.threadId.length === 0
+    ? []
+    : [
+        SaveDiffSelection.make({
+          environmentId: props.environmentId,
+          threadId: ThreadId.make(props.threadId),
+          scope: selection.scope,
+          baseRef: selection.baseOverride,
+          repository: selection.repository,
+          gitRepository: selection.gitRepositoryPath,
+          file:
+            isTurnScope(selection.scope) && selection.treeSelected != null
+              ? selection.treeSelected
+              : null,
+          runs: Object.fromEntries(
+            selection.turns.flatMap((turn) =>
+              turn.runId === undefined ? [] : [[String(turn.count), turn.runId]],
+            ),
+          ),
+        }),
+      ];
 
 const DiffViewState = Schema.Struct({
   collapsed: Schema.Record(Schema.String, Schema.Boolean),
@@ -1408,12 +1423,13 @@ export const DiffPanelNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const { selection, fromAppsWeb } = readDiffSelection(
-      threadKey($.props),
+    const selection =
       $.props.threadId.length === 0
         ? null
-        : { environmentId: $.props.environmentId, threadId: $.props.threadId },
-    );
+        : readDiffSelection({
+            environmentId: $.props.environmentId,
+            threadId: ThreadId.make($.props.threadId),
+          });
     const restorable = selection !== null && restorableScope($.props, selection.scope);
     const defaultScope = readDiffDefaultScope();
     const restored =
@@ -1468,9 +1484,7 @@ export const DiffPanelNoDeps = Html.component({
       requestedPath: null,
       revealPending: false,
     });
-    return fromAppsWeb && selection !== null
-      ? step.run(storedSelection($.props).save(selection))
-      : step;
+    return step;
   },
   update: {
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
@@ -1504,19 +1518,11 @@ export const DiffPanelNoDeps = Html.component({
             patchLimit: INITIAL_PATCH_COUNT,
             jump: anchorJump(placed, left.scope),
           })
-          .run(persistSelection($.props, { ...placed, ...left }));
+          .run(...persistSelection($.props, { ...placed, ...left }));
       }
       return placed.pendingRun === $.model.pendingRun
         ? step
-        : step.run(
-            persistSelection($.props, {
-              scope: placed.scope,
-              baseOverride: placed.baseOverride,
-              repository: placed.repository,
-              gitRepositoryPath: placed.gitRepositoryPath,
-              treeSelected: placed.treeSelected,
-            }),
-          );
+        : step.run(...persistSelection($.props, placed));
     },
     ObservedLatestTurn: ($, { count }) =>
       !$.model.followsLatestTurn || count < 1 || $.model.scope === `turn:${count}`
@@ -1568,9 +1574,9 @@ export const DiffPanelNoDeps = Html.component({
             };
       // apps/web selectCommit: a commit opened from a link is the tab's remembered selection.
       if (scope !== $.model.scope && scope.startsWith("commit:")) {
-        return $.evolve(next).run(persistSelection($.props, next));
+        return $.evolve(next).run(...persistSelection($.props, next));
       }
-      const remembered = isTurnScope(scope) ? [persistSelection($.props, next)] : [];
+      const remembered = isTurnScope(scope) ? persistSelection($.props, next) : [];
       // Another read's diff reveals the file once it loads; a tool call's is held, so it does now.
       if (scope !== $.model.scope && !isToolCallScope(scope)) {
         return $.evolve(next).run(...remembered);
@@ -1602,8 +1608,8 @@ export const DiffPanelNoDeps = Html.component({
         patchLimit: INITIAL_PATCH_COUNT,
         jump: anchorJump($.model, scope),
       }).run(
-        persistSelection($.props, { ...$.model, scope, repository: "", treeSelected: null }),
-        ...(defaultScope === null ? [] : [storedDiffDefaultScope.save(defaultScope)]),
+        ...persistSelection($.props, { ...$.model, scope, repository: "", treeSelected: null }),
+        ...(defaultScope === null ? [] : [SaveDiffDefaultScope.make({ scope: defaultScope })]),
       );
     },
     PressedRefresh: ($) => {
@@ -1657,7 +1663,7 @@ export const DiffPanelNoDeps = Html.component({
         scope: "branch",
         patchLimit: INITIAL_PATCH_COUNT,
       }).run(
-        persistSelection($.props, {
+        ...persistSelection($.props, {
           ...$.model,
           scope: "branch",
           baseOverride: ref,
@@ -1668,7 +1674,7 @@ export const DiffPanelNoDeps = Html.component({
     DismissedRepositoryMenu: ($) => $.evolve({ repositoryMenuOpen: false }),
     PickedRepository: ($, { repository }) =>
       $.evolve({ repository, repositoryMenuOpen: false }).run(
-        persistSelection($.props, { ...$.model, repository }),
+        ...persistSelection($.props, { ...$.model, repository }),
       ),
     OpenedGitRepositoryMenu: ($) => $.evolve({ gitRepositoryMenuOpen: true }),
     DismissedGitRepositoryMenu: ($) => $.evolve({ gitRepositoryMenuOpen: false }),
@@ -1690,7 +1696,7 @@ export const DiffPanelNoDeps = Html.component({
         error: null,
         patchLimit: INITIAL_PATCH_COUNT,
       };
-      return $.evolve(selection).run(persistSelection($.props, selection));
+      return $.evolve(selection).run(...persistSelection($.props, selection));
     },
     ScrolledFiles: ($, { first, scrolling }) => {
       const { visible } = shownFiles($.model, diffOf($));
@@ -1768,7 +1774,7 @@ export const DiffPanelNoDeps = Html.component({
         persistView($.props, { ...$.model, collapsed }),
         // apps/web: the file picked inside a turn's diff is what Cmd+Shift+C copies.
         ...(isTurnScope($.model.scope)
-          ? [persistSelection($.props, { ...$.model, treeSelected: path })]
+          ? persistSelection($.props, { ...$.model, treeSelected: path })
           : []),
       );
     },
