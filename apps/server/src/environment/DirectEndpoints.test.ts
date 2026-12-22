@@ -131,7 +131,7 @@ describe("resolveBoundEndpoints", () => {
     ]);
   });
 
-  it("skips container and VM networks, which only this machine reaches", () => {
+  it("skips container, VM, hotspot and VPN tunnel networks, which other devices rarely share", () => {
     const interfaces = {
       ...INTERFACES,
       docker0: virtualInterface("172.17.0.1"),
@@ -139,6 +139,8 @@ describe("resolveBoundEndpoints", () => {
       "br-lan": virtualInterface("192.168.10.20", "aa:bb:cc:dd:ee:20"),
       virbr0: virtualInterface("192.168.122.1"),
       "vEthernet (WSL)": virtualInterface("172.24.0.1"),
+      "LAN-Verbindung* 10": virtualInterface("192.168.137.1"),
+      utun40: virtualInterface("198.19.2.2"),
       bridge100: virtualInterface("192.168.64.1"),
       vmbr0: virtualInterface("192.168.1.20"),
       fhciowner: virtualInterface("10.221.0.1"),
