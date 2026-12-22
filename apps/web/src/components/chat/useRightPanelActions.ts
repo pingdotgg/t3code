@@ -22,7 +22,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { useDiffPanelStore } from "../../diffPanelStore";
+import { selectThreadGitRepositoryPath, useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
   selectSelectedRightPanelSurface,
@@ -173,6 +173,23 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addDiffSurface();
   };
   const openChangesFromThreadPanelStable = useStableCallback(openChangesFromThreadPanel);
+  const openRepositoryChangesFromThreadPanel = (repositoryPath: string) => {
+    if (!activeThreadRef || !diffAvailable) return;
+    const store = useDiffPanelStore.getState();
+    if (selectThreadGitRepositoryPath(store, activeThreadRef) !== repositoryPath) {
+      store.selectBranchBaseRef(activeThreadRef, null);
+    }
+    store.selectGitRepository(activeThreadRef, repositoryPath);
+    store.selectGitScope(
+      activeThreadRef,
+      store.defaultScope === "unstaged" ? "unstaged" : "branch",
+    );
+    useRightPanelStore.getState().open(activeThreadRef, "diff");
+    onDiffPanelOpen?.();
+  };
+  const openRepositoryChangesFromThreadPanelStable = useStableCallback(
+    openRepositoryChangesFromThreadPanel,
+  );
   const addFilesSurface = () => {
     if (!activeThreadRef || !activeProject) return;
     useRightPanelStore.getState().open(activeThreadRef, "files");
@@ -378,6 +395,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onOpenToolDiffStable,
     onToggleDiffStable,
     openChangesFromThreadPanelStable,
+    openRepositoryChangesFromThreadPanelStable,
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,

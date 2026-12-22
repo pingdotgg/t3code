@@ -389,11 +389,12 @@ export default function DiffPanel({
   const threadWorktreePath = activeThread?.worktreePath ?? null;
   // Unchanged repositories are listed too: work done outside a turn only shows in these scopes.
   const taskFolderScopeKey =
-    tracksFolders && activeThread != null && threadWorktreePath !== null
+    activeThread != null && threadWorktreePath !== null
       ? JSON.stringify([activeThread.environmentId, threadWorktreePath])
       : null;
   const taskFolderQuery = useEnvironmentQuery(
-    visible && tracksFolders && activeThread != null && threadWorktreePath !== null
+    // Asked whatever the project tracks now: a thread keeps its task folder when that changes.
+    visible && activeThread != null && threadWorktreePath !== null
       ? filesystemEnvironment.taskFolder({
           environmentId: activeThread.environmentId,
           input: { worktreePath: threadWorktreePath },

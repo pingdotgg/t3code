@@ -70,8 +70,10 @@ interface ThreadRepositorySectionsProps {
   /** Says so when no repository is listed, instead of leaving the section blank. */
   explainsEmpty: boolean;
   showActions: boolean;
+  showChanges: boolean;
   availableEditors: ReadonlyArray<EditorId>;
   showOpenInPicker: boolean;
+  onOpenChanges?: (repositoryPath: string) => void;
 }
 
 const RepositorySection = memo(function RepositorySection(props: {
@@ -84,8 +86,10 @@ const RepositorySection = memo(function RepositorySection(props: {
   overflow: boolean;
   owner: { readonly threadId?: ThreadId; readonly projectId?: ProjectId };
   showActions: boolean;
+  showChanges: boolean;
   availableEditors: ReadonlyArray<EditorId>;
   showOpenInPicker: boolean;
+  onOpenChanges?: (repositoryPath: string) => void;
   onToggle: (key: string) => void;
   onRemove: (key: string) => void;
 }) {
@@ -168,12 +172,16 @@ const RepositorySection = memo(function RepositorySection(props: {
               displayMode="panel"
             />
           ) : null}
-          {props.showActions ? (
+          {props.showActions || props.showChanges ? (
             <GitActionsControl
               target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
               threadRef={props.threadRef}
               owner={props.owner}
-              showChanges={false}
+              showActions={props.showActions}
+              showChanges={props.showChanges}
+              {...(props.onOpenChanges
+                ? { onOpenChanges: () => props.onOpenChanges?.(props.sectionKey) }
+                : {})}
             />
           ) : null}
           {props.removable ? (
@@ -325,8 +333,10 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
       overflow={index >= THREAD_REPOSITORY_SECTIONS_VISIBLE}
       owner={owner}
       showActions={props.showActions}
+      showChanges={props.showChanges}
       availableEditors={props.availableEditors}
       showOpenInPicker={props.showOpenInPicker}
+      {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
       onToggle={toggle}
       onRemove={remove}
     />
