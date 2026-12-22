@@ -582,6 +582,70 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect.each(["before", "during"])("keeps an agent edit %s autosave", (when) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = path.join(cwd, "notes.md");
+        yield* writeTextFile(cwd, "notes.md", "original");
+        const agentEdit = fs.writeFileString(file, "agent").pipe(
+          Effect.andThen(fs.readFileString(file)),
+          Effect.tap((contents) => Effect.sync(() => expect(contents).toBe("agent"))),
+          Effect.asVoid,
+        );
+        const service = yield* WorkspaceFileSystem.make.pipe(
+          Effect.provide(layerKnownWorkspacesTest),
+          Effect.provideService(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fs,
+              makeDirectory: (dir, options) =>
+                fs
+                  .makeDirectory(dir, options)
+                  .pipe(Effect.andThen(when === "during" ? agentEdit : Effect.void)),
+            }),
+          ),
+        );
+        const input = { cwd, relativePath: "notes.md" };
+        const before = yield* service.readFile(input);
+        expect(before.contents).toBe("original");
+        if (when === "before") yield* agentEdit;
+        const save = yield* service
+          .writeFile({
+            ...input,
+            contents: "draft",
+            ifRevisions: [fileContentRevision(before.contents)],
+          })
+          .pipe(Effect.result);
+        expect(yield* fs.readFileString(file)).toBe("agent");
+        expect(save).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "WorkspaceFileChangedError" },
+        });
+        if (when !== "during") return;
+        yield* fs.writeFileString(file, "original");
+        const fsp: typeof import("node:fs/promises") = NodeModule.createRequire(import.meta.url)(
+          "node:fs/promises",
+        );
+        const orig = fsp.writeFile;
+        const swap = () => orig(`${file}.new`, "agent").then(() => fsp.rename(`${file}.new`, file));
+        fsp.writeFile = (t, c, o) =>
+          (c === "draft" ? swap() : Promise.resolve()).then(() => orig(t, c, o));
+        NodeModule.syncBuiltinESMExports();
+        const req = { ...input, contents: "draft", ifRevisions: [fileContentRevision("original")] };
+        try {
+          const wfs = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const renamed = yield* wfs.writeFile(req).pipe(Effect.result);
+          expect(yield* fs.readFileString(file)).toBe("agent");
+          expect(renamed).toMatchObject({ failure: { _tag: "WorkspaceFileChangedError" } });
+        } finally {
+          fsp.writeFile = orig;
+          NodeModule.syncBuiltinESMExports();
+        }
+      }),
+    );
+
     it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
