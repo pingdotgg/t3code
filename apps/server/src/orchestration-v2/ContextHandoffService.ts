@@ -661,7 +661,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         );
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
       const unread = input.items.filter((item) => "unread" in item);
-      const omittedRunIds = new Set(unread.flatMap((item) => item.runId ?? []));
+      // Items come oldest first, so the last one of a run sets how far its unread rows reach.
+      const omittedRuns = new Map(
+        unread.flatMap((item) => (item.runId === null ? [] : [[item.runId, item.ordinal]])),
+      );
       const coverage = handoffCoverage({
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
@@ -707,7 +710,14 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           omittedItems: selected.omittedItems,
           omittedItemIds: selected.omittedItemIds,
-          ...(omittedRunIds.size === 0 ? {} : { omittedRunIds: [...omittedRunIds] }),
+          ...(omittedRuns.size === 0
+            ? {}
+            : {
+                omittedRuns: Array.from(omittedRuns, ([runId, throughOrdinal]) => ({
+                  runId,
+                  throughOrdinal,
+                })),
+              }),
         },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,

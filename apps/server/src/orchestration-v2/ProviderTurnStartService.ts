@@ -2078,11 +2078,12 @@ export const layer: Layer.Layer<
             ...(handoff.delivery?.omittedItemIds ?? []),
           ]),
         ]);
-        const coveredRunIds = new Set(
-          settledHandoffs.flatMap((handoff) => handoff.history?.omittedRunIds ?? []),
+        const coveredRuns = settledHandoffs.flatMap(
+          (handoff) => handoff.history?.omittedRuns ?? [],
         );
-        const isCovered = (item: Pick<OrchestrationV2TurnItem, "id" | "runId">) =>
-          coveredItemIds.has(item.id) || (item.runId !== null && coveredRunIds.has(item.runId));
+        const isCovered = (item: Pick<OrchestrationV2TurnItem, "id" | "runId" | "ordinal">) =>
+          coveredItemIds.has(item.id) ||
+          coveredRuns.some((run) => run.runId === item.runId && item.ordinal <= run.throughOrdinal);
         const droppedAttemptIds = new Set(
           projection.providerTurns
             .filter((turn) => !isDeliveredProviderTurn(turn))

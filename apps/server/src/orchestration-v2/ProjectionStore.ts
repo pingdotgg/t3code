@@ -435,7 +435,12 @@ export interface ProjectionInheritedBackgroundTurnItem {
 /** `unread` marks history that cannot fit in a handoff, so its payload was never read. */
 export type HandoffHistoryItem =
   | OrchestrationV2TurnItem
-  | { readonly id: TurnItemId; readonly runId: RunId | null; readonly unread: true };
+  | {
+      readonly id: TurnItemId;
+      readonly runId: RunId | null;
+      readonly ordinal: number;
+      readonly unread: true;
+    };
 
 export type ProviderSwitchHistoryItem =
   | HandoffHistoryItem
@@ -8200,9 +8205,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly turn_item_id: string;
           readonly run_id: string | null;
           readonly type: string;
+          readonly ordinal: number;
           readonly bytes: number | null;
         }>`
-          SELECT rowid, turn_item_id, run_id, type,
+          SELECT rowid, turn_item_id, run_id, type, ordinal,
             ${mode === "switch" ? sql`CASE WHEN ${eligible} THEN octet_length(payload_json) END` : sql`octet_length(payload_json)`} AS bytes
           FROM orchestration_v2_projection_turn_items
             ${mode === "turn-start" && runIds !== undefined ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx` : sql``}
@@ -8225,7 +8231,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             return Effect.sync(() =>
               options.leaveOut(
                 "unread" in key
-                  ? { id, runId: key.run_id === null ? null : RunId.make(key.run_id), unread: true }
+                  ? {
+                      id,
+                      runId: key.run_id === null ? null : RunId.make(key.run_id),
+                      ordinal: key.ordinal,
+                      unread: true,
+                    }
                   : { id, skipped: true },
               ),
             );

@@ -135,11 +135,50 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         // Every item is still accounted for; the unread ones are covered by their run, not by ID.
         assert.equal(history.messages.length + history.omittedItems, 302);
         assert.equal(history.omittedItems - (history.omittedItemIds?.length ?? 0), 300 - 256);
-        assert.deepEqual(history.omittedRunIds, [runs[0]!.id]);
+        assert.deepEqual(
+          history.omittedRuns?.map((run) => run.runId),
+          [runs[0]!.id],
+        );
       }),
       Story.emit(Provider.turnCompleted(t1)),
     );
   });
+
+  it.effect(
+    "a retry carries messages added to a run after its restart handoff left items out",
+    () => {
+      const t1 = Thread.ref("restart-then-retry");
+      return story(
+        Story.runningTurn(t1, "run every step"),
+        ...Array.from({ length: 300 }, (_, index) =>
+          Story.emit(
+            Provider.commandItem(t1, {
+              id: `restart-command-${index}`,
+              command: `step ${index}`,
+              status: "completed",
+            }),
+          ),
+        ),
+        // The restart keeps the run, so its handoff and the later steer share one run ID.
+        Story.when(Thread.restart(t1, "continue on Claude", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t1),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /run every step[\s\S]*continue on Claude/, { provider: claude }),
+        Story.when(Thread.restart(t1, "SKIP_THE_LINTER", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t1, { provider: claude }),
+        Story.call(claude.startTurn, { threadId: t1, text: /SKIP_THE_LINTER/ }),
+        Story.fail(
+          claude.startTurn,
+          Provider.startError("rate limit exceeded", { refusedBeforePrompt: true }),
+        ),
+        Story.runs(t1, ["failed"]),
+        Story.when(Thread.send(t1, "go on")),
+        Story.turnStarts(t1, /SKIP_THE_LINTER[\s\S]*go on/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
 
   const recording = ChatFileAttachment.make({
     type: "file",
