@@ -1312,6 +1312,39 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
 
+// regression: #63465 returning to a thread focused the main composer instead of its side chat
+it("returning to a thread focuses the side chat composer that had focus", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-focus", 1);
+  const sideChat = { ...threadWithHistory("side-focus", 1), sideChatOf: parent.id };
+  const other = threadWithHistory("other-focus", 1);
+  using _environment = installFakeEnvironment([parent, sideChat, other]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore
+      .getState()
+      .openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+  );
+  const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+  await userEvent.click(sideEditor);
+  await expect.element(sideEditor).toHaveFocus();
+
+  const openFromSidebar = async (threadId: ThreadId) => {
+    const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, threadId));
+    const row = document.querySelector<HTMLElement>(`[data-sidebar-row="${threadKey}"]`)!;
+    await userEvent.click(page.elementLocator(row));
+    await expect.element(page.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
+  };
+  await openFromSidebar(other.id);
+  await expect
+    .element(page.getByRole("textbox", { name: `Message ${other.title}`, exact: true }))
+    .toHaveFocus();
+  await openFromSidebar(parent.id);
+
+  await expect.element(sideEditor).toHaveFocus();
+});
+
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
