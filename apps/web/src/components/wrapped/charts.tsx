@@ -14,6 +14,8 @@ const LINE = "var(--wrapped-line)";
 const HIGHLIGHT = "var(--wrapped-highlight)";
 const ON_COLOR = "#1c2024";
 
+const MIN_CHART_WIDTH = 340;
+
 interface Size {
   readonly width: number;
   readonly height: number;
@@ -31,7 +33,11 @@ export function Chart({
   const measure = (element: HTMLDivElement | null) => {
     if (!element) return;
     return observeResize(element, ([entry]) => {
-      if (entry) setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      // Labels need this much room. A narrower chart is drawn wider and shrinks to fit.
+      const scale = Math.max(1, MIN_CHART_WIDTH / width);
+      setSize({ width: width * scale, height: height * scale });
     });
   };
   return (
@@ -340,7 +346,7 @@ export function MainModelChart({
   readonly daysLabel: (days: number) => string;
   readonly size: Size;
 }) {
-  const lanes = ranking.slice(0, 7);
+  const lanes = ranking.slice(0, Math.min(7, Math.floor((height - 30) / 34)));
   const lane = Math.min(74, (height - 30) / lanes.length);
   const mark = Math.max(12, Math.min(26, lane - 34));
   const dayIndex = (day: string) => Math.round(Date.parse(day) / DAY_MS);
@@ -613,7 +619,7 @@ export function ModelTurnsChart({
   readonly size: Size;
 }) {
   const row = Math.min(76, height / models.length);
-  const bar = Math.min(30, row - 32);
+  const bar = Math.max(4, Math.min(30, row - 32));
   const longest = models[0]!.minutes;
   const top = Math.max(0, (height - models.length * row) / 2 - 20);
   return models.map(({ model, minutes }, index) => {

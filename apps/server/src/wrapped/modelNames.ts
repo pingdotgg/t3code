@@ -1,6 +1,7 @@
 import type { ServerProvider } from "@t3tools/contracts";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
+import { EVERYONE } from "./everyone.ts";
 import { listsVendorModels, modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
 
 interface NamedModel {
@@ -38,9 +39,15 @@ export function makeModelResolver(
   providers: ReadonlyArray<ServerProvider>,
 ): (id: string) => NamedModel | null {
   const listed = byId(
-    providers
-      .filter(listsVendorModels)
-      .flatMap((provider) => provider.models.filter((model) => !model.isCustom)),
+    providers.filter(listsVendorModels).flatMap((provider) =>
+      provider.models.filter(
+        (model) =>
+          !model.isCustom &&
+          // The manifest has these labs' public models. A sign-in can also list early-access ones.
+          (model.slug in EVERYONE.launched ||
+            BUNDLED_MODEL_MANIFEST.providers?.[provider.driver] === undefined),
+      ),
+    ),
   );
   const resolved = new Map<string, NamedModel | null>();
   return (id) => {

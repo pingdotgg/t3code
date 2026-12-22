@@ -35,17 +35,11 @@ interface PromptRow {
   readonly sentAt: string;
   readonly source: string | null;
   readonly firstCharacter: string | null;
-  readonly threadDriver: string | null;
-  readonly threadModel: string | null;
-  readonly lastReplyAt: string | null;
-}
-
-interface RunRow {
-  readonly messageId: string | null;
-  readonly driver: string;
+  readonly runId: string | null;
+  /** The run's first prompt. Later ones steer a turn that is already going. */
+  readonly startedRun: number;
+  readonly driver: string | null;
   readonly model: string | null;
-  readonly status: string;
-  readonly requestedAt: string;
   readonly startedAt: string | null;
   readonly endedAt: string | null;
 }
@@ -77,6 +71,8 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
 
+  // Threads from before runs were stored have none. Their model is the last one the thread used,
+  // and a turn ends at the last reply before the next prompt.
   const readPrompts = sql<PromptRow>`
     SELECT
       message.message_id AS "messageId",
@@ -84,44 +80,44 @@ const make = Effect.gen(function* () {
       message.created_at AS "sentAt",
       json_extract(message.payload_json, '$.creationSource') AS "source",
       substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 1) AS "firstCharacter",
-      thread.default_provider AS "threadDriver",
-      json_extract(thread.payload_json, '$.modelSelection.model') AS "threadModel",
-      (
-        SELECT MAX(reply.created_at)
-        FROM orchestration_v2_projection_messages AS reply
-        WHERE reply.thread_id = message.thread_id
-          AND reply.created_at > message.created_at
-          AND reply.created_at < COALESCE((
-            SELECT next.created_at
-            FROM orchestration_v2_projection_messages AS next
-            WHERE next.thread_id = message.thread_id
-              AND next.created_at > message.created_at
-              AND next.role = 'user'
-            ORDER BY next.created_at
-            LIMIT 1
-          ), ${WRAPPED_UNTIL})
-      ) AS "lastReplyAt"
+      run.run_id AS "runId",
+      run.run_id IS NULL
+        OR json_extract(run.payload_json, '$.userMessageId') = message.message_id AS "startedRun",
+      COALESCE(run.provider, thread.default_provider) AS "driver",
+      json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
+        AS "model",
+      COALESCE(json_extract(run.payload_json, '$.startedAt'), message.created_at) AS "startedAt",
+      CASE
+        WHEN run.status = 'completed' THEN run.completed_at
+        WHEN run.run_id IS NULL THEN (
+          SELECT MAX(reply.created_at)
+          FROM orchestration_v2_projection_messages AS reply
+          WHERE reply.thread_id = message.thread_id
+            AND reply.created_at > message.created_at
+            AND reply.created_at < COALESCE((
+              SELECT next.created_at
+              FROM orchestration_v2_projection_messages AS next
+              WHERE next.thread_id = message.thread_id
+                AND next.created_at > message.created_at
+                AND next.role = 'user'
+              ORDER BY next.created_at
+              LIMIT 1
+            ), ${WRAPPED_UNTIL})
+        )
+      END AS "endedAt"
     FROM orchestration_v2_projection_messages AS message
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = message.thread_id
+    LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
     WHERE message.role = 'user'
       AND message.created_at >= ${WRAPPED_FROM}
       AND message.created_at < ${WRAPPED_UNTIL}
       AND json_extract(message.payload_json, '$.createdBy') = 'user'
+      -- Imported history was typed in another app or on another computer.
+      AND NOT (
+        run.run_id IS NULL
+        AND (message.thread_id LIKE 'import:%' OR message.thread_id LIKE 'thread:import:%')
+      )
     ORDER BY message.created_at
-  `;
-
-  // Joined to prompts in memory: SQLite has no index on a run's message and scans every pair.
-  const readRuns = sql<RunRow>`
-    SELECT
-      json_extract(payload_json, '$.userMessageId') AS "messageId",
-      provider AS "driver",
-      json_extract(payload_json, '$.modelSelection.model') AS "model",
-      status,
-      requested_at AS "requestedAt",
-      json_extract(payload_json, '$.startedAt') AS "startedAt",
-      completed_at AS "endedAt"
-    FROM orchestration_v2_projection_runs
-    ORDER BY requested_at
   `;
 
   const readSettledThreads = sql<{ readonly threadId: string; readonly settledAt: string }>`
@@ -169,39 +165,30 @@ const make = Effect.gen(function* () {
       const named = resolveModel(id);
       return named && { ...named, family: familyOf(driver, named.slug) };
     };
-    const [promptRows, runRows, settledRows, turnRows, taskRows] = yield* Effect.all([
+    const [promptRows, settledRows, turnRows, taskRows] = yield* Effect.all([
       readPrompts,
-      readRuns,
       readSettledThreads,
       readTurns,
       readTasks,
     ]).pipe(readOnly, Effect.mapError(readFailed));
 
-    const runs = new Map(runRows.map((run) => [run.messageId, run]));
-    const firstRunAt = runRows[0]?.requestedAt ?? WRAPPED_UNTIL;
-
     const history: WrappedHistory = {
       prompts: promptRows.map((row) => {
-        // Threads imported from before runs were stored have none. Their model is the last one
-        // the thread used, and a turn ends at the last reply before the next prompt.
-        const run = runs.get(row.messageId);
-        const startedAt = Date.parse(run?.startedAt ?? row.sentAt);
-        const endedAt = Date.parse((run ? run.endedAt : row.lastReplyAt) ?? "");
-        const driver = run?.driver ?? row.threadDriver;
-        const modelId = run?.model ?? row.threadModel;
-        const named = model(driver, modelId);
+        const startedAt = Date.parse(row.startedAt ?? "");
+        const endedAt = Date.parse(row.endedAt ?? "");
+        const named = model(row.driver, row.model);
         return {
           threadId: row.threadId,
           sentAt: Date.parse(row.sentAt),
           fromPhone: row.source === "mobile",
-          // Since runs are stored, "server" messages answer an agent's question.
           typed:
             row.firstCharacter !== "/" &&
-            (row.source === "web" || row.source === "mobile" || row.sentAt < firstRunAt),
-          family: named?.family ?? familyOf(driver, modelId ?? ""),
-          model: run ? named : null,
+            !row.messageId.startsWith("async-answer:") &&
+            (row.source !== "server" || row.runId === null),
+          family: named?.family ?? familyOf(row.driver, row.model ?? ""),
+          model: row.runId === null ? null : named,
           turn:
-            (!run || run.status === "completed") && endedAt > startedAt
+            row.startedRun === 1 && endedAt > startedAt
               ? { startedAt, endedAt: Math.min(endedAt, startedAt + DAY_MS) }
               : null,
         };

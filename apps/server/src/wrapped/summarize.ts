@@ -106,7 +106,7 @@ function topPercent(
   const from = cutoffs[index]!;
   const to = cutoffs[index + 1];
   const percent = cutoffPercent(index, cutoffs.length);
-  if (to === undefined || to === from) return percent;
+  if (to === undefined) return percent;
   const next = cutoffPercent(index + 1, cutoffs.length);
   return scale === "linear"
     ? percent + ((next - percent) * (value - from)) / (to - from)
@@ -450,9 +450,12 @@ export function summarizeWrapped(history: WrappedHistory, timeZone: string): Wra
   const compared = all.filter((prompt) => prompt.sentAt >= Date.parse(COMPARED_FROM));
   const share = (matches: (prompt: (typeof compared)[number]) => boolean) =>
     compared.filter(matches).length / compared.length;
-  const [busiest, second] = Array.from(Map.groupBy(compared, (prompt) => prompt.day)).sort(
-    (a, b) => b[1].length - a[1].length,
-  );
+  const [busiest, second] = Array.from(
+    Map.groupBy(
+      prompts.filter((prompt) => prompt.sentAt >= Date.parse(COMPARED_FROM)),
+      (prompt) => prompt.day,
+    ),
+  ).sort((a, b) => b[1].length - a[1].length);
   const busiestDay =
     busiest && busiest[1].length !== second?.[1].length
       ? compare("busiestDay", busiest[1].length)
