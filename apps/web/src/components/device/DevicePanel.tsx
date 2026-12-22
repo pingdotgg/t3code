@@ -401,7 +401,10 @@ export function DevicePanel(props: {
                                 <Smartphone className="size-4" />
                               </span>
                               <div className="flex min-w-0 flex-1 flex-col">
-                                <span className="truncate text-sm font-medium text-foreground">
+                                <span
+                                  dir="auto"
+                                  className="truncate text-sm font-medium text-foreground"
+                                >
                                   {device.name}
                                 </span>
                                 <span className="truncate text-xs text-muted-foreground">

@@ -174,7 +174,9 @@ function ScopeOptionLabel({ option }: { option: ScopeOption }) {
           {option.label}
         </span>
         {option.secondary ? (
-          <span className="block truncate text-xs text-muted-foreground">{option.secondary}</span>
+          <span dir="ltr" className="block truncate text-xs text-muted-foreground">
+            {option.secondary}
+          </span>
         ) : null}
       </span>
       {option.offline ? (

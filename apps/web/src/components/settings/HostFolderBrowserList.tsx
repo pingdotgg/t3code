@@ -213,6 +213,7 @@ export function PathInputWithBrowse(props: {
     <div className="flex w-full items-center gap-2 sm:w-auto">
       <div className="min-w-0 flex-1 sm:w-64">
         <Input
+          dir="ltr"
           size="sm"
           value={props.value}
           onChange={(event) => props.onChange(event.target.value)}

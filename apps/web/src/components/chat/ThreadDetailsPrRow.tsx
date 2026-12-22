@@ -368,7 +368,7 @@ export function ThreadDetailsPrRow({
                         : "success"
                   }
                 />
-                <div className="min-w-0 truncate text-foreground/75">
+                <div dir="ltr" className="min-w-0 truncate text-foreground/75">
                   {describePullRequestChecks(detail.checks, m)}
                 </div>
               </div>

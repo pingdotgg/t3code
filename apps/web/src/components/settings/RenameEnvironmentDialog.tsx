@@ -84,7 +84,6 @@ function RenameEnvironmentForm({
           </Label>
           <Input
             id="environment-label"
-            dir="auto"
             value={label}
             onChange={(event) => setLabel(event.target.value)}
             disabled={saving}

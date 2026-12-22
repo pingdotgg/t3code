@@ -2068,7 +2068,11 @@ function PullRequestCodeTab({
                 {[...orphanFiles].map(([path, threads]) => (
                   <div key={path}>
                     <SharedTooltipTrigger
-                      render={<p className="truncate px-3 text-xs text-muted-foreground">{path}</p>}
+                      render={
+                        <p dir="ltr" className="truncate px-3 text-xs text-muted-foreground">
+                          {path}
+                        </p>
+                      }
                       label={path}
                     />
                     <div className="mt-1 space-y-2">

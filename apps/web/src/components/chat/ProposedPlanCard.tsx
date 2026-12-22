@@ -337,6 +337,7 @@ function SavePlanToWorkspaceForm({
           </span>
           <Input
             id={savePathInputId}
+            dir="ltr"
             value={savePath}
             onChange={(event) => setSavePath(event.target.value)}
             placeholder={placeholder}

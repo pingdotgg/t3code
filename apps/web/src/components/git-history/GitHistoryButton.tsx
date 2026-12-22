@@ -134,7 +134,9 @@ export function GitHistoryButton({ threadRef, project, isServerThread }: GitHist
         {targets.map((target) => (
           <MenuItem key={target.cwd} onClick={() => open(target)}>
             <MenuItemLabel>{target.name}</MenuItemLabel>
-            <span className="max-w-60 truncate text-xs text-muted-foreground">{target.cwd}</span>
+            <span dir="ltr" className="max-w-60 truncate text-xs text-muted-foreground">
+              {target.cwd}
+            </span>
           </MenuItem>
         ))}
       </MenuPopup>

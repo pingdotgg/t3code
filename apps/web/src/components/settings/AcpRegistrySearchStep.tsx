@@ -309,10 +309,14 @@ function AcpRegistryAgentRow({
           />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-baseline gap-2">
-              <h4 className="min-w-0 truncate text-sm font-medium text-foreground">{agent.name}</h4>
+              <h4 dir="auto" className="min-w-0 truncate text-sm font-medium text-foreground">
+                {agent.name}
+              </h4>
             </div>
             {agent.description ? (
-              <p className="mt-0.5 truncate text-xs text-muted-foreground">{agent.description}</p>
+              <p dir="auto" className="mt-0.5 truncate text-xs text-muted-foreground">
+                {agent.description}
+              </p>
             ) : null}
           </div>
         </div>

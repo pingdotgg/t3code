@@ -1158,7 +1158,7 @@ function RightPanelTab(
                 className="truncate"
                 dir={
                   sideChatTitle === null && surface.kind !== "device"
-                    ? undefined
+                    ? "auto"
                     : textDirection(title)
                 }
               >

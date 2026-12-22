@@ -207,7 +207,8 @@ function GitWindowHeader(props: {
           {branchBadge}
         </span>
         <span className="hidden truncate text-2xs text-muted-foreground sm:inline">
-          {`${props.environmentLabel} · ${props.repository.root}`}
+          {`${props.environmentLabel} · `}
+          <bdi dir="ltr">{props.repository.root}</bdi>
         </span>
       </div>
 

@@ -115,6 +115,7 @@ export function BranchTreePane({
 
       <div className="shrink-0 border-b px-2 py-1.5">
         <Input
+          dir="ltr"
           size="sm"
           value={filterText}
           onChange={(event) => setFilterText(event.target.value)}
@@ -316,7 +317,9 @@ function RefTreeNodeRow(props: {
             <ChevronDownIcon size={12} aria-hidden />
           )}
           <FolderIcon size={12} className="shrink-0" aria-hidden />
-          <span className="truncate">{node.label}</span>
+          <span dir="ltr" className="truncate">
+            {node.label}
+          </span>
         </button>
         {!collapsed
           ? node.children.map((child) => (
@@ -356,7 +359,7 @@ function RefTreeNodeRow(props: {
             aria-hidden
           />
         )}
-        <span className="truncate">
+        <span dir="ltr" className="truncate">
           {node.isCurrent ? "● " : ""}
           {node.label}
         </span>

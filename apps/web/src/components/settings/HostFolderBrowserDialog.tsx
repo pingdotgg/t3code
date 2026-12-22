@@ -425,6 +425,7 @@ function FolderPathInputField(props: {
           : gt("Folder path")}
       </Label>
       <Input
+        dir="ltr"
         id={inputId}
         value={props.query}
         onChange={(event) =>

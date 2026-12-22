@@ -161,6 +161,7 @@ function CreateBranchForm(props: {
         <label className="grid gap-1.5 text-xs font-medium">
           {gt("Branch name")}
           <Input
+            dir="ltr"
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -220,6 +221,7 @@ function CreateTagForm(props: {
         <label className="grid gap-1.5 text-xs font-medium">
           {gt("Tag name")}
           <Input
+            dir="ltr"
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -280,7 +282,13 @@ function RenameBranchForm(props: {
       <DialogPanel>
         <label className="grid gap-1.5 text-xs font-medium">
           {gt("New branch name")}
-          <Input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} required />
+          <Input
+            dir="ltr"
+            autoFocus
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            required
+          />
         </label>
       </DialogPanel>
       <DialogFooter>

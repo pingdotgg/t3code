@@ -30,7 +30,7 @@ function ReviewFileList({
           <span className="w-6 shrink-0 font-mono text-2xs font-semibold text-muted-foreground">
             {file.status[0]}
           </span>
-          <span className="min-w-0 flex-1 truncate">
+          <span dir="ltr" className="min-w-0 flex-1 truncate">
             {file.oldPath ? `${file.oldPath} → ` : ""}
             {file.path}
           </span>

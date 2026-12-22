@@ -248,7 +248,9 @@ function StashFilesPreview(props: {
               className="flex w-full items-center gap-2 px-2.5 py-1 text-left hover:bg-accent"
             >
               <span className={cn("w-4 font-mono font-semibold", meta.className)}>{meta.code}</span>
-              <span className="truncate">{file.path}</span>
+              <span dir="ltr" className="truncate">
+                {file.path}
+              </span>
             </button>
           );
         })}

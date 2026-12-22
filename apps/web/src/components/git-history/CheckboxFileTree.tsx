@@ -145,7 +145,9 @@ function CheckboxTreeNodeRow(props: {
               <ChevronDownIcon size={12} aria-hidden />
             )}
             <FolderIcon size={12} className="shrink-0" aria-hidden />
-            <span className="truncate">{node.label}</span>
+            <span dir="ltr" className="truncate">
+              {node.label}
+            </span>
           </button>
         </div>
         {!collapsed
@@ -205,7 +207,7 @@ function CheckboxLeafFileRow(props: {
         <span className={cn("w-4 shrink-0 font-mono text-2xs font-semibold", meta.className)}>
           {meta.code}
         </span>
-        <span className="min-w-0 flex-1 truncate">
+        <span dir="ltr" className="min-w-0 flex-1 truncate">
           {props.file.oldPath ? (
             <span className="text-muted-foreground">{`${props.file.oldPath} → `}</span>
           ) : null}

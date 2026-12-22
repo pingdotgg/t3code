@@ -155,7 +155,10 @@ export function FileSearchResults(props: {
                     <span className="text-right text-muted-foreground/45 tabular-nums select-none">
                       {result.line}
                     </span>
-                    <span className="line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground">
+                    <span
+                      dir="ltr"
+                      className="line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground"
+                    >
                       <MatchedLine text={result.preview ?? ""} matcher={matcher} />
                     </span>
                   </div>

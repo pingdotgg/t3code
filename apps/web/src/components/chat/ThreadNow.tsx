@@ -40,7 +40,7 @@ function ThreadNowLine({
       <span aria-hidden className="flex size-3.5 shrink-0 self-center items-center justify-center">
         {item.icon}
       </span>
-      <span className="min-w-0 truncate">
+      <span dir="auto" className="min-w-0 truncate">
         {item.title}
         {item.description ? (
           <>

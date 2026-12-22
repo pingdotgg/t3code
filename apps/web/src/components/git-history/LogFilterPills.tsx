@@ -276,13 +276,16 @@ export function PathFilterPill(props: {
         }
       >
         <FolderSearchIcon aria-hidden />
-        <span className="max-w-20 truncate">{props.path || gt("Paths")}</span>
+        <span dir={props.path ? "ltr" : undefined} className="max-w-20 truncate">
+          {props.path || gt("Paths")}
+        </span>
       </PopoverTrigger>
       <PopoverPopup align="start" width="sm" padding="compact">
         <div className="grid gap-2 text-xs">
           <label className="grid gap-1">
             {gt("File or directory")}
             <Input
+              dir="ltr"
               size="sm"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
