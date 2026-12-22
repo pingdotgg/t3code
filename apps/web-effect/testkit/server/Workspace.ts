@@ -14,11 +14,11 @@ export interface WorkspaceOptions {
 }
 
 /**
- * The workspace as the server searches and reads it by path. Every project shares the same files,
+ * The workspace as the server searches, reads and writes it by path. Every project shares the same files,
  * declares no worktree layout and has no task folders or clones.
  */
 export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
-  const files = options.files ?? {};
+  const files: Record<string, string> = { ...options.files };
   const searches = answer(ctx.host, WS_METHODS.projectsSearchEntries, ({ query }) => {
     const q = query.trim().toLowerCase();
     const entries = Object.keys(files)
@@ -55,6 +55,10 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
       exists: contents !== undefined,
     };
   });
+  const writes = answer(ctx.host, WS_METHODS.projectsWriteFile, ({ relativePath, contents }) => {
+    files[relativePath] = contents;
+    return { relativePath };
+  });
   answer(ctx.host, WS_METHODS.workspaceListFolders, () => ({ folders: [] }));
   answer(ctx.host, WS_METHODS.filesystemGetMetadata, ({ paths }) => ({
     entries: paths.map((path) =>
@@ -69,7 +73,7 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
     WS_METHODS.subscribeWorktreeSetup,
     ({ threadId }) => [options.worktreeSetups?.[threadId] ?? null],
   );
-  return { searches, reads, worktreeSetups };
+  return { searches, reads, writes, worktreeSetups };
 };
 
 export type FakeWorkspace = ReturnType<typeof install>;

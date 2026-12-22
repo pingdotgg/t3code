@@ -14,7 +14,7 @@ export interface SourceControlOptions {
   readonly vcs?: VcsStatusStreamEvent;
 }
 
-/** The checkout's live status and refs. */
+/** The checkout's live status and refs, and its worktrees removed. */
 export const install = (ctx: ServerContext, options: SourceControlOptions = {}) => {
   const status = subscription(ctx.host, WS_METHODS.subscribeVcsStatus, () =>
     options.vcs === undefined ? [] : [options.vcs],
@@ -69,7 +69,11 @@ export const install = (ctx: ServerContext, options: SourceControlOptions = {}) 
     starred.add(repository);
     return true;
   });
-  return { status, refLists, stars };
+  const worktreeRemovals = answer(ctx.host, WS_METHODS.vcsRemoveWorktree, () => undefined);
+  const refreshes = answer(ctx.host, WS_METHODS.vcsRefreshStatus, () => ({
+    omitted: true as const,
+  }));
+  return { status, refLists, stars, worktreeRemovals, refreshes };
 };
 
 export type FakeSourceControl = ReturnType<typeof install>;

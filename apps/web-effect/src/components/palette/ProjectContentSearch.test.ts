@@ -14,7 +14,7 @@ import { AsyncResult } from "effect/reactivity";
 import { HighlightSearchLines, type SearchLineToken } from "../../queries/HighlightSearchLines.ts";
 import { setAppliedThemeSyntax } from "../../lib/syntaxTheme.ts";
 import { SidebarApi, SidebarRequestError } from "../../services/SidebarApi.ts";
-import * as SidebarApiFixtures from "../../services/SidebarApi.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { ProjectId } from "@t3tools/contracts";
 import {
@@ -53,55 +53,55 @@ const sidebar = Layer.effect(
         ),
     }),
   ),
-).pipe(Layer.provide(SidebarApiFixtures.layerMemory));
-
-layer(SearchProjectFiles.layer.pipe(Layer.provideMerge(sidebar)), { buildPerTest: true })(
-  "SearchProjectFiles",
-  (it) => {
-    it.effect("content search waits apps/web's 120 ms after typing before it asks", () =>
-      Effect.gen(function* () {
-        searched.length = 0;
-        timesOut = false;
-        const run = yield* SearchProjectFiles.make({
-          mode: "contents",
-          cwd: "/work/bench",
-          query: "helper",
-          options: NO_OPTIONS,
-        }).effect.pipe(Effect.forkChild);
-        yield* TestClock.adjust("119 millis");
-        assert.deepStrictEqual(searched, []);
-        yield* TestClock.adjust("1 millis");
-        const answer = yield* Fiber.join(run);
-        assert.deepStrictEqual(searched, ["helper"]);
-        assert.strictEqual(answer._tag, "FoundProjectMatches");
-      }),
-    );
-
-    it.effect("a first-scan timeout comes back with the server's reason, marked for a retry", () =>
-      Effect.gen(function* () {
-        timesOut = true;
-        const run = yield* SearchProjectFiles.make({
-          mode: "contents",
-          cwd: "/work/bench",
-          query: "helper",
-          options: NO_OPTIONS,
-        }).effect.pipe(Effect.forkChild);
-        yield* TestClock.adjust("120 millis");
-        const answer = yield* Fiber.join(run);
-        // The server's own reason, as apps/web shows it.
-        assert.deepStrictEqual(
-          answer._tag === "FailedProjectSearch"
-            ? { scanTimedOut: answer.scanTimedOut, message: answer.message }
-            : null,
-          {
-            scanTimedOut: true,
-            message: "Failed to search workspace contents in '/work/bench'.",
-          },
-        );
-      }),
-    );
-  },
 );
+
+layer(
+  SearchProjectFiles.layer.pipe(Layer.provideMerge(sidebar), Layer.provideMerge(makePlayApp())),
+  { buildPerTest: true },
+)("SearchProjectFiles", (it) => {
+  it.effect("content search waits apps/web's 120 ms after typing before it asks", () =>
+    Effect.gen(function* () {
+      searched.length = 0;
+      timesOut = false;
+      const run = yield* SearchProjectFiles.make({
+        mode: "contents",
+        cwd: "/work/bench",
+        query: "helper",
+        options: NO_OPTIONS,
+      }).effect.pipe(Effect.forkChild);
+      yield* TestClock.adjust("119 millis");
+      assert.deepStrictEqual(searched, []);
+      yield* TestClock.adjust("1 millis");
+      const answer = yield* Fiber.join(run);
+      assert.deepStrictEqual(searched, ["helper"]);
+      assert.strictEqual(answer._tag, "FoundProjectMatches");
+    }),
+  );
+
+  it.effect("a first-scan timeout comes back with the server's reason, marked for a retry", () =>
+    Effect.gen(function* () {
+      timesOut = true;
+      const run = yield* SearchProjectFiles.make({
+        mode: "contents",
+        cwd: "/work/bench",
+        query: "helper",
+        options: NO_OPTIONS,
+      }).effect.pipe(Effect.forkChild);
+      yield* TestClock.adjust("120 millis");
+      const answer = yield* Fiber.join(run);
+      // The server's own reason, as apps/web shows it.
+      assert.deepStrictEqual(
+        answer._tag === "FailedProjectSearch"
+          ? { scanTimedOut: answer.scanTimedOut, message: answer.message }
+          : null,
+        {
+          scanTimedOut: true,
+          message: "Failed to search workspace contents in '/work/bench'.",
+        },
+      );
+    }),
+  );
+});
 
 layer(WaitForSearchScan.layer)("WaitForSearchScan", (it) => {
   it.effect("ends after apps/web's 30 seconds", () =>

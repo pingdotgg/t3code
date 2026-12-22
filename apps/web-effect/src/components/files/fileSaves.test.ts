@@ -6,13 +6,16 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
+import { TestHost } from "effect/ui/testing";
 
 import * as FilesApi from "../../services/FilesApi.ts";
-import { layerMemory } from "../../services/FilesApi.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { FileSaves } from "./fileSaves.ts";
 
 const target = { environmentId: LOCAL_ENVIRONMENT_ID, cwd: "/repo", relativePath: "README.md" };
+
+const app = makePlayApp({ primary: { workspace: { files: { "README.md": "# Readme\n" } } } });
 
 const readme = Effect.flatMap(FilesApi.FilesApi, (files) =>
   files.readFile({ cwd: "/repo", relativePath: "README.md" }),
@@ -21,25 +24,20 @@ const readme = Effect.flatMap(FilesApi.FilesApi, (files) =>
 it.effect("writes an edit once typing stops, and flushes unsaved edits when it closes", () =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
-    const context = yield* Layer.buildWithScope(
-      Layer.provideMerge(FileSaves.layer, layerMemory),
-      scope,
-    );
-    const saves = Context.get(context, FileSaves);
-    const read = Effect.provide(readme, context);
-    const before = yield* read;
+    const saves = Context.get(yield* Layer.buildWithScope(FileSaves.layer, scope), FileSaves);
+    const before = yield* readme;
 
     yield* saves.change(target, "# One\n");
     yield* TestClock.adjust("499 millis");
-    expect(yield* read).toBe(before);
+    expect(yield* readme).toBe(before);
     yield* TestClock.adjust("1 millis");
-    expect(yield* read).toBe("# One\n");
+    expect(yield* readme).toBe("# One\n");
 
     // The tab closes before the debounce ends: the edit is written anyway.
     yield* saves.change(target, "# Two\n");
     yield* Scope.close(scope, Exit.void);
-    expect(yield* read).toBe("# Two\n");
-  }),
+    expect(yield* readme).toBe("# Two\n");
+  }).pipe(Effect.provide(app)),
 );
 
 it.effect.each([true, false])(
@@ -47,8 +45,7 @@ it.effect.each([true, false])(
   (olderSucceeded) =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();
-      const memory = yield* Layer.buildWithScope(layerMemory, scope);
-      const files = Context.get(memory, FilesApi.FilesApi);
+      const files = yield* FilesApi.FilesApi;
       const inFlight = yield* Deferred.make<boolean>();
       const writes: Array<string> = [];
       const failure = new FilesApi.FilesRequestError({
@@ -68,7 +65,7 @@ it.effect.each([true, false])(
           }),
       });
       const context = yield* Layer.buildWithScope(
-        Layer.provideMerge(FileSaves.layer, scripted),
+        FileSaves.layer.pipe(Layer.provide(scripted)),
         scope,
       );
       const saves = Context.get(context, FileSaves);
@@ -78,18 +75,18 @@ it.effect.each([true, false])(
       yield* saves.change(target, "latest");
       yield* saves.flush(target);
       yield* Deferred.succeed(inFlight, olderSucceeded);
+      yield* TestHost.settle;
       yield* TestClock.adjust("1 second");
 
       expect(writes).toEqual(["first", "latest", "latest"]);
       yield* Scope.close(scope, Exit.void);
-    }),
+    }).pipe(Effect.provide(app)),
 );
 
 it.effect("debounces edits made after a flush instead of writing each one immediately", () =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
-    const memory = yield* Layer.buildWithScope(layerMemory, scope);
-    const files = Context.get(memory, FilesApi.FilesApi);
+    const files = yield* FilesApi.FilesApi;
     const inFlight = yield* Deferred.make<void>();
     const writes: Array<string> = [];
     const scripted = Layer.succeed(FilesApi.FilesApi, {
@@ -112,11 +109,12 @@ it.effect("debounces edits made after a flush instead of writing each one immedi
     yield* saves.flush(target);
     yield* saves.change(target, "typed after flush");
     yield* Deferred.succeed(inFlight, undefined);
+    yield* TestHost.settle;
     yield* TestClock.adjust("0 millis");
     expect(writes).toEqual(["first"]);
 
     yield* TestClock.adjust("500 millis");
     expect(writes).toEqual(["first", "typed after flush"]);
     yield* Scope.close(scope, Exit.void);
-  }),
+  }).pipe(Effect.provide(app)),
 );
