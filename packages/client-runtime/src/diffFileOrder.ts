@@ -73,7 +73,8 @@ const COMMENT_LINE = new RegExp(
   String.raw`^\s*(?:\/\/|\/\*(?!.*\*\/)|\*\s+(?:import|export)\b${COMMENT_GAP}[{*"'\w])`,
 );
 const QUOTED_LINE_START = /^\s*["']/;
-const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
+const DANGLING_IMPORT =
+  /(?:^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)|\b(?:import|require)\s*\()\s*$/;
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
 // Node's lookup order for a relative `require`, with the sources that compile to `.js` before it: a
 // diff that converts `a.js` to `a.ts`, or `a.ts` to `a.tsx`, also lists the deleted file.
@@ -131,20 +132,20 @@ function importedPaths(
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
-  // A path on the line after `import`, `from` or `} from` belongs to it, unless a new hunk starts
-  // there and the previous line is unrelated code.
+  // A new hunk can put a quoted line next to an unrelated import or require call.
   const scanSide = (
     file: OrderableDiffFile,
     lines: ReadonlyArray<string>,
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
     lines.forEach((line, index) => {
+      const previous = lines[index - 1];
       const continuesImport =
-        index > 0 &&
+        previous !== undefined &&
         QUOTED_LINE_START.test(line) &&
-        DANGLING_IMPORT.test(lines[index - 1]!) &&
+        DANGLING_IMPORT.test(previous) &&
         !file.hunks?.some((hunk) => hunk[hunkStart] === index);
-      scan(continuesImport ? `import ${line.trimStart()}` : line);
+      scan(continuesImport ? `${previous.trimEnd()} ${line.trimStart()}` : line);
     });
   };
   for (const file of files) {
