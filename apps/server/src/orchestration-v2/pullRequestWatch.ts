@@ -273,9 +273,10 @@ export function evaluatePullRequestWatch(
     }
   }
 
-  // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
-  // push. CI can register late on any host, so every host waits, but running out of time is news
-  // only where a host always reports checks: elsewhere an empty list can mean there are none.
+  // Only a head never read with checks, or left with only held statuses, waits; a legacy watch's
+  // clock starts at its next push. CI can register late on any host, so every host waits. Running
+  // out of time is news wherever a status is held, but an empty list is news only where a host
+  // always reports checks: elsewhere it can mean there are none.
   const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
   // A read that ran stops the clock, so it restarts if only held statuses are left.
   const awaitedBefore =
