@@ -106,6 +106,7 @@ const unsentMessages = new Set<{
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let retryNeeded = false;
 const queuedDebouncedSave = createQueuedDraftSnapshot();
 
 function load() {
@@ -188,8 +189,13 @@ function save(release?: () => void) {
       );
       return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
     })
-    // A failed write leaves the draft in memory; the next edit writes again.
-    .catch(() => release?.());
+    .then(() => {
+      retryNeeded = false;
+    })
+    .catch(() => {
+      release?.();
+      retryNeeded = true;
+    });
 }
 
 function scheduleSave() {
@@ -202,14 +208,20 @@ function scheduleSave() {
 }
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
-export function flushComposerDrafts(): Promise<void> {
+export async function flushComposerDrafts(): Promise<void> {
   if (timer !== undefined) {
     clearTimeout(timer);
     timer = undefined;
     queuedDebouncedSave.separate();
     save();
   }
-  return writes;
+  await writes;
+  if (retryNeeded) {
+    retryNeeded = false;
+    queuedDebouncedSave.separate();
+    save();
+  }
+  await writes;
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {

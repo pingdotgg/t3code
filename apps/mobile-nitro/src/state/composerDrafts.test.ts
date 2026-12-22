@@ -167,6 +167,63 @@ it("persists edits made during a coalesced write", async () => {
   }
 });
 
+it("retries a failed coalesced save when flushed", async () => {
+  await flushComposerDrafts();
+  vi.useFakeTimers();
+  try {
+    writeCacheFile.mockClear();
+    const first = Promise.withResolvers<void>();
+    let persisted = "";
+    writeCacheFile
+      .mockImplementationOnce(async (_name, raw) => {
+        await first.promise;
+        persisted = raw;
+      })
+      .mockImplementationOnce(async () => {
+        throw new Error("storage unavailable");
+      })
+      .mockImplementationOnce(async (_name, raw) => {
+        persisted = raw;
+      });
+    setComposerDraftText("env:retry", "A");
+    await vi.advanceTimersByTimeAsync(300);
+    setComposerDraftText("env:retry", "B");
+    await vi.advanceTimersByTimeAsync(300);
+    setComposerDraftText("env:retry", "C");
+    await vi.advanceTimersByTimeAsync(300);
+    first.resolve();
+    await flushComposerDrafts();
+    expect(
+      writeCacheFile.mock.calls.map(([, raw]) => JSON.parse(raw).drafts["env:retry"].text),
+    ).toEqual(["A", "C", "C"]);
+    expect(JSON.parse(persisted).drafts["env:retry"].text).toBe("C");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("retains a failed flush for a later retry", async () => {
+  await flushComposerDrafts();
+  writeCacheFile.mockClear();
+  let persisted = "";
+  writeCacheFile
+    .mockImplementationOnce(async () => {
+      throw new Error("storage unavailable");
+    })
+    .mockImplementationOnce(async () => {
+      throw new Error("storage unavailable");
+    })
+    .mockImplementationOnce(async (_name, raw) => {
+      persisted = raw;
+    });
+  setComposerDraftText("env:failed-flush", "Keep this draft");
+  await flushComposerDrafts();
+  expect(writeCacheFile).toHaveBeenCalledTimes(2);
+  await flushComposerDrafts();
+  expect(writeCacheFile).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(persisted).drafts["env:failed-flush"].text).toBe("Keep this draft");
+});
+
 it("keeps an explicit flush between queued debounced writes", async () => {
   await flushComposerDrafts();
   vi.useFakeTimers();
