@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import {
   foldSearchQuery,
+  isStrongMessageMatch,
   PALETTE_MESSAGE_LIMIT,
   rankMessageMatches,
   type ThreadSearchSubject,
@@ -29,6 +30,7 @@ import * as SqlitePersistence from "../../apps/server/src/persistence/Sqlite.ts"
 import { presentThreadShell } from "../../packages/client-runtime/src/state/models.ts";
 import { searchThreadList } from "../../packages/client-runtime/src/state/threadList.ts";
 import {
+  nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
 } from "../../packages/client-runtime/src/state/threadSearch.ts";
@@ -45,18 +47,36 @@ interface PaletteItem {
   readonly threadContentMatch?: object;
 }
 
+interface PaletteSubmenu extends Omit<PaletteItem, "kind" | "run"> {
+  readonly kind: "submenu";
+  readonly groups: ReadonlyArray<{
+    readonly value: string;
+    readonly label: string;
+    readonly items: ReadonlyArray<PaletteItem>;
+  }>;
+}
+
 // The web app's types need its own tsconfig, so the module is loaded by URL and typed here.
-const { filterCommandPaletteGroups } = (await import(
+const { buildNestedSearchItems, filterCommandPaletteGroups } = (await import(
   new URL("../../apps/web/src/components/CommandPalette.logic.ts", import.meta.url).href
 )) as {
+  readonly buildNestedSearchItems: (
+    items: ReadonlyArray<PaletteSubmenu>,
+    query: string,
+  ) => ReadonlyArray<PaletteItem>;
   readonly filterCommandPaletteGroups: (
     input: {
       readonly activeGroups: ReadonlyArray<never>;
       readonly query: string;
       readonly isInSubmenu: boolean;
+      readonly allOptions: {
+        readonly rootGroups: ReadonlyArray<never>;
+        readonly nestedItems: ReadonlyArray<PaletteItem>;
+      };
       readonly projectSearchItems: ReadonlyArray<PaletteItem>;
       readonly threadSearchItems: ReadonlyArray<PaletteItem>;
       readonly threadMessageItems: ReadonlyArray<PaletteItem>;
+      readonly leadingMessageValue: string | null;
       readonly now: number;
     },
     resolveLabel: (message: string) => string,
@@ -196,10 +216,20 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
       nowMs,
       options,
     );
-  const paletteMessages = rankMessages({ withoutTitleMatches: true }).slice(
-    0,
-    PALETTE_MESSAGE_LIMIT,
+  const matchByThread = new Map<string, (typeof matches)[number]>(
+    matches.map((match) => [match.threadId, match]),
   );
+  // One machine that answers once, before the user moves into the rows.
+  const shownOrder = (ranked: typeof matches, limit: number) =>
+    nextShownOrder(
+      null,
+      query,
+      ranked.map((match) => match.threadId),
+      limit,
+      { canLead: (id) => isStrongMessageMatch(matchByThread.get(id), query, query) },
+    );
+  const palette = shownOrder(rankMessages({ withoutTitleMatches: true }), PALETTE_MESSAGE_LIMIT);
+  const messageKeys = palette.keys.slice(0, palette.shown);
   const projectTitles = [...new Set(entry.threads.map((thread) => thread.project))];
 
   const webThreads = threads.map((thread) => ({
@@ -212,29 +242,45 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
     threadSearch: subjects.get(thread.id)!,
   }));
   const webThreadById = new Map(webThreads.map((item) => [item.value, item]));
+  const projectItems = (prefix: string, titleOf: (title: string) => string) =>
+    projectTitles.map((title) => ({
+      kind: "action" as const,
+      value: `${prefix}:${title}`,
+      title: titleOf(title),
+      searchTerms: [title],
+      icon: null,
+      run: async () => undefined,
+    }));
+  const newThreadIn: PaletteSubmenu = {
+    kind: "submenu",
+    value: "action:new-thread-in",
+    title: "New thread in...",
+    searchTerms: [],
+    icon: null,
+    groups: [
+      {
+        value: "projects",
+        label: "Projects",
+        items: projectItems("new-thread-in", (title) => title),
+      },
+    ],
+  };
   const web = filterCommandPaletteGroups(
     {
       activeGroups: [],
       query,
       isInSubmenu: false,
-      projectSearchItems: projectTitles.map((title) => ({
-        kind: "action",
-        value: `project:${title}`,
-        title: `project: ${title}`,
-        searchTerms: [title],
-        icon: null,
-        run: async () => undefined,
-      })),
+      allOptions: { rootGroups: [], nestedItems: buildNestedSearchItems([newThreadIn], query) },
+      projectSearchItems: projectItems("project", (title) => `project: ${title}`),
       threadSearchItems: webThreads,
-      threadMessageItems: paletteMessages.map((match) => ({
-        ...webThreadById.get(match.threadId)!,
-        threadContentMatch: {
-          source: match.source,
-          snippet: match.snippet,
-          query,
-          quality: match.quality,
-        },
-      })),
+      threadMessageItems: messageKeys.map((id) => {
+        const { source, snippet, quality } = matchByThread.get(id)!;
+        return {
+          ...webThreadById.get(ThreadId.make(id))!,
+          threadContentMatch: { source, snippet, query, quality },
+        };
+      }),
+      leadingMessageValue: palette.lead,
       now: nowMs,
     },
     (message) => message,
@@ -257,21 +303,14 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
       run: () => undefined,
     })),
   ];
-  const mobileMessages = {
-    byKey: new Map<string, (typeof matches)[number]>(
-      matches.map((match) => [match.threadId, match]),
-    ),
-    query,
-  };
-  const messageKeys = paletteMessages.map((match) => match.threadId);
-
+  const listOrder = shownOrder(rankMessages({ picks: false }), Number.POSITIVE_INFINITY);
   const list = searchThreadList(
     threads,
     query,
     new Map(
-      rankMessages({ picks: false }).map((match) => [
-        threadSearchMatchKey({ environmentId, threadId: match.threadId }),
-        match,
+      listOrder.keys.map((id) => [
+        threadSearchMatchKey({ environmentId, threadId: ThreadId.make(id) }),
+        { leads: id === listOrder.lead },
       ]),
     ),
     nowMs,
@@ -287,10 +326,17 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
     "web palette": titles(web.flatMap((group) => group.items)),
     "thread list": titles(list.results),
     "mobile palette": titles(
-      filterCommandPaletteItems(mobileItems, query, messageKeys, nowMs, mobileMessages),
+      filterCommandPaletteItems(
+        mobileItems,
+        query,
+        messageKeys,
+        nowMs,
+        matchByThread,
+        palette.lead,
+      ),
     ),
     "nitro palette": titles(
-      filterNitroPaletteItems(mobileItems, query, messageKeys, nowMs, mobileMessages),
+      filterNitroPaletteItems(mobileItems, query, messageKeys, nowMs, matchByThread, palette.lead),
     ),
   } satisfies SurfaceRows;
 }, Effect.provide(layer));

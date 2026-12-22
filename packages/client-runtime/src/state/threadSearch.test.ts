@@ -19,6 +19,7 @@ import {
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
   nextShownOrder,
+  type ShownOrder,
   threadSearchMatchKey,
   threadTitleMatchesQuery,
 } from "./threadSearch.ts";
@@ -165,7 +166,7 @@ describe("searchThreadList", () => {
     new Map(
       ids.map((id) => [
         threadSearchMatchKey({ environmentId: envA, threadId: ThreadId.make(id) }),
-        { quality: 1 },
+        {},
       ]),
     );
 
@@ -310,6 +311,28 @@ it("reranks freely while nextShownOrder is unlocked, then locks on settlement", 
   const locked = nextShownOrder(unlocked, "rust", ["c0", ...slow, ...fast], 10, { locked: true });
   expect(locked.keys.slice(0, 10)).toEqual(unlocked.keys.slice(0, 10));
   expect(locked.keys[10]).toBe("c0");
+});
+
+it("chooses the leading match only while unlocked, so a late one cannot move the rows below it", () => {
+  const canLead = (key: string) => key !== "weak";
+  const lead = (previous: ShownOrder | null, query: string, ranked: string[], locked: boolean) =>
+    nextShownOrder(previous, query, ranked, 10, { locked, canLead });
+
+  const fast = lead(null, "acme", ["a"], false);
+  expect(fast.lead).toBe("a");
+  expect(lead(fast, "acme", ["b", "a"], false).lead).toBe("b");
+  expect(lead(fast, "acme", ["b", "a"], true).lead).toBe("a");
+
+  // Neither a weak match nor rows the user already moved into leave room for a late one.
+  const weak = lead(null, "acme", ["weak"], false);
+  expect(weak.lead).toBeNull();
+  expect(lead(weak, "acme", ["b", "weak"], true).lead).toBeNull();
+  expect(lead(null, "acme", ["b"], true).lead).toBeNull();
+
+  // Results for a shorter query stay up while the next ones load; a lead they no longer hold drops.
+  expect(nextShownOrder(fast, "acme", ["a"], 10, { locked: true, canLead: () => false }).lead).toBe(
+    null,
+  );
 });
 
 it("marks untouched automated threads and settled/pinned flags in subjects", () => {

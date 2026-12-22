@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts";
 import {
   foldSearchQuery,
+  isStrongMessageMatch,
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
   projectSearchPathTerm,
@@ -697,7 +698,10 @@ function OpenCommandPaletteContent() {
     search.query,
     rankedMessageKeys,
     PALETTE_MESSAGE_LIMIT,
-    { locked: selection !== null || search.isSettled },
+    {
+      locked: selection !== null || search.isSettled,
+      canLead: (key) => isStrongMessageMatch(contentMatchByKey.get(key), search.query, query),
+    },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
 
@@ -707,13 +711,26 @@ function OpenCommandPaletteContent() {
   );
 
   const results = useMemo(() => {
-    const ranked = filterCommandPaletteItems(items, query, messageMatchKeys, now, {
-      byKey: contentMatchByKey,
-      query: search.query,
-    });
+    const ranked = filterCommandPaletteItems(
+      items,
+      query,
+      messageMatchKeys,
+      now,
+      search.query === query.trim() ? contentMatchByKey : undefined,
+      messageOrder.lead,
+    );
     const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
+  }, [
+    activeThread,
+    contentMatchByKey,
+    items,
+    messageMatchKeys,
+    messageOrder.lead,
+    now,
+    query,
+    search.query,
+  ]);
 
   const selectedIndex = Math.max(
     0,
@@ -832,14 +849,11 @@ function OpenCommandPaletteContent() {
       });
     } else {
       results.forEach((item, index) => {
-        if (
-          item.kind === "thread" &&
-          (item.fromMessages ?? false) !== (results[index - 1]?.fromMessages ?? false)
-        ) {
+        if (item.fromMessages && !item.leads && !results[index - 1]?.fromMessages) {
           rows.push({
             type: "section",
-            key: `section:${item.fromMessages ? "messages" : "threads"}:${item.key}`,
-            data: { title: item.fromMessages ? m(msg("In messages")) : m(msg("Threads")) },
+            key: `section:messages:${item.key}`,
+            data: { title: m(msg("In messages")) },
           });
         }
         const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;

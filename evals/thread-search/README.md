@@ -14,7 +14,7 @@ pnpm thread-search --out runs/search-new --baseline runs/search/results.json
 - `--case <id>` runs one case.
 - A run writes `summary.md` (the expected thread's row on each surface) and `results.json` (every row).
 
-The web palette also lists commands and "New thread in…" suggestions, and hooks hold rows in place while slower machines answer. Neither is covered here.
+Each case has one machine that answers once. How rows hold still while slower machines answer is tested beside `nextShownOrder` in `packages/client-runtime`.
 
 ## Add a case
 

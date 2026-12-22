@@ -60,7 +60,11 @@ import {
   threadSearchSubject,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  isStrongMessageMatch,
+  rankMessageMatches,
+} from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
@@ -1590,19 +1594,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threadSearch.query,
     [...serverMatchByKey.keys()],
     Number.POSITIVE_INFINITY,
-    { locked: isSearchHighlightMoved || threadSearch.isSettled },
+    {
+      locked: isSearchHighlightMoved || threadSearch.isSettled,
+      canLead: (key) =>
+        isStrongMessageMatch(serverMatchByKey.get(key), threadSearch.query, threadSearchQuery),
+    },
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
-  const orderedMessageMatches = new Map(
-    messageOrder.keys.flatMap((key) => {
-      const match = serverMatchByKey.get(key);
-      return match ? [[key, match] as const] : [];
-    }),
-  );
   const { results: threadSearchResults, contentMatches: threadContentResults } = searchThreadList(
     searchCandidates,
     threadSearchQuery,
-    orderedMessageMatches,
+    new Map(messageOrder.keys.map((key) => [key, { leads: key === messageOrder.lead }])),
     undefined,
     {
       projectTitleOf: searchProjectTitleOf,

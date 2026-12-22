@@ -11,6 +11,7 @@ import {
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
   foldSearchQuery,
+  isStrongMessageMatch,
   PALETTE_MESSAGE_LIMIT,
   projectSearchPathTerm,
   rankMessageMatches,
@@ -633,7 +634,10 @@ export function CommandPalette(props: {
     search.query,
     rankedMessageKeys,
     PALETTE_MESSAGE_LIMIT,
-    { locked: selection !== null || search.isSettled },
+    {
+      locked: selection !== null || search.isSettled,
+      canLead: (key) => isStrongMessageMatch(contentMatchByKey.get(key), search.query, query),
+    },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
   const messageMatchKeys = useMemo(
@@ -641,16 +645,29 @@ export function CommandPalette(props: {
     [messageOrder.keys, messageOrder.shown],
   );
   const results = useMemo(() => {
-    const ranked = filterCommandPaletteItems(items, query, messageMatchKeys, now, {
-      byKey: contentMatchByKey,
-      query: search.query,
-    });
+    const ranked = filterCommandPaletteItems(
+      items,
+      query,
+      messageMatchKeys,
+      now,
+      search.query === query.trim() ? contentMatchByKey : undefined,
+      messageOrder.lead,
+    );
     // Recent threads leave out the open one, which would always lead them.
     const activeKey = activeThread
       ? scopedThreadKey(activeThread.environmentId, activeThread.id)
       : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
+  }, [
+    activeThread,
+    contentMatchByKey,
+    items,
+    messageMatchKeys,
+    messageOrder.lead,
+    now,
+    query,
+    search.query,
+  ]);
   const runResult = (item: CommandPaletteResult) => {
     const thread =
       item.kind === "thread" && query.trim() && !query.startsWith(">")
@@ -844,13 +861,12 @@ export function CommandPalette(props: {
                 }
                 renderItem={({ item, index }) => (
                   <>
-                    {item.kind === "thread" &&
-                    (item.fromMessages ?? false) !== (results[index - 1]?.fromMessages ?? false) ? (
+                    {item.fromMessages && !item.leads && !results[index - 1]?.fromMessages ? (
                       <Text
                         className="px-5 pt-2 text-xs text-foreground-muted"
                         style={{ minHeight: 26 }}
                       >
-                        {item.fromMessages ? <T>In messages</T> : <T>Threads</T>}
+                        <T>In messages</T>
                       </Text>
                     ) : null}
                     <PaletteRow

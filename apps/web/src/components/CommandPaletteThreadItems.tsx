@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import {
   foldSearchQuery,
+  isStrongMessageMatch,
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
   rankMessageMatches,
@@ -306,15 +307,23 @@ export function useCommandPaletteThreadItems(input: {
     ];
   });
 
+  const messageItemByValue = new Map(rankedMessageItems.map((item) => [item.value, item]));
   const order = nextShownOrder(
     shownOrder,
     messageSearch.query,
     rankedMessageItems.map((item) => item.value),
     PALETTE_MESSAGE_LIMIT,
-    { locked: hasInteractedWithResults || messageSearch.isSettled },
+    {
+      locked: hasInteractedWithResults || messageSearch.isSettled,
+      canLead: (value) =>
+        isStrongMessageMatch(
+          messageItemByValue.get(value)?.threadContentMatch,
+          messageSearch.query,
+          threadSearchQuery,
+        ),
+    },
   );
   if (order !== shownOrder) setShownOrder(order);
-  const messageItemByValue = new Map(rankedMessageItems.map((item) => [item.value, item]));
   const threadMessageItems = order.keys
     .slice(0, order.shown)
     .flatMap((value) => messageItemByValue.get(value) ?? []);
@@ -322,6 +331,7 @@ export function useCommandPaletteThreadItems(input: {
   return {
     threadItems,
     threadMessageItems,
+    leadingMessageValue: order.lead,
     now,
     isSearchPending: messageSearch.isPending,
     isSearchFailed: messageSearch.failed,

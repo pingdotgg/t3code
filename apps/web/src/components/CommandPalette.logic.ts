@@ -4,7 +4,6 @@ import {
   foldSearchQuery,
   isMessagePhraseMatch,
   isWholeNameMatch,
-  leadingMessageMatches,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   projectSearchPathTerm,
@@ -607,8 +606,8 @@ function scorePaletteItem(
 
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
- * Exact message phrases go after whole names and before weaker matches. The best other message
- * matches go above threads matched only by project or environment name.
+ * Exact message phrases go after whole names and before weaker matches. The leading message match
+ * joins the threads, above those matched only by project or environment name.
  */
 export function filterCommandPaletteGroups(
   input: {
@@ -625,6 +624,8 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** The value of the message item that leads; see `nextShownOrder`. */
+    leadingMessageValue?: string | null;
     now?: number;
   },
   resolve: MessageResolver = mSource,
@@ -757,34 +758,35 @@ export function filterCommandPaletteGroups(
     [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
   );
   const phrases = phraseItems.filter((item) => !listed.has(item.value));
-  const otherMessages = messageItems.filter(
+  const unlistedMessages = messageItems.filter(
     (item) => !listed.has(item.value) && !phraseValues.has(item.value),
   );
-  const label = resolve(msg("In messages"));
-  const leading =
+  const lead =
     contextOnly.size === 0
-      ? []
-      : leadingMessageMatches(otherMessages, (item) => item.threadContentMatch?.quality);
-  const remaining = otherMessages.filter((item) => !leading.includes(item));
-  // The open thread stays last among the threads, even when its title matches.
+      ? undefined
+      : unlistedMessages.find((item) => item.value === input.leadingMessageValue);
+  const otherMessages = unlistedMessages.filter((item) => item !== lead);
+  // The open thread stays last, even when its title matches.
   const trails = (item: PaletteItem) => (item.secondary ?? false) || contextOnly.has(item.value);
+  const label = resolve(msg("In messages"));
   return [
     ...wholeNames,
     ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
-    ...groups.flatMap((group) => {
-      if (group.value !== "threads-search" || leading.length === 0) return [group];
-      const own = group.items.filter((item) => !trails(item));
-      return [
-        ...(own.length > 0 ? [{ ...group, items: own }] : []),
-        { value: "threads-messages-leading", label, items: leading },
-        {
-          ...group,
-          value: "threads-context",
-          items: group.items.filter(trails),
-        },
-      ];
-    }),
-    ...(remaining.length > 0 ? [{ value: "threads-messages", label, items: remaining }] : []),
+    ...groups.map((group) =>
+      lead === undefined || group.value !== "threads-search"
+        ? group
+        : {
+            ...group,
+            items: [
+              ...group.items.filter((item) => !trails(item)),
+              lead,
+              ...group.items.filter(trails),
+            ],
+          },
+    ),
+    ...(otherMessages.length > 0
+      ? [{ value: "threads-messages", label, items: otherMessages }]
+      : []),
   ];
 }
 

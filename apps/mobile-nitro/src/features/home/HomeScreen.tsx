@@ -76,7 +76,11 @@ import {
   type ProjectId,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
-import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  isStrongMessageMatch,
+  rankMessageMatches,
+} from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import {
   useCallback,
@@ -450,7 +454,8 @@ function sameListItem<Key extends keyof Rows & string>(
   );
 }
 
-const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
+const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch & { readonly leads: boolean }> =
+  new Map();
 const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
 const labelCollator = new Intl.Collator();
 
@@ -501,20 +506,24 @@ function useThreadListSearchMatches(input: {
       { picks: false },
     ).map(threadSearchMatchKey);
   }, [environmentLabelById, now, projectTitleByKey, search.matches, search.query, threads]);
+  const matchByKey = useMemo(
+    () => new Map(search.matches.map((match) => [threadSearchMatchKey(match), match])),
+    [search.matches],
+  );
   const order = nextShownOrder(shownOrder, search.query, rankedKeys, Number.POSITIVE_INFINITY, {
     locked: search.isSettled,
+    canLead: (key) => isStrongMessageMatch(matchByKey.get(key), search.query, input.query),
   });
   if (order !== shownOrder) setShownOrder(order);
   const searchMatches = useMemo(() => {
     if (order.keys.length === 0) return NO_MATCHES;
-    const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
     return new Map(
       order.keys.flatMap((key) => {
         const match = matchByKey.get(key);
-        return match ? [[key, match] as const] : [];
+        return match ? [[key, { ...match, leads: key === order.lead }] as const] : [];
       }),
     );
-  }, [order, search.matches]);
+  }, [order, matchByKey]);
   return { search, searchMatches };
 }
 

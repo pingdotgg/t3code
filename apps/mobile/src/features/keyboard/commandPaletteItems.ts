@@ -3,7 +3,6 @@ import {
   foldSearchQuery,
   isMessagePhraseMatch,
   isWholeNameMatch,
-  leadingMessageMatches,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   rankSearchGroups,
@@ -32,7 +31,9 @@ export interface CommandPaletteItem {
 export interface CommandPaletteResult extends CommandPaletteItem {
   /** Listed because its messages match; the row shows the message snippet. */
   readonly fromMessages?: boolean;
-  /** Matched only by its project or environment name; the best message matches go above it. */
+  /** The message match listed among the threads, so it takes no "In messages" heading. */
+  readonly leads?: boolean;
+  /** Matched only by its project or environment name; the leading message match goes above it. */
   readonly contextOnly?: boolean;
   /** Title ranges the query matched, for highlighting. */
   readonly titleRanges?: ReadonlyArray<SearchRange>;
@@ -48,11 +49,9 @@ export function filterCommandPaletteItems(
   query: string,
   messageMatchKeys: ReadonlyArray<string>,
   now = Date.now(),
-  messages?: {
-    readonly byKey: ReadonlyMap<string, { readonly quality?: number | undefined }>;
-    /** The query they were found for, which lags `query` while a search runs. */
-    readonly query: string;
-  },
+  currentMessageMatches?: ReadonlyMap<string, { readonly quality?: number | undefined }>,
+  /** The key of the message match that leads; see `nextShownOrder`. */
+  leadKey: string | null = null,
 ): CommandPaletteResult[] {
   const actionsOnly = query.startsWith(">");
   const normalizedQuery = foldSearchQuery(actionsOnly ? query.slice(1) : query);
@@ -81,8 +80,10 @@ export function filterCommandPaletteItems(
   );
   const threadsMatch = groups.some(({ group }) => group === "thread");
   const phraseKeys = new Set(
-    messages?.query === query.trim()
-      ? messageMatchKeys.filter((key) => isMessagePhraseMatch(messages.byKey.get(key)?.quality))
+    currentMessageMatches
+      ? messageMatchKeys.filter((key) =>
+          isMessagePhraseMatch(currentMessageMatches.get(key)?.quality),
+        )
       : [],
   );
   const wholeNames: CommandPaletteResult[] = [];
@@ -127,11 +128,11 @@ export function filterCommandPaletteItems(
       (phraseKeys.has(key) ? phrases : fromMessages).push({ ...item, fromMessages: true });
     }
   }
+  const lead = ranked.some((item) => item.contextOnly)
+    ? fromMessages.find((item) => item.key === leadKey)
+    : undefined;
+  if (lead === undefined) return [...wholeNames, ...phrases, ...ranked, ...fromMessages];
   const firstThread = ranked.findIndex((item) => item.kind === "thread");
-  const leading = ranked.some((item) => item.contextOnly)
-    ? leadingMessageMatches(fromMessages, (item) => messages?.byKey.get(item.key)?.quality)
-    : [];
-  if (leading.length === 0) return [...wholeNames, ...phrases, ...ranked, ...fromMessages];
   const threads = ranked.filter((item) => item.kind === "thread");
   // The open thread stays last among the threads, even when its title matches.
   const trails = (item: CommandPaletteResult) => item.secondary || item.contextOnly;
@@ -140,10 +141,10 @@ export function filterCommandPaletteItems(
     ...phrases,
     ...ranked.slice(0, firstThread),
     ...threads.filter((item) => !trails(item)),
-    ...leading,
+    { ...lead, leads: true },
     ...threads.filter(trails),
     ...ranked.slice(firstThread + threads.length),
-    ...fromMessages.filter((item) => !leading.includes(item)),
+    ...fromMessages.filter((item) => item !== lead),
   ];
 }
 

@@ -114,7 +114,7 @@ export const cases: ReadonlyArray<SearchCase> = [
         messages: ["Check the Acmelytics numbers and write them down."],
       })),
     ],
-    expect: { thread: "Default model visibility", within: VISIBLE_ROWS },
+    expect: { thread: "Default model visibility", within: 4 },
   },
   {
     id: "title-before-mention",
@@ -152,6 +152,6 @@ export const cases: ReadonlyArray<SearchCase> = [
         messages: ["Why does the browser not trust this certificate?"],
       },
     ],
-    expect: { thread: "Speed up the build", within: 3, above: "Certificate errors" },
+    expect: { thread: "Speed up the build", within: VISIBLE_ROWS, above: "Certificate errors" },
   },
 ];

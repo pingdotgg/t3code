@@ -2292,7 +2292,7 @@ export interface ThreadSearchMatch {
   readonly linked?: boolean;
   /**
    * Only the thread's project or environment name matched, and the thread was not picked for
-   * this query; see `leadingMessageMatches`.
+   * this query. Such a name says nothing about one thread, so the best message match goes above.
    */
   readonly contextOnly?: boolean;
   /** Settled threads yield equal-score ties to active ones; see `rankSearchGroups`. */
@@ -2719,19 +2719,21 @@ export const PALETTE_MESSAGE_LIMIT = 10;
 export const PALETTE_SECONDARY_LIMIT = 3;
 
 /**
- * The message matches that list above threads matched only by their project or environment name
- * (`contextOnly`): the best few that hold the query's words. Such a name says nothing about one
- * thread, and a project's own threads would push every message match out of view. Only a few, so
- * those threads stay in view too.
+ * Whether a message match found for `foundFor` holds the words of `query`, not just part of one.
+ * Results stay on screen while a longer query loads, so for another query the snippet decides.
  */
-export function leadingMessageMatches<T>(
-  matches: ReadonlyArray<T>,
-  qualityOf: (match: T) => number | undefined,
-): T[] {
-  // Older servers send no quality; their matches count as words.
-  return matches
-    .filter((match) => (qualityOf(match) ?? 1) >= MESSAGE_PREFIX)
-    .slice(0, PALETTE_SECONDARY_LIMIT);
+export function isStrongMessageMatch(
+  match: { readonly snippet: string; readonly quality?: number | undefined } | undefined,
+  foundFor: string,
+  query: string,
+): boolean {
+  if (match === undefined) return false;
+  const quality =
+    foundFor === query.trim()
+      ? // Older servers send no quality; their matches count as words.
+        (match.quality ?? 1)
+      : (messageMatcher(query)(match.snippet)?.quality ?? 0);
+  return quality >= MESSAGE_PREFIX;
 }
 
 export function isWholeNameMatch(quality: number): boolean {

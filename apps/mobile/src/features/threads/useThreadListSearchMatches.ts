@@ -12,13 +12,18 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  isStrongMessageMatch,
+  rankMessageMatches,
+} from "@t3tools/shared/paletteSearch";
 import { useMemo, useState } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useThreadSearch } from "../../state/queries";
 
-const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
+const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch & { readonly leads: boolean }> =
+  new Map();
 
 /**
  * Shared thread-list search state: scopes multi-environment server search,
@@ -87,21 +92,25 @@ export function useThreadListSearchMatches(input: {
       { picks: false },
     ).map(threadSearchMatchKey);
   }, [environmentLabelById, input.threads, now, projectTitleByKey, search.matches, search.query]);
+  const matchByKey = useMemo(
+    () => new Map(search.matches.map((match) => [threadSearchMatchKey(match), match])),
+    [search.matches],
+  );
   // A list shows every match, so nothing is cut; late ones go below once settled.
   const order = nextShownOrder(shownOrder, search.query, rankedKeys, Number.POSITIVE_INFINITY, {
     locked: search.isSettled,
+    canLead: (key) => isStrongMessageMatch(matchByKey.get(key), search.query, input.query),
   });
   if (order !== shownOrder) setShownOrder(order);
   const searchMatches = useMemo(() => {
     if (order.keys.length === 0) return NO_MATCHES;
-    const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
     return new Map(
       order.keys.flatMap((key) => {
         const match = matchByKey.get(key);
-        return match ? [[key, match] as const] : [];
+        return match ? [[key, { ...match, leads: key === order.lead }] as const] : [];
       }),
     );
-  }, [order, search.matches]);
+  }, [order, matchByKey]);
   return {
     search,
     searchMatches,

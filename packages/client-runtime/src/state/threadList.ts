@@ -1,10 +1,5 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
-import {
-  foldSearchQuery,
-  leadingMessageMatches,
-  rankSearchItems,
-  scoreThreadSearch,
-} from "@t3tools/shared/paletteSearch";
+import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
@@ -445,11 +440,8 @@ export function deriveThreadListShelves<
   };
 }
 
-/** Message matches by `threadSearchMatchKey`, best first. */
-export type ThreadListMessageMatches = ReadonlyMap<
-  string,
-  { readonly quality?: number | undefined }
->;
+/** Message matches by `threadSearchMatchKey`, best first; `leads` marks `ShownOrder.lead`. */
+export type ThreadListMessageMatches = ReadonlyMap<string, { readonly leads?: boolean }>;
 
 export interface ThreadListSearchOptions<T> {
   readonly projectTitleOf?: (thread: T) => string | null | undefined;
@@ -460,8 +452,8 @@ export interface ThreadListSearchOptions<T> {
 /**
  * Thread list search results: title, branch, project, environment, and pull
  * request matches ranked as the command palette ranks them, then threads listed
- * only because their messages match (`contentMatches`), in `messageMatches` order. The best few
- * of those go above threads matched only by project or environment name, as in the palette.
+ * only because their messages match (`contentMatches`), in `messageMatches` order. The one
+ * that leads goes above threads matched only by project or environment name, as in the palette.
  */
 export function searchThreadList<
   T extends ThreadSearchShell & {
@@ -506,30 +498,26 @@ export function searchThreadList<
       thread,
     ]),
   );
-  const content = [...messageMatches].flatMap(([key, { quality }]) => {
+  let lead: T | undefined;
+  const contentMatches = [...messageMatches].flatMap(([key, { leads }]) => {
     const thread = threadByKey.get(key);
-    return thread && !listed.has(thread) ? [{ thread, quality }] : [];
+    if (thread === undefined || listed.has(thread)) return [];
+    if (leads) lead = thread;
+    return [thread];
   });
-  const contentMatches = content.map(({ thread }) => thread);
-  const leading = titleMatches.some(({ match }) => match.contextOnly)
-    ? leadingMessageMatches(content, ({ quality }) => quality).map(({ thread }) => thread)
-    : [];
-  if (leading.length === 0) {
+  const byName = titleMatches.filter(({ match }) => match.contextOnly);
+  if (lead === undefined || byName.length === 0) {
     return {
       results: [...titleMatches.map(({ item }) => item), ...contentMatches],
       contentMatches,
     };
   }
-  const titled = (contextOnly: boolean) =>
-    titleMatches.flatMap(({ item, match }) =>
-      (match.contextOnly ?? false) === contextOnly ? [item] : [],
-    );
   return {
     results: [
-      ...titled(false),
-      ...leading,
-      ...titled(true),
-      ...contentMatches.filter((thread) => !leading.includes(thread)),
+      ...titleMatches.filter(({ match }) => !match.contextOnly).map(({ item }) => item),
+      lead,
+      ...byName.map(({ item }) => item),
+      ...contentMatches.filter((thread) => thread !== lead),
     ],
     contentMatches,
   };
