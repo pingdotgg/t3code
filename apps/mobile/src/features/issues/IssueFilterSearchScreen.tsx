@@ -11,6 +11,7 @@ import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
 import { IssueCandidatesSheet } from "./IssueCandidatesSheet";
 import { unofferedIssueFilters } from "./issueListFilters";
 import { useIssueListControls } from "./useIssueListControls";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
   needle.length === 0 ||
@@ -42,7 +43,7 @@ export function IssueFilterSearchScreen({
         .map((label) => ({
           key: label.name,
           title: label.name,
-          ...(label.description ? { subtitle: label.description } : {}),
+          ...(label.description ? { subtitle: withTextDirectionMark(label.description) } : {}),
           leading: <PullRequestLabelDot color={pullRequestLabelColor(label.color)} />,
           selected: filters.labels.includes(label.name),
         }))

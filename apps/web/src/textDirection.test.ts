@@ -5,6 +5,7 @@ import {
   markdownFieldsDirection,
   markdownProseDirection,
   textDirection,
+  withTextDirectionMark,
 } from "./textDirection";
 
 describe("textDirection", () => {
@@ -65,6 +66,18 @@ describe("textDirection", () => {
 describe("hasRightToLeftLetter", () => {
   it("does not count a byte order mark as a right-to-left letter", () => {
     expect(hasRightToLeftLetter("\uFEFFHello")).toBe(false);
+  });
+});
+
+describe("withTextDirectionMark", () => {
+  it.each([
+    ["mostly Arabic after an English term", "API مفتاح الوصول إلى الخدمة.", "\u200f"],
+    ["mostly English after an Arabic word", "مرحبا is the login screen label", "\u200e"],
+    ["Arabic", "مفتاح الوصول إلى الخدمة.", ""],
+    ["English", "Something is broken", ""],
+    ["no letters", "123", ""],
+  ])("marks %s only when its first letter misleads", (_, text, mark) => {
+    expect(withTextDirectionMark(text)).toBe(mark + text);
   });
 });
 
