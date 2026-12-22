@@ -482,6 +482,7 @@ describe("document preview contents", () => {
             {
               kind: "image",
               text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><g/></svg>')}`,
+              fallback: "<graphviz.graphs.Digraph>",
             },
             { kind: "text", text: "cut-off SVG label" },
             { kind: "text", text: "| a |\n|---|" },

@@ -804,25 +804,45 @@ function tracebackLines(value: unknown): unknown {
     index && !frames[index - 1]!.endsWith("\n") ? `\n${frame}` : frame,
   );
 }
-// An <img> shows nothing for a damaged SVG, so only a complete one replaces its saved text.
+// parseXml caps an SVG's elements and refuses entity definitions. Whether it can be drawn is only
+// known once the browser loads it.
 function svgFits(svg: string) {
   if (!svg || new TextEncoder().encode(svg).length > 4 * 1024 * 1024) return false;
   try {
-    // parseXml gives OpenDocument and undeclared `svg:` names the same prefix; a browser draws neither.
-    return parseXml(svg).children.some(
-      (node) =>
-        node.name === "svg:svg" &&
-        Object.entries(node.attrs).some(
-          ([name, value]) =>
-            value === "http://www.w3.org/2000/svg" &&
-            (name === "xmlns"
-              ? /<svg[\s/>]/.test(svg)
-              : name.startsWith("xmlns:") && svg.includes(`<${name.slice(6)}:svg`)),
-        ),
-    );
+    parseXml(svg);
+    return true;
   } catch {
     return false;
   }
+}
+function notebookOutputText(output: Record<string, unknown>, data: Record<string, unknown>) {
+  // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
+  const plain = notebookPlainText(notebookText(data["text/plain"]));
+  const trimmedPlain = plain.trim();
+  const plainIsBlank = !trimmedPlain;
+  if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+    if (trimmedPlain === "<IPython.core.display.Markdown object>") {
+      // This Markdown is optional; when oversized, keep the label instead of failing the preview.
+      const raw = notebookText(data["text/markdown"], Infinity);
+      const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
+      if (markdown.trim()) return markdown;
+    }
+    return plain;
+  }
+  const raw = notebookText(
+    output.text ??
+      (plainIsBlank ? undefined : data["text/plain"]) ??
+      data["text/markdown"] ??
+      tracebackLines(output.traceback),
+  );
+  const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
+  if (text.trim() || output.output_type !== "error") return text;
+  const summary = [output.ename, output.evalue]
+    .filter((part) => typeof part === "string")
+    .map((part) => notebookPlainText(notebookText(part)))
+    .filter((part) => part.trim().length > 0)
+    .join(": ");
+  return summary;
 }
 export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const notebook = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
@@ -874,39 +894,14 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const svg = notebookText(data["image/svg+xml"], Infinity)
           .trim()
           .replaceAll(/\p{Cs}/gu, "\ufffd");
-        if (svgFits(svg))
-          return {
-            kind: "image" as const,
-            text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
-          };
-        // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-        const plain = notebookPlainText(notebookText(data["text/plain"]));
-        const trimmedPlain = plain.trim();
-        const plainIsBlank = !trimmedPlain;
-        if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-          if (trimmedPlain === "<IPython.core.display.Markdown object>") {
-            // This Markdown is optional; when oversized, keep the label instead of failing the preview.
-            const raw = notebookText(data["text/markdown"], Infinity);
-            const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
-            if (markdown.trim()) return { kind: "text" as const, text: markdown };
-          }
-          return { kind: "text" as const, text: plain };
-        }
-        const raw = notebookText(
-          output.text ??
-            (plainIsBlank ? undefined : data["text/plain"]) ??
-            data["text/markdown"] ??
-            tracebackLines(output.traceback),
-        );
-        const text =
-          output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
-        if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
-        const summary = [output.ename, output.evalue]
-          .filter((part) => typeof part === "string")
-          .map((part) => notebookPlainText(notebookText(part)))
-          .filter((part) => part.trim().length > 0)
-          .join(": ");
-        return { kind: "text" as const, text: summary };
+        const text = notebookOutputText(output, data);
+        return svgFits(svg)
+          ? {
+              kind: "image" as const,
+              text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+              fallback: text,
+            }
+          : { kind: "text" as const, text };
       }).filter((output) => output.text.trim().length > 0),
     };
   });
