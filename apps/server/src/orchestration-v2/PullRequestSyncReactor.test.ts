@@ -1021,12 +1021,15 @@ describe("PullRequestSyncReactor", () => {
           ),
           commandRan(agentPush, "cd app && git -C . push --force-with-lease", undefined, "push"),
           commandRan(agentStack, '/bin/zsh -lc "gh stack submit --auto"', undefined, "stack"),
+          commandRan(agentPush, "pwsh -Command 'function F { git push }'", undefined, "defined"),
+          commandRan(agentPush, "pwsh -NoProfile -Command 'git push'", undefined, "powershell"),
         ]);
         for (const [threadId, item] of [
           [ThreadId.make("unread"), "unread-push"],
           [agentHeredoc, "heredoc"],
           [agentPush, "push"],
           [agentStack, "stack"],
+          [agentPush, "powershell"],
         ] as const) {
           const command = yield* Queue.take(fixture.reopenCommands);
           assert.isTrue(command.afterPush);
@@ -1056,6 +1059,25 @@ describe("PullRequestSyncReactor", () => {
         "https://github.com/owner/repository/pull/124",
       ].join("\n"),
       linked: [124],
+    },
+    {
+      name: "a Codex PowerShell wrapper after a push",
+      input:
+        '"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command "cd C:\\\\repo; git push -u origin feature; gh pr create --fill"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create in a PowerShell function that is never called",
+      input: "pwsh -Command 'function Invoke-Try { git push; gh pr create --fill }; cat notes.txt'",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "a create in PowerShell text closed by a backtick escape",
+      input: 'pwsh -Command \'echo "a`"; gh pr create --fill; cat `"notes.txt"\'',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
     },
     {
       name: "an older pull request read in the same command",
