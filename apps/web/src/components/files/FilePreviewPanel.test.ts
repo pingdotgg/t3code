@@ -146,10 +146,10 @@ describe("document preview contents", () => {
       "<p data-rtf-whitespace>A<br>B<br></p>",
       "<p data-rtf-whitespace>C</p>",
     ]);
-    // \pard and \intbl can follow the lines they format.
+    // \pard and \intbl can follow the lines they format, even past a hidden footnote.
     const lateTableProperties = openRtf(
       bytes(
-        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
+        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C{\v\footnote hidden}\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
       ),
     );
     if (lateTableProperties.type !== "document") throw new Error("Expected document");
