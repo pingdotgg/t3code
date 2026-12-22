@@ -66,3 +66,25 @@ it.effect(
       assert.strictEqual(probes, 2);
     }),
 );
+
+it.effect("a new voice choice reads as not ready until its environment answers, as apps/web", () =>
+  Effect.gen(function* () {
+    const preferences = yield* SubscriptionRef.make<CoreDevicePreferences>({
+      ...DEFAULT_CORE_DEVICE_PREFERENCES,
+      voiceDestination: "environment",
+      voiceEnvironmentId: STUDIO,
+    });
+    // The environment's connection never answers.
+    const seen = yield* voiceReadinessChanges({
+      preferences: SubscriptionRef.changes(preferences),
+      connected: () => Stream.never,
+      capable: () => Stream.never,
+      canDictate: () => Effect.succeed(true),
+      supported: () => Effect.succeed(true),
+    }).pipe(Stream.take(1), Stream.runCollect);
+    assert.deepStrictEqual(
+      seen.map((readiness) => [readiness.ready, readiness.pending]),
+      [[false, true]],
+    );
+  }),
+);
