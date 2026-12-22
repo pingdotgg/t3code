@@ -84,10 +84,10 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       const pid1 = AcpSessionRuntime.makePosixProcessTreeController("linux").identity(1);
       assert(pid1 !== undefined);
       const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-      const deadPid1 = { pid: 1, startTime: `${boot}:${pid1.startTime === "1" ? "2" : "1"}` };
+      const deadPid1 = { pid: 1, startTime: `${boot}:never` };
       const livePid1Path = record({ pid: 1, startTime: `${boot}:${pid1.startTime}` }, []);
       const deadPid1Path = record(deadPid1, []);
-      const rejectedPid1Path = record(deadPid1, [{ pid: 1, startTime: `${boot}:never` }]);
+      const rejectedPid1Path = record(deadPid1, [deadPid1]);
       const pid1Only = yield* Effect.scoped(Layer.build(ProviderProcesses.layer));
       expect({
         hasOtherLiveOwner: Context.get(pid1Only, ProviderProcesses.ProviderProcesses)
