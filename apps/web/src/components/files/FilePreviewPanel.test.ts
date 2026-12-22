@@ -1080,6 +1080,36 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows the checkboxes of an ODT task list, also on nested and individually ticked items", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>
+        <text:list-style style:name="Tasks">
+          <text:list-level-style-bullet text:level="1" text:bullet-char="☐"/>
+          <text:list-level-style-bullet text:level="2" text:bullet-char="☒"/>
+        </text:list-style>
+        <text:list-style style:name="Done"><text:list-level-style-bullet text:level="1" text:bullet-char="☑"/></text:list-style>
+        <text:list-style style:name="Plain"><text:list-level-style-bullet text:level="1" text:bullet-char="•"/></text:list-style>
+      </office:automatic-styles><office:body><office:text>
+        <text:list text:style-name="Tasks">
+          <text:list-item><text:p>Open</text:p>
+            <text:list><text:list-item><text:p>Dropped</text:p></text:list-item></text:list>
+          </text:list-item>
+          <text:list-item text:style-override="Done"><text:p>Ticked</text:p></text:list-item>
+          <text:list-item text:style-override="Plain"><text:p>Bullet</text:p></text:list-item>
+        </text:list>
+      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      '<ul><li data-odf-bullet="☐"><p>Open</p><ul><li data-odf-bullet="☒"><p>Dropped</p></li></ul></li>' +
+        '<li data-odf-bullet="☑"><p>Ticked</p></li><li><p>Bullet</p></li></ul>',
+    );
+  });
+
   it("keeps an EPUB stylesheet imported with a media type under a linked stylesheet's media", async () => {
     const archive = new JSZip()
       .file(
