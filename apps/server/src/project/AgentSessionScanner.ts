@@ -2318,7 +2318,9 @@ export const make = Effect.gen(function* () {
               onNone: () => "",
               onSome: (value) => new TextDecoder().decode(value),
             });
-            return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
+            if (start === 0) return text;
+            const newline = text.indexOf("\n");
+            return newline === -1 ? "" : text.slice(newline + 1);
           }),
         ).pipe(Effect.orElseSucceed(() => ""));
         const cliConversations = new Map<
@@ -2343,8 +2345,10 @@ export const make = Effect.gen(function* () {
             const existing = cliConversations.get(key);
             if (existing === undefined) {
               cliConversations.set(key, { conversationId, cwd, title });
-            } else if (existing.title === undefined && title !== undefined) {
-              cliConversations.set(key, { ...existing, title });
+            } else {
+              // Refresh insertion order so newest-first iteration visits recently resumed entries first.
+              cliConversations.delete(key);
+              cliConversations.set(key, { conversationId, cwd, title: existing.title ?? title });
             }
           } catch {
             // Skip malformed history lines
@@ -2370,11 +2374,12 @@ export const make = Effect.gen(function* () {
           transcript.identity.size > 0 &&
           transcript.mtimeMs > existing.mtimeMs);
       const winner = transcriptWins ? transcript : existing;
+      const loser = transcriptWins ? existing : transcript;
       const title = winner.title ?? existing.title ?? transcript.title;
       const nativeStateSourceFilePaths = Array.from(
         new Set([
-          ...(existing.nativeStateSourceFilePaths ?? []),
-          ...(transcript.nativeStateSourceFilePaths ?? []),
+          ...(winner.nativeStateSourceFilePaths ?? []),
+          ...(loser.nativeStateSourceFilePaths ?? []),
         ]),
       );
       byConversationId.set(key, {
@@ -2507,9 +2512,10 @@ export const make = Effect.gen(function* () {
         let homePath: string;
         if (source === "antigravity") {
           const geminiHome = environmentHome("GEMINI_HOME")?.trim();
-          homePath = geminiHome
+          const resolvedHome = geminiHome
             ? path.resolve(expandHomePath(geminiHome, homeDir))
             : path.join(homeDir, ".gemini");
+          homePath = yield* realPathOf(resolvedHome);
         } else if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,

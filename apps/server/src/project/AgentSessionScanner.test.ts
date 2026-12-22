@@ -1358,6 +1358,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       const lowerId = "abcdefab-cdef-4abc-8def-abcdefabcdef";
       const upperId = lowerId.toUpperCase();
       const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+      yield* TestClock.setTime(nowMs);
       yield* fs.makeDirectory(workspace);
 
       for (const [store, conversationId, title, mtimeMs] of [
@@ -1416,11 +1417,41 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         workspaceRoot: workspace,
       }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
 
+      const realGeminiHome = yield* fs.realPath(geminiHome);
       expect(threads).toHaveLength(1);
       expect(threads[0]).toMatchObject({
         providerSessionId: lowerId,
         nativeSessionId: upperId,
         title: "Preserved title",
+        nativeStateSourceFilePaths: [
+          path.join(
+            realGeminiHome,
+            "antigravity-acp",
+            "brain",
+            upperId,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          ),
+          path.join(
+            realGeminiHome,
+            "antigravity",
+            "brain",
+            lowerId,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          ),
+          path.join(
+            realGeminiHome,
+            "antigravity-ide",
+            "brain",
+            upperId,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          ),
+        ],
         messages: [
           { role: "user", text: "antigravity-acp" },
           { role: "assistant", text: "antigravity-acp reply" },
@@ -1433,6 +1464,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const fs = yield* FileSystem.FileSystem;
+      const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+      yield* TestClock.setTime(nowMs);
       const homeDir = yield* makeTempDir("t3code-antigravity-symlink-home-");
       const workspace = path.join(homeDir, "workspace");
       const geminiHome = path.join(homeDir, ".gemini");
@@ -1452,15 +1485,16 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       );
       yield* fs.makeDirectory(workspace);
       yield* fs.makeDirectory(path.dirname(transcriptPath), { recursive: true });
-      yield* fs.writeFileString(
-        outsideTranscript,
-        `${encodeTranscriptRecord({ type: "USER_INPUT", content: "<USER_REQUEST>outside secret</USER_REQUEST>" })}\n${encodeTranscriptRecord({ type: "PLANNER_RESPONSE", content: "outside reply" })}`,
-      );
+      yield* writeTranscript({
+        filePath: outsideTranscript,
+        contents: `${encodeTranscriptRecord({ type: "USER_INPUT", content: "<USER_REQUEST>outside secret</USER_REQUEST>" })}\n${encodeTranscriptRecord({ type: "PLANNER_RESPONSE", content: "outside reply" })}`,
+        mtimeMs: nowMs,
+      });
       yield* fs.symlink(outsideTranscript, transcriptPath);
       yield* writeTranscript({
         filePath: path.join(outsideBrain, ".system_generated", "logs", "transcript.jsonl"),
         contents: `${encodeTranscriptRecord({ type: "USER_INPUT", content: "<USER_REQUEST>outside parent</USER_REQUEST>" })}\n${encodeTranscriptRecord({ type: "PLANNER_RESPONSE", content: "outside reply" })}`,
-        mtimeMs: Date.parse("2026-08-24T12:00:00.000Z"),
+        mtimeMs: nowMs,
       });
       yield* fs.symlink(outsideBrain, path.join(storeDir, "brain", parentLinkId));
       yield* fs.makeDirectory(storeDir, { recursive: true });
@@ -1558,6 +1592,96 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       );
 
       expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
+    }),
+  );
+
+  it.effect("imports Antigravity sessions after scan when GEMINI_HOME is a symlink", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+      yield* TestClock.setTime(nowMs);
+      const homeDir = yield* makeTempDir("t3code-antigravity-linked-home-");
+      const workspace = path.join(homeDir, "workspace");
+      const realGeminiHome = path.join(homeDir, "real-gemini");
+      const linkedGeminiHome = path.join(homeDir, "linked-gemini");
+      const conversationId = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+      const storeDir = path.join(realGeminiHome, "antigravity");
+      const workspaceUri = NodeURL.pathToFileURL(workspace).href;
+      yield* fs.makeDirectory(workspace);
+      yield* writeTranscript({
+        filePath: path.join(
+          storeDir,
+          "brain",
+          conversationId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        ),
+        contents: `${encodeTranscriptRecord({ type: "USER_INPUT", content: "<USER_REQUEST>prompt</USER_REQUEST>" })}\n${encodeTranscriptRecord({ type: "PLANNER_RESPONSE", content: "reply" })}`,
+        mtimeMs: nowMs,
+      });
+      yield* fs.makeDirectory(storeDir, { recursive: true });
+      yield* Effect.sync(() => {
+        const database = new NodeSqlite.DatabaseSync(
+          path.join(storeDir, "conversation_summaries.db"),
+        );
+        try {
+          database.exec(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT)",
+          );
+          database
+            .prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, NULL)")
+            .run(conversationId, "Symlinked home", JSON.stringify([workspaceUri]));
+        } finally {
+          database.close();
+        }
+      });
+      yield* fs.symlink(realGeminiHome, linkedGeminiHome);
+
+      const input = {
+        claudeHomePath: path.join(homeDir, "claude"),
+        codexHomePath: path.join(homeDir, "codex"),
+        providerInstances: {
+          [ProviderInstanceId.make("antigravity")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            config: {},
+            environment: [{ name: "GEMINI_HOME", value: linkedGeminiHome, sensitive: false }],
+          },
+        },
+      };
+      const { scanResult, threads } = yield* Effect.gen(function* () {
+        const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+        const scanResult = yield* scanner.scan;
+        const outcomes = yield* scanner.recentThreads(workspace).pipe(
+          Stream.runCollect,
+          Effect.map((items) => Array.from(items)),
+        );
+        return {
+          scanResult,
+          threads: outcomes.flatMap((outcome) =>
+            outcome._tag === "Importable" ? [outcome.thread] : [],
+          ),
+        };
+      }).pipe(
+        Effect.provide(layerScannerTest(input)),
+        Effect.provideService(HostProcess.HomeDirectory, homeDir),
+      );
+
+      expect(scanResult.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
+      expect(threads.map((thread) => thread.providerSessionId)).toEqual([conversationId]);
+      expect(threads[0]?.nativeStateSourceFilePaths).toEqual([
+        path.join(
+          yield* fs.realPath(realGeminiHome),
+          "antigravity",
+          "brain",
+          conversationId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        ),
+      ]);
     }),
   );
 
