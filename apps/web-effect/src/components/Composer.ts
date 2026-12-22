@@ -1175,26 +1175,30 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
         if (queuedKey === undefined) {
           if (directKey === undefined) return yield* send;
           const inFlight = DirectSendsInFlight.family(directKey);
-          const id = yield* nextId("direct");
-          registry.update(inFlight, (list) => [...list, id]);
-          return yield* send.pipe(
-            Effect.ensuring(
+          return yield* Effect.acquireUseRelease(
+            Effect.tap(nextId("direct"), (id) =>
+              Effect.sync(() => registry.update(inFlight, (list) => [...list, id])),
+            ),
+            () => send,
+            (id) =>
               Effect.sync(() =>
                 registry.update(inFlight, (list) => list.filter((it) => it !== id)),
               ),
-            ),
           );
         }
         const atom = PendingQueuedSends.family(queuedKey);
-        const entry = pendingQueuedSendOf(yield* nextId("queued"), input.text, input.attachments);
-        registry.update(atom, (list) => [...list, entry]);
         // The server's answer ends the row, and a failure rolls it back with the draft restored.
-        return yield* send.pipe(
-          Effect.ensuring(
+        return yield* Effect.acquireUseRelease(
+          Effect.map(nextId("queued"), (id) => {
+            const entry = pendingQueuedSendOf(id, input.text, input.attachments);
+            registry.update(atom, (list) => [...list, entry]);
+            return entry;
+          }),
+          () => send,
+          (entry) =>
             Effect.sync(() =>
               registry.update(atom, (list) => list.filter((pending) => pending.id !== entry.id)),
             ),
-          ),
         );
       });
     }),
