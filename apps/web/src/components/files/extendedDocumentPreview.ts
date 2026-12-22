@@ -10,6 +10,7 @@ import {
   rtfStyleFlag,
   closeRtfParagraph,
   isRtfTableParagraph,
+  rtfSymbolField,
   symbolGlyph,
   symbolText,
   type RtfCharacterStyle,
@@ -804,6 +805,46 @@ function tracebackLines(value: unknown): unknown {
     index && !frames[index - 1]!.endsWith("\n") ? `\n${frame}` : frame,
   );
 }
+// parseXml caps an SVG's elements and refuses entity definitions. Whether it can be drawn is only
+// known once the browser loads it.
+function svgFits(svg: string) {
+  if (!svg || new TextEncoder().encode(svg).length > 4 * 1024 * 1024) return false;
+  try {
+    parseXml(svg);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function notebookOutputText(output: Record<string, unknown>, data: Record<string, unknown>) {
+  // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
+  const plain = notebookPlainText(notebookText(data["text/plain"]));
+  const trimmedPlain = plain.trim();
+  const plainIsBlank = !trimmedPlain;
+  if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+    if (trimmedPlain === "<IPython.core.display.Markdown object>") {
+      // This Markdown is optional; when oversized, keep the label instead of failing the preview.
+      const raw = notebookText(data["text/markdown"], Infinity);
+      const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
+      if (markdown.trim()) return markdown;
+    }
+    return plain;
+  }
+  const raw = notebookText(
+    output.text ??
+      (plainIsBlank ? undefined : data["text/plain"]) ??
+      data["text/markdown"] ??
+      tracebackLines(output.traceback),
+  );
+  const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
+  if (text.trim() || output.output_type !== "error") return text;
+  const summary = [output.ename, output.evalue]
+    .filter((part) => typeof part === "string")
+    .map((part) => notebookPlainText(notebookText(part)))
+    .filter((part) => part.trim().length > 0)
+    .join(": ");
+  return summary;
+}
 export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const notebook = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   if (notebook.nbformat !== 4 || !Array.isArray(notebook.cells) || notebook.cells.length > 500)
@@ -850,34 +891,18 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
-        // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-        const plain = notebookPlainText(notebookText(data["text/plain"]));
-        const trimmedPlain = plain.trim();
-        const plainIsBlank = !trimmedPlain;
-        if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-          if (trimmedPlain === "<IPython.core.display.Markdown object>") {
-            // This Markdown is optional; when oversized, keep the label instead of failing the preview.
-            const raw = notebookText(data["text/markdown"], Infinity);
-            const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
-            if (markdown.trim()) return { kind: "text" as const, text: markdown };
-          }
-          return { kind: "text" as const, text: plain };
-        }
-        const raw = notebookText(
-          output.text ??
-            (plainIsBlank ? undefined : data["text/plain"]) ??
-            data["text/markdown"] ??
-            tracebackLines(output.traceback),
-        );
-        const text =
-          output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
-        if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
-        const summary = [output.ename, output.evalue]
-          .filter((part) => typeof part === "string")
-          .map((part) => notebookPlainText(notebookText(part)))
-          .filter((part) => part.trim().length > 0)
-          .join(": ");
-        return { kind: "text" as const, text: summary };
+        // An <img> runs no scripts and loads no URLs, so a saved diagram can be drawn as it is.
+        const svg = notebookText(data["image/svg+xml"], Infinity)
+          .trim()
+          .replaceAll(/\p{Cs}/gu, "\ufffd");
+        const text = notebookOutputText(output, data);
+        return svgFits(svg)
+          ? {
+              kind: "image" as const,
+              text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+              fallback: text,
+            }
+          : { kind: "text" as const, text };
       }).filter((output) => output.text.trim().length > 0),
     };
   });
@@ -893,9 +918,8 @@ const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page|footn
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
-  let source = "";
-  for (let offset = 0; offset < input.length; offset += 8192)
-    source += String.fromCharCode(...input.subarray(offset, offset + 8192));
+  // Widen 0x00-0xFF directly; WHATWG latin1/iso-8859-1 remaps 0x80-0x9F via Windows-1252.
+  const source = new TextDecoder("utf-16le").decode(new Uint16Array(input));
   if (!source.startsWith("{\\rtf")) throw new PreviewError({ code: "rtf-invalid" });
   let state = {
     skip: false,
@@ -1004,6 +1028,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     run.skip || (run.deleted ?? run.styleDeleted) || (run.hiddenText ?? run.styleHidden);
   const encoded = new Uint8Array(bytes.byteLength);
   let encodedLength = 0;
+  const textRun = /[^\\{}\r\n]*/y;
   const decodeBytes = () => {
     if (!encodedLength) return;
     const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
@@ -1204,7 +1229,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           decodeBytes();
           state.skip = false;
           i += button[0].length;
-        } else if (field && !hidden(field)) shownEntry = dropDownChoice(i);
+        } else if (field && !hidden(field)) {
+          shownEntry = dropDownChoice(i);
+          const glyph = rtfSymbolField(source, i);
+          if (glyph) emit(glyph, false);
+        }
       } else if (word === "ffl" && i === shownEntry) {
         // A drop-down form field with no cached result shows the entry its instruction picks.
         decodeBytes();
@@ -1353,7 +1382,20 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const character = RTF_TAB.test(word!) ? "\t" : RTF_CHARACTERS.get(word!);
         if (character) emit(character);
       }
-    } else if (char !== "\r" && char !== "\n" && char) emitByte(char.charCodeAt(0));
+    } else if (char !== "\r" && char !== "\n" && char) {
+      if (fallback > 0 || state.fontTable || state.listText) {
+        emitByte(char.charCodeAt(0));
+        continue;
+      }
+      textRun.lastIndex = i;
+      textRun.test(source);
+      if (!hidden()) {
+        startParagraph();
+        encoded.set(input.subarray(i - 1, textRun.lastIndex), encodedLength);
+        encodedLength += textRun.lastIndex - i + 1;
+      }
+      i = textRun.lastIndex;
+    }
   }
   if (stack.length) throw new PreviewError({ code: "rtf-damaged" });
   flush();
