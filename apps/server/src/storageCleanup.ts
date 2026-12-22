@@ -577,66 +577,79 @@ const make = Effect.gen(function* () {
         if (bytesExceeded || stat.type !== "File") return empty;
         return { ...empty, bytes: reclaimableFileBytes(stat) };
       });
-      // Inspections that look for nested repositories stop at the first one, so they take eight paths at a time.
-      const batchSize = inspectRepositories ? 8 : 128;
-      while (pending.length > 0) {
-        const targets = pending.splice(-batchSize);
-        const inspected: Array<Effect.Success<ReturnType<typeof inspect>>> = [];
-        const queue = targets.entries();
-        // A few workers share the batch, so one slow path does not idle the rest or fork per path.
-        const worker = Effect.gen(function* () {
-          for (const [index, target] of queue) inspected[index] = yield* inspect(target);
-        });
-        yield* Effect.all(
-          Array.from({ length: Math.min(8, targets.length) }, () => worker),
-          {
-            concurrency: "unbounded",
-            discard: true,
-          },
-        );
-        for (const result of inspected) {
-          if (result === null) return yield* incomplete("symlinked_directory");
-          if (inspectRepositories && isNestedRepository(result.target, result.names)) {
-            const names = yield* Effect.filter(result.names, (name) =>
-              name.toLowerCase() === ".git"
-                ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
-                : Effect.succeed(true),
-            );
-            if (
-              isNestedRepository(result.target, names) &&
-              !(yield* isTrackedBareFixture(result.target, names))
-            ) {
-              yield* Effect.annotateCurrentSpan({
-                "storage_cleanup.keep_cause": "nested_repository",
-                "storage_cleanup.nested_repository": path.relative(root, result.target),
-              });
-              return { bytes: null, reason: "contains a nested Git repository" };
-            }
-          }
-          let children = result.children;
-          if (!bytesExceeded) {
-            bytes += result.bytes;
-            entries += result.names.length;
-            if (entries > WORKTREE_BYTES_ENTRY_LIMIT) {
-              bytesExceeded = true;
-              if (!inspectRepositories) return { bytes: null, reason: null };
-            }
-          }
-          if (bytesExceeded) {
-            if (!result.directoriesOnly && children.length > 0) {
-              children = (yield* readDirectoriesOnly(result.target)).children;
-            }
-            directories += children.length;
-            if (directories > WORKTREE_BYTES_ENTRY_LIMIT)
-              return yield* incomplete("directory_limit");
-          }
-          for (const name of children) {
-            const child = path.join(result.target, name);
-            if (!inside(root, child)) return yield* incomplete("outside_worktree");
-            if (ownCheckouts.size === 0 || !ownCheckouts.has(pathKey(child))) pending.push(child);
+      const handle = Effect.fnUntraced(function* (
+        result: Effect.Success<ReturnType<typeof inspect>>,
+      ) {
+        if (result === null) return yield* incomplete("symlinked_directory");
+        if (inspectRepositories && isNestedRepository(result.target, result.names)) {
+          const names = yield* Effect.filter(result.names, (name) =>
+            name.toLowerCase() === ".git"
+              ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
+              : Effect.succeed(true),
+          );
+          if (
+            isNestedRepository(result.target, names) &&
+            !(yield* isTrackedBareFixture(result.target, names))
+          ) {
+            yield* Effect.annotateCurrentSpan({
+              "storage_cleanup.keep_cause": "nested_repository",
+              "storage_cleanup.nested_repository": path.relative(root, result.target),
+            });
+            return { bytes: null, reason: "contains a nested Git repository" };
           }
         }
-      }
+        let children = result.children;
+        if (!bytesExceeded) {
+          bytes += result.bytes;
+          entries += result.names.length;
+          if (entries > WORKTREE_BYTES_ENTRY_LIMIT) {
+            bytesExceeded = true;
+            if (!inspectRepositories) return { bytes: null, reason: null };
+          }
+        }
+        if (bytesExceeded) {
+          if (!result.directoriesOnly && children.length > 0) {
+            children = (yield* readDirectoriesOnly(result.target)).children;
+          }
+          directories += children.length;
+          if (directories > WORKTREE_BYTES_ENTRY_LIMIT) return yield* incomplete("directory_limit");
+        }
+        for (const name of children) {
+          const child = path.join(result.target, name);
+          if (!inside(root, child)) return yield* incomplete("outside_worktree");
+          if (ownCheckouts.size === 0 || !ownCheckouts.has(pathKey(child))) pending.push(child);
+        }
+        return undefined;
+      });
+      // Each worker handles its result as soon as it has it. Holding results for a whole batch
+      // kept them alive long enough to be promoted, which spiked the heap on node_modules walks.
+      let outcome: Effect.Success<ReturnType<typeof handle>>;
+      let inFlight = 0;
+      let more = Deferred.makeUnsafe<void>();
+      const wake = () => {
+        Deferred.doneUnsafe(more, Effect.void);
+        more = Deferred.makeUnsafe<void>();
+      };
+      const worker = Effect.gen(function* () {
+        while (outcome === undefined) {
+          const target = pending.pop();
+          if (target === undefined) {
+            if (inFlight === 0) return wake();
+            yield* Deferred.await(more);
+            continue;
+          }
+          inFlight++;
+          const result = yield* inspect(target);
+          inFlight--;
+          outcome ??= yield* handle(result);
+          if (pending.length > 0 || inFlight === 0 || outcome !== undefined) wake();
+        }
+      });
+      yield* Effect.all(
+        Array.from({ length: 8 }, () => worker),
+        { concurrency: "unbounded", discard: true },
+      );
+      if (outcome !== undefined) return outcome;
       return { bytes: bytesExceeded ? null : bytes, reason: null };
     },
     // No time limit: the entry cap bounds the walk, and a removal that timed out would
