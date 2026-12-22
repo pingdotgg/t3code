@@ -11,7 +11,7 @@ const { refresh, assetUrlState, pdfOpens, pdfWorkerUrl } = await vi.hoisted(asyn
   const { default: source } = await import("pdfjs-dist/build/pdf.worker.min.mjs?raw");
   return {
     refresh: vi.fn<() => Promise<string | null>>(),
-    assetUrlState: vi.fn<() => import("~/assets/assetUrls").AssetUrlState>(),
+    assetUrlState: vi.fn<typeof import("~/assets/assetUrls").useAssetUrlState>(),
     pdfOpens: [] as Array<(task: import("pdfjs-dist").PDFDocumentLoadingTask) => void>,
     pdfWorkerUrl: URL.createObjectURL(new Blob([source], { type: "text/javascript" })),
   };
@@ -31,7 +31,8 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     if (!callback) refreshers.set(resource, (callback = () => refresh()));
     return callback;
   },
-  useAssetUrlState: assetUrlState,
+  useAssetUrlState: (environmentId, resource, revision) =>
+    resource === null ? { _tag: "Loading" } : assetUrlState(environmentId, resource, revision),
 }));
 // Hands each document pdf.js opens to the PDF test, which awaits its load instead of a poll window.
 vi.mock(import("./pdfDocument"), async (original) => {

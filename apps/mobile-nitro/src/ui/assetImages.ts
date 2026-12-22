@@ -9,6 +9,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 import { isImage } from "../connection/imageStore.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
 import { environmentCatalog } from "../state/environmentCatalog.ts";
+import { refreshAssetUrl } from "../state/assets.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { downloadImage, imageLoaderFor } from "./RemoteImage.tsx";
 
@@ -69,7 +70,12 @@ clearWhenEnvironmentRemoved((environmentId) => {
 const isRegistered = (environmentId: EnvironmentId) =>
   appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.has(environmentId);
 
-function assetImage(environmentId: EnvironmentId, key: string, url: string): AssetImage {
+function assetImage(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  key: string,
+  { url, thumbnail }: Extract<AssetUrlState, { readonly _tag: "Success" }>,
+): AssetImage {
   const known = imageByKey.get(key);
   // As by URL, what is not here yet, or is no image, is asked for again with its next URL.
   if (known !== undefined && (known.source.isImage || known.source.url === url)) {
@@ -77,6 +83,9 @@ function assetImage(environmentId: EnvironmentId, key: string, url: string): Ass
     return known;
   }
   const source = { url, loading: false, bytes: 0, isImage: false };
+  // The host refuses the URL of a file that was replaced. Asks for a new one once for each content
+  // of the file, or a broken image would ask for ever.
+  let renewed = known !== undefined;
   const loader = new ImageLoader(
     async () => {
       source.loading = true;
@@ -90,6 +99,10 @@ function assetImage(environmentId: EnvironmentId, key: string, url: string): Ass
         source.bytes = bytes.byteLength + DECODED_BYTES;
         source.isImage = isImage(bytes);
         return bytes;
+      } catch (error) {
+        if (thumbnail && !renewed) void refreshAssetUrl(environmentId, resource);
+        renewed = true;
+        throw error;
       } finally {
         source.loading = false;
         scheduleFree();
@@ -130,7 +143,7 @@ export function useAssetImageLoader(
   const key =
     asset === null ? undefined : assetImageCacheKey(environmentId, resource, asset.fileRevision);
   const image =
-    asset === null || key === undefined ? null : assetImage(environmentId, key, asset.url);
+    asset === null || key === undefined ? null : assetImage(environmentId, resource, key, asset);
   // Before the next task, so an image that a view has just taken is never freed.
   useLayoutEffect(() => (image === null ? undefined : holdImage(image)), [image]);
   if (asset === null) return null;
