@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
+import {
+  applyUsageLimitsUpdate,
+  attributeFailedCheck,
+  makeUnavailableUsageLimits,
+  resolveUsageLimitsAfterProbe,
+} from "./usageLimits.ts";
 
 const checkedAt = "2026-09-03T12:00:00.000Z";
 const session = {
@@ -110,5 +115,44 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
+  });
+});
+
+describe("attributeFailedCheck", () => {
+  const probeFailed = makeUnavailableUsageLimits({
+    checkedAt: "2026-09-03T12:05:00.000Z",
+    reason: "probeFailed",
+    message: "Timed out",
+  });
+  const unsupported = makeUnavailableUsageLimits({
+    checkedAt: "2026-09-03T12:05:00.000Z",
+    reason: "unsupported",
+  });
+
+  it("clears windowless limits carrying reset credits or spend caps when login changes", () => {
+    const failed = { auth: { status: "unknown" as const }, usageLimits: probeFailed };
+    const creditsOnly = {
+      auth: { status: "authenticated" as const, email: "a@example.com" },
+      usageLimits: { checkedAt, windows: [], resetCredits: { availableCount: 2 } },
+    };
+    const zeroCap = {
+      auth: { status: "authenticated" as const, email: "a@example.com" },
+      usageLimits: { checkedAt, windows: [], zeroSpendCap: true },
+    };
+    expect(attributeFailedCheck(failed, creditsOnly, false).usageLimits).toBeUndefined();
+    expect(attributeFailedCheck(failed, zeroCap, false).usageLimits).toBeUndefined();
+  });
+
+  it("keeps unsupported limits and account attribution across repeated failures on the same login", () => {
+    const failed = { auth: { status: "unknown" as const }, usageLimits: probeFailed };
+    const apiKeyAccount = {
+      auth: { status: "authenticated" as const, workspaceId: "org-a" },
+      usageLimits: unsupported,
+    };
+    const first = attributeFailedCheck(failed, apiKeyAccount, true);
+    expect(first.usageLimits).toBe(unsupported);
+    expect(first.auth).toEqual({ status: "unknown", workspaceId: "org-a" });
+    expect(attributeFailedCheck(failed, first, true).usageLimits).toBe(unsupported);
+    expect(attributeFailedCheck(failed, apiKeyAccount, false).usageLimits).toBe(probeFailed);
   });
 });

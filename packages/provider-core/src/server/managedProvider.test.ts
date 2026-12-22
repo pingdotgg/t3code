@@ -19,6 +19,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "./ProviderHost.ts";
 import { makeManagedServerProvider } from "./managedProvider.ts";
+import { attributeFailedCheck, makeUnavailableUsageLimits } from "./usageLimits.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const fastModeCapabilities = createModelCapabilities({
@@ -384,6 +385,72 @@ describe("makeManagedServerProvider", () => {
         );
       }),
     ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
+  it.effect("limits kept through a failed check stay attributed to their account", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const window = {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          usedPercent: 40,
+        } as const;
+        const limits = { checkedAt: refreshedSnapshot.checkedAt, windows: [window] };
+        const failedLimits = makeUnavailableUsageLimits({
+          checkedAt: refreshedSnapshotSecond.checkedAt,
+          reason: "probeFailed",
+        });
+        const accountA: ServerProvider = {
+          ...refreshedSnapshot,
+          auth: { status: "authenticated", email: "a@example.com", workspaceId: "org-a" },
+          usageLimits: limits,
+        };
+        const failed: ServerProvider = {
+          ...refreshedSnapshotSecond,
+          status: "warning",
+          auth: { status: "unknown" },
+          usageLimits: failedLimits,
+        };
+        const next = yield* Ref.make(accountA);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(next),
+          refreshOnInterval: false,
+        });
+        yield* provider.refresh;
+
+        yield* Ref.set(next, attributeFailedCheck(failed, accountA, true));
+        const kept = yield* provider.refresh;
+        assert.deepStrictEqual(kept.usageLimits, limits);
+        assert.deepStrictEqual(kept.auth, {
+          status: "unknown",
+          email: "a@example.com",
+          workspaceId: "org-a",
+        });
+
+        yield* Ref.set(next, {
+          ...accountA,
+          auth: { status: "authenticated", email: "b@example.com" },
+          usageLimits: failedLimits,
+        });
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, failedLimits);
+
+        yield* Ref.set(next, accountA);
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, limits);
+        yield* Ref.set(next, {
+          ...accountA,
+          status: "error",
+          auth: { status: "unauthenticated" },
+          usageLimits: failedLimits,
+        });
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, failedLimits);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
   it.effect("reruns the provider check when streamed settings change", () =>

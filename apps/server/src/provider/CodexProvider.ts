@@ -1286,6 +1286,12 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     Effect.result,
   );
 
+  // A managed account's limits do not come from this app-server.
+  const failedUsageLimits = (message: string) =>
+    managedAuth
+      ? {}
+      : { usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message }) };
+
   if (Result.isFailure(probeResult)) {
     const error = probeResult.failure;
     const installed = !isCodexAppServerSpawnError(error);
@@ -1297,6 +1303,12 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           environment: resolvedEnvironment,
         })
       : null;
+    const message = installed
+      ? `Codex app-server provider probe failed: ${error.message}.`
+      : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
+        (codexSettings.binaryPath === "codex"
+          ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
+          : " Make sure the configured executable exists and can be run.");
     return buildServerProvider({
       presentation: CODEX_PRESENTATION,
       enabled: codexSettings.enabled,
@@ -1309,17 +1321,14 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         version,
         status: "error",
         auth: { status: "unknown" },
-        message: installed
-          ? `Codex app-server provider probe failed: ${error.message}.`
-          : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
-            (codexSettings.binaryPath === "codex"
-              ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
-              : " Make sure the configured executable exists and can be run."),
+        message,
+        ...(installed ? failedUsageLimits(message) : {}),
       },
     });
   }
 
   if (Option.isNone(probeResult.success)) {
+    const message = "Timed out while checking Codex app-server provider status.";
     return buildServerProvider({
       presentation: CODEX_PRESENTATION,
       enabled: codexSettings.enabled,
@@ -1332,7 +1341,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: "Timed out while checking Codex app-server provider status.",
+        message,
+        ...failedUsageLimits(message),
       },
     });
   }

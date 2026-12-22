@@ -743,6 +743,25 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       );
       expect(yield* readProbeCount).toBeGreaterThan(sameAccountFailureProbeCount);
+      expect(repeatedFailure.usageLimits).toEqual(recovered.usageLimits);
+      expect(repeatedFailure.auth).toMatchObject({
+        email: "account-b@example.com",
+        workspaceId: "org-b",
+      });
+
+      yield* fs.writeFileString(
+        accountConfigPath,
+        JSON.stringify({ oauthAccount: { organizationUuid: "org-c" } }),
+      );
+      const switchedWhileFailing = yield* claude!.snapshot.refresh;
+      expect(switchedWhileFailing.usageLimits).toBeUndefined();
+      expect(switchedWhileFailing.auth).toEqual({ status: "unknown" });
+
+      const stillFailing = yield* claude!.snapshot.refresh;
+      expect(stillFailing.usageLimits).toMatchObject({
+        windows: [],
+        unavailable: { reason: "probeFailed", message: stillFailing.message },
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 

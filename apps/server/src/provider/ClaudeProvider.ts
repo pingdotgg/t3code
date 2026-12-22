@@ -802,6 +802,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
+  const failedUsageLimits = (message: string) =>
+    makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message });
+
   // Started alongside `--version`; the scope interrupts it on the early returns below.
   const probeFiber = resolveCapabilities
     ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result, Effect.forkScoped)
@@ -824,24 +827,29 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     yield* Effect.logWarning("Claude Agent CLI health check failed.", {
       errorTag: error._tag,
     });
+    const installed = !isCommandMissingCause(error);
+    const message = installed
+      ? "Failed to execute Claude Agent CLI health check."
+      : "Claude Agent CLI (`claude`) was not found on PATH.";
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models: allModels,
       probe: {
-        installed: !isCommandMissingCause(error),
+        installed,
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: isCommandMissingCause(error)
-          ? "Claude Agent CLI (`claude`) was not found on PATH."
-          : "Failed to execute Claude Agent CLI health check.",
+        message,
+        ...(installed ? { usageLimits: failedUsageLimits(message) } : {}),
       },
     });
   }
 
   if (Option.isNone(versionProbe.success)) {
+    const message =
+      "Claude Agent CLI is installed but failed to run. Timed out while running command.";
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
@@ -852,8 +860,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message:
-          "Claude Agent CLI is installed but failed to run. Timed out while running command.",
+        message,
+        usageLimits: failedUsageLimits(message),
       },
     });
   }
@@ -866,6 +874,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       stdoutLength: version.stdout.length,
       stderrLength: version.stderr.length,
     });
+    const message = "Claude Agent CLI is installed but failed to run.";
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
@@ -876,7 +885,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: parsedVersion,
         status: "error",
         auth: { status: "unknown" },
-        message: "Claude Agent CLI is installed but failed to run.",
+        message,
+        usageLimits: failedUsageLimits(message),
       },
     });
   }
@@ -908,6 +918,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
 
   if (!capabilities) {
+    const message = probeFailure
+      ? Cause.isTimeoutError(probeFailure)
+        ? `Timed out after ${resolveProviderProbeTimeoutMs("claude", CAPABILITIES_PROBE_TIMEOUT_MS, resolvedEnvironment) / 1_000}s while checking Claude account status.`
+        : "Claude Agent CLI failed while checking account status."
+      : "Could not verify Claude authentication status from initialization result.";
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
@@ -921,11 +936,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: parsedVersion,
         status: "warning",
         auth: { status: "unknown" },
-        message: probeFailure
-          ? Cause.isTimeoutError(probeFailure)
-            ? `Timed out after ${resolveProviderProbeTimeoutMs("claude", CAPABILITIES_PROBE_TIMEOUT_MS, resolvedEnvironment) / 1_000}s while checking Claude account status.`
-            : "Claude Agent CLI failed while checking account status."
-          : "Could not verify Claude authentication status from initialization result.",
+        message,
+        usageLimits: failedUsageLimits(message),
       },
     });
   }
