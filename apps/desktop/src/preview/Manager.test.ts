@@ -1517,7 +1517,7 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("tells the server when a tab it renders natively closes", () =>
+  effectIt.effect("tells the server when a tab it renders natively is recorded and closes", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.DesktopBrowserHost;
       const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
@@ -1545,6 +1545,10 @@ describe("PreviewManager", () => {
       yield* manager.createTab("tab_1", { serverTab });
       yield* manager.registerWebview("tab_1", 42);
       expect(yield* nextType).toBe("attached");
+      yield* manager.startRecording("tab_1");
+      expect(yield* Queue.take(lines)).toContain('"recording":true');
+      yield* manager.stopRecording("tab_1");
+      expect(yield* Queue.take(lines)).toContain('"recording":false');
       yield* manager.closeTab("tab_1");
       expect(yield* nextType).toBe("detached");
     }).pipe(Effect.provide(managerLayer())),

@@ -4034,7 +4034,8 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(listFailure));
       const nowMs = yield* Clock.currentTimeMillis;
-      const titleContains = input.titleContains?.normalize("NFC").toLocaleLowerCase();
+      const titleContains =
+        input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);
       const candidates = projectThreads
         .filter(
           (thread) =>
@@ -4042,8 +4043,7 @@ const make = Effect.gen(function* () {
         )
         .filter(
           (thread) =>
-            titleContains === undefined ||
-            thread.title.normalize("NFC").toLocaleLowerCase().includes(titleContains),
+            titleContains === undefined || foldSearchText(thread.title).includes(titleContains),
         )
         // Only a snooze that ends later can hold, so the rest skip building a shell.
         .filter(

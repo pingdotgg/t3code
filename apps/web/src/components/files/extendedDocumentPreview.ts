@@ -501,6 +501,19 @@ async function odfHtml(
   );
   if (tag === "li" && orderedLevel && (prefix || (suffix ?? ".") !== "."))
     attributes += ` data-odf-prefix="${escape(prefix)}" data-odf-suffix="${escape(suffix ?? "")}" data-odf-format="${escape(orderedLevel.attrs["style:num-format"] ?? "")}"`;
+  // A task list uses ☐, ☑ or ☒ as its bullets; an item can override the style of its list.
+  const bulletChar =
+    tag === "li" && !orderedLevel
+      ? listStyles
+          .get(node.attrs["text:style-override"] || list[0])
+          ?.children.find(
+            (entry) =>
+              entry.name === "text:list-level-style-bullet" &&
+              entry.attrs["text:level"] === String(list[1]),
+          )?.attrs["text:bullet-char"]
+      : undefined;
+  if (bulletChar && /^[\u2610-\u2612]$/.test(bulletChar))
+    attributes += ` data-odf-bullet="${bulletChar}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
   if (tag === "td" && count === 1)
     for (const [name, attr, max] of [
@@ -723,7 +736,7 @@ export async function openDocument(
   const pages = kind === "odp" ? find(root, "draw:page") : find(root, "office:text");
   if (!pages.length || pages.length > 500) throw new PreviewError({ code: "odf-page-count" });
   const listStyles = new Map<string, XmlNode>();
-  // Named styles live in styles.xml; it only decides numbering, marks and hidden text, so a bad part loses them.
+  // Named styles live in styles.xml; it only decides list markers, marks and hidden text, so a bad part loses them.
   let named: XmlNode[] = [];
   let fontFaces: XmlNode[] = [];
   odfHiddenLayers = new Set();
