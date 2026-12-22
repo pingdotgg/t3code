@@ -4,6 +4,7 @@ import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isTauri } from "../env";
 import { getRenderedAppearance, subscribeRenderedAppearance } from "../hooks/useTheme";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
@@ -19,7 +20,7 @@ export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("Diff
   }
 }
 
-const DIFF_WORKER_IDLE_TTL_MS = 120_000;
+const DIFF_WORKER_IDLE_TTL_MS = isTauri ? 30_000 : 120_000;
 function resolveDiffWorkerPoolSize() {
   const cores =
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
@@ -63,7 +64,7 @@ function createDiffWorkerPool(poolSize: number) {
         }
       },
       poolSize,
-      totalASTLRUCacheSize: 240,
+      totalASTLRUCacheSize: isTauri ? 96 : 240,
     },
     {
       theme: themeName,
@@ -149,10 +150,12 @@ function subscribeSharedWorkerPool(onStoreChange: () => void) {
   };
 }
 
-export function useDiffWorkerPool() {
+const noSubscription = () => () => {};
+
+export function useDiffWorkerPool(enabled = true) {
   return useSyncExternalStore(
-    subscribeSharedWorkerPool,
-    () => sharedWorkerPool?.pool,
+    enabled ? subscribeSharedWorkerPool : noSubscription,
+    () => (enabled ? sharedWorkerPool?.pool : undefined),
     () => undefined,
   );
 }

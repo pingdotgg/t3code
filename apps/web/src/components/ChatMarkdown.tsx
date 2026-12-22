@@ -152,10 +152,11 @@ import {
   markdownFileEditorTarget,
   resolveMarkdownFileHostPath,
 } from "../markdownFileHostPath";
-import { isElectron } from "../env";
+import { isElectron, isTauri } from "../env";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { LRUCache } from "../lib/lruCache";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
@@ -319,7 +320,7 @@ export interface ChatMarkdownContextReference {
 
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const NO_EXTENSIONS: MarkdownExtensions = {};
-const shownStreamingIds = new Set<string>();
+const shownStreamingIds = new LRUCache<boolean>(2_048, 512 * 1024);
 
 const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
   document: FileTextIcon,
@@ -593,10 +594,32 @@ function blockFileLinkSources(
   return { hrefs, spans };
 }
 
-// Links and code spans never cross blocks: a streamed reply rescans only its open last block.
-const MAX_CACHED_BLOCK_CHARS = 2_000_000;
-const finishedBlockFileLinkSourcesByConfig = new Map<string, Map<string, BlockFileLinkSources>>();
-let cachedBlockChars = 0;
+// Share finished blocks across remounts without retaining every prefix of an open block.
+const finishedBlockSources = new LRUCache<BlockFileLinkSources>(2_048, 4 * 1024 * 1024);
+const EMPTY_BLOCK_SOURCES: BlockFileLinkSources = { hrefs: EMPTY_STRINGS, spans: EMPTY_STRINGS };
+
+function mayHaveFileLinks(text: string) {
+  return text.includes("`") || text.includes("](") || text.includes(":");
+}
+
+function finishedBlockFileLinkSources(
+  text: string,
+  config: string,
+  cwd: string | undefined,
+  imageBaseDir: string | undefined,
+  homeDirectory: string | undefined,
+): BlockFileLinkSources {
+  if (!mayHaveFileLinks(text)) return EMPTY_BLOCK_SOURCES;
+  const key = config + text;
+  const cached = finishedBlockSources.get(key);
+  if (cached) return cached;
+  const sources = blockFileLinkSources(text, cwd, imageBaseDir, homeDirectory);
+  let bytes = key.length * 2;
+  for (const href of sources.hrefs) bytes += href.length * 2 + 32;
+  for (const span of sources.spans) bytes += span.length * 2 + 32;
+  finishedBlockSources.set(key, sources, bytes);
+  return sources;
+}
 
 // Finished prefix arrays keep identity across ticks until a block closes, so prefix aggregates
 // are looked up in O(1) and GC'd automatically once a checkpoint is superseded.
@@ -635,26 +658,10 @@ function getPrefixFileLinkSources(
   const cached = byConfig?.get(config);
   if (cached !== undefined) return cached;
 
-  let configCache = finishedBlockFileLinkSourcesByConfig.get(config);
   const hrefs = new Set<string>();
   const spans = new Set<string>();
-  for (let index = 0; index < finishedBlocks.length; index += 1) {
-    const block = finishedBlocks[index]!;
-    let sources = configCache?.get(block);
-    if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
-      if (cachedBlockChars + block.length > MAX_CACHED_BLOCK_CHARS) {
-        finishedBlockFileLinkSourcesByConfig.clear();
-        configCache = undefined;
-        cachedBlockChars = 0;
-      }
-      if (configCache === undefined) {
-        configCache = new Map();
-        finishedBlockFileLinkSourcesByConfig.set(config, configCache);
-      }
-      configCache.set(block, sources);
-      cachedBlockChars += block.length;
-    }
+  for (const block of finishedBlocks) {
+    const sources = finishedBlockFileLinkSources(block, config, cwd, imageBaseDir, homeDirectory);
     for (const href of sources.hrefs) hrefs.add(href);
     for (const span of sources.spans) spans.add(span);
   }
@@ -677,12 +684,17 @@ function fileLinkSourcesKey(
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
   streamingBlocks: MarkdownStreamBlocks | null,
+  isStreaming: boolean,
 ): string {
+  if (!streamingBlocks && !mayHaveFileLinks(text)) return EMPTY_PREFIX_FILE_LINK_SOURCES.key;
+  const config = JSON.stringify([cwd, imageBaseDir, homeDirectory]);
   if (!streamingBlocks) {
-    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, homeDirectory);
+    const { hrefs, spans } = isStreaming
+      ? blockFileLinkSources(text, cwd, imageBaseDir, homeDirectory)
+      : finishedBlockFileLinkSources(text, config, cwd, imageBaseDir, homeDirectory);
+    if (hrefs.length === 0 && spans.length === 0) return EMPTY_PREFIX_FILE_LINK_SOURCES.key;
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}`;
   const prefix = getPrefixFileLinkSources(
     streamingBlocks.finished,
     config,
@@ -1020,7 +1032,7 @@ function useChatMarkdownState(
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks, isStreaming)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
   const resolveThreadPullRequest = (
@@ -2386,7 +2398,7 @@ function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ProviderMentio
   return node.children.some((child) =>
     child.type === "text"
       ? (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
-        collectComposerModelMentions(child.value).length > 0
+        (child.value.includes("model:") && collectComposerModelMentions(child.value).length > 0)
       : child.type === "element" &&
         child.tagName !== "code" &&
         child.tagName !== "a" &&
@@ -2442,6 +2454,9 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
             null
           );
         }
+        case "th":
+        case "td":
+          return node.properties.style != null || hastTextHasChip(node, skills);
         case "p":
         case "li":
           return hastTextHasChip(node, skills);
@@ -2457,6 +2472,14 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           : node;
       }
       switch (node.tagName) {
+        case "th":
+        case "td": {
+          // Match the JSX converter's text alignment without mounting a component per cell.
+          const { align } = node.properties;
+          return align === "left" || align === "right" || align === "center"
+            ? withProperties(node, { align: undefined, style: `text-align:${align}` })
+            : node;
+        }
         case "ol": {
           const itemValues = node.children.flatMap((child) =>
             child.type === "element" && child.tagName === "li" ? [child.properties.value] : [],
@@ -2564,14 +2587,17 @@ function ChatMarkdown({
   const keepBlocks = isStreaming || (streamingId !== undefined && streamedId === streamingId);
   const nextId = keepBlocks ? streamingId : undefined;
   if (streamedId !== nextId) setStreamedId(nextId);
-  const [textAtMount] = useState(text);
+  const fadeNewBlocks = !isTauri && isStreaming;
+  const [textAtMount] = useState(isTauri ? undefined : text);
   const [remounted] = useState(
-    () => streamingId !== undefined && shownStreamingIds.has(streamingId),
+    () => !isTauri && streamingId !== undefined && shownStreamingIds.get(streamingId) === true,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {
-    if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
-  }, [isStreaming, streamingId]);
+    if (fadeNewBlocks && streamingId !== undefined) {
+      shownStreamingIds.set(streamingId, true, streamingId.length * 2);
+    }
+  }, [fadeNewBlocks, streamingId]);
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
   const canSplitStreamingBlocks =
@@ -2630,9 +2656,7 @@ function ChatMarkdown({
           "text-sm leading-relaxed text-foreground/[calc(90%+var(--appearance-contrast-boost)/10)]",
         className,
       )}
-      data-streaming={
-        componentState.isStreaming && (!remounted || text !== textAtMount) ? "" : undefined
-      }
+      data-streaming={fadeNewBlocks && (!remounted || text !== textAtMount) ? "" : undefined}
       onCopy={handleCopy}
     >
       <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>

@@ -9,6 +9,7 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
 
+import { LRUCache } from "./lib/lruCache";
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
 
@@ -62,20 +63,27 @@ export function isLocalEditorFileHref(href: string): boolean {
 }
 
 // Every message resolves its links and code spans more than once while rendering.
-const MAX_MEMOIZED = 4_000;
-const inlineCodeMetas = new Map<string, MarkdownFileLinkMeta | null>();
-const linkMetas = new Map<string, MarkdownFileLinkMeta | null>();
+const createMetaCache = () => new LRUCache<MarkdownFileLinkMeta | false>(2_048, 2 * 1024 * 1024);
+const inlineCodeMetas = createMetaCache();
+const linkMetas = createMetaCache();
 
 function memoized(
-  cache: Map<string, MarkdownFileLinkMeta | null>,
+  cache: ReturnType<typeof createMetaCache>,
   key: string,
   resolve: () => MarkdownFileLinkMeta | null,
 ): MarkdownFileLinkMeta | null {
   const cached = cache.get(key);
-  if (cached !== undefined) return cached;
-  if (cache.size >= MAX_MEMOIZED) cache.clear();
+  if (cached !== null) return cached || null;
   const meta = resolve();
-  cache.set(key, meta);
+  const pathChars = meta
+    ? meta.filePath.length +
+      meta.targetPath.length +
+      meta.displayPath.length +
+      meta.basename.length +
+      (meta.workspaceRelativePath?.length ?? 0) +
+      (meta.workspaceLookupPath?.length ?? 0)
+    : 0;
+  cache.set(key, meta ?? false, (key.length + pathChars) * 2 + 96);
   return meta;
 }
 

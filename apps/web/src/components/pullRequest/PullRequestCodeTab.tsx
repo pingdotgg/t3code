@@ -485,8 +485,6 @@ function PullRequestCodeTab({
   const fixFindingLabel = requestedFixFindingLabel ?? gt`Fix in a thread`;
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
-  // Initialize the shared tokenizer and workers while the diff request is still pending.
-  const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
   const settings = useClientSettings((settings) => ({
     diffFilesCollapsed: settings.diffFilesCollapsed,
     diffIgnoreWhitespace: settings.diffIgnoreWhitespace,
@@ -1042,6 +1040,9 @@ function PullRequestCodeTab({
   const fileKeys = items.map((item) => item.id);
   const collapsedFileKeys = new Set(
     items.filter((item) => item.collapsed === true).map((item) => item.id),
+  );
+  const workerPoolReady = useDiffWorkerPoolReady(
+    useDiffWorkerPool(items.length > 0 || nextCursor !== null),
   );
   const allFilesCollapsed = areAllDiffFilesCollapsed(fileKeys, collapsedFileKeys);
 
