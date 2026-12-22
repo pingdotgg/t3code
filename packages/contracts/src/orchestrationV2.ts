@@ -4234,6 +4234,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     expectedProjectId: ProjectId,
     expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    /** True when repairing a project directory to detach sessions without choosing a workspace for this thread. */
+    sessionRepairOnly: Schema.optional(Schema.Boolean),
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({
