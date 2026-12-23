@@ -33,6 +33,7 @@ import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/c
 import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
+  hasUnseenPermissionDenial,
   hasUnseenRunFailure,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
@@ -897,7 +898,10 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
-    | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
+    | Pick<
+        SidebarThreadSummary["source"],
+        "pendingRuntimeRequest" | "latestRunQuiet" | "latestRunPermissionDenied"
+      >
     | undefined;
   blockedOnThreadWait?: boolean | undefined;
 };
@@ -1356,6 +1360,15 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
+
+  if (hasUnseenPermissionDenial(thread)) {
+    return {
+      label: msg("Needs you"),
+      colorClass: "text-indigo-600 dark:text-indigo-300/90",
+      dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
+      pulse: false,
+    };
+  }
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

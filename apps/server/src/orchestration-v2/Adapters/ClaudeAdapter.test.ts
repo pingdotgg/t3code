@@ -2067,6 +2067,159 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const permissionDenial = (tool_name: string, tool_use_id: string) => ({
+    tool_name,
+    tool_use_id,
+    tool_input: {},
+  });
+  const systemNotices = (h: ClaudeHarness) =>
+    h.harness
+      .eventsOf("turn_item.updated")
+      .flatMap(({ turnItem }) => (turnItem.type === "system_notice" ? [turnItem.message] : []));
+
+  // regression: #18386
+  it.effect("reports a tool call Auto mode blocked and keeps background work running", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto" } });
+      yield* h.startTurn("Deploy it.");
+      const reason =
+        "Permission for this action was denied by the Claude Code auto mode classifier. Reason: Deploys to production. If you have other tasks that don't depend on this action, continue working on those.";
+      for (const frame of [
+        F.assistantToolUse({ id: "workflow-call", name: "Workflow", input: { script: "a.js" } }),
+        F.taskStarted({
+          taskId: "workflow-task",
+          toolUseId: "workflow-call",
+          description: "Run the workflow",
+          taskType: "local_workflow",
+          workflowName: "checks",
+        }),
+        F.assistantToolUse({ id: "deploy", name: "Bash", input: { command: "deploy" } }),
+        F.toolResult(
+          { toolUseId: "deploy", content: reason, isError: true },
+          { toolUseResult: `Error: ${reason}` },
+        ),
+      ]) {
+        yield* h.claude.emitAndWait(frame);
+      }
+      yield* h.claude.emitAndWait(
+        F.result({
+          permissionDenials: [permissionDenial("Bash", "deploy"), permissionDenial("Edit", "edit")],
+        }),
+      );
+
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "completed");
+      assert.isTrue(terminal.status === "completed" && terminal.permissionDenied === true);
+      assert.deepEqual(systemNotices(h), [
+        "Claude Code blocked Bash: Deploys to production.\nClaude Code blocked Edit: no reason was given.",
+      ]);
+
+      const workflowUpdates = () =>
+        h.harness
+          .eventsOf("subagent.updated")
+          .filter((e) => e.subagent.nativeTaskRef?.nativeId === "workflow-task");
+      assert.equal(workflowUpdates().at(-1)?.subagent.status, "running");
+      yield* h.claude.emitAndWait(
+        F.taskNotification({
+          taskId: "workflow-task",
+          toolUseId: "workflow-call",
+          status: "completed",
+          summary: "Workflow finished.",
+        }),
+      );
+      yield* h.awaitContinuation(1);
+      yield* h.startWakeTurn();
+      yield* h.harness.awaitMatchingEvent(
+        () => workflowUpdates().at(-1)?.subagent.status === "completed",
+        "workflow completion",
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("completes normally when T3 made every denial Claude lists", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto" } });
+      yield* h.startTurn("Plan it.");
+      const decision = yield* h.claude
+        .requestToolPermission({
+          toolName: "Bash",
+          toolInput: { command: "deploy" },
+          toolUseID: "declined",
+        })
+        .pipe(Effect.forkScoped);
+      const request = yield* h.harness.awaitRequest();
+      yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "decline" });
+      assert.equal((yield* Fiber.join(decision))?.behavior, "deny");
+      const plan = yield* h.claude.requestToolPermission({
+        toolName: "ExitPlanMode",
+        toolInput: { plan: "# Plan" },
+        toolUseID: "plan",
+      });
+      assert.equal(plan?.behavior, "deny");
+      yield* h.claude.emitAndWait(
+        F.result({
+          permissionDenials: [
+            permissionDenial("Bash", "declined"),
+            permissionDenial("ExitPlanMode", "plan"),
+          ],
+        }),
+      );
+
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "completed");
+      assert.notProperty(terminal, "permissionDenied");
+      assert.isEmpty(systemNotices(h));
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("reports tool calls blocked before a steer took over the turn", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto" } });
+      const turn = yield* h.startTurn("Deploy it.");
+      yield* h.steerTurn(turn, "Then test it.");
+      yield* h.claude.emitAndWait(
+        F.result({
+          terminalReason: "aborted_tools",
+          permissionDenials: [permissionDenial("Bash", "aborted")],
+        }),
+      );
+      yield* h.steerTurn(turn, "Then lint it.");
+      yield* h.claude.emitAndWait(
+        F.result({
+          userMessageUuid: h.claude.promptUuid(1),
+          permissionDenials: [permissionDenial("Edit", "held")],
+        }),
+      );
+      assert.isEmpty(systemNotices(h));
+      yield* h.claude.emitAndWait(F.result({ userMessageUuid: h.claude.promptUuid(2) }));
+
+      const terminal = yield* h.awaitTerminal(1);
+      assert.isTrue(terminal.status === "completed" && terminal.permissionDenied === true);
+      assert.deepEqual(systemNotices(h), [
+        "Claude Code blocked Bash: no reason was given.\nClaude Code blocked Edit: no reason was given.",
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("an interrupted or failed turn keeps its outcome over a blocked tool call", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto" } });
+      for (const [index, [overrides, status]] of (
+        [
+          [{ terminalReason: "aborted_tools" }, "interrupted"],
+          [{ subtype: "error_during_execution", isError: true, errors: ["boom"] }, "failed"],
+        ] as const
+      ).entries()) {
+        yield* h.startTurn("Deploy it.");
+        yield* h.claude.emitAndWait(
+          F.result({ ...overrides, permissionDenials: [permissionDenial("Bash", "deploy")] }),
+        );
+        assert.equal((yield* h.awaitTerminal(index + 1)).status, status);
+      }
+      assert.isEmpty(systemNotices(h));
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resolves cached managed policy from the configured home through the real SDK", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

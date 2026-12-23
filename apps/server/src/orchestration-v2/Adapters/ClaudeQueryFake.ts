@@ -223,6 +223,7 @@ export const ClaudeSdkFrames = {
       readonly userMessageUuid?: string;
       readonly localCommand?: string;
       readonly totalCostUsd?: number;
+      readonly permissionDenials?: SDKResultMessage["permission_denials"];
     } = {},
   ): SDKMessage =>
     asFrame({
@@ -237,7 +238,7 @@ export const ClaudeSdkFrames = {
       total_cost_usd: o.totalCostUsd ?? 0,
       usage: o.usage ?? DEFAULT_USAGE,
       modelUsage: o.modelUsage ?? {},
-      permission_denials: [],
+      permission_denials: o.permissionDenials ?? [],
       uuid: o.uuid ?? nextFrameUuid(),
       session_id: o.sessionId ?? DEFAULT_SESSION_ID,
       origin: o.origin,
