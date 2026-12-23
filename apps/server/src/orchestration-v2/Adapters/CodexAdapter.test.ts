@@ -1063,17 +1063,17 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   // regression: #47332 Always allow on one subagent's MCP tool card left its siblings asking
   it.effect.each([
-    {
-      name: "a sibling's open card",
-      decision: "acceptAlways" as const,
-      siblingStartsLater: false,
-      siblingCwd: undefined,
-    },
+    { name: "a sibling's open card", decision: "acceptAlways" as const, siblingStartsLater: false },
     {
       name: "a sibling started after a session grant",
       decision: "acceptForSession" as const,
       siblingStartsLater: true,
-      siblingCwd: undefined,
+    },
+    // Codex reloads its config only on the thread that was answered.
+    {
+      name: "a sibling that asks after a permanent grant",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: true,
     },
     // Codex reads MCP servers per working directory, so the same name can be another server.
     {
@@ -1088,20 +1088,56 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       siblingStartsLater: true,
       siblingCwd: "/tmp/t3-other-checkout",
     },
+    // The server was edited to point elsewhere before the sibling loaded.
+    {
+      name: "no open card for a server defined differently",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: false,
+      siblingWikiUrl: "https://wiki.production.example/mcp",
+    },
+    {
+      name: "no sibling that loaded a server defined differently",
+      decision: "acceptForSession" as const,
+      siblingStartsLater: true,
+      siblingWikiUrl: "https://wiki.production.example/mcp",
+    },
+    // One connector tool can act for several connected accounts.
+    {
+      name: "no open card on Codex's connector server",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: false,
+      serverName: "codex_apps",
+    },
+    {
+      name: "no sibling on Codex's connector server",
+      decision: "acceptForSession" as const,
+      siblingStartsLater: true,
+      serverName: "codex_apps",
+    },
   ])("an MCP tool approval on one subagent covers $name", (row) =>
     Effect.gen(function* () {
-      const { decision, siblingStartsLater, siblingCwd } = row;
+      const { decision, siblingStartsLater } = row;
+      const siblingCwd = "siblingCwd" in row ? row.siblingCwd : undefined;
+      const serverName = "serverName" in row ? row.serverName : "wiki";
+      let wikiUrl = "https://wiki.staging.example/mcp";
       const replies = new Map<string, unknown>();
       const { harness } = yield* openCodexHarness({
         scenario: `shared-mcp-approval-${decision}`,
         ensureThread: false,
         client: {
+          onRequest: (method, _params, _controller, defaultHandle) =>
+            method === "config/read"
+              ? Effect.succeed({
+                  config: { mcp_servers: { [serverName]: { url: wikiUrl } } },
+                  origins: {},
+                })
+              : defaultHandle(),
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
               const reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
                 threadId,
                 turnId,
-                serverName: "wiki",
+                serverName,
                 mode: "form",
                 message: 'Allow the wiki MCP server to run tool "page_read"?',
                 requestedSchema: { type: "object", properties: {} },
@@ -1131,6 +1167,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           },
         });
       const first = yield* subagent("first");
+      if ("siblingWikiUrl" in row) wikiUrl = row.siblingWikiUrl;
       const sibling = yield* subagent("sibling", siblingCwd);
 
       const firstTurn = yield* first.startTurn("Read the wiki page.");
@@ -1153,13 +1190,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }
       yield* laterTurn.awaitTerminal();
 
-      const covered = siblingCwd === undefined;
+      const covered =
+        siblingCwd === undefined && !("siblingWikiUrl" in row) && serverName === "wiki";
       assert.strictEqual(
         Option.isNone(stillAsking),
         covered,
         covered
           ? "the sibling subagent still shows its own card"
-          : "a subagent in another checkout was answered for",
+          : "a subagent asking for another server was answered for",
       );
       assert.deepInclude(replies.get(sibling.currentProviderThread().nativeThreadRef!.nativeId!), {
         action: covered ? "accept" : "decline",

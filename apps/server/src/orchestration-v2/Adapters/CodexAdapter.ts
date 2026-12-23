@@ -1765,10 +1765,40 @@ type SiblingMcpApprovalCard = {
   readonly options: ReadonlyArray<ProviderApprovalOption>;
   /** Nobody answered a card a sibling settled, so the orchestrator has not closed it. */
   readonly close: (decision: ProviderApprovalDecision) => Effect.Effect<void>;
+  /** Set on a card a sibling settled, so its own request does not answer the others again. */
+  settledBySibling: boolean;
 };
 
 const siblingMcpApprovalKey = (parts: ReadonlyArray<string | null>): string =>
   JSON.stringify(parts);
+
+/** What one thread load gave Codex for its MCP servers: T3's overrides and Codex's own config. */
+interface CodexMcpLoadSource {
+  readonly overrides: Readonly<Record<string, Schema.Json>>;
+  readonly configured: object | undefined;
+}
+
+/**
+ * The definition a native thread runs a server with, or undefined when it is not known or an
+ * in-place resume changed it. The thread's own id and start limit are left out: T3 adds them per
+ * thread and they do not make it another server.
+ */
+function codexMcpServerDefinition(
+  loads: { readonly first: CodexMcpLoadSource; readonly latest: CodexMcpLoadSource },
+  server: string,
+): string | undefined {
+  const definition = (source: CodexMcpLoadSource) => {
+    const override = source.overrides[`mcp_servers.${server}`];
+    const configured: unknown =
+      source.configured === undefined ? undefined : Reflect.get(source.configured, server);
+    if (override === undefined && configured == null) return undefined;
+    return JSON.stringify([override ?? null, configured ?? null], (key, value: unknown) =>
+      key === PortScanner.AGENT_THREAD_ENV || key === "startup_timeout_sec" ? undefined : value,
+    );
+  };
+  const first = definition(loads.first);
+  return loads.latest === loads.first || definition(loads.latest) === first ? first : undefined;
+}
 
 type CodexWebSearchItem = {
   readonly id: string;
@@ -1825,6 +1855,8 @@ const CODEX_T3_MCP_SERVER = "t3-code";
 // `t3-code-direct.<tool>`; t3McpToolPresentation.ts must keep resolving that form.
 const CODEX_T3_DIRECT_MCP_SERVER = "t3-code-direct";
 // The names this adapter registers T3's MCP server under, and so the ones Codex gives for it.
+/** Codex's own server for ChatGPT connectors; one tool there can serve several accounts. */
+const CODEX_APPS_MCP_SERVER = "codex_apps";
 const CODEX_T3_MCP_SERVERS: ReadonlySet<string> = new Set([
   CODEX_T3_MCP_SERVER,
   CODEX_T3_DIRECT_MCP_SERVER,
@@ -1871,6 +1903,8 @@ interface CodexMcpServerNames {
   readonly browsers?: ReadonlyMap<string, number | undefined>;
   /** Every server, the ones a per-name override can reach. */
   readonly all: ReadonlyArray<string>;
+  /** The config's `mcp_servers` table as read. */
+  readonly configured?: object;
   /**
    * The config was read and leaves `model_auto_compact_token_limit` unset. Codex stops the turn
    * to compact at that limit, so a background start above it would never run.
@@ -1911,6 +1945,7 @@ function codexMcpServerNames(config: {
         ]),
     ),
     all: entries.map(([name]) => name),
+    configured: mcpServers,
     defaultCompactLimit,
   };
 }
@@ -2817,7 +2852,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
+            mcp: { readonly first: CodexMcpLoadSource; readonly latest: CodexMcpLoadSource };
+          }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
@@ -2826,9 +2866,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
           hasT3Mcp: boolean,
+          overrides: CodexMcpLoadSource["overrides"],
         ) => {
           const previous = loadedConfig.get(id);
+          const latest = { overrides, configured: names.configured };
           loadedConfig.set(id, {
+            mcp: { first: previous?.mcp.first ?? latest, latest },
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
@@ -2841,9 +2884,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           { readonly runtimeMode: RuntimeMode; readonly kinds: Set<ProviderRequestKind> }
         >();
         // Subagents of one thread are separate native threads, and Codex settles an MCP tool
-        // approval per thread. A key names the working directory because Codex reads MCP config
-        // per directory, so the same server name in two checkouts is never taken for one server.
-        const siblingMcpSessionGrants = new Map<ThreadId, Set<string>>();
+        // approval per thread, a permanent one too: it reloads its config only on the thread that
+        // was answered. A key names the working directory and the server's definition as each
+        // thread loaded it, so the same server name is never taken for one server.
+        const siblingMcpGrants = new Map<ThreadId, Set<string>>();
         const siblingMcpApprovalCards = new Map<string, Set<SiblingMcpApprovalCard>>();
         // `codex resume` and the Codex app list the native name. A failed rename, including on a
         // Codex without thread/name/set, is forgotten so the next turn sends it again.
@@ -7530,30 +7574,43 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   }
                 : undefined;
             const lineage = context.input.appThread.lineage;
+            // Codex's connector server keys its own grants by connected account as well.
             const siblingParent =
               ownRequest === undefined &&
               !CODEX_T3_MCP_SERVERS.has(server) &&
+              server !== CODEX_APPS_MCP_SERVER &&
               lineage.relationshipToParent === "subagent"
                 ? lineage.parentThreadId
                 : null;
+            const loaded = siblingParent === null ? undefined : loadedConfig.get(payload.threadId);
+            const definition =
+              loaded === undefined || tool === undefined
+                ? undefined
+                : codexMcpServerDefinition(loaded.mcp, server);
             const siblingKey =
-              siblingParent === null || tool === undefined
+              siblingParent === null || tool === undefined || definition === undefined
                 ? undefined
                 : siblingMcpApprovalKey([
                     siblingParent,
                     context.input.runtimePolicy.runtimeMode,
                     context.input.runtimePolicy.cwd,
                     server,
+                    definition,
                     described.appName,
                     tool,
                   ]);
             if (
               siblingParent !== null &&
               siblingKey !== undefined &&
-              siblingMcpSessionGrants.get(siblingParent)?.has(siblingKey) === true &&
-              described.options.some((option) => option.decision === "acceptForSession")
+              siblingMcpGrants.get(siblingParent)?.has(siblingKey) === true
             ) {
-              return toMcpElicitationResponse(payload, "acceptForSession");
+              // A sibling that loaded before a permanent grant still has the config without it.
+              return toMcpElicitationResponse(
+                payload,
+                described.options.some((option) => option.decision === "acceptForSession")
+                  ? "acceptForSession"
+                  : "accept",
+              );
             }
             if (projectApproval !== undefined) {
               const key = codexMcpToolApprovalKey(projectApproval);
@@ -7627,6 +7684,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   },
                 });
               }),
+              settledBySibling: false,
             };
             if (siblingKey !== undefined) {
               const open = siblingMcpApprovalCards.get(siblingKey);
@@ -7671,20 +7729,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (
               siblingParent !== null &&
               siblingKey !== undefined &&
+              !card.settledBySibling &&
               (resolved === "acceptForSession" || resolved === "acceptAlways")
             ) {
-              // Codex saves the permanent grant itself; only the session one is kept here.
-              if (resolved === "acceptForSession") {
-                const granted = siblingMcpSessionGrants.get(siblingParent);
-                if (granted === undefined) {
-                  siblingMcpSessionGrants.set(siblingParent, new Set([siblingKey]));
-                } else granted.add(siblingKey);
-              }
-              for (const open of Array.from(siblingMcpApprovalCards.get(siblingKey) ?? [])) {
-                if (
-                  open.options.some((option) => option.decision === resolved) &&
-                  (yield* Deferred.succeed(open.decision, resolved))
-                ) {
+              const granted = siblingMcpGrants.get(siblingParent);
+              if (granted === undefined) siblingMcpGrants.set(siblingParent, new Set([siblingKey]));
+              else granted.add(siblingKey);
+              for (const open of siblingMcpApprovalCards.get(siblingKey) ?? []) {
+                if (!open.options.some((option) => option.decision === resolved)) continue;
+                if (yield* Deferred.succeed(open.decision, resolved)) {
+                  open.settledBySibling = true;
                   yield* open.close(resolved);
                 }
               }
@@ -9291,6 +9345,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   mcpServerNames,
                   Object.hasOwn(params.config, "features.async_compaction"),
                   Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
+                  params.config,
                 );
               }),
             ),
@@ -10055,19 +10110,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompactionEnabled,
                 ]),
               ),
-              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
-                client
+              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) => {
+                const params = codexThreadRuntimeParams({
+                  backgroundCompaction,
+                  lateBackgroundCompaction: supportsCompactionThreshold,
+                  threadId: threadInput.threadId,
+                  mcpSession,
+                  mcpServerNames,
+                  modelSelection: threadInput.modelSelection,
+                  runtimePolicy: threadInput.runtimePolicy,
+                  reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
+                });
+                return client
                   .request("thread/start", {
-                    ...codexThreadRuntimeParams({
-                      backgroundCompaction,
-                      lateBackgroundCompaction: supportsCompactionThreshold,
-                      threadId: threadInput.threadId,
-                      mcpSession,
-                      mcpServerNames,
-                      modelSelection: threadInput.modelSelection,
-                      runtimePolicy: threadInput.runtimePolicy,
-                      reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                    }),
+                    ...params,
                     threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
                       ? "subagent"
                       : "user",
@@ -10080,11 +10136,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           mcpServerNames,
                           backgroundCompaction,
                           mcpSession !== undefined,
+                          params.config,
                         );
                       }),
                     ),
-                  ),
-              ),
+                  );
+              }),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase().pipe(
@@ -10493,7 +10550,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
               if (unloadInput.providerThread.appThreadId !== null) {
-                siblingMcpSessionGrants.delete(unloadInput.providerThread.appThreadId);
+                siblingMcpGrants.delete(unloadInput.providerThread.appThreadId);
               }
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
               restartLoads.delete(nativeThreadId);
@@ -11530,29 +11587,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
               const mcpSession = yield* mcpSessions.read(threadInput.targetThreadId);
+              const forkParams = codexThreadRuntimeParams({
+                backgroundCompaction: forkBackgroundCompaction,
+                lateBackgroundCompaction: supportsCompactionThreshold,
+                threadId: threadInput.targetThreadId,
+                mcpSession,
+                mcpServerNames,
+                ...(threadInput.modelSelection === undefined
+                  ? {}
+                  : {
+                      modelSelection: threadInput.modelSelection,
+                      reasoningEffort: codexReasoningEffort(
+                        adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
+                        threadInput.modelSelection,
+                      ),
+                    }),
+                ...(threadInput.runtimePolicy === undefined
+                  ? {}
+                  : { runtimePolicy: threadInput.runtimePolicy }),
+              });
               const fork = client.request("thread/fork", {
                 threadId,
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
-                ...codexThreadRuntimeParams({
-                  backgroundCompaction: forkBackgroundCompaction,
-                  lateBackgroundCompaction: supportsCompactionThreshold,
-                  threadId: threadInput.targetThreadId,
-                  mcpSession,
-                  mcpServerNames,
-                  ...(threadInput.modelSelection === undefined
-                    ? {}
-                    : {
-                        modelSelection: threadInput.modelSelection,
-                        reasoningEffort: codexReasoningEffort(
-                          adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
-                          threadInput.modelSelection,
-                        ),
-                      }),
-                  ...(threadInput.runtimePolicy === undefined
-                    ? {}
-                    : { runtimePolicy: threadInput.runtimePolicy }),
-                }),
+                ...forkParams,
               });
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(
@@ -11582,6 +11640,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 mcpServerNames,
                 forkBackgroundCompaction,
                 mcpSession !== undefined,
+                forkParams.config,
               );
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
