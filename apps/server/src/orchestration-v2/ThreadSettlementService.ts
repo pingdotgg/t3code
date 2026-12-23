@@ -127,12 +127,15 @@ type SettlementPullRequestLink = NonNullable<
   ProjectionStore.ProjectionSettlementCandidate["pullRequests"]
 >[number];
 
-/** When the linked pull request merged or closed, or -Infinity if it has not. */
-function linkTerminalAtMs(link: SettlementPullRequestLink): number {
-  const snapshot = link.snapshot;
-  const value = snapshot?.state === "merged" ? snapshot.mergedAt : snapshot?.closedAt;
-  const timestamp = Date.parse(value ?? "");
+function terminalTimeMs(value: string | null | undefined): number {
+  if (value == null) return Number.NEGATIVE_INFINITY;
+  const timestamp = Date.parse(value);
   return Number.isNaN(timestamp) ? Number.NEGATIVE_INFINITY : timestamp;
+}
+
+/** When the linked pull request merged or closed, or -Infinity if it has not. */
+function linkTerminalAtMs({ snapshot }: SettlementPullRequestLink): number {
+  return terminalTimeMs(snapshot?.state === "merged" ? snapshot.mergedAt : snapshot?.closedAt);
 }
 
 /** Exclude links added after merge or close; they record completed work rather than outcomes this thread awaits. */
@@ -305,7 +308,7 @@ export function resolveAutoSettlementAt(input: {
     const index = savedLinks.findIndex((link) => threadPullRequestKeyOf(link) === key);
     const link = savedLinks[index];
     if (!link?.snapshot || link.snapshot.state === "open") return null;
-    // A cached close can predate a reopen and merge. A merge is final.
+    // Either read can predate a reopen. A merge is final; otherwise use the latest close.
     const { snapshot } = link;
     branchLink = {
       ...link,
@@ -313,7 +316,10 @@ export function resolveAutoSettlementAt(input: {
         ...snapshot,
         state: snapshot.state === "merged" ? "merged" : pullRequest.state,
         mergedAt: snapshot.mergedAt ?? pullRequest.mergedAt,
-        closedAt: pullRequest.closedAt ?? snapshot.closedAt,
+        closedAt:
+          terminalTimeMs(snapshot.closedAt) > terminalTimeMs(pullRequest.closedAt)
+            ? snapshot.closedAt
+            : pullRequest.closedAt,
       },
     };
     savedLinks = savedLinks.with(index, branchLink);
