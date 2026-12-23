@@ -735,9 +735,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
                 text: "MCP tool t3-code/" + name + " returned an error",
               });
             }
-            if (!isAlias) {
+            if (!isAlias && searchLoadsGatewayTools) {
               declareToolsNamedIn(
                 content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+                MAX_TOOLS_DECLARED_PER_RESULT,
               );
             }
             return {
@@ -777,62 +778,115 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // `preview_*` names every tool with that prefix.
   const T3_TOOL_NAME =
     /(?<![A-Za-z0-9_])(?:mcp__t3[-_]code__)?([a-z][a-z0-9_]*?)(_\*|(?![a-z0-9_]))/g;
-  let catalogNames: { catalog: typeof catalog; names: ReadonlySet<string> } | undefined;
-  const toolsNamedIn = (text: string) => {
-    if (catalogNames?.catalog !== catalog) {
-      catalogNames = { catalog, names: new Set(catalog.map((tool) => tool.name)) };
+  let index:
+    | {
+        catalog: typeof catalog;
+        descriptions: ReadonlyMap<string, string>;
+        references: Map<string, ReadonlyArray<string>>;
+        guidance?: ReadonlyArray<string>;
+      }
+    | undefined;
+  const catalogIndex = () => {
+    if (index?.catalog !== catalog) {
+      index = {
+        catalog,
+        descriptions: new Map(catalog.map((tool) => [tool.name, tool.description ?? ""])),
+        references: new Map(),
+      };
     }
+    return index;
+  };
+  const toolsNamedIn = (text: string) => {
+    const names = catalogIndex().descriptions;
     const named = new Set<string>();
     for (const [, word, wildcard] of text.matchAll(T3_TOOL_NAME)) {
       if (!wildcard) {
-        if (catalogNames.names.has(word!)) named.add("mcp__t3-code__" + word);
+        if (names.has(word!)) named.add("mcp__t3-code__" + word);
         continue;
       }
-      for (const name of catalogNames.names) {
+      for (const name of names.keys()) {
         if (name.startsWith(word + "_")) named.add("mcp__t3-code__" + name);
       }
     }
     return [...named];
   };
-  // What the model reads before its first call: T3's guidance and the direct tools'
-  // descriptions, then the descriptions of the tools those name.
-  let guidanceTools: { catalog: typeof catalog; names: ReadonlyArray<string> } | undefined;
-  const toolsNamedInGuidance = () => {
-    if (guidanceTools?.catalog === catalog) return guidanceTools.names;
-    const descriptions = new Map(
-      catalog.map((tool) => ["mcp__t3-code__" + tool.name, tool.description ?? ""]),
-    );
-    const names = new Set(
-      toolsNamedIn(
+  // A description can send the model on to another tool, as t3_project_create does to
+  // t3_project_clone, so a named tool brings the tools its description names.
+  const withReferencedTools = (names: Iterable<string>) => {
+    const { descriptions, references } = catalogIndex();
+    const all = new Set(names);
+    for (const name of all) {
+      let referenced = references.get(name);
+      if (referenced === undefined) {
+        referenced = toolsNamedIn(descriptions.get(name.slice("mcp__t3-code__".length)) ?? "");
+        references.set(name, referenced);
+      }
+      for (const next of referenced) all.add(next);
+    }
+    return [...all];
+  };
+  // What the model reads before its first call: T3's guidance and the direct tools' descriptions.
+  const toolsNamedInGuidance = () =>
+    (catalogIndex().guidance ??= withReferencedTools([
+      ...[...directTools].map((name) => "mcp__t3-code__" + name),
+      ...toolsNamedIn(
         [
           piMcpConfig.ORCHESTRATION_INSTRUCTIONS,
           piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS,
           piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS,
           piMcpConfig.BROWSER_INSTRUCTIONS,
-          ...[...directTools].map((name) => descriptions.get("mcp__t3-code__" + name) ?? ""),
         ].join("\n"),
       ),
-    );
-    for (const name of names) {
-      for (const next of toolsNamedIn(descriptions.get(name) ?? "")) names.add(next);
-    }
-    guidanceTools = { catalog, names: [...names] };
-    return guidanceTools.names;
-  };
+    ]));
   // Whether a completion gateway's unnamed tools wait for tool_search instead of being declared.
   let searchLoadsGatewayTools = false;
-  const MAX_TOOLS_DECLARED_PER_RESULT = 8;
   // A result may list the whole catalog: keep the first names it gives, as tool_search does.
-  const declareToolsNamedIn = (result: string) => {
-    if (!searchLoadsGatewayTools) return;
+  const MAX_TOOLS_DECLARED_PER_RESULT = 8;
+  const declareTools = (names: ReadonlyArray<string>, limit = Number.POSITIVE_INFINITY) => {
+    if (!searchLoadsGatewayTools || names.length === 0) return;
     const active = pi.getActiveTools();
-    const named = toolsNamedIn(result)
-      .filter((name) => !active.includes(name))
-      .slice(0, MAX_TOOLS_DECLARED_PER_RESULT);
+    let room = limit;
+    const named = withReferencedTools(
+      names.filter((name) => active.includes(name) || room-- > 0),
+    ).filter((name) => !active.includes(name));
     if (named.length > 0) pi.setActiveTools([...active, ...named]);
   };
+  const declareToolsNamedIn = (text: string, limit?: number) =>
+    declareTools(toolsNamedIn(text), limit);
+  // A thread that comes to a gateway model from another transport, or from another branch, has
+  // read names that nothing declared then.
+  const declareToolsNamedInHistory = (ctx: Pick<ExtensionContext, "sessionManager">) => {
+    const named = new Set<string>();
+    for (const entry of ctx.sessionManager?.getBranch() ?? []) {
+      const content =
+        entry.type === "message"
+          ? (entry.message as { content?: unknown }).content
+          : entry.type === "custom_message"
+            ? entry.content
+            : entry.type === "compaction" || entry.type === "branch_summary"
+              ? entry.summary
+              : undefined;
+      for (const part of typeof content === "string"
+        ? [content]
+        : Array.isArray(content)
+          ? content
+          : []) {
+        const text =
+          typeof part === "string" ? part : part?.type === "text" ? part.text : undefined;
+        if (typeof text !== "string") continue;
+        for (const name of toolsNamedIn(text)) named.add(name);
+      }
+    }
+    declareTools([...named]);
+  };
+  // What a turn's start has already scanned; cleared when the branch changes.
+  let scannedPromptSources: ReadonlyArray<string | undefined> | undefined;
+  let scannedInput: string | undefined;
 
-  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
+  const reconcileDiscovery = (
+    ctx?: Pick<ExtensionContext, "model" | "sessionManager">,
+    branchChanged = false,
+  ) => {
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
@@ -848,6 +902,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // the rest before the model can call them; without it, declare every T3 tool.
     // Pi still applies --tools/--exclude-tools to this active loadout.
     const isGateway = ctx?.model?.api === "openai-completions";
+    const wasLoading = searchLoadsGatewayTools;
     searchLoadsGatewayTools = isGateway && current.includes("tool_search");
     const required = !isGateway
       ? []
@@ -856,6 +911,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         : catalog.map((tool) => "mcp__t3-code__" + tool.name);
     const missing = required.filter((name) => !current.includes(name));
     if (missing.length > 0) pi.setActiveTools([...current, ...missing]);
+    if (branchChanged) scannedPromptSources = undefined;
+    if (ctx !== undefined && searchLoadsGatewayTools && (!wasLoading || branchChanged)) {
+      declareToolsNamedInHistory(ctx);
+    }
     // Pi records even hidden active aliases in the transcript. Keep aliases loaded
     // by tool_search to avoid redeclaring them in the prompt and missing the cache.
     // For active public tools, message_end can rename calls to inactive aliases.
@@ -892,18 +951,27 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     return renamed ? { message: { ...message, content } } : undefined;
   });
 
-  // A script that looked T3 tools up shows the model their names, as a T3 tool's result can.
+  // A script or a search that found T3 tools shows the model their names, as a T3 result can.
   pi.on("tool_result", (event) => {
-    if (event.toolName !== "codemode" || !searchLoadsGatewayTools) return;
+    if (!searchLoadsGatewayTools) return;
+    if (event.toolName !== "codemode" && event.toolName !== "tool_search") return;
     declareToolsNamedIn(
       [event.input.code, ...event.content.map((part) => (part.type === "text" ? part.text : ""))]
         .filter((text) => typeof text === "string")
         .join("\n"),
+      MAX_TOOLS_DECLARED_PER_RESULT,
     );
   });
 
+  // A message sent into a running turn starts no agent run, so before_agent_start never sees it.
+  pi.on("input", (event) => {
+    if (!searchLoadsGatewayTools) return;
+    scannedInput = event.text;
+    declareToolsNamedIn(event.text);
+  });
+
   // Tree navigation restores its saved loadout after session_start.
-  pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
+  pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx, true));
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("session_start", async (_event, ctx) => {
     // T3 selects the thread's model over RPC after session_start. Eager tools
@@ -917,22 +985,30 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
-  // The project's instructions and skill list rarely change between turns.
-  let systemPromptTools: { prompt: string; names: ReadonlyArray<string> } | undefined;
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
     if (searchLoadsGatewayTools) {
-      // The user, a scheduled task or the project's instructions may name any tool.
-      if (systemPromptTools?.prompt !== event.systemPrompt) {
-        systemPromptTools = { prompt: event.systemPrompt, names: toolsNamedIn(event.systemPrompt) };
+      // The project's instructions may name any tool, and rarely change between turns. Reading
+      // event.systemPrompt renders the prompt, so read what it is rendered from.
+      const options = event.systemPromptOptions;
+      const sources = options
+        ? [
+            options.customPrompt,
+            options.appendSystemPrompt,
+            ...(options.contextFiles ?? []).map((file) => file.content),
+          ]
+        : [event.systemPrompt];
+      if (
+        sources.length !== scannedPromptSources?.length ||
+        sources.some((source, at) => source !== scannedPromptSources?.[at])
+      ) {
+        scannedPromptSources = sources;
+        declareToolsNamedIn(sources.join("\n"));
       }
-      const active = pi.getActiveTools();
-      const named = [
-        ...systemPromptTools.names,
-        ...("prompt" in event ? toolsNamedIn(event.prompt) : []),
-      ].filter((name) => !active.includes(name));
-      if (named.length > 0) pi.setActiveTools([...active, ...named]);
+      // The input hook has seen a typed prompt already, unless the model came with this turn.
+      if ("prompt" in event && event.prompt !== scannedInput) declareToolsNamedIn(event.prompt);
+      scannedInput = undefined;
     }
     const orchestration = pi.getActiveTools().includes("subagent")
       ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS

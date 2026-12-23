@@ -396,6 +396,55 @@ describe("Pi MCP tool exposure", () => {
     assert.includeMembers(withoutSearch.declaredTools(), unnamedTools.map(publicName));
   });
 
+  it("declares on completion gateways the tools named by a steer, a description or earlier history", async () => {
+    const publicName = (name: string) => "mcp__t3-code__" + name;
+    const load = () =>
+      loadMcpBridge({
+        modern: true,
+        toolSearchAvailable: true,
+        activatesOnRegistration: true,
+        unnamedTools: ["fixture_create", "fixture_clone", "fixture_queue"],
+        descriptions: { fixture_create: "Create it. Clone first with fixture_clone." },
+      });
+    const history = [
+      {
+        type: "message",
+        message: { role: "toolResult", content: [{ type: "text", text: "next: fixture_queue" }] },
+      },
+    ];
+    const gatewayContext = {
+      model: { api: "openai-completions" },
+      ui: { notify: assert.fail },
+      sessionManager: { getBranch: () => history },
+    };
+    const fixtures = (bridge: Awaited<ReturnType<typeof load>>) =>
+      bridge.declaredTools().filter((name) => name.includes("fixture_"));
+
+    // Pi runs no before_agent_start for a message sent into a running turn.
+    const steered = await load();
+    await steered.handlers.get("model_select")!({ systemPrompt: "" }, {
+      ...gatewayContext,
+      sessionManager: { getBranch: () => [] },
+    } as never);
+    assert.deepEqual(fixtures(steered), []);
+    const input = steered.handlers.get("input") as unknown as (event: {
+      text: string;
+      streamingBehavior: string;
+    }) => void;
+    input({ text: "Now call fixture_create.", streamingBehavior: "steer" });
+    assert.deepEqual(fixtures(steered), ["fixture_create", "fixture_clone"].map(publicName));
+
+    // On another transport nothing is declared; the switch declares what the thread has named.
+    const switched = await load();
+    await switched.handlers.get("model_select")!({ systemPrompt: "" }, {
+      ...discoveryContext,
+      sessionManager: gatewayContext.sessionManager,
+    } as never);
+    assert.deepEqual(fixtures(switched), []);
+    await switched.handlers.get("model_select")!({ systemPrompt: "" }, gatewayContext as never);
+    assert.deepEqual(fixtures(switched), [publicName("fixture_queue")]);
+  });
+
   it("keeps Pi's canonical MCP tool names callable by the model without declaring them twice", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
