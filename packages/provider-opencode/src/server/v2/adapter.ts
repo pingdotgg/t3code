@@ -5485,6 +5485,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const skills = yield* skillsMentioned(location, text);
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
+      yield* turnInput.onPromptOffer ?? Effect.void;
       if (!sending()) return;
       return yield* client.session
         .prompt({
