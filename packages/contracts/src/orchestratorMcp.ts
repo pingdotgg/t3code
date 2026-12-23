@@ -208,13 +208,13 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   placementProfile: Schema.optional(
     Schema.String.annotate({
       description:
-        "A profile's id or label from `orchestrator_capabilities.placement.profiles`: it picks the model and moves the child between accounts. Not with `target.model`, which pins one. Omit both for yours.",
+        "Profile id or label from `orchestrator_capabilities.placement.profiles`: it picks the model and switches accounts. Not with `target.model`, which pins a model, no profile. Omit both for yours.",
     }),
   ),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': prepared checkout of the parent commit, without uncommitted edits. No paths outside the checkout in `task` (paste content): a less busy machine can take it.",
+        "'shared' (default): parent checkout. 'worktree': prepared checkout of parent commit, no uncommitted edits. It may run on another machine: paste outside files, use relative paths. An absolute path keeps it here.",
     }),
   ),
   mode: Schema.optional(
