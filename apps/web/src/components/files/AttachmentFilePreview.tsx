@@ -1,3 +1,4 @@
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
@@ -229,6 +230,11 @@ export function AttachmentFilePreview(props: {
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
   const [reconnects, setReconnects] = useState(0);
+  /** Tries of an HTML page whose URL a reconnect gave again (see `pageAttemptUrl`). */
+  const [pageAttempt, setPageAttempt] = useState<{ url: string | null; count: number }>({
+    url: null,
+    count: 0,
+  });
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
   const [revision, setRevision] = useState(0);
@@ -241,6 +247,8 @@ export function AttachmentFilePreview(props: {
   const openRequest = useRef<string | null>(null);
   /** The URL whose bytes a viewer that downloads for itself has read. */
   const loadedViewerUrl = useRef<string | null>(null);
+  /** The URL whose ordinary HTML page has loaded in its frame. */
+  const loadedFrameUrl = useRef<string | null>(null);
   /** A large text's download is tried once more by itself, as `downloadWithRetry` does for others. */
   const retriedDownload = useRef(false);
   const reauthorize = useEffectEvent(() => refresh());
@@ -334,6 +342,16 @@ export function AttachmentFilePreview(props: {
         ? content !== null || unsupported !== null
         : loadedViewerUrl.current === url || ["image", "audio", "video"].includes(kind)),
   );
+  // A frame keeps the page it has for a URL it is given again. One whose load never ended was cut
+  // or is stuck, and only another URL loads it again.
+  const isUnfinishedPage = useEffectEvent(
+    (next: string) =>
+      kind === "html" &&
+      rendered &&
+      next === remoteUrl &&
+      loadedFrameUrl.current !== next &&
+      loadedViewerUrl.current !== next,
+  );
   const request = JSON.stringify([props.asset?.environmentId, resource, revision]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
@@ -360,6 +378,12 @@ export function AttachmentFilePreview(props: {
         openRequest.current = request;
         setError(null);
         setRemoteUrl(next);
+        if (isOpen && isUnfinishedPage(next)) {
+          setPageAttempt((current) => ({
+            url: next,
+            count: current.url === next ? current.count + 1 : 1,
+          }));
+        }
         if (isOpen) setReconnects((value) => value + 1);
       })
       .catch((cause: unknown) => {
@@ -515,7 +539,9 @@ export function AttachmentFilePreview(props: {
     </Suspense>
   ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
-      src={url}
+      src={
+        kind === "html" && pageAttempt.url === url ? pageAttemptUrl(url, pageAttempt.count) : url
+      }
       title={props.name}
       pdf={kind === "pdf"}
       isLocalFile={isLocalFile}
@@ -525,6 +551,9 @@ export function AttachmentFilePreview(props: {
       documentId={kind === "html" ? props.name : undefined}
       reconnects={reconnects}
       onComplete={handleViewerLoad}
+      onLoad={() => {
+        loadedFrameUrl.current = url;
+      }}
       // Each mount signs or creates a new URL, so the URL cannot identify the file across visits.
       // A draft keeps its Blob key after upload, so finishing the upload does not reload the PDF.
       documentKey={

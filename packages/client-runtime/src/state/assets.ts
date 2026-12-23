@@ -165,6 +165,14 @@ export function retainLoadedAssetUrl(open: OpenAssetUrl, latest: string | null):
     : { url: latest, isLoaded: false };
 }
 
+/**
+ * The URL for a page's nth try at the same signed URL, which an HTML attachment keeps for a while.
+ * The same URL would start no new load, or would wait for the download that is stuck. Servers
+ * ignore the query.
+ */
+export const pageAttemptUrl = (url: string, attempt: number) =>
+  attempt === 0 ? url : `${url}${url.includes("?") ? "&" : "?"}attempt=${attempt}`;
+
 type AssetUrlTarget = {
   readonly environmentId: EnvironmentId;
   readonly input: { readonly resource: AssetResource };

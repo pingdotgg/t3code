@@ -1,3 +1,5 @@
+import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
@@ -8,11 +10,12 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
-import { type ComponentProps, useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
+import { environmentCatalog } from "~/connection/catalog";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -42,7 +45,8 @@ function ExpandedHtmlRender(
   const [page, setPage] = useState({ src: props.src, reconnects });
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
-    setPage({ src: fullscreenSrc(assetUrl.url), reconnects });
+    // The server signs the same URL again for a while, and the same URL would start no new load.
+    setPage({ src: fullscreenSrc(pageAttemptUrl(assetUrl.url, reconnects)), reconnects });
   }
   return (
     <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
@@ -85,7 +89,19 @@ export function HtmlRenderFrame(props: {
   if (loaded === null && assetUrl._tag === "Success") {
     setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
   }
-  const src = loaded?.src ?? null;
+  const [attempt, setAttempt] = useState(0);
+  // A ref keeps a thread's many pages from rendering again as each finishes.
+  const complete = useRef(false);
+  const sessionGeneration = environmentCatalog.sessionGenerationAtom(props.environmentId);
+  // A listener alone does not compute the atom, so nothing would follow the connection.
+  useAtomMount(sessionGeneration);
+  // A page that a dropped connection left unfinished loads again once the environment is back.
+  useAtomSubscribe(sessionGeneration, () => {
+    if (loaded === null || complete.current) return;
+    setLoaded(null);
+    setAttempt((value) => value + 1);
+  });
+  const src = loaded === null ? null : pageAttemptUrl(loaded.src, attempt);
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
@@ -105,11 +121,15 @@ export function HtmlRenderFrame(props: {
       {src !== null ? (
         <>
           <HtmlRenderDocument
+            key={src}
             src={src}
             title={title}
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
+            onComplete={() => {
+              complete.current = true;
+            }}
             onContentHeight={(displayHeight, measured) => {
               // Older published pages only send a height.
               rememberRenderHeight(
@@ -153,16 +173,6 @@ export function HtmlRenderFrame(props: {
               <Maximize2Icon className="size-3.5" />
             </SharedTooltipTrigger>
           </div>
-          {expandedSrc !== null ? (
-            <ExpandedHtmlRender
-              environmentId={props.environmentId}
-              resource={resource}
-              src={expandedSrc}
-              htmlRender={props.htmlRender}
-              threadRef={props.threadRef}
-              onClose={() => setExpandedSrc(null)}
-            />
-          ) : null}
         </>
       ) : failed ? (
         <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
@@ -170,6 +180,17 @@ export function HtmlRenderFrame(props: {
             Unable to load <Var>{title}</Var>
           </T>
         </p>
+      ) : null}
+      {/* Outside the frame's branch, which goes away while a new try gets its URL. */}
+      {expandedSrc !== null ? (
+        <ExpandedHtmlRender
+          environmentId={props.environmentId}
+          resource={resource}
+          src={expandedSrc}
+          htmlRender={props.htmlRender}
+          threadRef={props.threadRef}
+          onClose={() => setExpandedSrc(null)}
+        />
       ) : null}
     </div>
   );

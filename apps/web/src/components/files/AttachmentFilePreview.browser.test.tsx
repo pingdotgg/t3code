@@ -913,6 +913,57 @@ it("keeps an open HTML page while disconnected and loads it again after reconnec
   }
 });
 
+it("loads an HTML page again at the same URL after a reconnect only while its frame has not loaded", async () => {
+  // The request for the image is held, as on a connection that went silent, so the frame's load
+  // never fires.
+  const session = cdp();
+  await session.send("Fetch.enable", { patterns: [{ urlPattern: "*t3-held-request*" }] });
+  const pageUrl = (html: string) => `data:text/html,${encodeURIComponent(html)}`;
+  const unfinished = pageUrl('<img src="http://t3-held-request.invalid/">');
+  const finished = pageUrl("<textarea></textarea>");
+  refresh.mockReset().mockResolvedValue(unfinished);
+  const preview = () => (
+    <AttachmentFilePreview
+      name="report.html"
+      mimeType="text/html"
+      sizeBytes={5}
+      asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "page" }}
+    />
+  );
+  try {
+    await using screen = await render(preview());
+    const reconnect = async () => {
+      const calls = refresh.mock.results.length;
+      refreshers = new WeakMap();
+      await screen.rerender(preview());
+      expect(refresh.mock.results).toHaveLength(calls + 1);
+      await act(async () => void (await refresh.mock.results[calls]!.value));
+    };
+    const loaded = vi.fn<(src: string | null) => void>();
+    screen.container.addEventListener(
+      "load",
+      (event) => loaded((event.target as HTMLIFrameElement).getAttribute("src")),
+      true,
+    );
+    const frames = () => [...screen.container.querySelectorAll("iframe")];
+    const sources = () => frames().map((frame) => frame.getAttribute("src"));
+    await vi.waitFor(() => expect(sources()).toEqual([unfinished]));
+    await reconnect();
+    await vi.waitFor(() => expect(sources()).toContain(`${unfinished}?attempt=1`));
+
+    refresh.mockResolvedValue(finished);
+    await reconnect();
+    await vi.waitFor(() => expect(sources()).toEqual([finished]));
+    const [frame] = frames();
+    await vi.waitFor(() => expect(loaded).toHaveBeenCalledWith(finished));
+    await reconnect();
+    expect(frames()).toEqual([frame]);
+    expect(sources()).toEqual([finished]);
+  } finally {
+    await session.send("Fetch.disable");
+  }
+});
+
 it("stays in HTML source mode when the file cannot be decoded", async () => {
   const file = new File(["<p>hello</p>\0"], "page.html", { type: "text/html" });
   await using screen = await render(
