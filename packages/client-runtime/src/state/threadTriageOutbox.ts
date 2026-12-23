@@ -9,6 +9,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
@@ -23,7 +24,11 @@ import {
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
-import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
+import {
+  EMPTY_SHELL_STATE,
+  type EnvironmentShells,
+  type EnvironmentShellState,
+} from "./environmentShells.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -324,24 +329,45 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     return stored.some((entry) => entry.commandId === commandId) ? commandId : undefined;
   });
 
-  // A settle or snooze from its start until the server or the device has it.
-  const underway = new Set<
-    ScopedThreadRef & { readonly type: PendingThreadTriage["action"]["type"] }
-  >();
+  /** Joins the thread's lane at the press, so a later press stays behind it while `first` runs. */
+  const joinLane = <A, E, R, B, E2, R2>(
+    thread: ScopedThreadRef,
+    first: Effect.Effect<A, E, R>,
+    inLane: (value: A) => Effect.Effect<B, E2, R2>,
+  ) =>
+    Effect.flatMap(Effect.forkChild(first, { startImmediately: true }), (fiber) =>
+      input.runInLane(thread, Effect.flatMap(Fiber.join(fiber), inLane)),
+    );
+
+  // Counts each thread's settles and snoozes that the server may have taken.
+  const sends = new Map<string, number>();
+  const sendsKey = (thread: ScopedThreadRef, type: PendingThreadTriage["action"]["type"]) =>
+    JSON.stringify([thread.environmentId, thread.threadId, type]);
 
   const sendOrQueue = Effect.fn("ThreadTriageOutbox.sendOrQueue")(function* <
     A extends { readonly sequence: number },
     E,
     R,
-  >(thread: ScopedThreadRef, action: PendingThreadTriage["action"], send: Effect.Effect<A, E, R>) {
-    // Read before sending: the change is judged against what the user saw when acting.
-    const snapshot = Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
+  >(
+    thread: ScopedThreadRef,
+    action: PendingThreadTriage["action"],
+    send: Effect.Effect<A, E, R>,
+    seen: EnvironmentShellState,
+  ) {
+    const snapshot = Option.getOrNull(seen.snapshot);
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
-    const sendInLane = Effect.gen(function* () {
-      const priorCommandId = (yield* pendingFor(thread))?.commandId;
+    const priorCommandId = (yield* pendingFor(thread))?.commandId;
+    return yield* send.pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          if (Exit.isSuccess(exit) || !isUnavailable(Cause.squash(exit.cause))) {
+            const key = sendsKey(thread, action.type);
+            sends.set(key, (sends.get(key) ?? 0) + 1);
+          }
+        }),
+      ),
       // The server now has a newer decision than the action queued before this send.
-      return yield* Effect.tap(send, () => forget(priorCommandId));
-    }).pipe(
+      Effect.tap(() => forget(priorCommandId)),
       Effect.catchIf(
         (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
         (unavailable) =>
@@ -368,8 +394,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           }),
       ),
     );
-    // The lane covers the write too, or an undo right behind it finds nothing stored to cancel.
-    return yield* input.runInLane(thread, sendInLane);
   });
 
   /** Sends `send`, or queues the action on the device when its environment is not connected. */
@@ -378,43 +402,15 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     action: PendingThreadTriage["action"],
     send: Effect.Effect<A, E, R>,
   ) =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const entry = { ...thread, type: action.type };
-        underway.add(entry);
-        return entry;
-      }),
-      () => sendOrQueue(thread, action, send),
-      (entry) => Effect.sync(() => underway.delete(entry)),
+    // The shell is read at the press: the change is judged against what the user saw when acting.
+    joinLane(thread, shellState(thread.environmentId), (seen) =>
+      sendOrQueue(thread, action, send, seen),
     );
 
-  /** Never sent. An entry stored by an older version has no mark and may have been. */
-  const isUntried = (entry: PendingThreadTriage) => entry.attempted === false;
-
-  /** Removes the thread's stored changes of one kind and returns them. */
-  const removeQueued = Effect.fnUntraced(function* (
-    thread: ScopedThreadRef,
-    type: PendingThreadTriage["action"]["type"],
-    only: (entry: PendingThreadTriage) => boolean = () => true,
-  ) {
-    let removed: PendingThreadTriages = [];
-    yield* update((stored) => {
-      removed = stored.filter(
-        (entry) =>
-          entry.environmentId === thread.environmentId &&
-          entry.threadId === thread.threadId &&
-          entry.action.type === type &&
-          only(entry),
-      );
-      return removed.length === 0 ? stored : stored.filter((entry) => !removed.includes(entry));
-    });
-    return removed;
-  });
-
   /**
-   * Undoes a settle or snooze. One that is stored and was never sent is removed before the lane, so
-   * neither a replay waiting there nor a reload can send it; offline that is the whole undo. Once
-   * attempted or while live, the server is asked too, after what is already in the thread's lane.
+   * Removes a matching change that was never sent at the press, so neither a replay ahead in the
+   * lane nor a reload can send it. The lane decides the rest: offline, a change never attempted on
+   * the wire returns `cancelledOnDevice`. Once attempted or while live, the server is asked too.
    */
   const cancelQueued = Effect.fn("ThreadTriageOutbox.cancelQueued")(function* <
     A extends { readonly sequence: number },
@@ -425,27 +421,29 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     cancels: PendingThreadTriage["action"]["type"],
     send: Effect.Effect<A, E, R>,
   ) {
-    const anotherUnderway = [...underway].some(
-      (entry) =>
-        entry.environmentId === thread.environmentId &&
-        entry.threadId === thread.threadId &&
-        entry.type === cancels,
-    );
-    const isLive = shellState(thread.environmentId).pipe(
-      Effect.map(({ status }) => status === "live"),
-    );
-    // Read before the lane, as `sendOrQueue` does, so both join it in the order they started.
-    const live = yield* isLive;
-    const removedUntried =
-      (yield* pendingFor(thread))?.action.type === cancels &&
-      (yield* removeQueued(thread, cancels, isUntried)).length > 0;
-    // Another one still on its way decides instead: it may be stored or accepted before the undo.
-    const cancelled = removedUntried && !anotherUnderway;
-    if (cancelled && !live) return CANCELLED_ON_DEVICE;
+    const isTarget = (entry: PendingThreadTriage) =>
+      entry.environmentId === thread.environmentId &&
+      entry.threadId === thread.threadId &&
+      entry.action.type === cancels;
+    // An entry stored by an older version has no mark and may have been sent.
+    const isUntried = (entry: PendingThreadTriage) => isTarget(entry) && entry.attempted === false;
+    let removed = false;
+    let attempted = false;
+    const remove = (matches: (entry: PendingThreadTriage) => boolean) =>
+      update((stored) => {
+        const matching = stored.filter(matches);
+        if (matching.length === 0) return stored;
+        removed = true;
+        attempted ||= !matching.every(isUntried);
+        return stored.filter((entry) => !matches(entry));
+      });
+    const key = sendsKey(thread, cancels);
+    const sendsAtPress = sends.get(key);
     const cancelInLane = Effect.gen(function* () {
-      const removed = yield* removeQueued(thread, cancels);
-      const cancelledOnDevice = (cancelled || removed.length > 0) && removed.every(isUntried);
-      if (cancelledOnDevice && !(yield* isLive)) return CANCELLED_ON_DEVICE;
+      yield* remove(isTarget);
+      const live = (yield* shellState(thread.environmentId)).status === "live";
+      const cancelledOnDevice = removed && !attempted && sends.get(key) === sendsAtPress;
+      if (cancelledOnDevice && !live) return CANCELLED_ON_DEVICE;
       const priorCommandId = (yield* pendingFor(thread))?.commandId;
       return yield* send.pipe(
         Effect.tap(() => forget(priorCommandId)),
@@ -457,7 +455,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
         ),
       );
     });
-    return yield* input.runInLane(thread, cancelInLane);
+    return yield* joinLane(thread, remove(isUntried), () => cancelInLane);
   });
 
   /** The environment's queued changes, then each change; they are sent while its shell is live. */
