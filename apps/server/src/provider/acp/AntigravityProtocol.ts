@@ -860,7 +860,7 @@ function antigravityEditFileInput(
 /**
  * Runtimes from agy 1.5+ complete `edit_file` and `write_file` with the whole file before and
  * after. Above `TOOL_TEXT_LIMIT`, bounding cuts both texts to their tails, so build the patch
- * before bounding. Legacy snippet edits stay untouched because their texts are not whole files.
+ * before bounding. `normalizeAntigravityToolCall` discards patches made from legacy snippets.
  */
 function wholeFilePatchBeforeCut(
   entry: EffectAcpSchema.ToolCallContent,
@@ -868,10 +868,12 @@ function wholeFilePatchBeforeCut(
 ): string | null | undefined {
   if (entry.type !== "diff" || !("path" in entry) || typeof entry.newText !== "string")
     return undefined;
-  const oldText = typeof entry.oldText === "string" ? entry.oldText : undefined;
+  // A patch holds at least the size difference, so skip diffing one that cannot fit.
+  if (Math.abs(entry.newText.length - (entry.oldText?.length ?? 0)) > patchBudget.remaining)
+    return null;
   const patch = antigravityWholeFilePatch(
     entry.path,
-    oldText,
+    entry.oldText,
     entry.newText,
     patchBudget.gitHeaders,
   );
@@ -902,8 +904,7 @@ export function normalizeAntigravitySessionUpdate(
         entry.type === "diff" &&
         "path" in entry &&
         ((entry.oldText?.length ?? 0) > TOOL_TEXT_LIMIT || entry.newText.length > TOOL_TEXT_LIMIT),
-    ) &&
-    !isAntigravityLegacySnippetEdit(update.rawInput);
+    );
   const patchBudget = {
     remaining: TOOL_PATCH_LIMIT_BYTES,
     gitHeaders:
