@@ -7,6 +7,7 @@ import {
   type InlineSkill,
 } from "./inlineSkills.ts";
 import { renderCodexInlineDirectivesAsMarkdown } from "./codexMarkdownDirectives.ts";
+import { blankCodexQuestionFences } from "./codexQuestionBlocks.ts";
 import {
   artifactTemplateFromHastProperties,
   codexArtifactTemplatePresentationLabel,
@@ -423,7 +424,7 @@ export function searchableMessageSegments(
   if (message.role !== "assistant") return null;
   const text =
     !message.streaming && message.text.trim().length === 0 ? "(empty response)" : message.text;
-  return markdownThreadFindText(text, {
+  return markdownThreadFindText(blankCodexQuestionFences(text), {
     cwd,
     skills,
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),

@@ -444,7 +444,12 @@ const questionResolved = (sequence: number): OrchestrationV2ThreadStreamItem => 
     type: "runtime-request.updated",
     threadId: THREAD_ID,
     occurredAt: v2Now,
-    payload: { ...PENDING_QUESTION, status: "resolved", resolvedAt: v2Now },
+    payload: {
+      ...PENDING_QUESTION,
+      status: "resolved",
+      resolvedAt: v2Now,
+      answers: { color: "Red" },
+    },
   },
 });
 
@@ -2270,6 +2275,15 @@ describe("EnvironmentThreads", () => {
       // A reader that opens while the page is on its way keeps the saved copy to itself.
       yield* harness.saveLatestThreadPage(() => false);
       expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(1);
+
+      // The shell can list a finished thread over HTTP before the socket is ready.
+      yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+      const early = yield* harness
+        .saveLatestThreadPage(() => true)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* harness.replaceSession;
+      yield* Fiber.join(early);
+      expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(2);
 
       // A server that does not page snapshots would answer with the whole thread.
       const unpaged = yield* makeHarness({ httpSnapshot: latestPage, completionMarker: true });
