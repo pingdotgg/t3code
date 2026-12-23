@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the eval owns a server subprocess and a scratch workspace.
+// oxlint-disable effecttsgo/node-builtin-import -- the eval owns a server subprocess and a scratch workspace.
 /**
  * An isolated T3 server for one device run. Its only provider is `evalbot`, an Fx instance
  * backed by `fake-fx.ts`, so every reply is scripted. State lives under the run's `--out`.
@@ -11,26 +11,38 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   CommandId,
   EnvironmentId,
-  ExecutionEnvironmentDescriptor,
   MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import {
   OrchestrationV2ShellSnapshot,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  WsRpcGroup,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { RpcClient, RpcSerialization } from "effect/rpc";
-import { Socket } from "effect/socket";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as Socket from "effect/socket/Socket";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
@@ -40,7 +52,25 @@ export const uuid = Effect.flatMap(SecureRandom.SecureRandom, (random) => random
 
 export class EnvironmentError extends Schema.TaggedError<EnvironmentError>()("EnvironmentError", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
+
+/**
+ * Spawns `command` with its stdout and stderr written to `logPath`. The log keeps draining until
+ * the process has stopped, so its shutdown output is kept.
+ */
+export const spawnLogged = Effect.fn("environment.spawnLogged")(function* (
+  command: ChildProcess.Command,
+  logPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // Closes after the process's own finalizer, which was registered later.
+  const logs = yield* Scope.fork(yield* Effect.scope);
+  const handle = yield* spawner.spawn(command);
+  yield* handle.all.pipe(Stream.run(fs.sink(logPath)), Effect.ignore, Effect.forkIn(logs));
+  return handle;
+});
 
 export const freePort = () =>
   Effect.callback<number>((resume) => {
@@ -53,17 +83,20 @@ export const freePort = () =>
     });
   });
 
-const waitForPort = Effect.fn("environment.waitForPort")(function* (port: number) {
+// The server listens before it serves and answers 503 until startup finishes.
+const waitForServing = Effect.fn("environment.waitForServing")(function* (origin: string) {
+  const http = yield* HttpClient.HttpClient;
   for (let attempt = 0; attempt < 120; attempt++) {
-    const open = yield* Effect.callback<boolean>((resume) => {
-      const socket = NodeNet.connect(port, "127.0.0.1");
-      socket.once("connect", () => (socket.destroy(), resume(Effect.succeed(true))));
-      socket.once("error", () => resume(Effect.succeed(false)));
-    });
-    if (open) return;
+    const status = yield* http.get(`${origin}/.well-known/t3/environment`).pipe(
+      Effect.map((response) => response.status),
+      Effect.orElseSucceed(() => 0),
+    );
+    if (status !== 0 && status !== 503) return;
     yield* Effect.sleep("500 millis");
   }
-  return yield* new EnvironmentError({ message: `The server never listened on ${port}.` });
+  return yield* new EnvironmentError({
+    message: `The server at ${origin} never finished starting.`,
+  });
 });
 
 /** Runs a server CLI command and returns both output streams. */
@@ -153,37 +186,40 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const home = NodePath.join(input.baseDir, "home");
   NodeFS.mkdirSync(home, { recursive: true });
   const port = yield* freePort();
-  const log = NodeFS.openSync(NodePath.join(input.baseDir, "server.log"), "w");
-  yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      NodeChildProcess.spawn(
-        "node",
-        [
-          "apps/server/src/bin.ts",
-          "serve",
-          "--host",
-          "0.0.0.0",
-          "--port",
-          String(port),
-          "--base-dir",
-          input.baseDir,
-          "--no-browser",
-          "--log-level",
-          "warn",
-          workspace,
-        ],
-        // A scratch HOME keeps the user's own skills and config out of the app under test.
-        {
-          cwd: REPO_ROOT,
-          stdio: ["ignore", log, log],
-          env: { ...process.env, ...input.serverEnv, HOME: home },
-        },
-      ),
+  yield* spawnLogged(
+    ChildProcess.make(
+      "node",
+      [
+        "apps/server/src/bin.ts",
+        "serve",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        String(port),
+        "--base-dir",
+        input.baseDir,
+        "--no-browser",
+        "--log-level",
+        "warn",
+        workspace,
+      ],
+      // A scratch HOME keeps the user's own skills and config out of the app under test.
+      {
+        cwd: REPO_ROOT,
+        stdin: "ignore",
+        extendEnv: true,
+        env: { ...input.serverEnv, HOME: home },
+        forceKillAfter: "10 seconds",
+      },
     ),
-    (child) => Effect.sync(() => child.kill("SIGTERM")),
+    NodePath.join(input.baseDir, "server.log"),
+  ).pipe(
+    Effect.mapError(
+      (cause) => new EnvironmentError({ message: "Starting the server failed.", cause }),
+    ),
   );
-  yield* waitForPort(port);
   const origin = `http://127.0.0.1:${port}`;
+  yield* waitForServing(origin);
   const issued = yield* runCli([
     "auth",
     "session",

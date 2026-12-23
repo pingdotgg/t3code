@@ -5,14 +5,14 @@ import * as Dialog from "./ui/Dialog";
 import { useOpenPullRequest } from "../native/useOpenPullRequest";
 import { SourceFileSurface } from "../features/files/SourceFileSurface";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerContextRecord,
   ElementContextSource,
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "../i18n/formattingLocale";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -117,6 +117,7 @@ export function ComposerContextSheet(props: {
   });
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const reviewColors = useReviewCommentColors();
   const insets = useSafeAreaInsets();
   const { themeId, themeAppearance } = useAppearancePreferences();
@@ -376,7 +377,7 @@ export function ComposerContextSheet(props: {
             {record.kind === "image" ? (
               <ContextField
                 label={gt({ context: "noun" })`File`}
-                value={`${record.mimeType} · ${formatAttachmentSize(record.sizeBytes, messages)}`}
+                value={`${record.mimeType} · ${formatAttachmentSize(record.sizeBytes, messages, locale)}`}
               />
             ) : null}
             {record.kind === "mention" ? (

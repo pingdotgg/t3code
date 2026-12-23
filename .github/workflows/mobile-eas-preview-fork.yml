@@ -178,6 +178,8 @@ jobs:
         with:
           ref: ${{ needs.request.outputs.sha }}
           fetch-depth: 0
+          # Fork code by design; the environment approval above is the gate.
+          allow-unsafe-pr-checkout: true
           # No sparse-checkout: see mobile-eas-preview.yml.
 
       # Scripts and actions come from main, not from the PR.
@@ -354,6 +356,8 @@ jobs:
         with:
           ref: ${{ needs.request.outputs.sha }}
           fetch-depth: 0
+          # Fork code by design; the environment approval above is the gate.
+          allow-unsafe-pr-checkout: true
 
       # Scripts and actions come from main, not from the PR.
       - name: Checkout trusted scripts
@@ -429,6 +433,8 @@ jobs:
         with:
           ref: ${{ needs.request.outputs.sha }}
           fetch-depth: 0
+          # Fork code by design; the environment approval above is the gate.
+          allow-unsafe-pr-checkout: true
 
       # Scripts and actions come from main, not from the PR.
       - name: Checkout trusted scripts

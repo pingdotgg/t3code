@@ -6,25 +6,55 @@ import {
   type LinkedThreadOpen,
   resolveLinkedThreadOpen,
 } from "@t3tools/client-runtime/linked-thread";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { TurnItemSource } from "../components/chat/timelineRowContext";
-import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { connectPairing, reachesEnvironment } from "../connection/onboarding";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { useEnvironment } from "./environments";
+import { readEnvironment, useEnvironmentConnected, useEnvironmentLabel } from "./environments";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
 /**
+ * Whether this client opens a thread on `environmentId` directly, or read-only through
+ * `viaEnvironmentId`, which links there. A saved environment whose link is gone opens directly.
+ */
+export function useLinkedThreadOpen(
+  viaEnvironmentId: EnvironmentId,
+  environmentId: EnvironmentId | null,
+): Exclude<LinkedThreadOpen, "unavailable"> {
+  const saved = useEnvironmentLabel(environmentId) !== null;
+  const connected = useEnvironmentConnected(environmentId);
+  const asks = environmentId !== null && environmentId !== viaEnvironmentId && !connected;
+  const links = useLinkedEnvironments(asks ? viaEnvironmentId : null, environmentId ?? undefined);
+  if (environmentId === null) return "direct";
+  const resolved = resolveLinkedThreadOpen({
+    environmentId,
+    viaEnvironmentId,
+    own: saved ? { connected } : undefined,
+    linked: links.has(environmentId),
+  });
+  return resolved === "direct" ? "direct" : "linked";
+}
+
+/**
  * How a click opens a thread `panelRef` says is on a linked environment: in place when this client
  * is connected there, else read-only through `panelRef`'s environment, in its right panel or on
- * the main screen as the click asks. A saved environment whose link is gone opens in place.
+ * the main screen as the click asks.
  */
 export function useLinkedThreadOpener(
   panelRef: ScopedThreadRef,
@@ -42,20 +72,9 @@ export function useLinkedThreadOpener(
 } | null {
   const navigate = useNavigate();
   const viaEnvironmentId = panelRef.environmentId;
-  const own = useEnvironment(thread?.environmentId ?? null);
-  const connected = own?.connection.phase === "connected";
-  const links = useLinkedEnvironments(
-    thread === undefined || connected ? null : viaEnvironmentId,
-    thread?.environmentId,
-  );
+  const ownLabel = useEnvironmentLabel(thread?.environmentId ?? null);
+  const mode = useLinkedThreadOpen(viaEnvironmentId, thread?.environmentId ?? null);
   if (thread === undefined) return null;
-  const resolved = resolveLinkedThreadOpen({
-    environmentId: thread.environmentId,
-    viaEnvironmentId,
-    own: own === null ? undefined : { connected },
-    linked: links.has(thread.environmentId),
-  });
-  const mode = resolved === "direct" ? "direct" : "linked";
   return {
     mode,
     open: (intent) => {
@@ -66,7 +85,7 @@ export function useLinkedThreadOpener(
             viaEnvironmentId,
             environmentId: thread.environmentId,
             threadId: thread.threadId,
-            label: own?.label ?? thread.label,
+            label: ownLabel ?? thread.label,
             title,
           },
           intent,
@@ -80,6 +99,30 @@ export function useLinkedThreadOpener(
       });
     },
   };
+}
+
+/**
+ * `useLinkedThreadOpen` for a link that never asked whether `viaEnvironmentId` links to the thread's
+ * environment, such as the name of a message's sender: it asks when the link is clicked.
+ */
+export async function readLinkedThreadOpen(
+  viaEnvironmentId: EnvironmentId,
+  environmentId: EnvironmentId,
+): Promise<Exclude<LinkedThreadOpen, "unavailable">> {
+  if (environmentId === viaEnvironmentId) return "direct";
+  const own = readEnvironment(environmentId);
+  if (own === null) return "linked";
+  if (own.connection.phase === "connected") return "direct";
+  peerLinkEnvironment.refreshNamesLacking(appAtomRegistry, viaEnvironmentId, [environmentId]);
+  const names = await executeAtomQuery(
+    appAtomRegistry,
+    peerLinkEnvironment.names({ environmentId: viaEnvironmentId, input: {} }),
+    { label: "linked thread open", reportFailure: false },
+  );
+  return names._tag === "Success" &&
+    names.value.links.some((link) => link.environmentId === environmentId)
+    ? "linked"
+    : "direct";
 }
 
 type TabKey = readonly [
@@ -220,7 +263,12 @@ export function useConnectLinkedEnvironment(
             if (!surfaces.some((tab) => tab.id === surface.id)) tabClosed = true;
           });
     // Pairing takes a moment; a user who has gone elsewhere since is not moved again.
-    const stayed = () => !tabClosed && router.state.location.href === startedOn;
+    const stayed = () =>
+      !tabClosed &&
+      router.state.location.href === startedOn &&
+      (panelRef === null ||
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef)?.id ===
+          surface.id);
     const outcome = await connectLinkedEnvironment({
       label: surface.label,
       requestPairing: async () => {
@@ -252,9 +300,10 @@ export function useConnectLinkedEnvironment(
     if (outcome.type === "connected") {
       setState({ phase: "idle" });
       if (tabClosed) return outcome;
+      const shouldNavigate = stayed();
       // The thread opens where every thread on a connected environment does, so its tab is done.
       if (panelRef !== null) useRightPanelStore.getState().closeSurface(panelRef, surface.id);
-      if (!stayed()) return outcome;
+      if (!shouldNavigate) return outcome;
       void navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(surface.environmentId, surface.threadId)),

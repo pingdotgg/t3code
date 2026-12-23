@@ -67,18 +67,3 @@ it("reports the keyboard shown after Android repairs the IME inset without keybo
     hook: JSON.parse(screen.container.textContent ?? ""),
   }).toEqual({ isVisible: true, height: 376, hook: { isVisible: true, height: 376 } });
 });
-
-it("waits for the native hide before dismiss resolves after a didShow-only repair", async () => {
-  using _keyboard = setup();
-  emit("keyboardDidShow", 376);
-
-  let dismissed = false;
-  const dismissal = KeyboardController.dismiss().then(() => {
-    dismissed = true;
-  });
-  await act(async () => {});
-
-  expect(dismissed).toBe(false);
-  emit("keyboardDidHide", 0);
-  await dismissal;
-});

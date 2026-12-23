@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import type { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import type { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /** The inline details card's measured full-density height at a card width. */
 export interface DetailsCardMeasurement {
@@ -15,7 +15,6 @@ export const ChatCanvasContext = createContext<{
   lane: { padding: number; minChatWidth: number };
   layout: ReturnType<typeof resolveChatCanvasLayout>;
   previewKey: string | null;
-  registerTimeline: (element: HTMLElement | null) => void;
   measureDetailsCard: (measurement: DetailsCardMeasurement) => void;
   detailsCardTopInset: number;
   /** Where an inline card sits when nothing overlaps it; null when the canvas is too narrow. */
@@ -25,3 +24,8 @@ export const ChatCanvasContext = createContext<{
 } | null>(null);
 
 export const useChatCanvas = () => useContext(ChatCanvasContext);
+
+export const ChatCanvasTimelineContext = createContext<{
+  previewEndInset: number | null;
+  registerTimeline: (element: HTMLElement | null) => void;
+} | null>(null);

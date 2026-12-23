@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { T } from "gt-react";
 
 /** What turning on usage access lets T3 Code read for this agent. Keep in step with its usage reader. */
@@ -14,7 +14,7 @@ export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKi
     case "opencode":
       return <T>Reads its usage database, and its Go key to ask OpenCode for your Go limits.</T>;
     case "antigravity":
-      return <T>Reads its conversation history.</T>;
+      return <T>Reads its conversation history, and its sign-in to ask Google for your limits.</T>;
     case "cursor":
       return <T>Asks Grok Build for your account's usage, using the API key you gave T3 Code.</T>;
     default:

@@ -1,21 +1,29 @@
+import { APP_DISPLAY_NAME } from "~/branding";
+import { useBroadcastModeEnabled } from "~/hooks/useBroadcastMode";
+import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import {
   GUEST_MESSAGE_MAX_LENGTH,
   GUEST_HISTORY_ROUTE,
   GUEST_NAME_MAX_LENGTH,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
-  GuestMessageId,
   type GuestRedeemRequest,
-  type GuestShareView,
-  type GuestThreadModel,
-  OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadProjection,
   type ThreadGuestMessage,
   type ThreadGuestMessageStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/guestShare";
+import type { GuestShareView, GuestThreadModel } from "@t3tools/contracts/guestStream";
+import {
+  OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import {
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+  nextEarlierHistoryContinuationBudget,
+} from "@t3tools/client-runtime/state/thread-history-merge";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ArrowUpIcon, PaperclipIcon, XIcon } from "lucide-react";
 import {
   useEffect,
@@ -26,15 +34,14 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import { getMessages, msg, T, useGT, useMessages, type Msg } from "gt-react";
 
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection, textDirection } from "~/textDirection";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { GuestMessageAttachments } from "../chat/GuestMessageAttachments";
@@ -43,6 +50,7 @@ import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { GuestMessageName, guestBubbleClassName } from "../chat/guestMessageStyle";
 import type { MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
+import { OwnerMessageAuthorContext } from "../chat/TimelineRowParts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getDisplayModelName, getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import type { TimelineRow } from "../chat/timelineRowContext";
@@ -134,10 +142,11 @@ async function fetchGuestHistoryPage(
   shareId: string,
   cursor: string,
 ): Promise<OrchestrationV2ThreadHistoryPage | string> {
+  const m = await getMessages();
   const failed = m(msg("Could not load earlier turns. Try again."));
   try {
     const response = await fetch(
-      `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&cursor=${encodeURIComponent(cursor)}`,
+      `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&cursor=${encodeURIComponent(cursor)}&compactIds=1&compactItemBodies=1`,
     );
     const json: unknown = await response.json().catch(() => null);
     if (!response.ok) {
@@ -157,6 +166,7 @@ async function postGuest(
   path: "redeem" | `messages?${string}`,
   body: typeof GuestRedeemRequest.Encoded | FormData,
 ): Promise<string | null> {
+  const m = await getMessages();
   try {
     const response = await fetch(
       `${GUEST_ROUTE_PREFIX}/${path}`,
@@ -175,7 +185,7 @@ async function postGuest(
       onSome: ({ message }) => message,
     });
   } catch {
-    return m(msg("Could not reach the server."));
+    return (await getMessages())(msg("Could not reach the server."));
   }
 }
 
@@ -194,19 +204,19 @@ export function GuestPage() {
   const gt = useGT();
   const [{ credential, shareId }] = useState(takeGuestEntry);
   // A browser that already joined this share goes straight back in, even from the spent link.
-  // Sessions are per share, so one for another link never stands in for this one.
-  const [access, setAccess] = useState<GuestAccess>(shareId === null ? "none" : "checking");
+  // Without an invite credential in the hash, skip `/session` and let `/stream` validate directly.
+  const [access, setAccess] = useState<GuestAccess>(
+    shareId === null ? "none" : credential === null ? "session" : "checking",
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches whether this browser already has a guest session and ignores the answer after cleanup
   useEffect(() => {
-    if (shareId === null) return;
+    if (shareId === null || credential === null) return;
     let live = true;
     void fetch(`${GUEST_ROUTE_PREFIX}/session?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`)
       .then(
-        (response): GuestAccess =>
-          response.ok ? "session" : credential !== null ? "name" : "none",
-        // Offline: an invite still needs the name form; without one, the stream reports what
-        // it finds once the network is back.
-        (): GuestAccess => (credential !== null ? "name" : "session"),
+        (response): GuestAccess => (response.ok ? "session" : "name"),
+        // Offline: an invite still needs the name form.
+        (): GuestAccess => "name",
       )
       .then((next) => {
         if (live) setAccess(next);
@@ -252,6 +262,7 @@ export function GuestPage() {
 }
 
 function GuestSession({ shareId }: { readonly shareId: string }) {
+  const m = useMessages();
   const gt = useGT();
   const [stream, dispatch] = useReducer(applyGuestStreamEvent, null, () => ({
     ...initialGuestStreamState,
@@ -267,6 +278,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
     readonly cursor: string;
     readonly error: string | null;
   } | null>(null);
+  const snapshotGenRef = useRef(0);
   const historyCursor = stream.historyCursor;
   // A load for an older cursor is stale: a page or a reconnect snapshot moved the cursor on.
   const currentLoad = historyLoad?.cursor === historyCursor ? historyLoad : null;
@@ -274,11 +286,36 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   const historyError = currentLoad?.error ?? null;
   const loadEarlier = async () => {
     if (historyCursor === null || loadingHistory) return;
-    setHistoryLoad({ cursor: historyCursor, error: null });
-    const result = await fetchGuestHistoryPage(shareId, historyCursor);
-    if (typeof result === "string") setHistoryLoad({ cursor: historyCursor, error: result });
-    else dispatch({ type: "history-page", cursor: historyCursor, page: result });
+    const startGen = snapshotGenRef.current;
+    let cursor = historyCursor;
+    let continuationBudget = EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET;
+    while (true) {
+      const request = { cursor, error: null };
+      setHistoryLoad(request);
+      const result = await fetchGuestHistoryPage(shareId, cursor);
+      if (snapshotGenRef.current !== startGen) return;
+      if (typeof result === "string") {
+        setHistoryLoad((current) =>
+          current === request ? { ...request, error: result } : current,
+        );
+        return;
+      }
+      if (result.hasMoreHistory && result.nextCursor === cursor) {
+        const error = m(msg("Could not load earlier turns. Try again."));
+        setHistoryLoad((current) => (current === request ? { ...request, error } : current));
+        return;
+      }
+      dispatch({ type: "history-page", cursor, page: result });
+      const nextBudget = nextEarlierHistoryContinuationBudget(result, continuationBudget);
+      if (nextBudget === null || result.nextCursor === null) {
+        setHistoryLoad((current) => (current === request ? null : current));
+        return;
+      }
+      continuationBudget = nextBudget;
+      cursor = result.nextCursor;
+    }
   };
+  const onLoadEarlier = useStableCallback(() => void loadEarlier());
   const historyControls: MessagesTimelineHistoryControls | undefined =
     historyCursor === null
       ? undefined
@@ -286,29 +323,37 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
           hasMoreHistory: true,
           loading: loadingHistory,
           error: historyError,
-          onLoadEarlier: () => void loadEarlier(),
+          onLoadEarlier,
         };
 
+  const broadcasting = useBroadcastModeEnabled();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets document.title to the shared thread's title
   useEffect(() => {
-    if (stream.view) document.title = stream.view.title;
-  }, [stream.view]);
+    if (stream.view) document.title = broadcasting ? APP_DISPLAY_NAME : stream.view.title;
+  }, [broadcasting, stream.view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
   useEffect(() => {
     const source = new EventSource(
-      `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
+      `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1`,
     );
     source.addEventListener("message", (message) => {
       const event = parseGuestStreamEvent(message.data);
       if (event === null) return;
+      if (event.type === "thread" && event.item.kind === "snapshot") {
+        snapshotGenRef.current += 1;
+        setHistoryLoad(null);
+      }
       dispatch(event);
       if (event.type === "ended") source.close();
     });
     source.addEventListener("error", () => {
       if (source.readyState === EventSource.CLOSED) setRejected(true);
     });
-    return () => source.close();
+    return () => {
+      snapshotGenRef.current += 1;
+      source.close();
+    };
   }, [shareId]);
 
   if (stream.ended || (rejected && stream.view !== null)) {
@@ -338,10 +383,10 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
 
 function Notice({ title, detail }: { readonly title: string; readonly detail?: string }) {
   return (
-    <div className="m-auto flex max-w-sm flex-col gap-1 p-6 text-center">
+    <main className="m-auto flex max-w-sm flex-col gap-1 p-6 text-center">
       <p className="text-sm font-medium">{title}</p>
       {detail ? <p className="text-xs text-muted-foreground">{detail}</p> : null}
-    </div>
+    </main>
   );
 }
 
@@ -367,33 +412,35 @@ function NameForm({
     else setError(failure);
   };
   return (
-    <form className="m-auto flex w-full max-w-xs flex-col gap-3 p-6" onSubmit={submit}>
-      <h1 className="text-base font-medium">
-        <T>Join a shared thread</T>
-      </h1>
-      <label className="flex flex-col gap-1.5 text-sm" htmlFor="guest-name">
-        {gt`Your name`}
-        <Input
-          id="guest-name"
-          autoFocus
-          autoComplete="name"
-          maxLength={GUEST_NAME_MAX_LENGTH}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </label>
-      {error !== null ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
+    <main className="m-auto w-full max-w-xs">
+      <form className="flex flex-col gap-3 p-6" onSubmit={submit}>
+        <h1 className="text-base font-medium">
+          <T>Join a shared thread</T>
+        </h1>
+        <label className="flex flex-col gap-1.5 text-sm" htmlFor="guest-name">
+          {gt`Your name`}
+          <Input
+            id="guest-name"
+            autoFocus
+            autoComplete="name"
+            maxLength={GUEST_NAME_MAX_LENGTH}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        {error !== null ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <Button type="submit" disabled={submitting || name.trim() === ""}>
+          <T context="verb, join a shared thread">Join</T>
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          <T>The owner sees your name and approves each message before the agent gets it.</T>
         </p>
-      ) : null}
-      <Button type="submit" disabled={submitting || name.trim() === ""}>
-        <T context="verb, join a shared thread">Join</T>
-      </Button>
-      <p className="text-xs text-muted-foreground">
-        <T>The owner sees your name and approves each message before the agent gets it.</T>
-      </p>
-    </form>
+      </form>
+    </main>
   );
 }
 
@@ -409,6 +456,7 @@ function GuestThread({
   readonly awaitingRowIds: GuestStreamState["awaitingRowIds"];
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
 }) {
+  const gt = useGT();
   // Files load through the guest route.
   const [attachmentUrls] = useState(() => createGuestAttachmentUrls(shareId));
   // Expanded rows read detail and command output through the guest routes.
@@ -423,43 +471,49 @@ function GuestThread({
     ),
   );
   return (
-    <>
+    <OwnerMessageAuthorContext
+      value={gt({ context: "author of the thread owner's messages, on the guest page" })`Owner`}
+    >
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
+        <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDirection(title)}>
+          {title}
+        </h1>
         <ExpiryLabel expiresAt={expiresAt} />
       </header>
-      <HostImageUrlContext value={hostImageUrl}>
-        <ReadOnlyThreadTimeline
-          // No ":" so the timeline finds no environment thread behind the key.
-          threadKey={`guest-${shareId}`}
-          projection={projection}
-          historyControls={historyControls}
-          turnItemSource={turnItemSource}
-          attachmentUrls={attachmentUrls}
-          onImageExpand={openExpandedImage}
-          onFileOpen={openFile}
-          renderHtmlRender={renderHtmlRender}
-          renderFooter={(items) => {
-            const unplaced = unplacedGuestMessages(messages, items, awaitingRowIds);
-            return unplaced.length === 0 ? null : (
-              <ol className="chat-content-lane flex flex-col gap-4 pb-4">
-                {unplaced.map((message) => (
-                  <li key={message.id}>
-                    <UnplacedGuestMessage shareId={shareId} message={message} />
-                  </li>
-                ))}
-              </ol>
-            );
-          }}
-        >
-          {({ scrollToEnd }) => (
-            <div className={cn(LANE, "shrink-0 pb-4")}>
-              <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
-            </div>
-          )}
-        </ReadOnlyThreadTimeline>
-      </HostImageUrlContext>
-    </>
+      <main className="flex min-h-0 flex-1 flex-col">
+        <HostImageUrlContext value={hostImageUrl}>
+          <ReadOnlyThreadTimeline
+            // No ":" so the timeline finds no environment thread behind the key.
+            threadKey={`guest-${shareId}`}
+            projection={projection}
+            historyControls={historyControls}
+            turnItemSource={turnItemSource}
+            attachmentUrls={attachmentUrls}
+            onImageExpand={openExpandedImage}
+            onFileOpen={openFile}
+            renderHtmlRender={renderHtmlRender}
+            renderFooter={(items) => {
+              const unplaced = unplacedGuestMessages(messages, items, awaitingRowIds);
+              return unplaced.length === 0 ? null : (
+                <ol className="chat-content-lane flex flex-col gap-4 pb-4">
+                  {unplaced.map((message) => (
+                    <li key={message.id}>
+                      <UnplacedGuestMessage shareId={shareId} message={message} />
+                    </li>
+                  ))}
+                </ol>
+              );
+            }}
+          >
+            {({ scrollToEnd }) => (
+              <div className={cn(LANE, "shrink-0 pb-4")}>
+                <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+              </div>
+            )}
+          </ReadOnlyThreadTimeline>
+        </HostImageUrlContext>
+      </main>
+    </OwnerMessageAuthorContext>
   );
 }
 
@@ -579,12 +633,14 @@ function GuestComposer({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [text, setText] = useState("");
   const [files, setFiles] = useState<ReadonlyArray<StagedFile>>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nextFileKey = useRef(0);
+  const textEdits = useRef(0);
   const { resolvedTheme } = useTheme();
   const addFiles = (added: ReadonlyArray<File>) => {
     if (added.length === 0) return;
@@ -604,6 +660,7 @@ function GuestComposer({
     if ((trimmed === "" && files.length === 0) || sending) return;
     setSending(true);
     const sentFiles = files;
+    const sentTextEdit = textEdits.current;
     const form = new FormData();
     form.append("shareId", shareId);
     form.append("text", trimmed);
@@ -617,13 +674,18 @@ function GuestComposer({
     // Keep anything typed or attached while the request was in flight.
     if (failure === null) {
       onSent();
-      setText((current) => (current.trim() === trimmed ? "" : current));
+      if (textEdits.current === sentTextEdit) setText("");
       setFiles((current) => current.filter((staged) => !sentFiles.includes(staged)));
     }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // Same as the app composer: Enter sends, Shift+Enter adds a line, IME composition is left alone.
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    // Same as the app composer: Enter sends, Shift/Alt+Enter and IME composition are left alone.
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.nativeEvent.isComposing
+    ) {
       event.preventDefault();
       if (!event.repeat) void send();
     }
@@ -668,9 +730,11 @@ function GuestComposer({
               ) : (
                 <span className="flex min-w-0 items-center gap-2 ps-2 text-sm">
                   <PierreEntryIcon pathValue={staged.file.name} kind="file" theme={resolvedTheme} />
-                  <span className="max-w-40 truncate">{staged.file.name}</span>
+                  <span className="max-w-40 truncate" dir={textDirection(staged.file.name)}>
+                    {staged.file.name}
+                  </span>
                   <span className="shrink-0 text-xs text-muted-foreground">
-                    {formatAttachmentSize(staged.file.size, m)}
+                    {formatAttachmentSize(staged.file.size, m, locale)}
                   </span>
                 </span>
               )}
@@ -693,9 +757,13 @@ function GuestComposer({
         aria-label={gt({ context: "message input" })`Message`}
         placeholder={gt({ context: "message input" })`Message`}
         rows={2}
+        dir={markdownProseDirection(text)}
         maxLength={GUEST_MESSAGE_MAX_LENGTH}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          textEdits.current += 1;
+          setText(event.target.value);
+        }}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         className="max-h-60 min-h-12 w-full resize-none bg-transparent text-sm outline-none field-sizing-content placeholder:text-placeholder"

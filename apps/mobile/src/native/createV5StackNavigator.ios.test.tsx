@@ -34,23 +34,32 @@ vi.mock("./NativeScrollViewMarker", () => ({
 
 import { V5CardStackView, type V5StackViewProps } from "./createV5StackNavigator.ios";
 import { NativeWorkspaceTabActivityContext } from "./v5-workspace-context";
+import { createDeferredNavigation } from "../features/layout/deferred-navigation";
 
 const home = { key: "home", name: "Home" };
 const thread = { key: "thread", name: "Thread" };
+const other = { key: "other", name: "Thread" };
 
 function fire(
   key: string,
-  event: "onWillAppear" | "onDidAppear" | "onWillDisappear" | "onDidDisappear",
+  event:
+    | "onWillAppear"
+    | "onDidAppear"
+    | "onWillDisappear"
+    | "onDidDisappear"
+    | "onDismiss"
+    | "onNativeDismiss",
 ) {
-  const handler = screens.get(key)?.[event] as (() => void) | undefined;
+  // Dismissal handlers take the screen key; the appearance handlers ignore it.
+  const handler = screens.get(key)?.[event] as ((screenKey: string) => void) | undefined;
   if (!handler) throw new Error(`No ${event} for ${key}`);
-  act(() => handler());
+  act(() => handler(key));
 }
 
-function renderThreadStack(tabActive?: boolean) {
+function renderThreadStack(tabActive?: boolean, followNativePop?: (key: string | null) => void) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   screens.clear();
-  const state: StackNavigationState<ParamListBase> = {
+  let state: StackNavigationState<ParamListBase> = {
     key: "stack",
     type: "stack",
     stale: false,
@@ -67,55 +76,54 @@ function renderThreadStack(tabActive?: boolean) {
     render: () => null,
   });
   const onRootVisibilityChange = vi.fn();
-  const onNativePopChange = vi.fn();
-  const stack = (
-    <V5CardStackView
-      {...({
-        state,
-        navigation,
-        descriptors: { home: descriptor(home), thread: descriptor(thread) },
-        describe: () => descriptor(home),
-      } as unknown as V5StackViewProps)}
-      onRootVisibilityChange={onRootVisibilityChange}
-      onNativePopChange={onNativePopChange}
-    />
-  );
+  const onNativePopChange = vi.fn(followNativePop);
   const root = createRoot(document.createElement("div"));
-  act(() =>
-    root.render(
-      tabActive === undefined ? (
-        stack
-      ) : (
-        <NativeWorkspaceTabActivityContext value={{ active: tabActive, isActive: () => tabActive }}>
-          {stack}
-        </NativeWorkspaceTabActivityContext>
+  const render = () => {
+    const stack = (
+      <V5CardStackView
+        {...({
+          state,
+          navigation,
+          descriptors: Object.fromEntries(
+            state.routes.map((route) => [route.key, descriptor(route)]),
+          ),
+          describe: () => descriptor(home),
+        } as unknown as V5StackViewProps)}
+        onRootVisibilityChange={onRootVisibilityChange}
+        onNativePopChange={onNativePopChange}
+      />
+    );
+    act(() =>
+      root.render(
+        tabActive === undefined ? (
+          stack
+        ) : (
+          <NativeWorkspaceTabActivityContext
+            value={{ active: tabActive, isActive: () => tabActive }}
+          >
+            {stack}
+          </NativeWorkspaceTabActivityContext>
+        ),
       ),
-    ),
-  );
+    );
+  };
+  render();
   return {
+    navigation,
     onRootVisibilityChange,
     onNativePopChange,
+    /** Renders the stack after the router moves to `routes`. */
+    showRoutes(routes: (typeof home)[]) {
+      state = { ...state, index: routes.length - 1, routes };
+      render();
+    },
+    unmount: () => act(() => root.unmount()),
     [Symbol.dispose]() {
       act(() => root.unmount());
       vi.unstubAllGlobals();
     },
   };
 }
-
-it("forgets native Back when a full-screen presentation covers the top card", () => {
-  using stack = renderThreadStack();
-
-  // A presentation covers the thread: nothing in the stack appears beneath it.
-  fire("thread", "onWillDisappear");
-  fire("thread", "onDidDisappear");
-  expect(stack.onNativePopChange).toHaveBeenLastCalledWith(null);
-
-  // Native Back reveals Home, so the thread stays the card being popped.
-  fire("thread", "onWillDisappear");
-  fire("home", "onWillAppear");
-  fire("thread", "onDidDisappear");
-  expect(stack.onNativePopChange).toHaveBeenLastCalledWith("thread");
-});
 
 it("hides the root when a detail card appears, including after a cancelled back swipe", () => {
   using stack = renderThreadStack(true);
@@ -130,11 +138,48 @@ it("hides the root when a detail card appears, including after a cancelled back 
   expect(stack.onRootVisibilityChange).toHaveBeenLastCalledWith(false);
 });
 
-it("ignores card events from an inactive workspace tab", () => {
-  using stack = renderThreadStack(false);
+// regression: #59101 a thread tapped while native Back popped a card opened alone, with no Back
+it("opens a thread selected during native Back only after UIKit removes the popped card", async () => {
+  const selection = createDeferredNavigation();
+  using stack = renderThreadStack(undefined, (key) => selection.hold(key !== null));
+  const log: string[] = [];
+  stack.navigation.dispatch.mockImplementation((action: { type: string; source?: string }) =>
+    log.push(`${action.type} ${action.source}`),
+  );
 
-  fire("home", "onWillAppear");
   fire("thread", "onWillDisappear");
-  expect(stack.onRootVisibilityChange).not.toHaveBeenCalled();
-  expect(stack.onNativePopChange).not.toHaveBeenCalled();
+  fire("home", "onWillAppear");
+  selection.run(() => log.push("select other"));
+  // UIKit already removed the card, so committing the selection now would drop Home instead.
+  expect(log).toEqual([]);
+
+  fire("thread", "onNativeDismiss");
+  expect(log).toEqual(["POP thread"]);
+  await Promise.resolve();
+  expect(log).toEqual(["POP thread", "select other"]);
+
+  screens.clear();
+  stack.showRoutes([home, other]);
+  expect([...screens.keys()]).toEqual(["home", "other"]);
+  expect(screens.get("other")?.activityMode).toBe("attached");
+});
+
+// A held selection waits for the pop's end, also when no native dismissal reports it.
+it.each<[string, (stack: ReturnType<typeof renderThreadStack>) => void]>([
+  [
+    "the router drops the card before UIKit removes it",
+    (stack) => {
+      stack.showRoutes([home]);
+      fire("thread", "onDismiss");
+    },
+  ],
+  ["the stack unmounts", (stack) => stack.unmount()],
+])("reports the end of a native Back pop when %s", (_, end) => {
+  using stack = renderThreadStack();
+  fire("thread", "onWillDisappear");
+  fire("home", "onWillAppear");
+  expect(stack.onNativePopChange).toHaveBeenLastCalledWith("thread");
+
+  end(stack);
+  expect(stack.onNativePopChange).toHaveBeenLastCalledWith(null);
 });

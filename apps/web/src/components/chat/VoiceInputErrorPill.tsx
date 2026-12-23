@@ -9,6 +9,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const VOICE_ERROR_LABELS: Readonly<Record<VoiceInputErrorCode, string>> = {
   "microphone-blocked": msg("Mic blocked"),
+  "microphone-missing": msg("No mic found"),
   "draft-unavailable": msg("Draft unavailable"),
   "already-recording": msg("Already recording"),
   unavailable: msg("Voice input unavailable"),
@@ -55,7 +56,7 @@ export function VoiceInputErrorPill(props: {
         render={
           <Button
             type="button"
-            size={compact ? "icon-xs" : "icon-sm-pill"}
+            size={compact ? "icon-xs-pill" : "icon-sm-pill"}
             variant="ghost"
             aria-label={gt`Dismiss voice input error`}
             onPointerDown={(event) => event.preventDefault()}
@@ -88,7 +89,7 @@ export function VoiceInputErrorPill(props: {
       {props.errorAction ? (
         <Button
           type="button"
-          size={compact ? "xs" : "sm-pill"}
+          size={compact ? "xs-pill" : "sm-pill"}
           variant="outline"
           aria-label={action.label}
           disabled={props.disabled}

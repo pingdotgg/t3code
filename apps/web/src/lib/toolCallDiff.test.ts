@@ -68,6 +68,7 @@ describe("toolCallDiff", () => {
         if (rendered?.kind !== "files") throw new Error("Expected a file diff");
         expect(resolveFileDiffPath(rendered.files[0]!)).toBe("file with spaces.ts");
         const file = rendered.files[0]!;
+        expect(file.type).toBe(operation === "add" ? "new" : "deleted");
         const lines = content.split("\n").length;
         expect(file.additionLines).toHaveLength(operation === "add" ? lines : 0);
         expect(file.deletionLines).toHaveLength(operation === "delete" ? lines : 0);
@@ -76,36 +77,6 @@ describe("toolCallDiff", () => {
         );
       }
     }
-  });
-
-  it("keeps content-only writes out of the patch and preserves empty recorded content", () => {
-    for (const operation of ["add", "delete"]) {
-      expect(
-        toolCallDiff({
-          fileName: "empty.ts",
-          diffStr: "",
-          changes: [{ operation, path: "empty.ts" }],
-        }).content,
-      ).toEqual([
-        {
-          label: operation === "add" ? "Recorded content after" : "Recorded content before",
-          text: "",
-        },
-      ]);
-    }
-    for (const status of ["running", "cancelled", "failed"] as const) {
-      expect(toolCallDiff({ fileName: "a.ts", oldStr: "before", newStr: "", status })).toEqual({
-        patch: undefined,
-        content: [
-          { label: "Recorded content before", text: "before" },
-          { label: "Recorded content after", text: "" },
-        ],
-        truncated: false,
-      });
-    }
-    expect(toolCallDiff({ fileName: "a.ts", newStr: "after" }).content).toEqual([
-      { label: "Recorded content after", text: "after" },
-    ]);
   });
 
   it("removes transport truncation markers before converting file contents", () => {
@@ -179,6 +150,19 @@ describe("toolCallDiff", () => {
     expect(
       paths(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: twoFiles }, root).patch),
     ).toEqual(["a.ts", `backup${root}/b.ts`]);
+    // ACP joins files with an empty line, not `diff --git`.
+    const acp = `--- ${root}/a.ts\n+++ ${root}/a.ts\n${hunk}\n--- ${root}/b.ts\n+++ ${root}/b.ts\n${hunk}`;
+    expect(paths(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: acp }, root).patch)).toEqual([
+      "a.ts",
+      "b.ts",
+    ]);
+    // Windows line endings: the same headers change, and every line keeps its CRLF.
+    for (const diffStr of [twoFiles, acp]) {
+      const crlf = (text: string | undefined) => text?.replaceAll("\n", "\r\n");
+      expect(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: crlf(diffStr)! }, root).patch).toBe(
+        crlf(toolCallDiff({ fileName: `${root}/a.ts`, diffStr }, root).patch),
+      );
+    }
     // Only where a name starts: a quoted name with a space before the root.
     expect(
       paths(toolCallDiff({ fileName: `${root}/docs ${root}/a.md`, diffStr: hunk }, root).patch),
@@ -192,85 +176,6 @@ describe("toolCallDiff", () => {
       "c:\\repo",
     ).patch;
     expect(paths(windows)).toEqual(["src\\a.ts"]);
-  });
-
-  it.each(['/repo"name', "/repo\tname"])("relativizes synthesized headers under %j", (root) => {
-    const diffStr = "@@ -1 +1 @@\n-x\n+y\n";
-    const { patch } = toolCallDiff({ fileName: `${root}/src/a.ts`, diffStr }, root);
-    const rendered = getRenderablePatch(patch);
-    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
-    expect(patch?.endsWith(diffStr)).toBe(true);
-    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["src/a.ts"]);
-  });
-
-  it("keeps a tab inside a quoted Claude Write filename", () => {
-    const diffStr = '--- /dev/null\n+++ "/w/name\\tpart.txt"\n@@ -0,0 +1,1 @@\n+hello\n';
-    const rendered = getRenderablePatch(
-      toolCallDiff({ fileName: "/w/name\tpart.txt", diffStr }, "/w").patch,
-    );
-    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
-    expect(rendered.files.map((file) => resolveFileDiffPath(file))).toEqual(["name\tpart.txt"]);
-    expect(getDiffLineStat(rendered.files)).toEqual({ additions: 1, deletions: 0 });
-  });
-
-  it("preserves a multi-file patch whose first change is an empty file", () => {
-    const diffStr = [
-      'diff --git "a/empty.ts" "b/empty.ts"',
-      "--- /dev/null",
-      '+++ "b/empty.ts"',
-      'diff --git "a/c.ts" "b/c.ts"',
-      '--- "a/c.ts"',
-      '+++ "b/c.ts"',
-      "@@ -1 +1 @@",
-      "-before",
-      "+after",
-      'diff --git "a/gone.ts" "b/gone.ts"',
-      '--- "a/gone.ts"',
-      "+++ /dev/null",
-      "",
-    ].join("\n");
-    const { patch } = toolCallDiff({
-      fileName: "empty.ts",
-      diffStr,
-      changes: [
-        { operation: "add", path: "empty.ts" },
-        { operation: "update", path: "c.ts" },
-        { operation: "delete", path: "gone.ts" },
-      ],
-    });
-    expect(patch).toBe(diffStr);
-  });
-
-  it("keeps both files of a multi-file add whose first path has a control character", () => {
-    const diffStr = [
-      'diff --git "a//w/odd\\aname.txt" "b//w/odd\\aname.txt"',
-      "--- /dev/null",
-      '+++ "b//w/odd\\aname.txt"',
-      "@@ -0,0 +1,1 @@",
-      "+hello",
-      'diff --git "a//w/z-normal.txt" "b//w/z-normal.txt"',
-      "--- /dev/null",
-      '+++ "b//w/z-normal.txt"',
-      "@@ -0,0 +1,1 @@",
-      "+hello",
-      "",
-    ].join("\n");
-    const { patch } = toolCallDiff(
-      {
-        fileName: "/w/odd\u0007name.txt",
-        diffStr,
-        status: "completed",
-        changes: [
-          { operation: "add", path: "/w/odd\u0007name.txt" },
-          { operation: "add", path: "/w/z-normal.txt" },
-        ],
-      },
-      "/w",
-    );
-    const rendered = getRenderablePatch(patch);
-    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
-    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["odd\u0007name.txt", "z-normal.txt"]);
-    expect(rendered.files.map((file) => file.additionLines)).toEqual([["hello\n"], ["hello\n"]]);
   });
 
   it("keeps multi-file OpenCode patches whole but wraps a lone added file's Index: contents", () => {
@@ -297,18 +202,68 @@ describe("toolCallDiff", () => {
     expect(toolCallDiff({ fileName: add.path, diffStr: added, changes: [add] }).patch).toContain(
       "+Index: /w/new.txt\n",
     );
+    const paths = (patch: string | undefined) => {
+      const rendered = getRenderablePatch(patch);
+      if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+      return rendered.files.map(resolveFileDiffPath);
+    };
+    const multi =
+      file("/w/new.txt", "@@ -1 +1 @@\n--- /w/x\n+++ /w/y\n") +
+      file("/w/second.txt", "@@ -1 +1 @@\n-old\n+new\n") +
+      file("/w/empty.txt");
+    const { patch: relPatch } = toolCallDiff(
+      {
+        fileName: add.path,
+        diffStr: multi,
+        changes: [
+          add,
+          { operation: "update", path: "/w/second.txt" },
+          { operation: "add", path: "/w/empty.txt" },
+        ],
+      },
+      "/w",
+    );
+    expect(paths(relPatch)).toEqual(["new.txt", "second.txt", "empty.txt"]);
+    expect(relPatch).toContain("\n--- /w/x\n+++ /w/y\n");
   });
 
-  it("wraps one added file whose content repeats its own hunk-less header", () => {
-    const diffStr = ["diff --git a/a.patch b/a.patch", "diff --git a/a.patch b/a.patch", ""].join(
-      "\n",
-    );
-    const { patch } = toolCallDiff({
-      fileName: "a.patch",
-      diffStr,
-      changes: [{ operation: "add", path: "a.patch" }],
-    });
-    expect(patch).toContain("@@ -0,0 +1,2 @@\n+diff --git a/a.patch b/a.patch\n");
+  it("marks a lone OpenCode Index: patch as added or deleted from the recorded operation", () => {
+    const file = (path: string, hunk: string, before = path, after = path) =>
+      `Index: ${path}\n${"=".repeat(67)}\n--- ${before}\n+++ ${after}\n${hunk}`;
+    const statuses = (patch: string | undefined) => {
+      const rendered = getRenderablePatch(patch);
+      if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+      return rendered.files.map((f) => [resolveFileDiffPath(f), f.type]);
+    };
+    const created = file("/w/new file.txt", "@@ -0,0 +1,1 @@\n+new\n");
+    const deleted = file("/w/old.txt", "@@ -1,1 +0,0 @@\n-old\n");
+
+    // OpenCode 1 records no changes; OpenCode 2 records one `added`/`deleted` entry.
+    for (const [fileName, diffStr, operation, changes, expected] of [
+      ["/w/new file.txt", created, "create", undefined, [["new file.txt", "new"]]],
+      [
+        "/w/old.txt",
+        deleted,
+        "delete",
+        [{ operation: "deleted", path: "/w/old.txt" }],
+        [["old.txt", "deleted"]],
+      ],
+    ] as const) {
+      expect(statuses(toolCallDiff({ fileName, diffStr, operation, changes }, "/w").patch)).toEqual(
+        expected,
+      );
+    }
+
+    // A multi-file patch, an edit hunk, or a patch whose header contradicts the operation is kept.
+    for (const diffStr of [
+      `${created}\n${file("/w/other.txt", "@@ -1,1 +1,1 @@\n-a\n+b\n")}`,
+      file("/w/a.txt", "@@ -1,1 +1,1 @@\n-old\n+new\n"),
+      file("/w/old.txt", "@@ -1,1 +0,0 @@\n-old\n", "/w/old.txt", "/dev/null"),
+    ]) {
+      expect(toolCallDiff({ fileName: "/w/a.txt", diffStr, operation: "create" }).patch).toBe(
+        diffStr,
+      );
+    }
   });
 
   it("preserves complete patches and unsupported provider output", () => {

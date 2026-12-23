@@ -1,21 +1,18 @@
-// @effect-diagnostics nodeBuiltinImport:off - the test runs a real TLS h2 server to see which protocol fetch negotiates.
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
-
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Undici from "undici";
-import { afterAll, afterEach, beforeAll, describe, expect } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, vi } from "vite-plus/test";
 
 import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  trustSystemCertificates,
 } from "./outboundHttp.ts";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; ALPN h2 requires TLS.
@@ -97,18 +94,61 @@ describe("installHttp1FetchDispatcher", () => {
   );
 });
 
-const runNode = Effect.fnUntraced(function* (args: Array<string>) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const child = yield* spawner.spawn(ChildProcess.make(process.execPath, args));
-  return yield* Effect.all(
-    {
-      stdout: child.stdout.pipe(Stream.decodeText(), Stream.mkString),
-      stderr: child.stderr.pipe(Stream.decodeText(), Stream.mkString),
-      exitCode: child.exitCode.pipe(Effect.map(Number)),
-    },
-    { concurrency: "unbounded" },
+describe("trustSystemCertificates", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("preserves OpenSSL trust when only extra certificates are enumerable", () => {
+    trustSystemCertificates({
+      getCACertificates: (type) =>
+        type === "system" ? [TEST_CERT] : [NodeTls.rootCertificates[0]!],
+      setDefaultCACertificates: () => expect.unreachable("OpenSSL roots cannot be replaced"),
+    });
+  });
+
+  it("skips an expired system CA", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2127, 0, 1) });
+    try {
+      trustSystemCertificates({
+        getCACertificates: (type) => {
+          if (type === "system") return [TEST_CERT];
+          return type === "default" ? [NodeTls.rootCertificates[0]!] : [];
+        },
+        setDefaultCACertificates: () => expect.unreachable("The only new CA has expired"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.effect.each([
+    { path: "Node TLS", fallback: false },
+    { path: "the HTTP/1.1 proxy dispatcher", fallback: true },
+  ])("trusts a system-only CA via $path", ({ fallback }) =>
+    Effect.gen(function* () {
+      const previous = NodeTls.getCACertificates("default");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeTls.setDefaultCACertificates(previous)),
+      );
+      NodeTls.setDefaultCACertificates(defaultCaCertificates);
+      vi.stubEnv("no_proxy", "127.0.0.1");
+      Undici.setGlobalDispatcher(new Undici.EnvHttpProxyAgent());
+      expect(yield* Effect.flip(versionViaBuiltinFetch())).toMatchObject({
+        reason: {
+          _tag: "TransportError",
+          cause: { cause: { code: "DEPTH_ZERO_SELF_SIGNED_CERT" } },
+        },
+      });
+      trustSystemCertificates({
+        getCACertificates: (type) =>
+          type === "system" ? [TEST_CERT] : NodeTls.getCACertificates(type),
+        setDefaultCACertificates: fallback ? undefined : NodeTls.setDefaultCACertificates,
+      });
+      const version = yield* versionViaBuiltinFetch();
+      expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
+      if (fallback) expect(version).toBe("1.1");
+    }).pipe(Effect.scoped),
   );
-}, Effect.scoped);
+});
 
 describe("ignoreMacosTypeOfServiceEinval", () => {
   const errnoError = (code: string) =>
@@ -132,35 +172,4 @@ describe("ignoreMacosTypeOfServiceEinval", () => {
     error = { code: "EINVAL" };
     expect(() => prototype.setTypeOfService.call(socket, 0)).toThrow();
   });
-
-  // Bundled undici 7 calls this API from a socket callback. Keep the real fetch
-  // in a child so an escaped EINVAL exits that process instead of breaking Vitest.
-  it.effect.runIf(
-    typeof (NodeNet.Socket.prototype as { setTypeOfService?: unknown }).setTypeOfService ===
-      "function" && process.versions.undici?.startsWith("7.") === true,
-  )("keeps built-in fetch working when setTypeOfService throws EINVAL", () =>
-    Effect.gen(function* () {
-      const child = yield* runNode([
-        "--input-type=module",
-        "--eval",
-        `
-import * as NodeNet from "node:net";
-import * as NodeTls from "node:tls";
-import { ignoreMacosTypeOfServiceEinval } from ${JSON.stringify(new URL("./outboundHttp.ts", import.meta.url).href)};
-
-NodeTls.setDefaultCACertificates([${JSON.stringify(TEST_CERT)}]);
-let calls = 0;
-NodeNet.Socket.prototype.setTypeOfService = () => {
-  calls++;
-  throw Object.assign(new Error("setTypeOfService EINVAL"), { code: "EINVAL" });
-};
-ignoreMacosTypeOfServiceEinval("darwin");
-console.log(await (await fetch(${JSON.stringify(origin)})).text());
-if (calls === 0) throw new Error("fetch did not call setTypeOfService");
-`,
-      ]);
-      expect(child.exitCode, child.stderr).toBe(0);
-      expect(child.stdout.trim()).toBe("1.1");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
 });

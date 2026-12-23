@@ -140,8 +140,12 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
     : null;
   if (gitLab) return gitLab;
   if (!anchor) return fallback;
-  // GitHub line ranges may cross diff sides; file digests were MD5 before SHA-256.
-  const diff = /^diff-([a-f0-9]+)(?:([LR])(\d+)(?:-([LR])(\d+))?)?$/i.exec(anchor);
+  // GitHub line ranges may cross diff sides; file digests were MD5 before SHA-256. Only digest
+  // lengths `pullRequestDiffPathMatches` can match name a file; `#diff-a` is a heading.
+  const diff =
+    /^diff-([a-f0-9]{9}|[a-f0-9]{32}|[a-f0-9]{40}|[a-f0-9]{64})(?:([LR])(\d+)(?:-([LR])(\d+))?)?$/i.exec(
+      anchor,
+    );
   if (diff) {
     const start = Number(diff[3]);
     const end = Number(diff[5] ?? diff[3]);
@@ -200,11 +204,14 @@ export function resolvePullRequestReviewAnchor(
   reviewThreads: ReadonlyArray<{ readonly comments: ReadonlyArray<AnchoredComment> }>,
 ): string {
   if (!/^pullrequestreview-\d+$/i.test(anchor)) return anchor;
-  if (comments.some((comment) => pullRequestAnchorMatchesUrl(anchor, comment.url))) return anchor;
+  const target = normalizePullRequestCommentAnchor(anchor);
+  const matches = (url: string | null | undefined) =>
+    normalizePullRequestCommentAnchor(pullRequestUrlHash(url)) === target;
+  if (comments.some((comment) => matches(comment.url))) return anchor;
   // The earliest comment the review posted; `toSorted` is missing from Hermes.
   let posted: AnchoredComment | undefined;
   for (const comment of reviewThreads.flatMap((thread) => thread.comments)) {
-    if (comment.url === null || !pullRequestAnchorMatchesUrl(anchor, comment.reviewUrl)) continue;
+    if (comment.url === null || !matches(comment.reviewUrl)) continue;
     if (posted === undefined || comment.createdAt < posted.createdAt) posted = comment;
   }
   const own = posted ? normalizePullRequestCommentAnchor(pullRequestUrlHash(posted.url)) : "";
@@ -225,7 +232,9 @@ export function pullRequestLinkCommit(url: string | null | undefined): string | 
     const { pathname, searchParams } = new URL(url);
     const commit = /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(pathname)
       ? searchParams.get("commit_id")
-      : /\/pulls?\/\d+\/commits\/([a-f0-9]+)\/?$/i.exec(pathname)?.[1];
+      : /\/(?:(?:pulls?|pull-requests)\/\d+\/commits|pull\/\d+\/changes)\/([a-f0-9]+)\/?$/i.exec(
+          pathname,
+        )?.[1];
     return commit && COMMIT_ID.test(commit) ? commit.toLowerCase() : null;
   } catch {
     return null;

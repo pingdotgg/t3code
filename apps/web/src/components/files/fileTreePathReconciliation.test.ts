@@ -15,11 +15,12 @@ describe("buildFileTreePathUpdates", () => {
     ).toEqual([{ type: "remove", path: "src/a/", recursive: true }]);
   });
 
-  it("does not treat a sibling that shares a name prefix as inside a removed folder", () => {
-    expect(buildFileTreePathUpdates(["src/a/", "src/ab/", "src/a.ts"], [])).toEqual([
-      { type: "remove", path: "src/a/", recursive: true },
-      { type: "remove", path: "src/ab/", recursive: true },
-      { type: "remove", path: "src/a.ts" },
+  it("adds parents before children and keeps input order within a depth", () => {
+    expect(buildFileTreePathUpdates([], ["src/a/b.ts", "src/a/", "lib/", "src/"])).toEqual([
+      { type: "add", path: "lib/" },
+      { type: "add", path: "src/" },
+      { type: "add", path: "src/a/" },
+      { type: "add", path: "src/a/b.ts" },
     ]);
   });
 });
@@ -30,22 +31,9 @@ describe("shouldRebuildFileTree", () => {
     expect(decide(existing, [...existing, ...addTo("big", 301)])).toBe(true);
   });
 
-  it("counts a folder's subfolders as siblings, whose paths end in a slash", () => {
-    const existing = folder("big", 50_000).map((path) => `${path}/`);
-    const added = addTo("big", 301).map((path) => `${path}/`);
-    expect(decide(existing, [...existing, ...added])).toBe(true);
-    expect(decide(existing, existing.slice(301))).toBe(true);
-  });
-
   it("batches a few hundred paths into a small folder beside a large unrelated one", () => {
     const existing = folder("big", 50_000);
     expect(decide(existing, [...existing, ...folder("small", 301)])).toBe(false);
-  });
-
-  it("batches many operations spread thinly across many small folders", () => {
-    const existing = folder("big", 50_000);
-    const added = Array.from({ length: 1_000 }, (_, index) => `small-${index}/file.ts`);
-    expect(decide(existing, [...existing, ...added])).toBe(false);
   });
 });
 

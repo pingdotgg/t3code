@@ -1,7 +1,10 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  SourceControlProviderKind,
+  SourceControlProviderError,
+  type ChangeRequest,
+} from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { SourceControlProviderError, type ChangeRequest } from "@t3tools/contracts";
 
 import * as AzureDevOpsChangeRequestTemplate from "./azureDevOpsChangeRequestTemplate.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -47,10 +50,11 @@ export const discovery = {
   kind: SourceControlProviderKind.make("azure-devops"),
   label: "Azure DevOps",
   executable: "az",
-  versionArgs: ["--version"],
+  // `az --version` asks the network whether a newer CLI exists (~2 s); `az version` stays local
+  // (~0.25 s), and its YAML starts with the `azure-cli: <version>` line discovery shows.
+  versionArgs: ["version", "--output", "yaml"],
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
-  // `az --version` starts Python and takes ~6s on Windows, exceeding the default probe timeout.
-  probeTimeoutMs: 20_000,
+  probeTimeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
   parseAuth: parseAzureAuth,
   installHint:
     "Install the Azure command-line tools (`az`), then enable Azure DevOps support with `az extension add --name azure-devops`.",
@@ -118,7 +122,7 @@ export const make = Effect.gen(function* () {
         });
         return yield* AzureDevOpsChangeRequestTemplate.detect(
           cwd,
-          defaultRef.stdout.trim(),
+          defaultRef.stdout.replace(/\r?\n$/, ""),
           git.execute,
         );
       },

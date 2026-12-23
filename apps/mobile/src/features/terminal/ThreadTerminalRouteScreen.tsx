@@ -1,14 +1,19 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
-  type TerminalWriteInput,
-  DEFAULT_TERMINAL_ID,
-  EnvironmentId,
-  ThreadId,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type TerminalWriteInput, DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
+import {
+  createTerminalPasteSession,
+  hostPlatformFromOs,
+  resolveModifiedTerminalInput,
+  type HostPlatform,
+  type PendingModifier,
+} from "@t3tools/client-runtime/mobile-terminal-input";
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
@@ -16,7 +21,7 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtomMount } from "@effect/atom-react";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { type M, msg, T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,7 +30,7 @@ import { TerminalContextSheet } from "./TerminalContextSheet";
 import { hasNativeTerminalSurface, supportsNativeTerminalOutput } from "./nativeTerminalModule";
 import * as Clipboard from "expo-clipboard";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   KeyboardController,
   KeyboardStickyView,
@@ -84,13 +89,6 @@ import {
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
 } from "./terminalMenu";
-import {
-  hostPlatformFromOs,
-  resolveModifiedTerminalInput,
-  type HostPlatform,
-  type PendingModifier,
-} from "./terminalInput";
-import { createTerminalPasteSession } from "./terminalPaste";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState";
 import { getKeyboardShowEpoch, subscribeKeyboardShowing } from "./terminalKeyboardShowing";
 
@@ -112,6 +110,11 @@ function TerminalHeader(props: {
 }) {
   const gt = useGT();
   const resolveMessage = useMessages();
+  const locale = useFormattingLocale();
+  const fontSizeFormat = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   return (
     <AppBar
       title={gt({ context: "screen title" })`Terminal`}
@@ -153,10 +156,12 @@ function TerminalHeader(props: {
                       {
                         id: "font-decrease",
                         title: gt`A- ${{
-                          size: Math.max(
-                            MIN_TERMINAL_FONT_SIZE,
-                            props.fontSize - TERMINAL_FONT_SIZE_STEP,
-                          ).toFixed(1),
+                          size: fontSizeFormat.format(
+                            Math.max(
+                              MIN_TERMINAL_FONT_SIZE,
+                              props.fontSize - TERMINAL_FONT_SIZE_STEP,
+                            ),
+                          ),
                         }} pt`,
                         disabled: props.fontSize <= MIN_TERMINAL_FONT_SIZE,
                         onPress: props.onDecreaseFontSize,
@@ -164,10 +169,12 @@ function TerminalHeader(props: {
                       {
                         id: "font-increase",
                         title: gt`A+ ${{
-                          size: Math.min(
-                            MAX_TERMINAL_FONT_SIZE,
-                            props.fontSize + TERMINAL_FONT_SIZE_STEP,
-                          ).toFixed(1),
+                          size: fontSizeFormat.format(
+                            Math.min(
+                              MAX_TERMINAL_FONT_SIZE,
+                              props.fontSize + TERMINAL_FONT_SIZE_STEP,
+                            ),
+                          ),
                         }} pt`,
                         disabled: props.fontSize >= MAX_TERMINAL_FONT_SIZE,
                         onPress: props.onIncreaseFontSize,
@@ -378,6 +385,7 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
 function readLiveTerminalSessions(
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  m: M,
 ): ReadonlyArray<TerminalMenuSession> {
   if (!readEnvironmentScope(environmentId, AuthTerminalReadScope)) return [];
   const result = appAtomRegistry.get(terminalEnvironment.metadata({ environmentId, input: null }));
@@ -478,7 +486,11 @@ function ThreadTerminal(props: {
     threadId: String(selectedThread.id),
     readFallbackTerminalId: () =>
       previousLiveTerminalId({
-        sessions: readLiveTerminalSessions(selectedThread.environmentId, selectedThread.id),
+        sessions: readLiveTerminalSessions(
+          selectedThread.environmentId,
+          selectedThread.id,
+          messages,
+        ),
         exitedTerminalId: terminalId,
       }),
   });
@@ -750,7 +762,7 @@ function ThreadTerminal(props: {
 
   const handleCloseTerminal = () => {
     Dialog.confirm({
-      title: gt`Close terminal "${{ label: resolveTerminalSessionLabel(terminalId, terminal.summary) }}"?`,
+      title: gt`Close terminal "${{ label: resolveTerminalSessionLabel(terminalId, terminal.summary, messages) }}"?`,
       message: gt`This stops the running process and clears its history.`,
       confirmText: gt`Confirm`,
       destructive: true,
@@ -1004,8 +1016,8 @@ function ThreadTerminal(props: {
                     if (text.trim()) setCapturedOutput(text);
                     else
                       Dialog.alert(
-                        m(msg("No terminal output")),
-                        m(msg("There is no visible output to attach.")),
+                        messages(msg("No terminal output")),
+                        messages(msg("There is no visible output to attach.")),
                       );
                   }}
                   onInput={handleInput}
@@ -1030,7 +1042,9 @@ function ThreadTerminal(props: {
                     onPress={handleShowKeyboard}
                   />
                 </View>
-              ) : Platform.OS !== "android" && hasNativeTerminalSurface() ? (
+              ) : Platform.OS !== "android" && !isKeyboardVisible && hasNativeTerminalSurface() ? (
+                // Under the keyboard this row is unreachable, and the surface's keyboard inset
+                // already reserves that space, so keeping it would leave a gap above the toolbar.
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
@@ -1039,11 +1053,7 @@ function ThreadTerminal(props: {
                   }}
                   className="min-h-[44px] justify-center px-4 pt-2"
                   style={{
-                    paddingBottom:
-                      8 +
-                      (isKeyboardVisible
-                        ? 0
-                        : (nativeColumnMetrics?.safeArea.bottom ?? insets.bottom)),
+                    paddingBottom: 8 + (nativeColumnMetrics?.safeArea.bottom ?? insets.bottom),
                   }}
                 >
                   <Text style={{ color: terminalTheme.foreground }}>

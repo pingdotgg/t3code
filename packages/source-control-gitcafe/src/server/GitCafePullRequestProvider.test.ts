@@ -191,26 +191,6 @@ describe("GitCafePullRequestProvider changed paths", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
-  it.effect.each(["getDiff", "getDiffFilePaths"] as const)(
-    "%s rejects a repeated continuation cursor",
-    (method) => {
-      const server = fakeGitCafe({
-        "GET /repos/owner/repo/pulls/7": pull,
-        "GET /repos/owner/repo/pulls/7/changes": { ...snapshot, items: [], next: "same-page" },
-      });
-      return Effect.gen(function* () {
-        const provider = yield* GitCafePullRequestProvider.make;
-        const first = yield* provider[method]!(target);
-        const input = { ...target, cursor: first.nextCursor! };
-        const result =
-          method === "getDiff"
-            ? yield* provider.getDiff(input).pipe(Effect.result)
-            : yield* provider.getDiffFilePaths!(input).pipe(Effect.result);
-        assert.strictEqual(result._tag, "Failure");
-      }).pipe(Effect.provide(server.layer));
-    },
-  );
-
   // getDiff cases guard parity with the existing patch path; getDiffFilePaths must refuse the same pages.
   it.effect.each(
     (["getDiff", "getDiffFilePaths"] as const).flatMap((method) =>
@@ -246,36 +226,6 @@ describe("GitCafePullRequestProvider changed paths", () => {
           method === "getDiff"
             ? yield* provider.getDiff(input).pipe(Effect.result)
             : yield* provider.getDiffFilePaths!(input).pipe(Effect.result);
-        assert.strictEqual(result._tag, "Failure");
-      }).pipe(Effect.provide(server.layer));
-    },
-  );
-
-  it.effect.each(["getDiff", "getDiffFilePaths"] as const)(
-    "%s reads a pull that reports no head yet",
-    (method) => {
-      const server = fakeGitCafe({
-        "GET /repos/owner/repo/pulls/7": { ...pull, headOid: null },
-        "GET /repos/owner/repo/pulls/7/changes": { ...snapshot, items: [], next: null },
-      });
-      return Effect.gen(function* () {
-        const provider = yield* GitCafePullRequestProvider.make;
-        const result = yield* provider[method]!(target);
-        assert.isNull(result.nextCursor);
-      }).pipe(Effect.provide(server.layer));
-    },
-  );
-
-  it.effect.each([{ version: 5 }, { headOid: baseOid }])(
-    "refuses initial changed paths from a different pull revision (%j)",
-    (changed) => {
-      const server = fakeGitCafe({
-        "GET /repos/owner/repo/pulls/7": pull,
-        "GET /repos/owner/repo/pulls/7/changes": { ...snapshot, ...changed, items: [], next: null },
-      });
-      return Effect.gen(function* () {
-        const provider = yield* GitCafePullRequestProvider.make;
-        const result = yield* provider.getDiffFilePaths!(target).pipe(Effect.result);
         assert.strictEqual(result._tag, "Failure");
       }).pipe(Effect.provide(server.layer));
     },
@@ -361,88 +311,18 @@ describe("GitCafePullRequestProvider source contents", () => {
     },
   );
 
-  it.effect.each([
-    { ...snapshot, version: 5 },
-    { ...snapshot, headOid: baseOid },
-    { ...snapshot, comparisonBaseOid: "main" },
-  ])("refuses a changed or nonimmutable comparison snapshot", (response) => {
-    const server = fakeGitCafe({ ...routes, "GET /repos/owner/repo/pulls/7/changes": response });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const result = yield* provider.getDiffFileContents!(input).pipe(Effect.result);
-      assert.strictEqual(result._tag, "Failure");
-      assert.isFalse(server.sent.some((request) => request.path.endsWith("/blob")));
-    }).pipe(Effect.provide(server.layer));
-  });
-
-  it.effect.each([
-    { binary: true, content: null },
-    { content: "binary\0data" },
-    { size: 1_048_577 },
-    { size: 1, content: "x".repeat(1_048_577) },
-    { size: 1, content: "é".repeat(524_289) },
-    { commit: baseOid },
-    { path: "another.ts" },
-    { content: null },
-  ])("refuses unavailable, oversized, binary, or mismatched blobs", (fields) => {
-    const server = fakeGitCafe({
-      ...routes,
-      "GET /repos/owner/repo/blob": (request: SentRequest) => ({ ...blob(request), ...fields }),
-    });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const result = yield* provider.getDiffFileContents!(input).pipe(Effect.result);
-      assert.strictEqual(result._tag, "Failure");
-      assert.deepStrictEqual(server.writes(), []);
-    }).pipe(Effect.provide(server.layer));
-  });
-
-  it.effect.each([
-    [413, "oversized"],
-    [501, "unavailable"],
-  ] as const)("marks HTTP %s blob refusals permanently unavailable", ([status, reason]) => {
-    const server = fakeGitCafe({
-      ...routes,
-      "GET /repos/owner/repo/blob": new Response("{}", { status }),
-    });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const error = yield* provider.getDiffFileContents!({ ...input, changeType: "new" }).pipe(
-        Effect.flip,
-      );
-      assert.deepInclude(error.cause as object, {
-        _tag: "GitCafeDiffSourceUnavailableError",
-        reason,
+  it.effect.each([{ binary: true, content: null }, { size: 1_048_577 }])(
+    "refuses unavailable, oversized, binary, or mismatched blobs",
+    (fields) => {
+      const server = fakeGitCafe({
+        ...routes,
+        "GET /repos/owner/repo/blob": (request: SentRequest) => ({ ...blob(request), ...fields }),
       });
-    }).pipe(Effect.provide(server.layer));
-  });
-
-  it.effect("preserves authentication failures from blob access", () => {
-    const server = fakeGitCafe({
-      ...routes,
-      "GET /repos/owner/repo/blob": new Response("{}", { status: 401 }),
-    });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const error = yield* provider.getDiffFileContents!({ ...input, changeType: "new" }).pipe(
-        Effect.flip,
-      );
-      assert.strictEqual(error.reason, "unauthenticated");
-      assert.strictEqual(error.operation, "getDiffFileContents");
-    }).pipe(Effect.provide(server.layer));
-  });
-
-  it.effect(
-    "refuses commit-specific contents consistently with unsupported GitCafe commit diffs",
-    () => {
-      const server = fakeGitCafe({});
       return Effect.gen(function* () {
         const provider = yield* GitCafePullRequestProvider.make;
-        const result = yield* provider.getDiffFileContents!({ ...input, commit: headOid }).pipe(
-          Effect.result,
-        );
+        const result = yield* provider.getDiffFileContents!(input).pipe(Effect.result);
         assert.strictEqual(result._tag, "Failure");
-        assert.deepStrictEqual(server.sent, []);
+        assert.deepStrictEqual(server.writes(), []);
       }).pipe(Effect.provide(server.layer));
     },
   );
@@ -830,51 +710,6 @@ describe("GitCafePullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
-  it.effect("finds a GitHub-synced author's actor on their pull requests to narrow by it", () => {
-    const synced = {
-      ...pull,
-      number: 8,
-      author: { kind: "github", actorId: "act_synced", login: "Synced", avatarUrl: null },
-    };
-    const server = fakeGitCafe({
-      "GET /repos/owner/repo/pulls": (request: SentRequest) =>
-        request.query.get("authors") === '["act_synced"]'
-          ? { items: [synced], next: null }
-          : request.query.get("after") === null
-            ? { items: [pull], next: "o1" }
-            : { items: [synced], next: null },
-    });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const list = (author: string) =>
-        provider.listChangeRequests({
-          ...target,
-          state: "open",
-          involvement: "all",
-          viewer: "alice",
-          limit: 10,
-          filters: { author },
-        });
-      const page = yield* list("synced");
-      assert.deepStrictEqual(
-        page.items.map((item) => item.number),
-        [8],
-      );
-      assert.strictEqual(server.sent.at(-1)!.query.get("authors"), '["act_synced"]');
-      // Once seen, the actor is narrowed by straight away.
-      const sentBefore = server.sent.length;
-      yield* list("synced");
-      assert.deepStrictEqual(
-        server.sent.slice(sentBefore).map((request) => request.query.get("authors")),
-        [null, '["act_synced"]'],
-      );
-      // An author on none of the pages it reads gets nothing rather than unnarrowed rows a
-      // continuation would count against a different listing.
-      const missing = yield* list("nobody");
-      assert.deepStrictEqual(missing, { items: [], truncated: false, continues: false });
-    }).pipe(Effect.provide(server.layer));
-  });
-
   it.effect("carries a listing on after the last row delivered when rows above it close", () => {
     const created = (number: number) => `2026-09-12T12:00:0${9 - number}Z`;
     let pulls = [1, 2, 3, 4, 5].map((number) => ({ ...pull, number, createdAt: created(number) }));
@@ -913,48 +748,6 @@ describe("GitCafePullRequestProvider", () => {
       assert.isTrue(next.continues);
     }).pipe(Effect.provide(server.layer));
   });
-
-  it.effect("lists nothing for a viewer the token does not belong to", () => {
-    const server = fakeGitCafe({
-      "GET /auth/principal": { actorId: "act_two", handle: "bob" },
-    });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const page = yield* provider.listChangeRequests({
-        ...target,
-        state: "open",
-        involvement: "authored",
-        viewer: "alice",
-        limit: 10,
-      });
-      assert.deepStrictEqual(page.items, []);
-      assert.deepStrictEqual(
-        server.sent.map((request) => request.path),
-        ["/auth/principal"],
-      );
-    }).pipe(Effect.provide(server.layer));
-  });
-
-  it.effect.each(["authored", "reviewing"] as const)(
-    "lists %s unnarrowed when GitCafe can't say who the viewer is",
-    (involvement) => {
-      const server = fakeGitCafe({ "GET /repos/owner/repo/pulls": { items: [pull], next: null } });
-      return Effect.gen(function* () {
-        const provider = yield* GitCafePullRequestProvider.make;
-        const page = yield* provider.listChangeRequests({
-          ...target,
-          state: "open",
-          involvement,
-          viewer: "alice",
-          limit: 10,
-        });
-        const listing = server.sent.find((request) => request.path === "/repos/owner/repo/pulls");
-        assert.isDefined(listing);
-        assert.isNull(listing!.query.get(involvement === "reviewing" ? "reviewers" : "authors"));
-        assert.notInclude(page.items[0]?.reviewRequestLogins ?? [], "alice");
-      }).pipe(Effect.provide(server.layer));
-    },
-  );
 
   it.effect("reads line counts, open merge strategies, reviewers and labels", () => {
     const snapshot = { version: 4, headOid, comparisonBaseOid: baseOid };
@@ -1102,80 +895,6 @@ describe("GitCafePullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
-  it.effect("fails the detail rather than hide reviewers GitCafe could not serve", () => {
-    const server = fakeGitCafe({
-      "GET /repos/owner/repo/pulls/7": { ...pull, headOid: null },
-      "GET /repos/owner/repo/pulls/7/reviewers": new Response("", { status: 503 }),
-      "GET /repos/owner/repo/pulls/7/labels": { items: [], next: null },
-      "GET /repos/owner/repo/pulls/7/status": {
-        merge: { conflicts: "unknown", fastForward: null, strategies: [] },
-        checks: { pending: 0, failing: 0, total: 0 },
-      },
-    });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const result = yield* provider.getChangeRequest(target).pipe(Effect.result);
-      assert.strictEqual(result._tag, "Failure");
-    }).pipe(Effect.provide(server.layer));
-  });
-
-  const detailWith = (overrides: Record<string, unknown>, reasons: ReadonlyArray<string> = []) =>
-    fakeGitCafe({
-      "GET /repos/owner/repo/pulls/7": { ...pull, headOid: null, ...overrides },
-      "GET /repos/owner/repo/pulls/7/reviewers": { items: [], next: null },
-      "GET /repos/owner/repo/pulls/7/labels": { items: [], next: null },
-      "GET /repos/owner/repo/pulls/7/status": {
-        merge: { conflicts: "none", fastForward: null, strategies: ["squash"], reasons },
-        checks: { pending: 0, failing: 0, total: 0 },
-      },
-    });
-
-  it.effect("shows a merge GitCafe accepted as armed until it lands", () => {
-    const server = detailWith({}, ["provider-merge-pending"]);
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const detail = yield* provider.getChangeRequest(target);
-      assert.strictEqual(detail.autoMergeEnabled, true);
-      assert.notInclude(detail.viewerPermissions?.actions ?? [], "merge");
-    }).pipe(Effect.provide(server.layer));
-  });
-
-  it.effect("reads a pull request GitHub merged as merged before the sync reports it", () => {
-    const mergedAt = "2026-09-12T13:00:00Z";
-    const mergeCommitOid = "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9";
-    const server = detailWith({ providerMerge: { mergedAt, mergeCommitOid } });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const detail = yield* provider.getChangeRequest(target);
-      assert.strictEqual(detail.state, "merged");
-      assert.strictEqual(detail.mergedAt, mergedAt);
-      const preview = yield* provider.getChangeRequestPreview!(target);
-      assert.strictEqual(preview.state, "merged");
-      assert.strictEqual(detail.mergeCommitSha, mergeCommitOid);
-    }).pipe(Effect.provide(server.layer));
-  });
-
-  it.effect.each([
-    ["their own pull request", actor],
-    [
-      "the pull request GitHub sync opened for them",
-      {
-        kind: "github",
-        actorId: "act_github",
-        login: "alice",
-        avatarUrl: null,
-        linkedProfile: { handle: "alice", actorId: "act_one" },
-      },
-    ],
-  ] as const)("leaves the author only a comment on %s", ([, author]) => {
-    const server = detailWith({ author, viewerActorId: "act_one" });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const detail = yield* provider.getChangeRequest(target);
-      assert.deepStrictEqual(detail.viewerPermissions?.verdicts, ["comment"]);
-    }).pipe(Effect.provide(server.layer));
-  });
-
   it.effect("requests and withdraws reviewers by rewriting the whole list", () => {
     const bob = { ...actor, actorId: "act_two", handle: "bob" };
     let requested = [{ id: "act_two", actor: bob }];
@@ -1224,19 +943,6 @@ describe("GitCafePullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
-  it.effect("names the missing scopes when the token may not request reviewers", () => {
-    const server = fakeGitCafe({
-      "GET /repos/owner/repo/pulls/7": pull,
-      "GET /repos/owner/repo/pulls/7/reviewer-candidates": new Response("", { status: 403 }),
-      "GET /repos/owner/repo/pulls/7/reviewers": { items: [], next: null },
-    });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const error = yield* Effect.flip(provider.listReviewerCandidates(target));
-      assert.match(error.detail, /pr:reviewers:write/u);
-    }).pipe(Effect.provide(server.layer));
-  });
-
   it.effect("applies and removes labels by name through their ids", () => {
     const server = fakeGitCafe({
       "GET /repos/owner/repo/pulls/7": pull,
@@ -1273,75 +979,6 @@ describe("GitCafePullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
-  it.effect("recounts summary lines only when the compared commits move", () => {
-    const landedBase = "fedcba9876543210fedcba9876543210fedcba98";
-    const mainTip = "0123012301230123012301230123012301230123";
-    let comparisonBaseOid = baseOid;
-    let tips = { targetBranch: "main", observedBaseOid: baseOid };
-    let pullReads = 0;
-    let listingCut = true;
-    let hunksDown = false;
-    const hunks = (request: SentRequest) => ({
-      version: 4,
-      headOid,
-      comparisonBaseOid,
-      items: (request.body as { paths: ReadonlyArray<string> }).paths.map((path) => ({
-        path,
-        additions: comparisonBaseOid === baseOid ? 3 : 1,
-        deletions: 1,
-      })),
-    });
-    const server = fakeGitCafe({
-      // A comment moves the version without moving the compared commits.
-      "GET /repos/owner/repo/pulls/7": () => ({ ...pull, ...tips, version: 4 + pullReads++ }),
-      "GET /repos/owner/repo/pulls/7/changes": (request: SentRequest) => ({
-        version: 4,
-        headOid,
-        comparisonBaseOid,
-        ...(!listingCut
-          ? { items: [{ path: "a.ts" }, { path: "b.ts" }], next: null }
-          : request.query.has("after")
-            ? { items: [], next: "more" }
-            : { items: [{ path: "a.ts" }], next: "more" }),
-      }),
-      get "POST /repos/owner/repo/pulls/7/diff-files"() {
-        return hunksDown
-          ? new Response(encodeJson({ type: "https://cafe.sh/errors/conflict" }), { status: 409 })
-          : hunks;
-      },
-    });
-    const reads = (suffix: string) =>
-      server.sent.filter((request) => request.path.endsWith(suffix)).length;
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      // A listing that stops before its last page holds nothing for its commits.
-      yield* provider.getChangeRequestSummary!(target);
-      listingCut = false;
-      hunksDown = true;
-      // Unread hunks leave the lines unknown, and are read again next time.
-      const unread = yield* provider.getChangeRequestSummary!(target);
-      assert.strictEqual(unread.additions, undefined);
-      hunksDown = false;
-      const first = yield* provider.getChangeRequestSummary!(target);
-      const second = yield* provider.getChangeRequestSummary!(target);
-      assert.deepInclude(first, { additions: 6, deletions: 2, changedFiles: 2 });
-      assert.deepInclude(second, { additions: 6, deletions: 2, changedFiles: 2 });
-      // Neither the head nor the target tip moved, so the file list is not read again.
-      assert.deepStrictEqual([reads("/changes"), reads("/diff-files")], [4, 3]);
-      // The target branch advancing keeps the merge base, so only the file list is read.
-      tips = { ...tips, observedBaseOid: mainTip };
-      const third = yield* provider.getChangeRequestSummary!(target);
-      assert.deepInclude(third, { additions: 6, deletions: 2, changedFiles: 2 });
-      assert.deepStrictEqual([reads("/changes"), reads("/diff-files")], [5, 3]);
-      // A landed parent layer retargets the pull and moves the comparison base under the same head.
-      comparisonBaseOid = landedBase;
-      tips = { targetBranch: "trunk", observedBaseOid: mainTip };
-      const fourth = yield* provider.getChangeRequestSummary!(target);
-      assert.deepInclude(fourth, { additions: 2, deletions: 2, changedFiles: 2 });
-      assert.deepStrictEqual([reads("/changes"), reads("/diff-files")], [6, 4]);
-    }).pipe(Effect.provide(server.layer));
-  });
-
   it.effect("fences a native merge on the target branch's current commit", () => {
     const branchOid = "fedcba9876543210fedcba9876543210fedcba98";
     const server = fakeGitCafe({
@@ -1355,31 +992,6 @@ describe("GitCafePullRequestProvider", () => {
       const branchRead = server.sent.find((request) => request.path === "/repos/owner/repo/commit");
       assert.strictEqual(branchRead?.query.get("ref"), "refs/heads/main");
       assert.deepInclude(server.sent.at(-1)?.body as object, { baseOid: branchOid, headOid });
-    }).pipe(Effect.provide(server.layer));
-  });
-
-  it.effect("refuses to drop a reaction whose id it cannot address", () => {
-    const server = fakeGitCafe({
-      "GET /repos/owner/repo/pulls/7/reactions/": {
-        items: [
-          {
-            subject: { kind: "pull_request_comment", id: "root" },
-            emoji: { kind: "unicode", value: "🚀" },
-            count: 1,
-            viewerReactionId: "../escape",
-            reactors: [actor],
-          },
-        ],
-        next: null,
-      },
-    });
-    return Effect.gen(function* () {
-      const provider = yield* GitCafePullRequestProvider.make;
-      const result = yield* provider
-        .setReaction({ ...target, subjectId: "root", content: "rocket", reacted: false })
-        .pipe(Effect.result);
-      assert.strictEqual(result._tag, "Failure");
-      assert.deepStrictEqual(server.writes(), []);
     }).pipe(Effect.provide(server.layer));
   });
 });

@@ -1,4 +1,5 @@
-import type { OrchestrationV2Run, WorktreeSetupSnapshot } from "@t3tools/contracts";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import * as DateTime from "effect/DateTime";
 
 type SetupRun = Pick<OrchestrationV2Run, "startedAt" | "status" | "userMessageId" | "requestedAt">;
@@ -61,16 +62,22 @@ export interface HeldWorktreeSetup {
   readonly released: boolean;
 }
 
-// The tracker restarts sequences once it drops a finished setup, so the next attempt wins.
+// The tracker restarts sequences once it drops a finished setup, so sequences only order
+// snapshots of the same attempt.
 export function holdWorktreeSetupSnapshot(
   held: HeldWorktreeSetup | null,
   latest: WorktreeSetupSnapshot | null,
 ): HeldWorktreeSetup | null {
-  if (latest === null) return held && (held.released ? held : { ...held, released: true });
+  if (latest === null) {
+    // The server only drops a snapshot after setup ends, so a held running one is stale.
+    if (!held || held.snapshot.phase === "running") return null;
+    return held.released ? held : { ...held, released: true };
+  }
   if (held?.snapshot === latest && !held.released) return held;
   return held &&
     !held.released &&
     held.snapshot.threadId === latest.threadId &&
+    held.snapshot.attemptId === latest.attemptId &&
     held.snapshot.sequence > latest.sequence
     ? held
     : { snapshot: latest, released: false };
