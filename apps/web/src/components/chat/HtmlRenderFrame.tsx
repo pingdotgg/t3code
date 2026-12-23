@@ -182,16 +182,6 @@ export function HtmlRenderFrame(props: {
               <Maximize2Icon className="size-3.5" />
             </SharedTooltipTrigger>
           </div>
-          {expandedSrc !== null ? (
-            <ExpandedHtmlRender
-              environmentId={props.environmentId}
-              resource={resource}
-              src={expandedSrc}
-              htmlRender={props.htmlRender}
-              threadRef={props.threadRef}
-              onClose={() => setExpandedSrc(null)}
-            />
-          ) : null}
         </>
       ) : failed ? (
         <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
@@ -199,6 +189,16 @@ export function HtmlRenderFrame(props: {
             Unable to load <Var>{title}</Var>
           </T>
         </p>
+      ) : null}
+      {expandedSrc !== null ? (
+        <ExpandedHtmlRender
+          environmentId={props.environmentId}
+          resource={resource}
+          src={expandedSrc}
+          htmlRender={props.htmlRender}
+          threadRef={props.threadRef}
+          onClose={() => setExpandedSrc(null)}
+        />
       ) : null}
     </div>
   );
