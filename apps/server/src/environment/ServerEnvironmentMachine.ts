@@ -1,4 +1,4 @@
-import { EnvironmentMachineKind } from "@t3tools/contracts";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

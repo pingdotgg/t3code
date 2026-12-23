@@ -1,5 +1,5 @@
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
 import {
   RTF_CHARACTERS,
@@ -234,7 +234,7 @@ async function odfHtml(
   )
     return "";
   if (node.name === "#text" || slideField !== undefined)
-    return pipe(
+    return Function.pipe(
       slideField ?? (symbol ? symbolText(text(node)) : text(node)),
       escape,
       (value) => (value ? decorate(value) : value),
@@ -252,7 +252,7 @@ async function odfHtml(
     const fieldHidden = odfFieldHidden(node);
     if (fieldHidden) return "";
     if (fieldHidden === false && value !== undefined)
-      return hidden ? "" : pipe(value, escape, decorate, boundedMarkup);
+      return hidden ? "" : Function.pipe(value, escape, decorate, boundedMarkup);
   }
   if (node.name === "text:p" || node.name === "text:h") {
     // A frame or note anchored here holds its own paragraphs, whose fields do not hide this one.
