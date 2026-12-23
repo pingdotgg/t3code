@@ -33,8 +33,8 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
   const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
 
-  const askToDelete = (t: ThreadId): ProviderEventBuilder => {
-    const request = Provider.userInputRequest(t, { id: "ask", responseMode: "message" });
+  const askToDelete = (t: ThreadId, id = "ask"): ProviderEventBuilder => {
+    const request = Provider.userInputRequest(t, { id, responseMode: "message" });
     const questions = [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }];
     return {
       ...request,
@@ -127,6 +127,36 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       }),
     );
   });
+
+  it.effect(
+    "[#63779] the answer to the chat's own question quotes a scheduled report only beside a typed reply",
+    () => {
+      const t = Thread.ref("chat-ask");
+      const refused = Provider.startError("rate limit exceeded", { refusedBeforePrompt: true });
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.emit(askToDelete(t, "first")),
+        Story.emit(askToDelete(t, "second")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "check the branches", daily)),
+        Story.turnStarts(t, /check the branches/),
+        Story.emit(Provider.assistantMessage(t, "REPORT_1")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.respond(t, "first", { answers: { q: "Yes" } })),
+        Story.call(codex.startTurn, {
+          threadId: t,
+          text: /^(?![\s\S]*REPORT_1)[\s\S]*Delete these\?\nYes$/,
+        }),
+        Story.fail(codex.startTurn, refused),
+        Story.when(Thread.send(t, "yes")),
+        Story.call(codex.startTurn, { threadId: t, text: /REPORT_1[\s\S]*yes$/ }),
+        Story.fail(codex.startTurn, refused),
+        // The unsent "yes" goes along with this answer and may be about the report.
+        Story.when(Thread.respond(t, "second", { answers: { q: "Yes" } })),
+        Story.turnStarts(t, /REPORT_1[\s\S]*Delete these\?\nYes$/),
+      );
+    },
+  );
 
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
