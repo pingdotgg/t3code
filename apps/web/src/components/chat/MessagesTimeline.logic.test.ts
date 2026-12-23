@@ -6712,3 +6712,41 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     ]);
   });
 });
+
+it.each([
+  { secretStatus: "pending" as const, order: ["reply", "secret"] },
+  { secretStatus: "saved" as const, order: ["secret", "reply"] },
+])("places a $secretStatus private request as $order", ({ secretStatus, order }) => {
+  const at = (second: number) => `2026-09-01T00:00:0${second}.000Z`;
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      {
+        kind: "event",
+        id: "secret",
+        createdAt: at(1),
+        projectedItem: {
+          visibility: "local",
+          item: { type: "secret_request", secretStatus, runId: null },
+        } as never,
+      },
+      {
+        kind: "message",
+        id: "reply",
+        createdAt: at(2),
+        message: {
+          id: MessageId.make("reply"),
+          role: "assistant",
+          text: "Waiting for the token.",
+          runId: null,
+          createdAt: at(2),
+          updatedAt: at(2),
+          streaming: false,
+        },
+      },
+    ],
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  expect(rows.map((row) => row.id)).toEqual(order);
+});

@@ -149,6 +149,29 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
+it.each([
+  { secretStatus: "pending" as const, last: "activity-group" },
+  { secretStatus: "saved" as const, last: "message" },
+])("shows a $secretStatus private request with $last last", ({ secretStatus, last }) => {
+  const secret: OrchestrationV2TurnItem = {
+    ...base("secret", "2026-08-29T00:00:00.000Z", 1),
+    type: "secret_request",
+    label: "DEPLOY_TOKEN",
+    reason: "Needed to deploy.",
+    secretStatus,
+  };
+  const rows = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(secret, 1),
+      projected(assistantMessage(), 2),
+    ]),
+    null,
+    new Set(),
+  );
+  expect(rows.at(-1)?.type).toBe(last);
+});
+
 it("finds text an agent sent with send_to_user by its item id", () => {
   const item: OrchestrationV2TurnItem = {
     ...base("sent-draft", "2026-08-29T00:00:00.000Z", 1),
