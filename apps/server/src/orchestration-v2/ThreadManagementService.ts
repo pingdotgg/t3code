@@ -1844,21 +1844,11 @@ const make = Effect.gen(function* () {
         ) {
           return true;
         }
-        if (
-          following.some(
-            (candidate) =>
-              !isTerminalRunStatus(candidate.status) &&
-              (candidate.status !== "queued" || candidate.queueHeld !== true),
-          )
-        )
-          return false;
+        if (following.some((candidate) => !isTerminalRunStatus(candidate.status))) return false;
         // A wake cancelled before it started (its result was already read in-turn) did nothing.
         if (
           following.some(
-            (candidate) =>
-              candidate.status !== "queued" &&
-              candidate.status !== "completed" &&
-              !cancelledBeforeStart(candidate),
+            (candidate) => candidate.status !== "completed" && !cancelledBeforeStart(candidate),
           )
         )
           return true;

@@ -5468,7 +5468,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    origin: "direct" | "side-chat" | "auto-settle" | "self-settle" = "direct",
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -5745,6 +5745,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const queuedRuns = projection.runs.filter((run) => run.status === "queued");
+      if (origin === "self-settle" && queuedRuns.length > 0) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread still has a queued follow-up to run before settlement.",
+        });
+      }
       // The newest run is loaded above. Queued runs can sit on top of the one that ran last.
       const latestStartedRun =
         projection.runs.at(-1)?.status === "queued"
@@ -19031,6 +19038,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId>,
     pendingRestartStop: PendingRestartStop | undefined,
+    origin?: "self-settle",
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -19325,6 +19333,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       }
       case "thread.settle":
+        yield* dispatchThreadMutation(command, events, effects, origin);
+        break;
       case "thread.unsettle":
       case "thread.snooze":
       case "thread.unsnooze":
@@ -19825,6 +19835,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cascadeIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
     pendingRestartStop?: PendingRestartStop,
+    origin?: "self-settle",
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
@@ -19885,7 +19896,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
+    const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop, origin).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -21284,26 +21295,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return "superseded" as const;
           }
           if (input.action === "settle") {
-            const { runs } = yield* projectionStore
-              .getThreadRecords(input.threadId, ["runs"], { runStatuses: ["queued"] })
-              .pipe(
-                Effect.mapError(
-                  (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-                ),
-              );
-            if (runs.some((run) => run.queueHeld !== true)) {
-              return yield* new OrchestratorDispatchError({
+            yield* dispatchWithReceiptEffect(
+              {
+                type: "thread.settle",
                 commandId: input.commandId,
-                commandType: "thread.settle",
-                cause: "The thread still has a queued follow-up to run before settlement.",
-              });
-            }
-            yield* dispatchWithReceiptEffect({
-              type: "thread.settle",
-              commandId: input.commandId,
-              threadId: input.threadId,
-              expectedLatestRunId: input.expectedLatestRunId,
-            });
+                threadId: input.threadId,
+                expectedLatestRunId: input.expectedLatestRunId,
+              },
+              [],
+              undefined,
+              undefined,
+              "self-settle",
+            );
             return "applied" as const;
           }
           if (thread.archivedAt !== null) return "superseded" as const;
