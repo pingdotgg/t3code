@@ -236,12 +236,15 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
       ?.slice("hostname ".length)
       .trim()
       .toLowerCase();
+    // A `HostName` that only qualifies the written host (`git-server` to `git-server.corp.example`)
+    // is not an alias: a machine reaching it through DNS writes the same URL and needs the same key.
     if (
       hostName === undefined ||
       !SSH_HOST_NAME.test(hostName) ||
       IPV4.test(hostName) ||
       hostName === host.toLowerCase() ||
-      (host.includes(".") && !sourceControlDefinitions.findByPublicHost(hostName))
+      (!sourceControlDefinitions.findByPublicHost(hostName) &&
+        (host.includes(".") || hostName.startsWith(`${host.toLowerCase()}.`)))
     ) {
       return remoteUrl;
     }

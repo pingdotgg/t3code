@@ -104,14 +104,25 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
-        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        const serverCwd = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-repository-identity-ssh-machines-test-",
         });
-        yield* git(cwd, ["init"]);
-        yield* git(cwd, ["remote", "add", "origin", "ssh://git@git-server:2222/owner/repo.git"]);
+        yield* git(serverCwd, ["init"]);
+        yield* git(serverCwd, [
+          "remote",
+          "add",
+          "origin",
+          "ssh://git@git-server:2222/owner/repo.git",
+        ]);
+
+        const shorthandCwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repository-identity-ssh-shorthand-test-",
+        });
+        yield* git(shorthandCwd, ["init"]);
+        yield* git(shorthandCwd, ["remote", "add", "origin", "ssh://git@github/owner/repo.git"]);
 
         const runner = yield* ProcessRunner.ProcessRunner;
-        const keyOnMachine = (hostName: string) =>
+        const keyOnMachine = (hostName: string, cwd = serverCwd) =>
           Effect.gen(function* () {
             const resolver = yield* RepositoryIdentityResolver.make().pipe(
               Effect.provideService(ProcessRunner.ProcessRunner, {
@@ -136,8 +147,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const withoutOverride = yield* keyOnMachine("git-server");
         const withHostName = yield* keyOnMachine("git-server.example.ts.net");
 
-        expect(withoutOverride).toBeDefined();
+        expect(withoutOverride).toBe("git-server/owner/repo");
         expect(withHostName).toBe(withoutOverride);
+        // An alias for another name, or for a public forge, still keys by where it points.
+        expect(yield* keyOnMachine("gitea.example.test")).toBe("gitea.example.test/owner/repo");
+        expect(yield* keyOnMachine("github.com", shorthandCwd)).toBe("github.com/owner/repo");
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
