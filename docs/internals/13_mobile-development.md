@@ -20,3 +20,12 @@ Expo enables the compiler through `experiments.reactCompiler` in `app.config.ts`
 compilation across source files and fails on new bailouts or stale entries in `KNOWN_BAILOUTS`. When
 fixing a listed file, remove its entry and manual `useMemo`/`useCallback`/`memo` in the same change
 (see [Web UI](./10_web-ui.md#react-compiler) for common rewrites).
+
+## Hermes launch profiles
+
+Preview and production builds compile Hermes from source for speed, with a clang profile per platform
+in [`apps/mobile/profiles`](../../apps/mobile/profiles). Each profile belongs to one Hermes version.
+After a React Native upgrade that changes Hermes, record both again: the build does not fail on a stale
+profile, it only ignores the functions that no longer match, and part of the launch gain is lost.
+Record from a Hermes built with `-fprofile-generate`. Android kills apps without running `atexit`, so
+that build must write its counters itself (`__llvm_profile_write_file`).

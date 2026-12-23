@@ -353,6 +353,8 @@ patchedDependencies:
   # react-native PR 60066: the generated loadReactNative() loads native libraries through the
   # dynamic linker instead of SoLoader parsing their ELF dependencies in Java at launch.
   "@react-native/gradle-plugin@0.88.2": patches/@react-native__gradle-plugin@0.88.2.patch
+  # Build release Hermes for speed, not size, with the launch profiles in apps/mobile/profiles.
+  react-native@0.88.2: patches/react-native@0.88.2.patch
   # Apply Expo's module Gradle plugin, whose compiler plugin keeps Android module setup off
   # kotlin-reflect at launch.
   expo-quick-actions@6.0.2: patches/expo-quick-actions@6.0.2.patch

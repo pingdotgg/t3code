@@ -1,0 +1,69 @@
+diff --git a/ReactAndroid/hermes-engine/build.gradle.kts b/ReactAndroid/hermes-engine/build.gradle.kts
+index 76806c1cb930785467b0e89db0af352edbd09fbe..ab98e668fcddc4d1fab8f10142b97a3f8d819158 100644
+--- a/ReactAndroid/hermes-engine/build.gradle.kts
++++ b/ReactAndroid/hermes-engine/build.gradle.kts
+@@ -385,10 +385,21 @@ android {
+       externalNativeBuild {
+         cmake {
+           arguments(
+-              "-DCMAKE_BUILD_TYPE=MinSizeRel",
++              // Speed, not size (MinSizeRel): JS runs for most of a cold start.
++              "-DCMAKE_BUILD_TYPE=Release",
+               // For release builds, we don't want to enable the Hermes Debugger.
+               "-DHERMES_ENABLE_DEBUGGER=False",
+           )
++          // The app can supply a clang profile, recorded with this Hermes version. Functions that
++          // do not match the profile are compiled as usual.
++          val appBuild = (gradle.parent ?: gradle).startParameter
++          val profile =
++              File(appBuild.projectDir ?: appBuild.currentDir, "../profiles/hermes-android.profdata")
++          if (profile.isFile) {
++            val flag = "-fprofile-use=${profile.canonicalPath}"
++            cFlags(flag, "-Wno-profile-instr-unprofiled", "-Wno-profile-instr-out-of-date")
++            cppFlags(flag, "-Wno-profile-instr-unprofiled", "-Wno-profile-instr-out-of-date")
++          }
+         }
+       }
+     }
+diff --git a/sdks/hermes-engine/utils/build-hermes-xcode.sh b/sdks/hermes-engine/utils/build-hermes-xcode.sh
+index 60506d160e5c6ef055dfefc86345432e714e8e1b..61fddc8fd9a4f4e39e845578928ee2ae3939fd16 100755
+--- a/sdks/hermes-engine/utils/build-hermes-xcode.sh
++++ b/sdks/hermes-engine/utils/build-hermes-xcode.sh
+@@ -47,7 +47,20 @@ if [[ "$CONFIGURATION" = *Debug* ]]; then
+   # Therefore we're passing as build type Release, to provide a faster build.
+   cmake_build_type="Release"
+ else
+-  cmake_build_type="MinSizeRel"
++  # Speed, not size (MinSizeRel): JS runs for most of a cold start.
++  cmake_build_type="Release"
++fi
++
++# The app can supply a clang profile, recorded with this Hermes version. Functions that do not
++# match the profile are compiled as usual.
++speed_flags=""
++lto="OFF"
++if [[ "$CONFIGURATION" != *Debug* ]]; then
++  lto="ON"
++  profile="${PODS_ROOT}/../../profiles/hermes-ios.profdata"
++  if [[ -f "$profile" ]]; then
++    speed_flags="-fprofile-use=$profile -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
++  fi
+ fi
+ 
+ deployment_target=$(get_deployment_target $PLATFORM_NAME)
+@@ -83,12 +96,13 @@ echo "Configure Apple framework"
+   -DHERMES_ENABLE_BITCODE:BOOLEAN=false \
+   -DHERMES_BUILD_APPLE_FRAMEWORK:BOOLEAN=true \
+   -DHERMES_BUILD_SHARED_JSI:BOOLEAN=false \
+-  -DCMAKE_CXX_FLAGS:STRING="-gdwarf" \
+-  -DCMAKE_C_FLAGS:STRING="-gdwarf" \
++  -DCMAKE_CXX_FLAGS:STRING="-gdwarf $speed_flags" \
++  -DCMAKE_C_FLAGS:STRING="-gdwarf $speed_flags" \
+   -DIMPORT_HOST_COMPILERS:PATH="${hermesc_path}" \
+   -DJSI_DIR="$jsi_path" \
+   -DHERMES_RELEASE_VERSION="for RN $release_version" \
+   -DCMAKE_BUILD_TYPE="$cmake_build_type" \
++  -DCMAKE_INTERPROCEDURAL_OPTIMIZATION:BOOLEAN="$lto" \
+   $boost_context_flag
+ 
+ echo "Build Apple framework"
