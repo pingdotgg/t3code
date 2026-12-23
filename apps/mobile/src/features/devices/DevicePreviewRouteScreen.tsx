@@ -12,10 +12,9 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { useMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import * as Device from "expo-device";
 import * as Haptics from "expo-haptics";
 import { Accelerometer } from "expo-sensors";
-import { Platform, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -36,6 +35,7 @@ import { useAppForeground } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { ownAndroidModel } from "../../native/ownAndroidModel";
 import { uuidv4 } from "../../lib/uuid";
 import { deviceEnvironment, useDeviceHubAccess } from "../../state/device";
 import { useEnvironmentQuery } from "../../state/query";
@@ -402,7 +402,7 @@ function OpenDevicePreview(props: OpenDevicePreviewProps) {
   const gt = useGT();
   // Leaving the screen or the app unmounts this, so a mirrored own screen never restarts by itself.
   const [confirmed, setConfirmed] = useState(false);
-  const ownDevice = mayBeOwnDevice(Platform.OS === "android" ? Device.modelName : null, {
+  const ownDevice = mayBeOwnDevice(ownAndroidModel, {
     platform: session.platform,
     id: session.deviceId,
     name: device?.name,

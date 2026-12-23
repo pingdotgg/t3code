@@ -29,6 +29,8 @@ it.each([
     { ...phone, name: "Google Pixel 7" },
     false,
   ],
+  ["a phone when Android withholds the model", "", { ...phone, name: "Google Pixel 7" }, true],
+  ["an iOS device when Android withholds the model", "", { platform: "ios", id: "sim" }, false],
   [
     "a phone seen from a client that is not on Android",
     null,
@@ -38,6 +40,6 @@ it.each([
 ] as const)(
   "tells whether a stream may mirror its own device: %s",
   (_, model, device, expected) => {
-    expect(mayBeOwnDevice(model, device)).toBe(expected);
+    expect(mayBeOwnDevice(() => model, device)).toBe(expected);
   },
 );

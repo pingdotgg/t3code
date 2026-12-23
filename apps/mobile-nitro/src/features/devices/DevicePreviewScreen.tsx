@@ -11,13 +11,12 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { ownAndroidModel, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { deviceEnvironment, useDeviceHubAccess } from "../../state/device.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -410,12 +409,9 @@ function OpenDevicePreview(props: OpenDevicePreviewProps) {
   const { session, device } = props.preview;
   const theme = useTheme();
   const m = useMessages();
-  const [ownModel] = useState(() =>
-    Platform.OS === "android" ? t3Platform().getAppBuild().deviceName : null,
-  );
   // Leaving the screen or the app unmounts this, so a mirrored own screen never restarts by itself.
   const [confirmed, setConfirmed] = useState(false);
-  const ownDevice = mayBeOwnDevice(ownModel, {
+  const ownDevice = mayBeOwnDevice(ownAndroidModel, {
     platform: session.platform,
     id: session.deviceId,
     name: device?.name,

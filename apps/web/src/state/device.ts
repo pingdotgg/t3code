@@ -37,23 +37,28 @@ const EMPTY_DEVICE_STATE: DeviceServiceState = {
 };
 
 interface NavigatorUserAgentData {
-  readonly platform: string;
   readonly getHighEntropyValues: (
     hints: ReadonlyArray<string>,
   ) => Promise<{ readonly model?: string }>;
 }
 
-/** The model of the Android device this browser runs on, or null elsewhere and when it is hidden. */
+// "Desktop site", the default on Android tablets, claims to be Linux; its main pointer is still a finger.
+const runsOnAndroid = () =>
+  /Android/.test(navigator.userAgent) ||
+  (/Linux/.test(navigator.userAgent) && matchMedia("(pointer: coarse)").matches);
+
+/** The model of the Android device this browser runs on, empty when withheld; null elsewhere. */
 export const ownAndroidModelAtom = Atom.make(
   Effect.suspend(() => {
+    if (!runsOnAndroid()) return Effect.succeed(null);
     const { userAgentData } = navigator as Navigator & {
       userAgentData?: NavigatorUserAgentData;
     };
-    if (userAgentData?.platform !== "Android") return Effect.succeed(null);
+    if (!userAgentData) return Effect.succeed("");
     return Effect.promise(() =>
       userAgentData.getHighEntropyValues(["model"]).then(
-        ({ model }) => model ?? null,
-        () => null,
+        ({ model }) => model ?? "",
+        () => "",
       ),
     );
   }),

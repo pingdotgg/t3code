@@ -1,4 +1,5 @@
 import { T3Platform } from "app-t3platform";
+import { Platform } from "nitro-ui-core";
 
 let instance: T3Platform | undefined;
 
@@ -6,6 +7,15 @@ let instance: T3Platform | undefined;
 export function t3Platform(): T3Platform {
   instance ??= new T3Platform();
   return instance;
+}
+
+let androidModel: string | undefined;
+
+/** Android's `Build.MODEL`, null on iOS. Kept, because `getAppBuild` queries the package manager. */
+export function ownAndroidModel(): string | null {
+  if (Platform.OS !== "android") return null;
+  androidModel ??= t3Platform().getAppBuild().deviceName;
+  return androidModel;
 }
 
 export function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {

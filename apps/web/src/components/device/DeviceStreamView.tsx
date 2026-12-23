@@ -1,5 +1,5 @@
 import type { DevicePlatform, EnvironmentId } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { T, useGT, useMessages } from "gt-react";
@@ -31,6 +31,16 @@ import { isPressMove } from "~/lib/pressPointer";
 
 const NO_SESSION_ATOM = Atom.make<DeviceStreamSession | null>(null).pipe(
   Atom.withLabel("device-stream:none"),
+);
+const NO_OWN_MODEL_ATOM = Atom.make(AsyncResult.success<string | null>(null)).pipe(
+  Atom.withLabel("own-android-model:none"),
+);
+/** Outlives a view just long enough to move a device between the panel and the floating player. */
+const mirrorConfirmedAtom = Atom.family((deviceKey: string) =>
+  Atom.make(false).pipe(
+    Atom.setIdleTTL(5_000),
+    Atom.withLabel(`device-mirror-confirmed:${deviceKey}`),
+  ),
 );
 const NO_AX_ELEMENTS: ReadonlyArray<DeviceAxElement> = [];
 const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>, never>()).pipe(
@@ -120,13 +130,15 @@ export function DeviceStreamView(props: {
   const resolve = useStableCallback(useMessages());
   const ownViewId = useId();
   const viewId = props.viewId ?? ownViewId;
-  const ownModel = useAtomValue(ownAndroidModelAtom);
+  const ownModel = useAtomValue(
+    props.platform === "android" ? ownAndroidModelAtom : NO_OWN_MODEL_ATOM,
+  );
   const deviceKey = deviceScreenKey(props.environmentId, props.hostId, props.deviceId);
-  const [mirrorConfirmedKey, setMirrorConfirmedKey] = useState<string | null>(null);
+  const [mirrorConfirmed, setMirrorConfirmed] = useAtom(mirrorConfirmedAtom(deviceKey));
   const ownDevice =
     AsyncResult.isSuccess(ownModel) &&
-    mirrorConfirmedKey !== deviceKey &&
-    mayBeOwnDevice(ownModel.value, {
+    !mirrorConfirmed &&
+    mayBeOwnDevice(() => ownModel.value, {
       platform: props.platform,
       id: props.deviceId,
       name: props.deviceName,
@@ -534,11 +546,7 @@ export function DeviceStreamView(props: {
               error={ownDevice || status === "error"}
             >
               {ownDevice ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setMirrorConfirmedKey(deviceKey)}
-                >
+                <Button size="sm" variant="outline" onClick={() => setMirrorConfirmed(true)}>
                   <T>Mirror anyway</T>
                 </Button>
               ) : status === "error" ? (

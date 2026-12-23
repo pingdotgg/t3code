@@ -98,11 +98,12 @@ export function createDeviceEnvironmentAtoms<R, E>(
 
 /**
  * Whether streaming `device` could mirror the Android device this client runs on into itself.
- * `ownModel` is Android's `Build.MODEL`, null off Android. No client can read its adb serial, so
- * another device of the same model matches too, and any emulator matches any other.
+ * `readOwnModel` returns Android's `Build.MODEL`, null off Android and empty when Android withholds
+ * it; it runs only for an Android device. No client can read its adb serial, so another device of
+ * the same model matches too, any emulator matches any other, and an unknown model matches all.
  */
 export function mayBeOwnDevice(
-  ownModel: string | null,
+  readOwnModel: () => string | null,
   device: {
     readonly platform: DevicePlatform;
     readonly id: string;
@@ -111,8 +112,10 @@ export function mayBeOwnDevice(
     readonly physical?: boolean | undefined;
   },
 ) {
-  const model = ownModel?.trim();
-  if (!model || device.platform !== "android") return false;
+  if (device.platform !== "android") return false;
+  const model = readOwnModel()?.trim();
+  if (model === undefined) return false;
+  if (model === "") return true;
   const physical = device.physical ?? !device.id.startsWith("emulator-");
   if (model.startsWith("sdk_") || model.startsWith("Android SDK built for ")) return !physical;
   if (!physical) return false;
