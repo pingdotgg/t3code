@@ -1187,6 +1187,7 @@ it.effect("an agent's thread goes where Auto puts it, unless only this machine w
       callerThread,
       launchOnLeastBusy: (_scope, launch) => {
         placed.push(launch.message);
+        if (launch.message !== "independent") return Effect.succeed("here" as const);
         return Effect.succeed({
           environmentId: box,
           threadId: ThreadId.make("thread:there"),
@@ -1236,5 +1237,16 @@ it.effect("an agent's thread goes where Auto puts it, unless only this machine w
       "project checkout",
     ]);
     expect(placed).toEqual(["independent"]);
+    expect(launched.filter((input) => input.autoPlaced)).toEqual([]);
+
+    // Auto picked this machine, so it may pick another later, unless a move would do harm.
+    yield* launch("best here");
+    yield* launch("awaited here", { notifyOnCompletion: true });
+    yield* launch("Fix the iOS build");
+    expect(launched.slice(4).map((input) => input.autoPlaced)).toEqual([
+      true,
+      undefined,
+      undefined,
+    ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
