@@ -7005,6 +7005,7 @@
   "2f2a5fc737681b69": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " opened"],
   "d58665902099b8e3": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " merged"],
   "753a8edf1dfd394e": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " closed"],
+  "dce58d50fa8b38e9": "Previously approved",
   "706cecbec562025a": "Approved, before the latest commits",
   "1878ef25fdc8e3b5": "Changes requested, before the latest commits",
   "ed3e5bfacce01990": "Review dismissed, before the latest commits",
