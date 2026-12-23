@@ -93,6 +93,35 @@ describe("delimited file previews", () => {
       ["Coffee", "1", "hot"],
     ]);
   });
+  it.each<[string, "," | ";" | "\t", string, boolean?]>([
+    ["tab cells holding commas", "\t", "Region\tCity\tSales\nWest\tReno, NV\t1\nEast\tTroy, NY\t2"],
+    ["quoted tab cells", "\t", '"Name"\t"Note"\r\n"Al"\t"Austin, TX\nsecond, line"\r\n'],
+    ["tab file with a plain row", "\t", "Item\tQty\nTea\t2,5\nTotal\nMilk\t1"],
+    ["tab file cut off inside a record", "\t", "a\tb\tc\n1\t2\n3, 4", false],
+    ["sep= directive naming a tab", "\t", "\ufeffsep=\t\r\nPrice, net\r\n2,50"],
+    [
+      "comma table under a tabbed line, with tab-padded cells",
+      ",",
+      "Report\tSales\nName,City,Phone\t\nAl,Austin,00123\t\nBo,Boston,00456\t\n",
+    ],
+    [
+      "comma table under many tabbed lines",
+      ",",
+      `${Array.from({ length: 11 }, (_, line) => `Key${line}\t${line}`).join("\n")}\nName,City,Sales\nAl,Austin,1\nBo,Boston,2\n`,
+    ],
+    ["comma file with a tab after every cell", ",", '"ID"\t,Phone\t,Sum\t\n"10"\t,555\t,12\t'],
+    ["comma file with a tab in every record", ",", "a,b\tc\n1,2\t3"],
+    ["semicolon file with a tab after every cell", ";", "ID\t;Phone\t\n10\t;555\t"],
+  ])("detects the delimiter at any chunk split: %s", (_, expected, text, complete = true) => {
+    for (let split = 0; split <= text.length; split++) {
+      const detector = createCsvPreviewDetector();
+      const detected =
+        detector.push(text.slice(0, split)) ??
+        detector.push(text.slice(split)) ??
+        detector.finish(complete);
+      expect(detected, `split at ${split}`).toBe(expected);
+    }
+  });
   it("respects a standalone sep=; first line without dropping it from the preview", () => {
     expect(parseDelimitedPreview('"sep=;"\nItem;Qty;Price\nTea;2;2,50', ",").rows).toEqual([
       ["sep=;"],

@@ -200,7 +200,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       const detector = createCsvPreviewDetector();
       const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
       let length = 0;
-      let detected: "," | ";" | undefined;
+      let detected: "," | ";" | "\t" | undefined;
       while (length <= 1024 * 1024 && detected === undefined) {
         const next = await stream.next();
         if (next.done) {
