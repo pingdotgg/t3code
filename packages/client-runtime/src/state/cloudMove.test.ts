@@ -23,7 +23,7 @@ const environment = (label: string, input: { cloud?: true; phase?: string } = {}
     },
   }) as unknown as EnvironmentPresentation;
 
-const offered = (
+const cloudMovesWith = (
   links: ReadonlyArray<PeerLinkName> | null,
   others: Readonly<Record<string, EnvironmentPresentation>> = {},
   own = environment("Laptop"),
@@ -43,6 +43,11 @@ const offered = (
     handoff: { start: permitted } as never,
     mint: async () => Result.fail("unused"),
   });
+  return { registry, moves };
+};
+
+const offered = (...input: Parameters<typeof cloudMovesWith>) => {
+  const { registry, moves } = cloudMovesWith(...input);
   return registry.get(moves.cloudMoveAtom(laptop));
 };
 
@@ -71,5 +76,16 @@ describe("what Move to cloud does", () => {
     ],
   ])("%s", (_name, move, kind) => {
     expect(move?.kind).toBe(kind);
+  });
+});
+
+describe("whether settings about a cloud show", () => {
+  it.each([
+    ["a computer linked to a cloud this app does not know", [link("cloud", true)], {}, true],
+    ["a cloud this app knows", [], { cloud: environment("My cloud", { cloud: true }) }, true],
+    ["ordinary machines only", [link("vps")], { vps: environment("VPS") }, false],
+  ])("%s", (_name, links, others, shows) => {
+    const { registry, moves } = cloudMovesWith(links, others);
+    expect(registry.get(moves.hasCloudAtom)).toBe(shows);
   });
 });

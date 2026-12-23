@@ -41,6 +41,9 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   layout command still runs only with a person's approval of its text, and for an agent only from
   a thread in Full access, both checked in
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
+- **Only a cloud gets the parent's checkout.** A task sent to a cloud carries the thread's unpushed
+  commits and uncommitted edits, because its machine has only what was pushed. An ordinary linked
+  environment has a checkout of its own that someone may be working in, so it never receives one.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **Clients read linked threads as standard thread streams.**

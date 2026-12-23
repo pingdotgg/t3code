@@ -3802,6 +3802,8 @@
   "5906e2d9c2a37c35": ["« ", ["name"], " » dépasse la limite de ", ["size"], " par pièce jointe."],
   "2aabcddd7a2b2a6b": ["« ", ["name"], " » dépasse la limite de ", ["limit"], " Mo par pièce jointe via T3 Connect. Connectez-vous via le réseau local ou Tailscale pour joindre des fichiers jusqu’à ", ["directLimit"], " Go."],
   "41bbc658cf19dbe0": ["« ", ["name"], " » dépasse la limite de ", ["limit"], " Mo par pièce jointe sur cette connexion. Connectez-vous via le réseau local ou Tailscale pour joindre des fichiers jusqu’à ", ["directLimit"], " Go."],
+  "18eed577f5450afc": "Exécuter les sous-agents dans le cloud",
+  "033eda82e139dfa1": "Les sous-agents travaillent sur vos machines cloud plutôt que sur cet ordinateur. Chacun part de votre code actuel, y compris les modifications non validées, et ses changements reviennent ici.",
   "9ddfb6b3521edf14": "Déplacer vers le cloud",
   "6908146eb86b8d87": "Les processus en cours et les fichiers ignorés, comme node_modules et .env, ne sont pas déplacés.",
   "ad21c43bec138cbf": ["Impossible de déplacer le fil vers ", ["machine"]],

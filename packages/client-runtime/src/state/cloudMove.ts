@@ -34,6 +34,11 @@ export type CloudMove =
     }
   | { readonly kind: "choose" };
 
+export const CLOUD_SUBAGENTS_LABEL = msg("Run subagents in the cloud");
+export const CLOUD_SUBAGENTS_DESCRIPTION = msg(
+  "Subagents work on your cloud machines instead of this computer. Each starts from your current code, including edits you have not committed, and its changes come back here.",
+);
+
 export const MOVE_TO_CLOUD_LABEL = msg("Move to cloud");
 
 /** What a move to any machine leaves, for the notice of a move under way. */
@@ -129,6 +134,21 @@ export function createCloudMoves<R, E>(input: {
   );
 
   return {
+    /**
+     * Whether the user has a cloud at all; options about it are noise without one. A computer
+     * linked to a cloud counts, also when this app is not connected to that cloud itself.
+     */
+    hasCloudAtom: Atom.make((get) =>
+      [...get(presentationsAtom)].some(
+        ([environmentId, { serverConfig }]) =>
+          serverConfig?.environment.capabilities.cloudThreads === true ||
+          (offersLinkedEnvironments(serverConfig) &&
+            AsyncResult.getOrElse(
+              get(peerLinks.names({ environmentId, input: {} })),
+              () => null,
+            )?.links.some((link) => link.cloudThreads === true) === true),
+      ),
+    ).pipe(Atom.withLabel("cloud:known")),
     cloudMoveAtom,
     /** Every environment's answer. Mounted by the app, so a menu has it when it opens. */
     cloudMovesAtom: Atom.make(

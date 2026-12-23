@@ -3837,6 +3837,8 @@
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
   "2aabcddd7a2b2a6b": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["limit"], " MB über T3 Connect. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ", ["directLimit"], " GB anzuhängen."],
   "41bbc658cf19dbe0": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["limit"], " MB für diese Verbindung. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ", ["directLimit"], " GB anzuhängen."],
+  "18eed577f5450afc": "Subagenten in der Cloud ausführen",
+  "033eda82e139dfa1": "Subagenten arbeiten auf deinen Cloud-Maschinen statt auf diesem Computer. Jeder beginnt mit deinem aktuellen Code, auch mit noch nicht committeten Änderungen, und seine Änderungen kommen hierher zurück.",
   "9ddfb6b3521edf14": "In die Cloud verschieben",
   "6908146eb86b8d87": "Laufende Prozesse und ignorierte Dateien wie node_modules und .env bleiben zurück.",
   "ad21c43bec138cbf": ["Der Thread konnte nicht nach ", ["machine"], " verschoben werden"],

@@ -1,6 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
+import {
+  CLOUD_SUBAGENTS_DESCRIPTION,
+  CLOUD_SUBAGENTS_LABEL,
+} from "@t3tools/client-runtime/state/cloudMove";
 import { NotificationSettings } from "./NotificationSettings";
 import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
@@ -12,6 +16,7 @@ import {
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { cloudMoves } from "../../state/cloudMove";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
@@ -2060,6 +2065,45 @@ function PromptSuggestionsRow() {
   );
 }
 
+function CloudSubagentsSection() {
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["subagentsInCloud"]);
+  const hasCloud = useAtomValue(cloudMoves.hasCloudAtom);
+  const gt = useGT();
+  const m = useMessages();
+  if (!hasCloud) return null;
+  return (
+    <SettingsSection title={gt`Subagents`}>
+      <SettingsRow
+        serverScoped
+        {...setting("subagents-in-cloud")}
+        settingKeys={["subagentsInCloud"]}
+        description={m(CLOUD_SUBAGENTS_DESCRIPTION)}
+        resetAction={
+          mixed || settings.subagentsInCloud !== DEFAULT_UNIFIED_SETTINGS.subagentsInCloud ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset run subagents in the cloud to default`}
+              onClick={() =>
+                updateSettings({ subagentsInCloud: DEFAULT_UNIFIED_SETTINGS.subagentsInCloud })
+              }
+            />
+          ) : null
+        }
+        control={
+          <ScopedSwitch
+            settingKeys={["subagentsInCloud"]}
+            checked={settings.subagentsInCloud}
+            onCheckedChange={(checked) => updateSettings({ subagentsInCloud: Boolean(checked) })}
+            aria-label={m(CLOUD_SUBAGENTS_LABEL)}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
+
 /** The Providers panel can render without a settings scope, as its tests do; this row needs one. */
 export function CompactIdleThreadsRow() {
   return useOptionalSettingsScope() === null ? null : <ScopedCompactIdleThreadsRow />;
@@ -2574,6 +2618,7 @@ export function ThreadsSettingsPanel() {
           />
         </AdvancedSettings>
       </SettingsSection>
+      <CloudSubagentsSection />
     </SettingsPageContainer>
   );
 }

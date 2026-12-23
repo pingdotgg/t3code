@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -33,6 +34,11 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
+import {
+  CLOUD_SUBAGENTS_DESCRIPTION,
+  CLOUD_SUBAGENTS_LABEL,
+} from "@t3tools/client-runtime/state/cloudMove";
+import { cloudMoves } from "../../state/cloudMove.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   readEnvironmentScope,
@@ -444,6 +450,7 @@ export function ServerSettingsScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
   const m = useMessages();
+  const hasCloud = useAtomValue(cloudMoves.hasCloudAtom);
   const environmentMenu = useSettingsEnvironmentMenu();
   const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
     useSettingsScopeFilter();
@@ -737,6 +744,13 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
+                {hasCloud
+                  ? toggle(
+                      "subagentsInCloud",
+                      m(CLOUD_SUBAGENTS_LABEL),
+                      m(CLOUD_SUBAGENTS_DESCRIPTION),
+                    )
+                  : null}
               </GroupedSection>
             )}
             <GroupedSection title={m(msg("Preview browser"))}>

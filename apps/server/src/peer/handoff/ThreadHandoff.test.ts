@@ -59,6 +59,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
+import * as PeerUpload from "../PeerUpload.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../PeerMcpClient.ts";
@@ -413,6 +414,7 @@ const makeLaptop = (
             ),
           );
     const layerHere = ThreadHandoff.layer.pipe(
+      Layer.provide(PeerUpload.layer),
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       Layer.provide(layerTaskFolders),

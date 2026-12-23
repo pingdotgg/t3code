@@ -3809,6 +3809,8 @@
   "5906e2d9c2a37c35": ["'", ["name"], "' excede o limite de anexo de ", ["size"], "."],
   "2aabcddd7a2b2a6b": ["'", ["name"], "' excede o limite de anexo de ", ["limit"], " MB pelo T3 Connect. Conecte-se por LAN ou Tailscale para anexar arquivos de até ", ["directLimit"], " GB."],
   "41bbc658cf19dbe0": ["'", ["name"], "' excede o limite de anexo de ", ["limit"], " MB nesta conexão. Conecte-se por LAN ou Tailscale para anexar arquivos de até ", ["directLimit"], " GB."],
+  "18eed577f5450afc": "Executar subagentes na nuvem",
+  "033eda82e139dfa1": "Os subagentes trabalham nas suas máquinas na nuvem em vez de neste computador. Cada um começa com o seu código atual, incluindo edições sem commit, e as alterações dele voltam para cá.",
   "9ddfb6b3521edf14": "Mover para a nuvem",
   "6908146eb86b8d87": "Processos em execução e arquivos ignorados, como node_modules e .env, não são movidos.",
   "ad21c43bec138cbf": ["Não foi possível mover a thread para ", ["machine"]],

@@ -48,7 +48,9 @@ import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as CloudWork from "../peer/CloudWork.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerUpload from "../peer/PeerUpload.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -295,7 +297,11 @@ const layerPeerCore = Layer.mergeAll(PeerLinks.layer, HandoffGit.layer).pipe(
 
 const layerPeerClients = PeerMcpClient.layer.pipe(Layer.provideMerge(layerPeerCore));
 
-const layerPeerForwarding = PeerForwarding.layer.pipe(Layer.provideMerge(layerPeerClients));
+const layerPeerForwarding = CloudWork.layer.pipe(
+  Layer.provideMerge(PeerUpload.layer),
+  Layer.provideMerge(PeerForwarding.layer),
+  Layer.provideMerge(layerPeerClients),
+);
 
 const layerPeersAndHandoff = Layer.mergeAll(
   PeerLinkRequests.layer,

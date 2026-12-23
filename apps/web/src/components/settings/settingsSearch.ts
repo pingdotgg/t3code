@@ -1,3 +1,4 @@
+import { CLOUD_SUBAGENTS_LABEL } from "@t3tools/client-runtime/state/cloudMove";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -1156,6 +1157,13 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "project-defaults",
     searchTerms: [msg("generated thread titles source control content default provider")],
+  },
+  {
+    id: "subagents-in-cloud",
+    title: CLOUD_SUBAGENTS_LABEL,
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("sub-agents delegate tasks remote machine t3 cloud offload parallel")],
   },
   {
     id: "prompt-suggestions",

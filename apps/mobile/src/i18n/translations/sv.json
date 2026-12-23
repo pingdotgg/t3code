@@ -3803,6 +3803,8 @@
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
   "2aabcddd7a2b2a6b": ["”", ["name"], "” överskrider gränsen på ", ["limit"], " MB för bilagor via T3 Connect. Anslut via LAN eller Tailscale för att bifoga filer på upp till ", ["directLimit"], " GB."],
   "41bbc658cf19dbe0": ["”", ["name"], "” överskrider gränsen på ", ["limit"], " MB för bilagor på den här anslutningen. Anslut via LAN eller Tailscale för att bifoga filer på upp till ", ["directLimit"], " GB."],
+  "18eed577f5450afc": "Kör subagenter i molnet",
+  "033eda82e139dfa1": "Subagenter arbetar på dina molnmaskiner i stället för på den här datorn. Var och en börjar från din nuvarande kod, även ändringar du inte har committat, och dess ändringar kommer tillbaka hit.",
   "9ddfb6b3521edf14": "Flytta till molnet",
   "6908146eb86b8d87": "Processer som körs och ignorerade filer, som node_modules och .env, följer inte med.",
   "ad21c43bec138cbf": ["Det gick inte att flytta tråden till ", ["machine"]],

@@ -4098,6 +4098,8 @@
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
   "2aabcddd7a2b2a6b": ["'", ["name"], "' przekracza limit załącznika ", ["limit"], " MB przez T3 Connect. Połącz się przez LAN lub Tailscale, aby załączać pliki do ", ["directLimit"], " GB."],
   "41bbc658cf19dbe0": ["'", ["name"], "' przekracza limit załącznika ", ["limit"], " MB dla tego połączenia. Połącz się przez LAN lub Tailscale, aby załączać pliki do ", ["directLimit"], " GB."],
+  "18eed577f5450afc": "Uruchamiaj podagentów w chmurze",
+  "033eda82e139dfa1": "Podagenci pracują na Twoich maszynach w chmurze zamiast na tym komputerze. Każdy zaczyna od Twojego bieżącego kodu, łącznie z niezatwierdzonymi zmianami, a jego zmiany wracają tutaj.",
   "9ddfb6b3521edf14": "Przenieś do chmury",
   "6908146eb86b8d87": "Uruchomione procesy i ignorowane pliki, takie jak node_modules i .env, nie są przenoszone.",
   "ad21c43bec138cbf": ["Nie udało się przenieść wątku na ", ["machine"]],

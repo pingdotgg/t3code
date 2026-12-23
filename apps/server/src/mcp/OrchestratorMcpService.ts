@@ -3342,6 +3342,24 @@ const make = Effect.gen(function* () {
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (
+        input.target?.environmentId === undefined &&
+        input.target?.projectId === undefined &&
+        (yield* serverSettings.getSettings.pipe(
+          Effect.map((settings) => settings.subagentsInCloud),
+          Effect.orElseSucceed(() => false),
+        ))
+      ) {
+        const inCloud = yield* remoteDelegation.delegateToCloud(scope, {
+          ...input,
+          ...(title === undefined ? {} : { title }),
+        });
+        if (inCloud !== undefined) {
+          return yield* input.mode === "wait"
+            ? awaitTask(scope, inCloud.taskId, inCloud.taskId, input.timeoutMs)
+            : readTask(scope, inCloud.taskId, false, true);
+        }
+      }
+      if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
       ) {

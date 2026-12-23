@@ -3792,6 +3792,8 @@
   "5906e2d9c2a37c35": ["'", ["name"], "' exceeds the ", ["size"], " attachment limit."],
   "2aabcddd7a2b2a6b": ["'", ["name"], "' exceeds the ", ["limit"], " MB attachment limit over T3 Connect. Connect over LAN or Tailscale to attach files up to ", ["directLimit"], " GB."],
   "41bbc658cf19dbe0": ["'", ["name"], "' exceeds the ", ["limit"], " MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ", ["directLimit"], " GB."],
+  "18eed577f5450afc": "Run subagents in the cloud",
+  "033eda82e139dfa1": "Subagents work on your cloud machines instead of this computer. Each starts from your current code, including edits you have not committed, and its changes come back here.",
   "9ddfb6b3521edf14": "Move to cloud",
   "6908146eb86b8d87": "Running processes and ignored files, such as node_modules and .env, stay behind.",
   "ad21c43bec138cbf": ["Could not move the thread to ", ["machine"]],

@@ -1,6 +1,11 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
+import {
+  CLOUD_SUBAGENTS_DESCRIPTION,
+  CLOUD_SUBAGENTS_LABEL,
+} from "@t3tools/client-runtime/state/cloudMove";
+import { useHasCloud } from "../../state/cloudMove";
 import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -205,6 +210,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const hasCloud = useHasCloud();
   const projectSelected = selectedProjectKey !== null;
   const targets = resolveMobileSettingsTargets(
     selectedTargets,
@@ -425,6 +431,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       disabled={disabledFor("promptSuggestionsEnabled")}
                       onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
                     />
+                    {hasCloud ? (
+                      <View className="border-t border-border-subtle">
+                        <SettingsSwitchRow
+                          icon="cloud"
+                          label={m(CLOUD_SUBAGENTS_LABEL)}
+                          subtitle={managedSubtitle(
+                            "subagentsInCloud",
+                            m(CLOUD_SUBAGENTS_DESCRIPTION),
+                          )}
+                          value={uniform("subagentsInCloud")}
+                          disabled={disabledFor("subagentsInCloud")}
+                          onValueChange={(value) => write({ subagentsInCloud: value })}
+                        />
+                      </View>
+                    ) : null}
                   </SettingsSection>
                 )}
                 <SettingsSection title={gt`Preview browser`}>

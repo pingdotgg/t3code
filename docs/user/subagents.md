@@ -19,3 +19,12 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 - **Permissions**: A delegated subagent can never exceed its parent thread's [permission mode](./permission-modes.md).
 - **PR watching**: Subagents cannot watch pull requests—the parent thread watches PRs instead.
 - **Linked machines**: Delegating to a linked machine runs a regular thread on that host and wakes the parent when done; you can watch it live (read-only) without pairing directly ([Read a linked machine's threads](./remote-access.md#read-a-linked-machines-threads)).
+
+## Run subagents in the cloud
+
+With a T3 cloud environment linked to this computer, turn on **Settings → Threads → Run subagents in the cloud**. Subagents then work on your cloud machines, so this computer stays free.
+
+- Each one starts from your code as it is now, including commits you have not pushed and edits you have not committed. Ignored files such as `node_modules` and `.env` stay here.
+- When a subagent changes files, the main agent brings those changes back into your checkout. Nothing is pushed.
+- If the cloud cannot take a task, the subagent runs on this computer instead.
+- The project needs a Git remote that the cloud can reach.

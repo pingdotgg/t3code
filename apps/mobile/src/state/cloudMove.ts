@@ -27,6 +27,8 @@ const cloudMoves = createCloudMoves({
 
 const NO_CLOUD_ATOM = Atom.make<CloudMove | null>(null);
 
+export const useHasCloud = (): boolean => useAtomValue(cloudMoves.hasCloudAtom);
+
 /** Whether the user has a cloud that threads of `environmentId` can move to. */
 export function useCanMoveToCloud(environmentId: EnvironmentId | null): boolean {
   return useAtomValue(
