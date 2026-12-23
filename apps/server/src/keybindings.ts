@@ -773,10 +773,14 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* syncDefaultKeybindingsOnStartup;
-      yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
-      const initialState = yield* loadConfigStateFromCacheOrDisk;
+      const initialState = yield* reloadConfigState;
       yield* Ref.set(lastEmittedStateRef, initialState);
+      // Its synced file writes can take tens of milliseconds; clients get what it adds as a change.
+      yield* syncDefaultKeybindingsOnStartup.pipe(
+        Effect.andThen(revalidateAndEmit),
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(watcherScope),
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);
