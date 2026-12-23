@@ -471,13 +471,17 @@ describe("AgentScope service", () => {
   );
 
   it.effect.each([
-    { broken: "systemd refuses scopes", refused: true, reason: SCOPE_REFUSED },
+    {
+      broken: "systemd refuses scopes",
+      refused: true,
+      logs: { reason: "systemd refused the scope", exitCode: 1, cause: SCOPE_REFUSED },
+    },
     {
       broken: "a nearly full runtime directory refuses only some",
       refused: false,
-      reason: "/run/user/1 is almost full",
+      logs: { reason: "XDG_RUNTIME_DIR is almost full" },
     },
-  ])("launches without a scope only while $broken", ({ refused, reason }) => {
+  ])("launches without a scope only while $broken", ({ refused, logs }) => {
     const logged: Array<unknown> = [];
     return withFakeSystemd(({ scope, units, calls, failingVerbs, runtimeDir, stateDir }) =>
       Effect.gen(function* () {
@@ -496,7 +500,10 @@ describe("AgentScope service", () => {
         // The slice the agent itself would have used, which can fail on its own.
         const check = calls.findLast(([, verb]) => verb === "--scope")!;
         expect(sliceOf({ args: check })).toBe(ownedAgentSlice(stateDir));
-        expect(JSON.stringify(logged)).toContain(reason);
+        expect(logged).toContainEqual([
+          expect.any(String),
+          { name: "t", threadId: "a", ...logs },
+        ]);
         // Nothing may still answer for the thread's earlier, scoped agent.
         expect(yield* scope.oomKilled("a")).toBe(false);
         expect(yield* scope.kill("a")).toBe(false);
