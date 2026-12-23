@@ -2405,7 +2405,7 @@
   "b2411fafaa51b406": ["L’app ", ["server"], " a quitté sa page et a été arrêtée"],
   "6daa393b3e71011c": ["Impossible de charger l’app ", ["server"]],
   "65bfb9f711962a92": ["Vérifier ", ["tool"]],
-  "abd698dca39cb2de": "Si vous autorisez les répétitions, cette carte pourra renvoyer exactement la même demande jusqu’au rechargement de l’application.",
+  "0199a1e4556d1c29": "Si vous autorisez les répétitions, cette carte pourra réexécuter cet outil avec n’importe quels arguments jusqu’au rechargement de l’application.",
   "a50f9d3f970dd4f7": "Cette app ne peut pas être affichée.",
   "247271111f0b1553": ["Se connecter à ", ["server"]],
   "73d44d409110de05": "Impossible de poursuivre la connexion. Réessayez.",

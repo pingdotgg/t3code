@@ -454,16 +454,13 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
   const ctx = use(TimelineRowCtx);
   const { awaitingUser } = use(TimelineRowActivityCtx);
 
-  const conversationThreadId = ctx.threadRef?.threadId ?? row.sourceThreadId;
-
   return (
     <div className="min-w-0 px-1">
       <McpAppFrame
-        // The list keeps an inherited row mounted between a thread and its fork; approvals must not carry over.
-        key={`${conversationThreadId}:${row.mcpApp.attachmentId}`}
+        key={row.mcpApp.attachmentId}
         environmentId={ctx.activeThreadEnvironmentId}
         threadId={row.sourceThreadId}
-        conversationThreadId={conversationThreadId}
+        conversationThreadId={ctx.threadRef?.threadId ?? row.sourceThreadId}
         itemId={row.itemId}
         revision={row.revision}
         app={row.mcpApp}

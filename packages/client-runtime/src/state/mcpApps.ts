@@ -45,19 +45,23 @@ export type McpAppToolReview = {
   readonly allowed: { readonly title: string; readonly revoke: () => void } | undefined;
 };
 
-type ToolDecision = "confirmed" | "reused" | "declined";
+type ToolDecision = "confirmed" | "reused" | "declined" | "replaced";
+
+type Grant = { readonly name: string; readonly title: string };
+
+const sameTool = (left: Grant, right: Grant) =>
+  left.name === right.name && left.title === right.title;
 
 export function createToolReviews() {
-  // Retain one exact request per card, up to 16 MiB of arguments at the bridge's 256 KiB limit.
   const MAX_APPROVED_CARDS = 64;
-  const grants = new Map<string, { title: string; key: string }>();
+  const grants = new Map<string, Grant>();
   const listeners = new Set<(card: string) => void>();
   const refresh = (card: string) => {
     for (const listener of listeners) listener(card);
   };
-  const remember = (card: string, title: string, key: string) => {
+  const remember = (card: string, grant: Grant) => {
     grants.delete(card);
-    grants.set(card, { title, key });
+    grants.set(card, grant);
     if (grants.size > MAX_APPROVED_CARDS) {
       const oldest = grants.keys().next().value;
       if (oldest !== undefined) {
@@ -68,19 +72,19 @@ export function createToolReviews() {
     refresh(card);
   };
   return (readCard: () => Card, display: (review: McpAppToolReview | null) => void) => {
-    const card = cardKey(readCard());
-    const pending = new Map<
-      ToolRequest,
-      { key: string; resolve: (decision: ToolDecision) => void }
-    >();
+    let card = cardKey(readCard());
+    const pending = new Map<ToolRequest, (decision: ToolDecision) => void>();
+    const settle = (request: ToolRequest, decision: ToolDecision) => {
+      const resolve = pending.get(request);
+      pending.delete(request);
+      resolve?.(decision);
+    };
     const publish = (changed = card) => {
       if (changed !== card) return;
       const grant = grants.get(card);
-      if (grant && cardKey(readCard()) === card) {
-        for (const [request, entry] of pending) {
-          if (entry.key !== grant.key) continue;
-          pending.delete(request);
-          entry.resolve("reused");
+      if (grant) {
+        for (const request of pending.keys()) {
+          if (sameTool(request, grant)) settle(request, "reused");
         }
       }
       const request = pending.keys().next().value;
@@ -97,6 +101,13 @@ export function createToolReviews() {
         },
       });
     };
+    // A mounted card can move between a thread and its fork, which hold separate approvals.
+    const syncCard = () => {
+      const next = cardKey(readCard());
+      if (next === card) return;
+      card = next;
+      publish();
+    };
     listeners.add(publish);
     if (grants.has(card)) publish();
 
@@ -105,23 +116,29 @@ export function createToolReviews() {
       title: string,
       args: Record<string, unknown>,
     ): Promise<ToolDecision> => {
-      if (cardKey(readCard()) !== card) return Promise.resolve("declined");
-      const key = JSON.stringify([name, title, args]);
-      if (grants.get(card)?.key === key) return Promise.resolve("reused");
+      syncCard();
+      const grant = grants.get(card);
+      if (grant && sameTool(grant, { name, title })) return Promise.resolve("reused");
       return new Promise((resolve) => {
         const request: ToolRequest = {
           name,
           title,
           args,
           respond(choice) {
-            if (!pending.delete(request)) return;
-            const approved = choice !== "deny" && cardKey(readCard()) === card;
-            resolve(approved ? "confirmed" : "declined");
-            if (approved && choice === "repeat") remember(card, title, key);
+            if (!pending.has(request)) return;
+            syncCard();
+            settle(request, choice === "deny" ? "declined" : "confirmed");
+            if (choice === "repeat") remember(card, { name, title });
             else publish();
           },
         };
-        pending.set(request, { key, resolve });
+        // Waiting calls hold the host's request slots. Keep the one on screen, which may be
+        // open for review, and only the newest call to each tool behind it.
+        const [, ...waiting] = pending.keys();
+        for (const older of waiting) {
+          if (sameTool(older, request)) settle(older, "replaced");
+        }
+        pending.set(request, resolve);
         if (pending.size === 1) publish();
       });
     };
@@ -141,15 +158,17 @@ export function createToolReviews() {
           const decision = await review(name, title, args);
           if (decision === "confirmed") return call;
           if (decision === "reused") return { ...call, repeatApprovalTitle: title };
+          if (decision === "replaced")
+            throw new McpAppHostRefusal({ message: "Replaced by a newer request." });
         } else if (await confirm()) {
           return call;
         }
         throw new McpAppHostRefusal({ message: "Declined by the user." });
       },
+      syncCard,
       dispose() {
         if (!listeners.delete(publish)) return;
-        for (const entry of pending.values()) entry.resolve("declined");
-        pending.clear();
+        for (const request of pending.keys()) settle(request, "declined");
         display(null);
       },
     };

@@ -2405,7 +2405,7 @@
   "b2411fafaa51b406": ["The ", ["server"], " app left its page and was stopped"],
   "6daa393b3e71011c": ["Unable to load the ", ["server"], " app"],
   "65bfb9f711962a92": ["Review ", ["tool"]],
-  "abd698dca39cb2de": "If you allow repeats, this card can resend this exact request until you reload.",
+  "0199a1e4556d1c29": "If you allow repeats, this card can run this tool again with any arguments until you reload.",
   "a50f9d3f970dd4f7": "This app cannot be shown.",
   "247271111f0b1553": ["Sign in to ", ["server"]],
   "73d44d409110de05": "The sign-in couldn't continue. Try again.",

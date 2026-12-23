@@ -2405,7 +2405,7 @@
   "b2411fafaa51b406": ["Appen ", ["server"], " lämnade sin sida och stoppades"],
   "6daa393b3e71011c": ["Kunde inte läsa in appen ", ["server"]],
   "65bfb9f711962a92": ["Granska ", ["tool"]],
-  "abd698dca39cb2de": "Om du tillåter upprepningar kan det här kortet skicka exakt samma begäran igen tills du laddar om.",
+  "0199a1e4556d1c29": "Om du tillåter upprepningar kan det här kortet köra verktyget igen med valfria argument tills du laddar om.",
   "a50f9d3f970dd4f7": "Appen kan inte visas.",
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "73d44d409110de05": "Inloggningen kunde inte fortsätta. Försök igen.",

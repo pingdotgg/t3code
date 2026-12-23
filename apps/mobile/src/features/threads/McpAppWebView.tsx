@@ -715,7 +715,7 @@ export function ThreadMcpApp(props: {
             };
             Dialog.alert(
               m(msg`Allow ${{ server: app.server }} to run ${{ tool: request.name }}?`),
-              `${m(msg("If you allow repeats, this card can resend this exact request until you reload."))}\n\n${JSON.stringify(request.args, null, 2)}`,
+              `${m(msg("If you allow repeats, this card can run this tool again with any arguments until you reload."))}\n\n${JSON.stringify(request.args, null, 2)}`,
               [
                 { text: m(msg("Cancel")), style: "cancel", onPress: () => respond("deny") },
                 { text: m(msg("Allow repeats")), onPress: () => respond("repeat") },

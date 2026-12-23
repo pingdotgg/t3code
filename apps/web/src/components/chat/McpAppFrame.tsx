@@ -151,7 +151,7 @@ function ToolReview({
                 <AlertDialogDescription>
                   {m(
                     msg(
-                      "If you allow repeats, this card can resend this exact request until you reload.",
+                      "If you allow repeats, this card can run this tool again with any arguments until you reload.",
                     ),
                   )}
                 </AlertDialogDescription>
@@ -290,6 +290,7 @@ export function McpAppFrame(props: {
     toolDefinition,
   }));
   const hostRef = useRef<McpAppHost | null>(null);
+  const reviewsRef = useRef<ReturnType<typeof mcpAppEnvironment.attachToolReviews> | null>(null);
 
   const [stepAsideFor, setStepAsideFor] = useState(props.awaitingUser);
   if (stepAsideFor !== props.awaitingUser) {
@@ -374,6 +375,7 @@ export function McpAppFrame(props: {
       }
     };
     const reviews = mcpAppEnvironment.attachToolReviews(() => readLive().props, setReview);
+    reviewsRef.current = reviews;
     const documentLink = attachMcpAppDocumentLink(
       frame,
       appDocument.proof,
@@ -530,6 +532,7 @@ export function McpAppFrame(props: {
     return () => {
       hostRef.current = null;
       frameRef.current = null;
+      reviewsRef.current = null;
       reviews.dispose();
       void host.teardown();
       host.dispose();
@@ -542,6 +545,12 @@ export function McpAppFrame(props: {
     hostRef.current?.updateHostContext();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
   }, [theme, width, displayMode, toolDefinition, review]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the frame stays mounted between a thread and its fork, whose approvals live outside React
+  useEffect(() => {
+    reviewsRef.current?.syncCard();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The card reads the conversation itself.
+  }, [props.conversationThreadId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the current tool call to the MCP app host, again for each new iframe document
   useEffect(() => {

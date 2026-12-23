@@ -282,6 +282,14 @@ export function McpAppFrame(props: {
   const userActive = useRef(false);
   // Teardown completions check this so a replaced document's late callback is ignored.
   const currentHost = useRef<{ readonly id: string; readonly host: McpAppHost } | null>(null);
+  const currentReviews = useRef<ReturnType<typeof mcpAppEnvironment.attachToolReviews> | null>(
+    null,
+  );
+  // The card stays mounted between a thread and its fork, whose approvals are separate.
+  useEffect(() => {
+    currentReviews.current?.syncCard();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The card reads the conversation itself.
+  }, [props.conversationThreadId]);
 
   // Each keyed WebView owns its document host; per-render values are read through `latest`.
   const attach = (post: PostToPage) => {
@@ -336,6 +344,7 @@ export function McpAppFrame(props: {
       };
     };
     const reviews = mcpAppEnvironment.attachToolReviews(() => latest.current.props, setReview);
+    currentReviews.current = reviews;
     const documentHost: McpAppHost = makeMcpAppHost({
       app,
       hostVersion: hostVersion(),
@@ -536,6 +545,7 @@ export function McpAppFrame(props: {
     currentHost.current = { id: documentIdentity.id, host: documentHost };
     return () => {
       if (currentHost.current?.host === documentHost) currentHost.current = null;
+      if (currentReviews.current === reviews) currentReviews.current = null;
       reviews.dispose();
       // An unmount cannot wait: the request goes out before the view does.
       void documentHost.teardown();
@@ -684,7 +694,7 @@ export function McpAppFrame(props: {
                 reviewing.current = true;
                 const choice = await showAlert(
                   m(msg`Allow ${{ server: app.server }} to run ${{ tool: request.name }}?`),
-                  `${m(msg("If you allow repeats, this card can resend this exact request until you reload."))}\n\n${JSON.stringify(request.args, null, 2)}`,
+                  `${m(msg("If you allow repeats, this card can run this tool again with any arguments until you reload."))}\n\n${JSON.stringify(request.args, null, 2)}`,
                   [
                     { title: m(msg("Cancel")), style: "cancel" },
                     { title: m(msg("Allow repeats")) },

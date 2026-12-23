@@ -2415,7 +2415,7 @@
   "b2411fafaa51b406": ["The ", ["server"], " app left its page and was stopped"],
   "6daa393b3e71011c": ["Unable to load the ", ["server"], " app"],
   "65bfb9f711962a92": ["Sprawdź ", ["tool"]],
-  "abd698dca39cb2de": "Jeśli zezwolisz na powtórzenia, ta karta będzie mogła ponawiać dokładnie to samo żądanie do czasu ponownego załadowania aplikacji.",
+  "0199a1e4556d1c29": "Jeśli zezwolisz na powtórzenia, ta karta będzie mogła ponownie uruchamiać to narzędzie z dowolnymi argumentami do czasu ponownego załadowania aplikacji.",
   "a50f9d3f970dd4f7": "Tej aplikacji nie można wyświetlić.",
   "247271111f0b1553": ["Zaloguj się do ", ["server"]],
   "73d44d409110de05": "Nie udało się kontynuować logowania. Spróbuj ponownie.",

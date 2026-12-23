@@ -2405,7 +2405,7 @@
   "b2411fafaa51b406": ["La app ", ["server"], " salió de su página y se detuvo"],
   "6daa393b3e71011c": ["No se pudo cargar la app ", ["server"]],
   "65bfb9f711962a92": ["Revisar ", ["tool"]],
-  "abd698dca39cb2de": "Si permites repeticiones, esta tarjeta podrá volver a enviar esta misma solicitud hasta que recargues la aplicación.",
+  "0199a1e4556d1c29": "Si permites repeticiones, esta tarjeta podrá volver a ejecutar esta herramienta con cualquier argumento hasta que recargues la aplicación.",
   "a50f9d3f970dd4f7": "No se puede mostrar esta app.",
   "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
   "73d44d409110de05": "No se pudo continuar con el inicio de sesión. Vuelve a intentarlo.",
