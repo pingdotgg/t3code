@@ -643,6 +643,16 @@ describe("AgentScope service", () => {
               });
               failingVerbs.delete("show");
 
+              failingVerbs.add("--scope");
+              const probeFailed = yield* scope.wrap({
+                command: "agent",
+                args: [],
+                name: "codex",
+                shared: true,
+              });
+              expect(probeFailed.args).not.toContain("--property=ManagedOOMPreference=avoid");
+              failingVerbs.delete("--scope");
+
               const recovered = yield* scope.wrap({
                 command: "agent",
                 args: [],
@@ -660,7 +670,7 @@ describe("AgentScope service", () => {
               expect(repeated.args).toContain("--property=ManagedOOMPreference=avoid");
               expect(
                 calls.filter((args) => args.includes("--property=ManagedOOMPreference=avoid")),
-              ).toHaveLength(1);
+              ).toHaveLength(2);
             }),
           startup,
         );

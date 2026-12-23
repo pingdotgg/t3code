@@ -284,14 +284,17 @@ export const make = Effect.gen(function* () {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
-      // Probe ManagedOOMPreference lazily on the first safe check so masking uresourced
-      // mid-run or recovering from a transient systemctl error enables it without a restart.
-      const probeManagedOomPreference = yield* Effect.cached(
-        probe([...SCOPE_OPTIONS, "--property=ManagedOOMPreference=avoid"]),
-      );
+      // Only a passed probe is kept, so masking uresourced mid-run or recovering from a
+      // systemd timeout enables the preference without a restart.
+      let managedOomPreferenceWorks = false;
       const canSetManagedOomPreference = Effect.fn("agentScope.canSetManagedOomPreference")(
         function* () {
-          return (yield* canAvoidOomd(systemctl)) && (yield* probeManagedOomPreference);
+          if (!(yield* canAvoidOomd(systemctl))) return false;
+          managedOomPreferenceWorks ||= yield* probe([
+            ...SCOPE_OPTIONS,
+            "--property=ManagedOOMPreference=avoid",
+          ]);
+          return managedOomPreferenceWorks;
         },
       );
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
