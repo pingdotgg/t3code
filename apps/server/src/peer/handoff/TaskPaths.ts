@@ -35,6 +35,8 @@ export interface NamedFile {
   readonly path: string;
   /** Every way to write the path. */
   readonly names: ReadonlyArray<string>;
+  /** The files that may go along, `to` relative to a folder's own path, "" for a file. */
+  readonly holds: ReadonlyArray<{ readonly from: string; readonly to: string }>;
 }
 
 /** `text` with the paths of `files` leading to where `placeOf` has them. */
@@ -62,8 +64,7 @@ export const filesNamedIn = Effect.fn("TaskPaths.filesNamedIn")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
-  let bytes = 0;
-  let entries = 0;
+  const sizes = new Map<string, number>();
 
   const isIn = (folder: string, file: string) => file === folder || file.startsWith(`${folder}/`);
   const mayLeave = (file: string) => {
@@ -82,61 +83,74 @@ export const filesNamedIn = Effect.fn("TaskPaths.filesNamedIn")(function* (
     }
   });
 
-  /** The briefs in a file or folder that can go along, undefined when it cannot. */
-  const briefsIn = Effect.fnUntraced(function* (file: string) {
+  /** The files in a file or folder that can go along and the briefs among them, else undefined. */
+  const read = Effect.fnUntraced(function* (file: string) {
     if (!mayLeave(file)) return undefined;
     const real = yield* fileSystem.realPath(file);
     if (!mayLeave(real) || (yield* isInCheckout(real))) return undefined;
+    const holds: Array<NamedFile["holds"][number]> = [];
     const briefs: Array<string> = [];
-    const pending = [real];
-    let holdsFile = false;
-    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-      const info = yield* fileSystem.lstat(next);
-      entries += 1;
+    const pending = [""];
+    for (let to = pending.pop(); to !== undefined; to = pending.pop()) {
+      const from = path.join(real, to);
+      const info = yield* fileSystem.lstat(from);
+      sizes.set(from, info.type === "File" ? Number(info.size) : 0);
       if (info.type === "Directory") {
-        const names = (yield* fileSystem.readDirectory(next)).filter(
+        const names = (yield* fileSystem.readDirectory(from)).filter(
           (name) => name !== ".DS_Store",
         );
-        if (entries + pending.length + names.length > MAX_ENTRIES) return undefined;
-        if (names.some((name) => name.startsWith("."))) return undefined;
-        pending.push(...names.map((name) => path.join(next!, name)));
-        continue;
+        if (names.length > MAX_ENTRIES || names.some((name) => name.startsWith("."))) {
+          return undefined;
+        }
+        pending.push(...names.map((name) => path.join(to!, name)));
+      } else if (info.type !== "File") {
+        return undefined;
+      } else {
+        holds.push({ from, to });
+        if (Number(info.size) <= MAX_BRIEF_BYTES && (to === "" || /\.(?:md|txt)$/i.test(to))) {
+          const text = yield* fileSystem.readFileString(from);
+          if (!text.includes("\0")) briefs.push(text);
+        }
       }
-      bytes += Number(info.size);
-      if (info.type !== "File" || entries > MAX_ENTRIES || bytes > MAX_BYTES) return undefined;
-      holdsFile = true;
-      if (Number(info.size) <= MAX_BRIEF_BYTES && (next === real || /\.(?:md|txt)$/i.test(next))) {
-        const text = yield* fileSystem.readFileString(next);
-        if (!text.includes("\0")) briefs.push(text);
-      }
+      const bytes = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+      if (sizes.size > MAX_ENTRIES || bytes > MAX_BYTES) return undefined;
     }
-    return holdsFile ? briefs : undefined;
+    return holds.length === 0 ? undefined : { holds, briefs };
   });
 
-  const files: Array<NamedFile> = [];
+  const files = new Map<string, NamedFile>();
   const texts = [task];
   // Briefs join `texts` while this runs.
   for (const text of texts) {
-    for (const [written] of text.matchAll(LOCAL_PATHS)) {
+    for (const match of text.matchAll(LOCAL_PATHS)) {
+      const [written] = match;
+      // A quoted path that goes on after a space.
+      if (
+        /["'`]/.test(text.charAt(match.index - 1)) &&
+        /\s/.test(text.charAt(match.index + written.length))
+      ) {
+        return undefined;
+      }
       const file = written
         .replace(/[.:!?*]+$/, "")
         .replace(/:\d+(?:[:-]\d+)?$/, "")
         .replace(/\/+$/, "")
         .replace(/^~(?=\/)/, home);
-      if (checkout !== undefined && isIn(checkout, file)) continue;
-      if (files.some((known) => isIn(known.path, file))) continue;
-      const briefs = yield* briefsIn(file).pipe(Effect.orElseSucceed(() => undefined));
-      if (briefs === undefined) return undefined;
-      files.push({
+      if (files.has(file) || (checkout !== undefined && isIn(checkout, file))) continue;
+      const found = yield* read(file).pipe(Effect.orElseSucceed(() => undefined));
+      if (found === undefined) return undefined;
+      files.set(file, {
         path: file,
         names: [file, ...(isIn(home, file) ? [`~${file.slice(home.length)}`] : [])],
+        holds: found.holds,
       });
-      texts.push(...briefs);
+      texts.push(...found.briefs);
     }
   }
+  const named = [...files.values()];
   return {
-    // A file can be named before the folder it lies in.
-    files: files.filter((file) => !files.some((o) => o !== file && isIn(o.path, file.path))),
+    // One in a named folder goes along with that.
+    files: named.filter((file) => !named.some((o) => o !== file && isIn(o.path, file.path))),
     said: texts.join("\n\n"),
   };
 });

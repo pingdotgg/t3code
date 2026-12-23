@@ -130,10 +130,12 @@ interface PlacedRun {
   readonly copyOf?: DelegatedWork.CopiedCheckout | undefined;
 }
 
-/** A task Auto started there. `placement` tells its agent, who knows only this machine, what went along. */
-interface PlacedTask {
-  readonly taskId: NodeId;
-  readonly placement?: string;
+interface PreparedCheckout {
+  readonly branch: ReturnType<typeof DelegatedWork.delegatedBranch>;
+  readonly worktreePath: string;
+  readonly commit: string;
+  /** Where the files sent along lie. */
+  readonly filesPath: string | undefined;
 }
 
 type LaunchInput = Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>;
@@ -177,7 +179,7 @@ export class RemoteDelegation extends Context.Service<
       scope: ThreadScope,
       input: OrchestratorMcpDelegateTaskInput,
       run: PlacedRun,
-    ) => Effect.Effect<PlacedTask | null, OrchestratorMcpFailure>;
+    ) => Effect.Effect<{ readonly taskId: NodeId } | null, OrchestratorMcpFailure>;
     /**
      * Launches a top-level thread on the least busy linked machine when Auto is on, or returns
      * null, with nothing started, when it should start here.
@@ -461,7 +463,7 @@ const make = Effect.gen(function* () {
           branch: DelegatedWork.delegatedBranch(workId),
           worktreePath,
           commit: bundle.tip,
-          filesPath: filesPath ?? "",
+          filesPath,
         };
   });
 
@@ -607,6 +609,7 @@ const make = Effect.gen(function* () {
     placed?: PlacedRun & {
       readonly projectId: ProjectId;
       readonly files: ReadonlyArray<NamedFile>;
+      readonly checkout?: PreparedCheckout | undefined;
     },
   ) {
     const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
@@ -683,7 +686,8 @@ const make = Effect.gen(function* () {
     // Another project there may hold another repository, which the commit here is not part of.
     const checkout =
       input.isolation === "worktree" && target.projectId === undefined
-        ? yield* prepareCheckout(
+        ? (placed?.checkout ??
+          (yield* prepareCheckout(
             scope,
             target.environmentId,
             projectId,
@@ -691,7 +695,7 @@ const make = Effect.gen(function* () {
             workId,
             placed?.copyOf,
             placed?.files ?? [],
-          )
+          )))
         : undefined;
     if (placed !== undefined && checkout === undefined) {
       return yield* new OrchestratorMcpFailure({
@@ -827,11 +831,23 @@ const make = Effect.gen(function* () {
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
+    const label = link?.label ?? target.environmentId;
     const remoteChild: OrchestrationV2RemoteTaskChild = {
       environmentId: target.environmentId,
       threadId: launched.threadId,
-      label: link?.label ?? target.environmentId,
+      label,
       title,
+      ...(checkout === undefined
+        ? {}
+        : {
+            placement: `It runs on ${label}, in a checkout of your commit ${checkout.commit.slice(0, 7)}, which went along with all unpushed ones${
+              copyOf === undefined ? "" : " and your uncommitted edits"
+            }. It needs no patch.${
+              files.length === 0
+                ? ""
+                : " The files its task names went along as copies: what it changes in them stays there."
+            }`,
+          }),
       // A copy's changes are the parent's own uncommitted ones.
       ...(checkout === undefined || copyOf !== undefined ? {} : { returnBranch: checkout.branch }),
       ...(launched.runId === null ? {} : { runId: launched.runId }),
@@ -904,7 +920,7 @@ const make = Effect.gen(function* () {
       });
     }
     yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
-    return { taskId, label: remoteChild.label };
+    return { taskId };
   }, Effect.uninterruptible);
 
   const accepted: RemoteDelegation["Service"]["accepted"] = Effect.fn("RemoteDelegation.accepted")(
@@ -927,7 +943,7 @@ const make = Effect.gen(function* () {
           const before = yield* accepted(scope, input.clientRequestId);
           if (before !== null) return before;
           const prepared = yield* prepareLaunch(scope, input, key);
-          const { taskId } = yield* launchPrepared(scope, input, key, prepared).pipe(
+          return yield* launchPrepared(scope, input, key, prepared).pipe(
             Effect.tapError((error) =>
               prepared.checkout === undefined || mayHaveLaunched(error)
                 ? Effect.void
@@ -939,7 +955,6 @@ const make = Effect.gen(function* () {
                   ),
             ),
           );
-          return { taskId };
         }),
       );
     },
@@ -972,7 +987,8 @@ const make = Effect.gen(function* () {
   /**
    * Where Auto put the tasks of recent requests, null for here. A caller that lost the reply
    * repeats its request, and the choice may fall elsewhere by then. `launching` marks one whose
-   * launch may have reached that machine, so the task cannot run anywhere else.
+   * launch may have reached that machine, so the task cannot run anywhere else; it has the
+   * `checkout` it was launched with.
    */
   const placements = new Map<
     CommandId,
@@ -982,6 +998,7 @@ const make = Effect.gen(function* () {
       readonly copyOf: DelegatedWork.CopiedCheckout | undefined;
       readonly files: ReadonlyArray<NamedFile>;
       readonly release: Effect.Effect<void>;
+      checkout: PreparedCheckout | undefined;
       launching: boolean;
     } | null
   >();
@@ -1125,7 +1142,7 @@ const make = Effect.gen(function* () {
         yield* chosen.release;
         return null;
       }
-      return { ...chosen, copyOf, files, launching: false };
+      return { ...chosen, copyOf, files, checkout: undefined, launching: false };
     });
     return yield* starting.withLock(
       commandId,
@@ -1152,6 +1169,7 @@ const make = Effect.gen(function* () {
           ...run,
           copyOf,
           files,
+          checkout: placed.checkout,
           projectId,
         }).pipe(Effect.timeout(PLACED_PREPARE_TIMEOUT), Effect.result);
         if (Result.isFailure(prepared)) {
@@ -1164,22 +1182,13 @@ const make = Effect.gen(function* () {
         }
         const launchedBefore = placed.launching;
         placed.launching = true;
+        placed.checkout = prepared.success.checkout;
         return yield* launchPrepared(scope, request, key, prepared.success).pipe(
           Effect.tap(() => {
             // It counts among the working threads there from now on, and its receipt answers a retry.
             placements.delete(commandId);
             return placed.release;
           }),
-          Effect.map(({ taskId, label }) => ({
-            taskId,
-            placement: `Auto runs this on ${label}, a less busy machine, in a checkout of your commit ${prepared.success.checkout?.commit.slice(0, 7)}, which went along with all unpushed ones${
-              copyOf === undefined ? "" : " and your uncommitted edits"
-            }${
-              files.length === 0
-                ? ""
-                : `, and copies of ${files.map(({ path }) => path).join(", ")}`
-            }. It needs no patch.`,
-          })),
           Effect.catchIf(
             (error) => !launchedBefore && !mayHaveLaunched(error),
             (error) => runHere(error.message),
@@ -1213,7 +1222,7 @@ const make = Effect.gen(function* () {
               )
             : known;
         const placed = chosen
-          ? { copyOf: undefined, files: [], launching: false, ...chosen }
+          ? { copyOf: undefined, files: [], checkout: undefined, launching: false, ...chosen }
           : null;
         remember(commandId, input.clientRequestId, placed);
         if (placed === null) return null;
