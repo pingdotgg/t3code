@@ -1498,7 +1498,7 @@ function MarkdownCode({
 // split a short label over two lines. Longer runs still break: whole, one would widen its column.
 const LONG_UNBROKEN_RUN = /\S{9}/u;
 function tableCellWordBreak(node: HastElement | undefined): string | undefined {
-  return LONG_UNBROKEN_RUN.test(hastPlainTextDeep(node)) ? undefined : "break-keep";
+  return LONG_UNBROKEN_RUN.test(hastPlainTextDeep(node, "\n")) ? undefined : "break-keep";
 }
 
 const CHAT_MARKDOWN_COMPONENTS = {
