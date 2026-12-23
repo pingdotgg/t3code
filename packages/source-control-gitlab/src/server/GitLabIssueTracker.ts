@@ -176,7 +176,30 @@ function reasonFor(error: GitLabCli.GitLabCliError): IssueTrackerError["reason"]
 
 export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = Effect.gen(
   function* () {
-    const gitlab = yield* GitLabCli.GitLabCli;
+    const cli = yield* GitLabCli.GitLabCli;
+
+    // glab finds a login by its exact name, and one whose `api_host` has a port may be saved
+    // without it.
+    const loginHost = (cwd: string, host: string) => {
+      const hostname = host.replace(/:\d+$/, "");
+      if (hostname === host) return Effect.succeed(host);
+      return cli
+        .execute({
+          cwd,
+          callerNamedHost: hostname,
+          args: ["config", "get", "api_host", "--host", hostname],
+        })
+        .pipe(
+          Effect.map(({ stdout }) => (stdout.trim().toLowerCase() === host ? hostname : host)),
+          Effect.orElseSucceed(() => host),
+        );
+    };
+    const gitlab = {
+      execute: (input: { readonly host: string } & Parameters<typeof cli.execute>[0]) =>
+        loginHost(input.cwd, input.host).pipe(
+          Effect.flatMap((host) => cli.execute({ ...input, host })),
+        ),
+    };
 
     const fail = (operation: string) => (error: GitLabCli.GitLabCliError) =>
       new IssueTrackerError({
