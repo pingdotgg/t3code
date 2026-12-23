@@ -16,7 +16,7 @@ import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import type { ThemeAppearance } from "~/themePalette";
 import { rightPanelHostRef } from "../../rightPanelStore";
-import { threadPopoutWindow } from "../../threadPopoutStore";
+import { threadPopoutWindow, useThreadPopoutStore } from "../../threadPopoutStore";
 import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
 export interface ThreadFindLocalSelection {
@@ -33,6 +33,8 @@ export interface ThreadFindState {
   readonly threadKey: string | null;
   readonly query: string;
   readonly seed: { readonly threadKey: string; readonly query: string } | null;
+  /** A sidebar search result opened this find, and the user has not reopened or edited it. */
+  readonly fromSidebar: boolean;
   readonly offset: number;
   readonly start: ThreadFindStart | undefined;
   readonly focusRequestId: number;
@@ -45,6 +47,7 @@ export const CLOSED_THREAD_FIND: ThreadFindState = {
   threadKey: null,
   query: "",
   seed: null,
+  fromSidebar: false,
   offset: 0,
   start: undefined,
   focusRequestId: 0,
@@ -128,6 +131,7 @@ export function openThreadFind(threadKey: string): void {
     threadKey,
     query: value,
     seed: previous.seed?.threadKey === threadKey ? null : previous.seed,
+    fromSidebar: false,
     focusRequestId: previous.focusRequestId + 1,
     ...(query
       ? {
@@ -153,7 +157,11 @@ export interface PendingThreadFind {
  * Opens find on `query` in the thread, such as at the message a search result
  * came from. The thread's view shows it once it is on screen.
  */
-export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind): void {
+export function openThreadFindOnQuery(
+  threadKey: string,
+  find: PendingThreadFind,
+  fromSidebar = false,
+): void {
   const store = findStoreFor(threadKey);
   const previous = store.getState();
   announceOpening(previous, threadKey);
@@ -162,6 +170,7 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
     threadKey,
     query: find.query,
     seed: previous.seed?.threadKey === threadKey ? null : previous.seed,
+    fromSidebar,
     offset: 0,
     start: find.start,
     localSelection: null,
@@ -182,6 +191,7 @@ export function setThreadFindQuery(threadKey: string, query: string): void {
   const start = readThreadFindPosition(threadKey, query.trim());
   findStoreFor(threadKey).setState((previous) => ({
     query,
+    fromSidebar: false,
     offset: 0,
     start,
     localSelection: null,
@@ -201,6 +211,15 @@ export function closeThreadFindIn(threadKey: string): void {
   const state = store.getState();
   if (state.threadKey === threadKey) store.setState({ ...CLOSED_THREAD_FIND, seed: state.seed });
   else if (state.seed?.threadKey === threadKey) store.setState({ seed: null });
+}
+
+/** Closes the finds that sidebar search results opened, in every window. */
+export function closeSidebarThreadFinds(): void {
+  const popouts = useThreadPopoutStore.getState().popouts;
+  for (const store of [useThreadFindStore, ...popouts.map((p) => threadFindStoreOf(p.window))]) {
+    const { fromSidebar, seed } = store.getState();
+    if (fromSidebar) store.setState({ ...CLOSED_THREAD_FIND, seed });
+  }
 }
 
 /**
