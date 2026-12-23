@@ -604,6 +604,43 @@ export function hasAnyThreadSubagents(input: {
   );
 }
 
+function resolveFocusSubagentRunId(
+  projection: Pick<Projection, "runs" | "subagents"> | null | undefined,
+  eligible: ReadonlyArray<Subagent>,
+): RunId | null {
+  if (projection == null || eligible.length === 0) return null;
+  const eligibleRunIds = new Set<RunId>();
+  for (const subagent of eligible) {
+    if (subagent.runId !== null) eligibleRunIds.add(subagent.runId);
+  }
+  const activeRun = resolveActiveThreadRun(projection);
+  if (activeRun !== null && eligibleRunIds.has(activeRun.id)) {
+    return activeRun.id;
+  }
+  let latestStartedRun: Projection["runs"][number] | null = null;
+  for (const run of projection.runs) {
+    if (run.status === "rolled_back" || run.startedAt === null) continue;
+    if (!eligibleRunIds.has(run.id)) continue;
+    if (latestStartedRun === null || run.ordinal > latestStartedRun.ordinal) {
+      latestStartedRun = run;
+    }
+  }
+  if (latestStartedRun !== null) {
+    return latestStartedRun.id;
+  }
+  let latestUpdated = eligible[0]!;
+  let latestUpdatedMs = DateTime.toEpochMillis(latestUpdated.updatedAt);
+  for (let i = 1; i < eligible.length; i += 1) {
+    const candidate = eligible[i]!;
+    const ms = DateTime.toEpochMillis(candidate.updatedAt);
+    if (ms > latestUpdatedMs) {
+      latestUpdated = candidate;
+      latestUpdatedMs = ms;
+    }
+  }
+  return latestUpdated.runId;
+}
+
 export function deriveThreadSubagentsOverview(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
@@ -616,6 +653,7 @@ export function deriveThreadSubagentsOverview(input: {
 }): ThreadSubagentsOverview {
   const resolve = input.resolve ?? mSource;
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
+  const focusRunId = resolveFocusSubagentRunId(input.projection, eligible);
   const latestByChildThread = selectLatestSubagentsByChildThread(eligible);
   // Archived and deleted children leave the active shells, but the parent keeps its record. Only a
   // settled family read proves absence; a live child stays, since its record can precede its shell.
@@ -651,6 +689,23 @@ export function deriveThreadSubagentsOverview(input: {
     const list = childSubagentsByParentId.get(parentId);
     if (list) list.push(shell);
     else childSubagentsByParentId.set(parentId, [shell]);
+  }
+
+  const activeSubtreeThreadIds = new Set<ThreadId>();
+  for (const shell of shellsById.values()) {
+    if (!isSubagentShellActive(shell)) continue;
+    let current: OrchestrationV2ThreadShell | undefined = shell;
+    while (current !== undefined && !activeSubtreeThreadIds.has(current.id)) {
+      activeSubtreeThreadIds.add(current.id);
+      const parentId: ThreadId | null = current.lineage.parentThreadId;
+      if (parentId === null || parentId === input.currentThreadId) break;
+      const parentShell = shellsById.get(parentId);
+      if (parentShell === undefined) {
+        activeSubtreeThreadIds.add(parentId);
+        break;
+      }
+      current = parentShell;
+    }
   }
 
   const latestByRemoteKey = new Map<string, Subagent>();
@@ -900,29 +955,175 @@ export function deriveThreadSubagentsOverview(input: {
     return best;
   };
 
-  const rootNodes: OverviewTreeNode[] = [];
-  // Visit roots first, then pick up cycles and self-parented entries with no root.
-  for (const entry of localEntries) {
-    if (nativeParentIdOf(entry) !== null) continue;
-    const node = buildLocalNode(entry, 0);
-    if (node !== null) rootNodes.push(node);
-  }
-  for (const entry of localEntries) {
-    const node = buildLocalNode(entry, 0);
-    if (node !== null) rootNodes.push(node);
-  }
-  for (const [remoteKey, projected] of latestByRemoteKey) {
-    rootNodes.push(
-      buildNode({
-        key: `remote:${remoteKey}`,
-        depth: 0,
-        parentThreadId: input.currentThreadId,
-        childThreadId: null,
-        projected,
-        workflowGroup: null,
-      }),
+  const hasActiveNativeDescendant = (
+    launcherId: NodeId | null,
+    seen = new Set<NodeId>(),
+  ): boolean => {
+    if (launcherId === null || seen.has(launcherId)) return false;
+    seen.add(launcherId);
+    for (const child of nestedByLauncherId.get(launcherId) ?? []) {
+      if (
+        child.projected !== null &&
+        isActiveSubagentStatus(normalizeSubagentStatus(child.projected.status))
+      ) {
+        return true;
+      }
+      if (child.childThreadId !== null && activeSubtreeThreadIds.has(child.childThreadId)) {
+        return true;
+      }
+      if (hasActiveNativeDescendant(child.launcherId, seen)) return true;
+    }
+    return false;
+  };
+
+  const isLocalEntryActive = (entry: LocalEntry): boolean => {
+    const workflowGroup =
+      entry.projected === null ? null : (workflowGroupsById.get(entry.projected.id) ?? null);
+    if (workflowGroup !== null) {
+      if (
+        isOrchestrationV2WorkActive(normalizeSubagentStatus(workflowGroup.workflow.status)) ||
+        activeWorkflowMemberStatus(workflowGroup) !== null ||
+        workflowMembers(workflowGroup).some(
+          (member) =>
+            member.childThreadId !== null &&
+            activeSubtreeThreadIds.has(member.childThreadId as ThreadId),
+        )
+      ) {
+        return true;
+      }
+    }
+    if (
+      entry.projected !== null &&
+      isOrchestrationV2WorkActive(normalizeSubagentStatus(entry.projected.status))
+    ) {
+      return true;
+    }
+    if (entry.childThreadId !== null && activeSubtreeThreadIds.has(entry.childThreadId)) {
+      return true;
+    }
+    return hasActiveNativeDescendant(entry.launcherId);
+  };
+
+  const quickSortTimeMs = (
+    projected: Subagent | null,
+    childShell: OrchestrationV2ThreadShell | null,
+  ): number =>
+    Math.max(
+      dateTimeMillis(projected?.startedAt),
+      dateTimeMillis(projected?.completedAt),
+      dateTimeMillis(projected?.updatedAt),
+      dateTimeMillis(childShell?.updatedAt),
+      dateTimeMillis(childShell?.createdAt),
     );
+
+  type RootCandidate =
+    | {
+        readonly kind: "local";
+        readonly key: string;
+        readonly entry: LocalEntry;
+        readonly active: boolean;
+        readonly inFocusTurn: boolean;
+        readonly sortTimeMs: number;
+      }
+    | {
+        readonly kind: "remote";
+        readonly key: string;
+        readonly subagent: Subagent;
+        readonly active: boolean;
+        readonly inFocusTurn: boolean;
+        readonly sortTimeMs: number;
+      };
+
+  const rootCandidates: RootCandidate[] = [];
+  const rootEntries = localEntries.filter((entry) => nativeParentIdOf(entry) === null);
+  const rootEntrySet = new Set(rootEntries);
+  const candidateLocalEntries =
+    rootEntries.length === localEntries.length
+      ? rootEntries
+      : [...rootEntries, ...localEntries.filter((entry) => !rootEntrySet.has(entry))];
+
+  // Skip entries already nested beneath a local root so only actual roots enter rootCandidates.
+  const nestedEntrySet = new Set<LocalEntry>();
+  const markNested = (launcherId: NodeId | null, seen = new Set<NodeId>()) => {
+    if (launcherId === null || seen.has(launcherId)) return;
+    seen.add(launcherId);
+    for (const child of nestedByLauncherId.get(launcherId) ?? []) {
+      nestedEntrySet.add(child);
+      markNested(child.launcherId, seen);
+    }
+  };
+  for (const entry of rootEntries) markNested(entry.launcherId);
+
+  for (const entry of candidateLocalEntries) {
+    if (nestedEntrySet.has(entry)) continue;
+    const childShell =
+      entry.childThreadId === null ? null : (shellsById.get(entry.childThreadId) ?? null);
+    const active = isLocalEntryActive(entry);
+    const inFocusTurn =
+      focusRunId === null
+        ? true
+        : entry.projected !== null
+          ? entry.projected.runId === focusRunId ||
+            (entry.projected.workflow !== undefined && entry.projected.runId === null)
+          : false;
+    rootCandidates.push({
+      kind: "local",
+      key: entry.key,
+      entry,
+      active,
+      inFocusTurn,
+      sortTimeMs: quickSortTimeMs(entry.projected, childShell),
+    });
   }
+  for (const [remoteKey, remoteSubagent] of latestByRemoteKey.entries()) {
+    const active = isOrchestrationV2WorkActive(normalizeSubagentStatus(remoteSubagent.status));
+    rootCandidates.push({
+      kind: "remote",
+      key: `remote:${remoteKey}`,
+      subagent: remoteSubagent,
+      active,
+      inFocusTurn: focusRunId === null || remoteSubagent.runId === focusRunId,
+      sortTimeMs: quickSortTimeMs(remoteSubagent, null),
+    });
+  }
+
+  rootCandidates.sort((left, right) => {
+    if (left.active !== right.active) return left.active ? -1 : 1;
+    if (left.sortTimeMs !== right.sortTimeMs) return right.sortTimeMs - left.sortTimeMs;
+    return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+  });
+
+  // A resumed child can be both a projected root and a descendant by shell lineage.
+  // The first tree built claims it, so preserve the original priority for active roots
+  // and the eight most recent settled roots from the focus turn before sorting for display.
+  const rootNodes: OverviewTreeNode[] = [];
+  const appendRoot = (candidate: RootCandidate) => {
+    const node =
+      candidate.kind === "local"
+        ? buildLocalNode(candidate.entry, 0)
+        : buildNode({
+            key: candidate.key,
+            depth: 0,
+            parentThreadId: input.currentThreadId,
+            childThreadId: null,
+            projected: candidate.subagent,
+            workflowGroup: null,
+          });
+    if (node !== null) rootNodes.push(node);
+  };
+  const deferredRoots: RootCandidate[] = [];
+  let settledSlots = 8;
+  for (const candidate of rootCandidates) {
+    if (candidate.active) {
+      appendRoot(candidate);
+    } else if (candidate.inFocusTurn && settledSlots > 0) {
+      appendRoot(candidate);
+      settledSlots -= 1;
+    } else {
+      deferredRoots.push(candidate);
+    }
+  }
+  for (const candidate of deferredRoots) appendRoot(candidate);
 
   const materializedWorkflowMemberIds = new Set<ThreadId>();
   const collectMaterializedWorkflowMembers = (nodes: ReadonlyArray<OverviewTreeNode>) => {
