@@ -8,6 +8,7 @@ import { extractPng } from "@t3tools/shared/png";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -22,6 +23,8 @@ const MAX_ICON_BYTES = 24 * 1024;
 const MAX_ICO_DOWNLOAD_BYTES = 1024 * 1024;
 const MAX_REDIRECTS = 2;
 const LOOKUP_TIMEOUT = "4 seconds";
+/** Each advertised address is a request; a long list isn't walked to its end. */
+const MAX_ADVERTISED_ICONS = 5;
 const FOUND_TTL_MS = 6 * 60 * 60_000;
 const MISSING_TTL_MS = 10 * 60_000;
 
@@ -167,7 +170,7 @@ const make = Effect.gen(function* () {
     return undefined;
   });
 
-  /** The first icon `initialize` advertises, from a session that closes as soon as it's read. */
+  /** The icons `initialize` advertises, in its order, from a session that closes as soon as it's read. */
   const advertised = Effect.fn("McpServerIcons.advertised")(
     function* (url: URL, headers: Readonly<Record<string, string>>) {
       const client = yield* McpClient.make({ name: "t3-code", version: "1.0.0" }).pipe(
@@ -176,14 +179,16 @@ const make = Effect.gen(function* () {
           McpClient.http({ url, protocol: McpProtocol.v2025_11_25, headers }),
         ),
       );
-      return client.serverInfo?.icons?.[0]?.src;
+      return (client.serverInfo?.icons ?? [])
+        .slice(0, MAX_ADVERTISED_ICONS)
+        .map((icon) => icon.src);
     },
     Effect.scoped,
     Effect.provideService(HttpClient.HttpClient, http),
     // The address and token are the user's; neither goes into traces.
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-    Effect.orElseSucceed(() => undefined),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
 
   /**
@@ -204,24 +209,47 @@ const make = Effect.gen(function* () {
       : Effect.undefined;
   };
 
-  const lookUp = Effect.fn("McpServerIcons.lookUp")(
-    function* (destination: URL, headers: Readonly<Record<string, string>> | undefined) {
-      if (headers !== undefined) {
-        const source = yield* advertised(destination, headers);
-        const icon =
-          source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
-        if (icon !== undefined) return icon;
+  const favicon = Effect.fn("McpServerIcons.favicon")(function* (destination: URL) {
+    for (const candidate of faviconCandidates(destination)) {
+      const icon = yield* image(candidate).pipe(Effect.orElseSucceed(() => undefined));
+      if (icon !== undefined) return icon;
+    }
+    return undefined;
+  });
+
+  const lookUp = Effect.fn("McpServerIcons.lookUp")(function* (
+    destination: URL,
+    headers: Readonly<Record<string, string>> | undefined,
+  ) {
+    let fallback: string | undefined;
+    const icon = Effect.gen(function* () {
+      if (headers === undefined) return yield* favicon(destination);
+      const [first, ...later] = yield* advertised(destination, headers);
+      const icon =
+        first === undefined ? undefined : yield* advertisedImage(destination, first, headers);
+      if (icon !== undefined) return icon;
+      // The favicon starts once the first advertised icon is out, as it does when there is no
+      // other: the later ones come first, but one that stalls must not cost the favicon.
+      const fallbackFiber = yield* Effect.forkChild(
+        favicon(destination).pipe(Effect.tap((found) => Effect.sync(() => (fallback = found)))),
+      );
+      for (const source of later) {
+        const icon = yield* advertisedImage(destination, source, headers);
+        if (icon !== undefined) {
+          yield* Fiber.interrupt(fallbackFiber);
+          return icon;
+        }
       }
-      for (const candidate of faviconCandidates(destination)) {
-        const icon = yield* image(candidate).pipe(Effect.orElseSucceed(() => undefined));
-        if (icon !== undefined) return icon;
-      }
-      return undefined;
-    },
+      return yield* Fiber.join(fallbackFiber);
+    });
     // The whole lookup, body reads included: a server that stalls gets no icon, not a hung list.
-    Effect.timeout(LOOKUP_TIMEOUT),
-    Effect.orElseSucceed(() => undefined),
-  );
+    return yield* icon.pipe(
+      Effect.timeoutOrElse({
+        duration: LOOKUP_TIMEOUT,
+        orElse: () => Effect.sync(() => fallback),
+      }),
+    );
+  });
 
   const iconFor = Effect.fn("McpServerIcons.iconFor")(function* (
     url: string,
