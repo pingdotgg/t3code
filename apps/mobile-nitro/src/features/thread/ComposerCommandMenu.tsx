@@ -93,7 +93,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { useServerBrowserEnabled, useThreadServerBrowserTabs } from "../../state/preview.ts";
+import { useBrowserTabContextSupported, useThreadServerBrowserTabs } from "../../state/preview.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -809,10 +809,10 @@ function MenuPopover(props: {
       link.label,
     ]),
   );
-  const serverBrowserEnabled = useServerBrowserEnabled(environmentId);
+  const browserTabContextSupported = useBrowserTabContextSupported(environmentId);
   const browserTabs = useThreadServerBrowserTabs({
     ...props.threadRef,
-    enabled: serverBrowserEnabled && props.hasThread && trigger.kind === "path",
+    enabled: browserTabContextSupported && props.hasThread && trigger.kind === "path",
   }).tabs;
   const items: CommandItem[] =
     trigger.kind === "slash-command"

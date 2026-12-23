@@ -5612,6 +5612,7 @@
   "062584d739230c90": ["El agente de esta máquina no puede leer \"", ["title"], "\". Quítalo o vuelve a su máquina para enviarlo."],
   "c23bff417172c50d": ["El agente de esta máquina no puede leer \"", ["title"], "\". Quítalo o vuelve a ", ["owner"], " para enviar."],
   "ea46833a09cc8dd7": "Quita los adjuntos y el contexto, y vuelve a enviarlo.",
+  "e91d1fa494fad6f7": "El agente del chat lateral no puede acceder a las pestañas del navegador de este hilo. Quita la pestaña y vuelve a enviarlo.",
   "d55b31cfbd775004": "No se pudo iniciar un chat lateral.",
   "1bd98f59414358a4": "Actualiza este servidor antes de iniciar varios modelos.",
   "98ff6ffef110f33d": "Elige los modelos y una rama base",

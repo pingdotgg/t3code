@@ -5814,6 +5814,7 @@
   "bec1ad1f8e0c8823": "Tu edición sigue en el cuadro de mensaje.",
   "6523120a122f473a": "Demasiado contexto",
   "13e193600720c760": "Chat lateral no iniciado",
+  "e91d1fa494fad6f7": "El agente del chat lateral no puede acceder a las pestañas del navegador de este hilo. Quita la pestaña y vuelve a enviarlo.",
   "41eefa9664feb838": "Haz una pregunta aparte",
   "a2d531704cf91055": ["Escribe la pregunta después de ", ["command"], " y envíala."],
   "52149553c01146a9": ["Primero inicia un hilo de ", ["provider"]],

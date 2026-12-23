@@ -5790,6 +5790,7 @@
   "062584d739230c90": ["Der Agent dieses Rechners kann „", ["title"], "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu seinem Rechner."],
   "c23bff417172c50d": ["Der Agent dieses Rechners kann „", ["title"], "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu ", ["owner"], "."],
   "ea46833a09cc8dd7": "Entferne die Anhänge und den Kontext und sende dann erneut.",
+  "e91d1fa494fad6f7": "Der Agent des Nebenchats kann nicht auf die Browser-Tabs dieses Threads zugreifen. Entferne den Tab und sende dann erneut.",
   "d55b31cfbd775004": "Nebenchat konnte nicht gestartet werden.",
   "1bd98f59414358a4": "Aktualisiere diesen Server, bevor du mehrere Modelle startest.",
   "98ff6ffef110f33d": "Modelle und einen Basis-Branch wählen",

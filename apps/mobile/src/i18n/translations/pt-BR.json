@@ -5778,6 +5778,7 @@
   "bec1ad1f8e0c8823": "Sua edição continua no editor de mensagens.",
   "6523120a122f473a": "Contexto demais",
   "13e193600720c760": "Chat paralelo não iniciado",
+  "e91d1fa494fad6f7": "O agente do chat paralelo não consegue acessar as abas do navegador desta thread. Remova a aba e envie novamente.",
   "41eefa9664feb838": "Fazer uma pergunta paralela",
   "a2d531704cf91055": ["Digite a pergunta depois de ", ["command"], " e envie."],
   "52149553c01146a9": ["Inicie uma thread do ", ["provider"], " primeiro"],

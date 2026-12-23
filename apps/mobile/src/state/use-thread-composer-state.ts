@@ -726,6 +726,15 @@ export function useThreadComposerState(input: {
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(resolve(msg("Side chat not started")), sideChatUnavailableReason);
+      } else if (draft.context?.records.some((record) => record.kind === "browser-tab")) {
+        Dialog.alert(
+          resolve(msg("Side chat not started")),
+          resolve(
+            msg(
+              "The side chat's agent can't reach this thread's browser tabs. Remove the tab, then send it again.",
+            ),
+          ),
+        );
       } else if (
         sideChatCommand.prompt.length === 0 &&
         attachments.length === 0 &&

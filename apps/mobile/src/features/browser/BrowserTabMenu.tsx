@@ -63,7 +63,7 @@ export function BrowserTabMenu({
   readonly environmentId: EnvironmentId;
   readonly tab: PreviewSessionSnapshot;
   readonly streaming: boolean;
-  readonly onAddToChat: () => void;
+  readonly onAddToChat?: () => void;
   readonly onPaste?: () => void;
   readonly onReleaseControl?: () => void;
 }) {
@@ -96,18 +96,16 @@ export function BrowserTabMenu({
     image: "xmark",
     attributes: { destructive: true, disabled: !canClose },
   };
-  const addToChat: MenuAction = {
-    id: "add-to-chat",
-    title: gt`Add to chat`,
-    image: "text.bubble",
-  };
+  const addToChat: MenuAction[] = onAddToChat
+    ? [{ id: "add-to-chat", title: gt`Add to chat`, image: "text.bubble" }]
+    : [];
   const deviceUrl = tunnelOff ? null : loopbackUrlForDevice(browserTabUrl(tab));
   // The device preview has its own webview and tunnel, so it doesn't wait for the stream.
   const openOnDevice: MenuAction[] = deviceUrl
     ? [{ id: "open-on-device", title: gt`Open on this device`, image: "iphone" }]
     : [];
   const actions: MenuAction[] = [
-    addToChat,
+    ...addToChat,
     ...openOnDevice,
     ...(onPaste
       ? [{ id: "paste", title: gt({ context: "verb" })`Paste`, image: "doc.on.clipboard" }]
@@ -172,7 +170,7 @@ export function BrowserTabMenu({
       });
       return;
     }
-    if (id === "add-to-chat") return onAddToChat();
+    if (id === "add-to-chat") return onAddToChat?.();
     if (id === "open-on-device" && deviceUrl) {
       return openLocalPreview({ environmentId, threadId: tab.threadId }, deviceUrl);
     }
@@ -209,7 +207,7 @@ export function BrowserTabMenu({
       accessible
       accessibilityLabel={gt`Browser tab options`}
       accessibilityRole="button"
-      actions={streaming ? actions : [addToChat, ...openOnDevice, closeAction]}
+      actions={streaming ? actions : [...addToChat, ...openOnDevice, closeAction]}
       onPressAction={({ nativeEvent }) => onAction(nativeEvent.event)}
     >
       <ControlPill icon="ellipsis" accessibilityLabel={gt`Browser tab options`} />

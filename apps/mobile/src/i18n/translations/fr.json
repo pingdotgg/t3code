@@ -5842,6 +5842,7 @@
   "bec1ad1f8e0c8823": "Votre modification est toujours dans la zone de saisie.",
   "6523120a122f473a": "Trop de contexte",
   "13e193600720c760": "Discussion annexe non démarrée",
+  "e91d1fa494fad6f7": "L’agent de la discussion annexe ne peut pas accéder aux onglets du navigateur de ce fil. Retirez l’onglet, puis renvoyez.",
   "41eefa9664feb838": "Poser une question annexe",
   "a2d531704cf91055": ["Tapez la question après ", ["command"], ", puis envoyez-la."],
   "52149553c01146a9": ["Démarrez d’abord un fil ", ["provider"]],

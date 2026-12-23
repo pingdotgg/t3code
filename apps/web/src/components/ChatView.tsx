@@ -342,6 +342,7 @@ import {
 } from "../state/environments";
 import {
   resolveThreadDetailRef,
+  useEnvironmentSupportsBrowserTabContext,
   useEnvironmentSupportsServerBrowser,
   useProject,
   useQuietThreadProjection,
@@ -1235,6 +1236,9 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadRef = useActiveThreadRef(activeThread);
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
+    activeThreadRef?.environmentId ?? null,
+  );
+  const browserTabContextSupported = useEnvironmentSupportsBrowserTabContext(
     activeThreadRef?.environmentId ?? null,
   );
   const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
@@ -4925,7 +4929,9 @@ export default function ChatView(props: ChatViewProps) {
           onAddBrowser={() => createBrowserSurface()}
           onAddBrowserInProfile={createBrowserSurfaceStable}
           onDuplicateBrowser={duplicateBrowserSurfaceStable}
-          onAddBrowserTabsToChat={composerMounted ? addBrowserTabsToChatStable : undefined}
+          onAddBrowserTabsToChat={
+            composerMounted && browserTabContextSupported ? addBrowserTabsToChatStable : undefined
+          }
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}

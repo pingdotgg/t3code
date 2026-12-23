@@ -538,6 +538,24 @@ export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId
   );
 }
 
+const environmentSupportsBrowserTabContextAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .browserTabContext === true,
+  ).pipe(Atom.withLabel(`web-env-supports-browser-tab-context:${environmentId}`)),
+);
+
+export function useEnvironmentSupportsBrowserTabContext(
+  environmentId: EnvironmentId | null,
+): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? FALSE_BOOLEAN_ATOM
+      : environmentSupportsBrowserTabContextAtomFamily(environmentId),
+  );
+}
+
 export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentId): boolean {
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities

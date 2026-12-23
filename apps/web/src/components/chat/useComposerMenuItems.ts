@@ -38,7 +38,11 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useThreadPreviewState } from "~/previewStateStore";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import {
+  useEnvironmentSupportsBrowserTabContext,
+  useProjects,
+  useVisibleThreadShells,
+} from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
@@ -130,6 +134,7 @@ export function useComposerMenuItems({
   const messages = useMessages();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
+  const browserTabContextSupported = useEnvironmentSupportsBrowserTabContext(environmentId);
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
   const pullRequestTriggerQuery =
@@ -256,6 +261,7 @@ export function useComposerMenuItems({
           {
             tabs: Object.values(previewState.sessions).filter(
               (session) =>
+                browserTabContextSupported &&
                 session.runtime === "server" &&
                 !isHiddenFromPanel(session, previewState.closingTabIds),
             ),

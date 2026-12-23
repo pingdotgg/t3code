@@ -5110,6 +5110,7 @@
   "062584d739230c90": ["This machine's agent can't read \"", ["title"], "\". Remove it, or switch back to its machine to send."],
   "c23bff417172c50d": ["This machine's agent can't read \"", ["title"], "\". Remove it, or switch back to ", ["owner"], " to send."],
   "ea46833a09cc8dd7": "Remove the attachments and context, then send it again.",
+  "e91d1fa494fad6f7": "The side chat's agent can't reach this thread's browser tabs. Remove the tab, then send it again.",
   "d55b31cfbd775004": "Could not start a side chat.",
   "1bd98f59414358a4": "Update this server before starting multiple models.",
   "98ff6ffef110f33d": "Choose models and a base branch",

@@ -207,6 +207,14 @@ export function useServerBrowserEnabled(environmentId: EnvironmentId): boolean {
   );
 }
 
+/** Whether the environment reads browser tabs attached to a message. */
+export function useBrowserTabContextSupported(environmentId: EnvironmentId): boolean {
+  return useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.browserTabContext === true,
+  );
+}
+
 /** Whether the environment's preview tunnel is off, so its localhost cannot open on this device. */
 export function useEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): boolean {
   return useAtomValue(

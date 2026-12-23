@@ -519,7 +519,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       enabled:
         !props.isDraft &&
         draftMessage.includes("@") &&
-        props.serverConfig?.environment.capabilities.serverBrowser === true,
+        props.serverConfig?.environment.capabilities.browserTabContext === true,
     }).tabs,
     linkedEnvironments: useLinkedEnvironments(props.environmentId),
     currentThreadId: props.selectedThread.id,

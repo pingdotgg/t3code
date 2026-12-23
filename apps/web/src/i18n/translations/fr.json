@@ -5650,6 +5650,7 @@
   "062584d739230c90": ["L’agent de cette machine ne peut pas lire « ", ["title"], " ». Retirez-le, ou revenez sur sa machine pour l’envoyer."],
   "c23bff417172c50d": ["L’agent de cette machine ne peut pas lire « ", ["title"], " ». Retirez-le, ou revenez à ", ["owner"], " pour envoyer."],
   "ea46833a09cc8dd7": "Retirez les pièces jointes et le contexte, puis renvoyez.",
+  "e91d1fa494fad6f7": "L’agent de la discussion annexe ne peut pas accéder aux onglets du navigateur de ce fil. Retirez l’onglet, puis renvoyez.",
   "d55b31cfbd775004": "Impossible de démarrer une discussion annexe.",
   "1bd98f59414358a4": "Mettez à jour ce serveur avant de lancer plusieurs modèles.",
   "98ff6ffef110f33d": "Choisissez des modèles et une branche de base",

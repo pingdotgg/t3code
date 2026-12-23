@@ -5371,6 +5371,7 @@
   "062584d739230c90": ["Agenten på den här datorn kan inte läsa ”", ["title"], "”. Ta bort den eller byt tillbaka till dess dator för att skicka."],
   "c23bff417172c50d": ["Den här datorns agent kan inte läsa ”", ["title"], "”. Ta bort den eller byt tillbaka till ", ["owner"], " för att skicka."],
   "ea46833a09cc8dd7": "Ta bort bilagorna och kontexten och skicka sedan igen.",
+  "e91d1fa494fad6f7": "Sidochattens agent kan inte komma åt den här trådens webbläsarflikar. Ta bort fliken och skicka sedan igen.",
   "d55b31cfbd775004": "Kunde inte starta en sidochatt.",
   "1bd98f59414358a4": "Uppdatera den här servern innan du startar flera modeller.",
   "98ff6ffef110f33d": "Välj modeller och en basgren",

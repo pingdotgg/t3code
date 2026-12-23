@@ -740,6 +740,20 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
+      if (sendCtx.targetContexts.some((record) => record.kind === "browser-tab")) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Side chat not started")),
+            description: m(
+              msg(
+                "The side chat's agent can't reach this thread's browser tabs. Remove the tab, then send it again.",
+              ),
+            ),
+          }),
+        );
+        return;
+      }
       if (warnStrandedThreadContext(prompt, sendCtx.threadContexts)) return;
       const snapshot = snapshotComposerSend({
         ...sendCtx,

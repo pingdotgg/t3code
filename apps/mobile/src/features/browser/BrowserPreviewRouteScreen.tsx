@@ -20,6 +20,7 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 
 import { useAppForeground } from "../../lib/appState";
 
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import { insertComposerDraftContext } from "../../state/use-composer-drafts";
 import { usePreparedConnection } from "../../state/session";
@@ -120,6 +121,8 @@ function BrowserPreviewScreen({
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
   };
+  const browserTabContextSupported =
+    useEnvironmentServerConfig(environmentId)?.environment.capabilities.browserTabContext === true;
   const addToChat = (added: PreviewSessionSnapshot) => {
     const record = browserTabContextRecord(added);
     const inserted = insertComposerDraftContext(`${environmentId}:${threadId}`, {
@@ -205,7 +208,7 @@ function BrowserPreviewScreen({
                   environmentId={environmentId}
                   tab={tab}
                   streaming={streaming}
-                  onAddToChat={() => addToChat(tab)}
+                  onAddToChat={browserTabContextSupported ? () => addToChat(tab) : undefined}
                   onPaste={ready ? () => streamRef.current?.paste() : undefined}
                   onReleaseControl={ready ? () => command({ type: "releaseControl" }) : undefined}
                 />

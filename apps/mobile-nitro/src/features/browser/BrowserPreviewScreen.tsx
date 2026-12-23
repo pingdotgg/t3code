@@ -9,7 +9,7 @@ import { View } from "nitro-ui-renderer";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useThreadServerBrowserTabs } from "../../state/preview.ts";
+import { useBrowserTabContextSupported, useThreadServerBrowserTabs } from "../../state/preview.ts";
 import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -84,6 +84,7 @@ export function BrowserPreviewScreen(props?: {
     setSelectedTabId(next);
     if (inspector === undefined) navigation.setParams({ tabId: next });
   };
+  const browserTabContextSupported = useBrowserTabContextSupported(environmentId);
   const addToChat = (added: PreviewSessionSnapshot) => {
     if (!attachComposerRecord({ environmentId, threadId }, browserTabContextRecord(added))) return;
     // The inspector sits beside the composer; the full screen covers it.
@@ -153,7 +154,7 @@ export function BrowserPreviewScreen(props?: {
                 environmentId={environmentId}
                 tab={tab}
                 streaming={streaming}
-                onAddToChat={() => addToChat(tab)}
+                {...(browserTabContextSupported ? { onAddToChat: () => addToChat(tab) } : {})}
                 ink={ink}
                 scheme={scheme}
                 onOpenOnDevice={(url) =>

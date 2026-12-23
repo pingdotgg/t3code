@@ -6254,6 +6254,7 @@
   "bec1ad1f8e0c8823": "Twoja edycja jest nadal w kompozytorze.",
   "6523120a122f473a": "Za dużo kontekstu",
   "13e193600720c760": "Czat boczny nie został rozpoczęty",
+  "e91d1fa494fad6f7": "Agent czatu bocznego nie ma dostępu do kart przeglądarki tego wątku. Usuń kartę, a potem wyślij ponownie.",
   "41eefa9664feb838": "Zadaj pytanie boczne",
   "a2d531704cf91055": ["Wpisz pytanie po ", ["command"], ", a następnie wyślij je."],
   "52149553c01146a9": ["Najpierw uruchom wątek ", ["provider"]],

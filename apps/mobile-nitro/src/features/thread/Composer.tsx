@@ -1269,6 +1269,13 @@ export const Composer = memo(function Composer(props: {
         void showAlert("Side chat not started", local.sideChatUnavailableReason);
         return;
       }
+      if (records.some((record) => record.kind === "browser-tab")) {
+        void showAlert(
+          "Side chat not started",
+          "The side chat's agent can't reach this thread's browser tabs. Remove the tab, then send it again.",
+        );
+        return;
+      }
       if (
         sideChat.prompt === "" &&
         sending.length === 0 &&

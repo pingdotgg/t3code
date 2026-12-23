@@ -5956,6 +5956,7 @@
   "bec1ad1f8e0c8823": "Deine Bearbeitung ist noch im Eingabefeld.",
   "6523120a122f473a": "Zu viel Kontext",
   "13e193600720c760": "Nebenchat nicht gestartet",
+  "e91d1fa494fad6f7": "Der Agent des Nebenchats kann nicht auf die Browser-Tabs dieses Threads zugreifen. Entferne den Tab und sende dann erneut.",
   "41eefa9664feb838": "Eine Nebenfrage stellen",
   "a2d531704cf91055": ["Gib die Frage nach ", ["command"], " ein und sende sie dann."],
   "52149553c01146a9": ["Starte zuerst einen ", ["provider"], "-Thread"],

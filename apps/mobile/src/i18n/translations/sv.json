@@ -5584,6 +5584,7 @@
   "bec1ad1f8e0c8823": "Din redigering finns kvar i inmatningsfältet.",
   "6523120a122f473a": "För mycket kontext",
   "13e193600720c760": "Sidochatten startades inte",
+  "e91d1fa494fad6f7": "Sidochattens agent kan inte komma åt den här trådens webbläsarflikar. Ta bort fliken och skicka sedan igen.",
   "41eefa9664feb838": "Ställ en sidofråga",
   "a2d531704cf91055": ["Skriv frågan efter ", ["command"], " och skicka den sedan."],
   "52149553c01146a9": ["Starta en ", ["provider"], "-tråd först"],

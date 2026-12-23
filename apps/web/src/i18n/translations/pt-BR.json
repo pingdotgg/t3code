@@ -5570,6 +5570,7 @@
   "062584d739230c90": ["O agente desta máquina não consegue ler \"", ["title"], "\". Remova-o ou volte para a máquina dele para enviar."],
   "c23bff417172c50d": ["O agente desta máquina não consegue ler \"", ["title"], "\". Remova-a ou volte para ", ["owner"], " para enviar."],
   "ea46833a09cc8dd7": "Remova os anexos e o contexto e envie novamente.",
+  "e91d1fa494fad6f7": "O agente do chat paralelo não consegue acessar as abas do navegador desta thread. Remova a aba e envie novamente.",
   "d55b31cfbd775004": "Não foi possível iniciar um chat paralelo.",
   "1bd98f59414358a4": "Atualize este servidor antes de iniciar vários modelos.",
   "98ff6ffef110f33d": "Escolha os modelos e um branch base",
