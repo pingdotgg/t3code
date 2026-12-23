@@ -275,7 +275,7 @@ export class PullRequestService extends Context.Service<
     readonly checks: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestChecks | null, PullRequestError>;
-    /** A dedicated checks read can stand in for host events while CI runs. */
+    /** A dedicated checks read can stand in for host events that are missing while CI runs. */
     readonly pollsChecks: (kind: SourceControlProviderKind) => boolean;
     readonly watchFingerprint: (
       input: PullRequestRef,
@@ -5294,12 +5294,7 @@ const make = Effect.gen(function* () {
     pollsChecks: (kind) =>
       registry
         .loaded()
-        .some(
-          (api) =>
-            api.kind === kind &&
-            api.changeRequestEvents === undefined &&
-            api.getChangeRequestChecks !== undefined,
-        ),
+        .some((api) => api.kind === kind && api.getChangeRequestChecks !== undefined),
     watchFingerprint: credentialCached((input) =>
       Cache.get(watchFingerprintCache, refCacheKey(input)),
     ),
