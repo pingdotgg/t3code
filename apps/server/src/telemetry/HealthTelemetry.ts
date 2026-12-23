@@ -17,7 +17,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import { gitCommandDuration, rpcRequestDuration } from "../observability/Metrics.ts";
-import { RPC_METHOD_NAMES } from "../observability/RpcInstrumentation.ts";
+import { RPC_METHOD_NAMES, STREAMING_RPC_METHODS } from "../observability/RpcInstrumentation.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import { OPERATION_NAME } from "./eventProjection.ts";
@@ -49,11 +49,14 @@ export interface TimerReading {
   readonly series: ReadonlyMap<string, ReadonlyArray<number>>;
 }
 
-/** Reads a timer the server already keeps. `nameOf` maps each label to a name from a closed set. */
+/**
+ * Reads a timer the server already keeps. `nameOf` maps each label to a name from a closed set, or
+ * to undefined to leave it out.
+ */
 const readTimer = (
   timer: { readonly id: string },
   attribute: string,
-  nameOf: (label: string) => string,
+  nameOf: (label: string) => string | undefined,
 ): Effect.Effect<TimerReading> =>
   Effect.map(Metric.snapshot, (snapshots) => {
     const series = new Map<string, Array<number>>();
@@ -63,6 +66,7 @@ const readTimer = (
       const { buckets } = snapshot.state;
       bounds = buckets.map(([bound]) => bound);
       const name = nameOf(String(snapshot.attributes?.[attribute] ?? ""));
+      if (name === undefined) continue;
       const counts = series.get(name) ?? buckets.map(() => 0);
       buckets.forEach(([, count], index) => (counts[index] = (counts[index] ?? 0) + count));
       series.set(name, counts);
@@ -218,7 +222,11 @@ const make = Effect.gen(function* () {
 
   const readTimers = Effect.all({
     rpc: readTimer(rpcRequestDuration, "method", (method) =>
-      RPC_METHOD_NAMES.has(method) ? method : OTHER_OPERATION,
+      STREAMING_RPC_METHODS.has(method)
+        ? undefined
+        : RPC_METHOD_NAMES.has(method)
+          ? method
+          : OTHER_OPERATION,
     ),
     git: readTimer(gitCommandDuration, "operation", (operation) =>
       OPERATION_NAME.test(operation) ? operation : OTHER_OPERATION,
