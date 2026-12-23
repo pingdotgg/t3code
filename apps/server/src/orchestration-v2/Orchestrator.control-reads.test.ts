@@ -3558,6 +3558,64 @@ it.effect("snoozes a thread without reading its finished runs or answered reques
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each(["thread.tool-overrides.set", "thread.workspace.move"] as const)(
+  "%s does not read finished runs or answered requests",
+  (type) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:guard-long-history");
+      const projectId = ProjectId.make("project:guard-long-history");
+      const createdAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`INSERT INTO projection_projects
+        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+        VALUES (${projectId}, 'Long history', ${process.cwd()}, '[]', ${createdAt}, ${createdAt})`;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-guard-long-history"),
+        threadId,
+        projectId,
+        title: "Long history",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      // Reading either row fails.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+        VALUES ('obsolete-run', ${threadId}, 1, 'codex', 'completed', '2026-01-01T00:00:00.000Z',
+          '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+        VALUES ('obsolete-request', ${threadId}, 'old-node', 'command', 'resolved',
+          '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+      const command = { commandId: CommandId.make("guard-long-history"), threadId };
+      yield* orchestrator.dispatch(
+        type === "thread.tool-overrides.set"
+          ? { ...command, type, toolOverrides: { mcpServers: { github: true } } }
+          : {
+              ...command,
+              type,
+              projectId,
+              worktreePath: process.cwd(),
+              expectedProjectId: projectId,
+              expectedWorktreePath: null,
+            },
+      );
+      const thread = yield* projections.getThread(threadId);
+      if (type === "thread.tool-overrides.set") {
+        assert.deepEqual(thread.toolOverrides, { mcpServers: { github: true } });
+      } else {
+        assert.equal(thread.worktreePath, process.cwd());
+      }
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a send to a thread with an unused fork does not read its finished runs' history", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
