@@ -2037,6 +2037,12 @@ it.effect("ProviderSessionManagerV2 keeps a session loaded while an MCP sign-in 
       yield* runtime.mcpSignIn!.complete({ providerThread, server: "notion", callbackUrl });
       yield* TestClock.adjust("2 seconds");
       assert.isFalse(yield* manager.isLive(providerSessionId));
+
+      // Nothing would close an agent process started on the released session.
+      const stopped = yield* Effect.flip(
+        runtime.mcpSignIn!.start({ providerThread, server: "linear" }),
+      );
+      assert.strictEqual(stopped._tag, "ProviderAdapterSessionStoppedError");
     }).pipe(
       Effect.scoped,
       Effect.provide(

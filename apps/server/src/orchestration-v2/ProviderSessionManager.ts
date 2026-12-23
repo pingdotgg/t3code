@@ -107,6 +107,8 @@ const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 // Claude Code abandons an MCP OAuth flow five minutes after it starts; the flow dies with the process.
 const MCP_SIGN_IN_HOLD_MS = 5 * 60 * 1000;
+const mcpSignInPending = (entry: Pick<LiveSessionEntry, "mcpSignInHolds">, nowMs: number) =>
+  [...(entry.mcpSignInHolds?.values() ?? [])].some((until) => until > nowMs);
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -348,6 +350,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly throughRunOrdinal: number;
     /** Keeps the session when it succeeds with true, checked atomically with the removal. */
     readonly keepIf?: Effect.Effect<boolean>;
+    /** Also keeps the session while an MCP sign-in started on it can still be finished. */
+    readonly keepForMcpSignIn?: boolean;
     readonly reason: ProviderSessionReleaseReason;
     readonly detail?: string;
   }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
@@ -1831,13 +1835,14 @@ export const layerWithOptions = (
           readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
+          readonly keepForMcpSignIn?: boolean;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
           const key = sessionKey(input.providerSessionId);
           const candidate = (yield* Ref.get(sessions)).get(key);
           if (candidate === undefined) {
             return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
           }
-          const remove = (keepRequested: boolean) =>
+          const remove = (keepRequested: boolean, nowMs: number) =>
             Effect.zip(
               Ref.modify(sessions, (current) => {
                 const existing = current.get(key);
@@ -1853,6 +1858,7 @@ export const layerWithOptions = (
                 const own = input.keepIfBusyOtherThan;
                 if (
                   keepRequested ||
+                  (input.keepForMcpSignIn === true && mcpSignInPending(existing, nowMs)) ||
                   (own !== undefined &&
                     [...existing.busyTurns].some((turnKey) => !isOwnBusyTurn(turnKey, own)))
                 ) {
@@ -1875,7 +1881,9 @@ export const layerWithOptions = (
               DateTime.now,
             );
           const [outcome, releasedAt] = yield* (input.keepIf ?? Effect.succeed(false)).pipe(
-            Effect.flatMap(remove),
+            Effect.flatMap((keepRequested) =>
+              Clock.currentTimeMillis.pipe(Effect.flatMap((nowMs) => remove(keepRequested, nowMs))),
+            ),
             candidate.requestEventPermit.withPermits(1),
           );
           if (outcome === "changed") return yield* removeLiveEntry(input);
@@ -1931,6 +1939,7 @@ export const layerWithOptions = (
         readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
+        readonly keepForMcpSignIn?: boolean;
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
       }) =>
@@ -2078,7 +2087,7 @@ export const layerWithOptions = (
           const checkedAtMs = yield* Clock.currentTimeMillis;
           const hasPendingWork =
             hasPendingRuntimeWork ||
-            Array.from(entry.mcpSignInHolds?.values() ?? []).some((until) => until > checkedAtMs) ||
+            mcpSignInPending(entry, checkedAtMs) ||
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
@@ -2985,6 +2994,7 @@ export const layerWithOptions = (
         const subscribeEvents = (accept?: SessionSubscriber["accept"]) =>
           makeEventSubscription(eventSubscribers, accept);
         const mcpSignIn = runtime.mcpSignIn;
+        /** Succeeds with false when the session was released, so there is nothing to hold. */
         const holdForMcpSignIn = (
           input: Pick<
             Parameters<ProviderAdapter.ProviderAdapterMcpSignIn["start"]>[0],
@@ -2994,20 +3004,36 @@ export const layerWithOptions = (
         ) =>
           Clock.currentTimeMillis.pipe(
             Effect.flatMap((now) =>
-              Ref.update(sessions, (current) => {
+              Ref.modify(sessions, (current) => {
                 const entry = current.get(sessionKey(providerSessionId));
-                if (entry?.runtime !== runtime) return current;
+                if (entry?.runtime !== runtime) return [false, current] as const;
                 const mcpSignInHolds = new Map(entry.mcpSignInHolds);
                 const key = `${input.providerThread.id}\u0000${input.server}`;
                 if (held) mcpSignInHolds.set(key, now + MCP_SIGN_IN_HOLD_MS);
                 else mcpSignInHolds.delete(key);
-                return new Map(current).set(sessionKey(providerSessionId), {
-                  ...entry,
-                  mcpSignInHolds,
-                });
+                return [
+                  true,
+                  new Map(current).set(sessionKey(providerSessionId), {
+                    ...entry,
+                    mcpSignInHolds,
+                  }),
+                ] as const;
               }),
             ),
-            Effect.andThen(observeActivity(providerSessionId, touchActivity(providerSessionId))),
+            Effect.tap(observeActivity(providerSessionId, touchActivity(providerSessionId))),
+          );
+        // The adapter would start an agent process that nothing closes on a released session.
+        const requireMcpSignInHold = (input: Parameters<typeof holdForMcpSignIn>[0]) =>
+          holdForMcpSignIn(input, true).pipe(
+            Effect.flatMap((held) =>
+              held
+                ? Effect.void
+                : Effect.fail(
+                    new ProviderAdapter.ProviderAdapterSessionStoppedError({
+                      driver: runtime.driver,
+                    }),
+                  ),
+            ),
           );
         const turnMetrics = (operation: string, model?: string) =>
           withMetrics({
@@ -3217,7 +3243,7 @@ export const layerWithOptions = (
                   ...mcpSignIn,
                   // Held from before the start: a slow agent launch can outlast the idle timeout.
                   start: (input) =>
-                    holdForMcpSignIn(input, true).pipe(
+                    requireMcpSignInHold(input).pipe(
                       Effect.andThen(mcpSignIn.start(input)),
                       Effect.tap(({ authorizationUrl }) =>
                         holdForMcpSignIn(input, authorizationUrl !== null),
@@ -3225,9 +3251,10 @@ export const layerWithOptions = (
                       Effect.onError(() => holdForMcpSignIn(input, false)),
                     ),
                   complete: (input) =>
-                    mcpSignIn
-                      .complete(input)
-                      .pipe(Effect.tap(() => holdForMcpSignIn(input, false))),
+                    requireMcpSignInHold(input).pipe(
+                      Effect.andThen(mcpSignIn.complete(input)),
+                      Effect.tap(() => holdForMcpSignIn(input, false)),
+                    ),
                 },
               }),
           startTurn: (input) =>
@@ -4362,6 +4389,7 @@ export const layerWithOptions = (
               throughRunOrdinal: input.throughRunOrdinal,
             },
             ...(input.keepIf === undefined ? {} : { keepIf: input.keepIf }),
+            keepForMcpSignIn: input.keepForMcpSignIn === true,
           });
           // Scope, not presence: open can install a replacement under the same id meanwhile, and
           // a kept entry is rewritten with the same scope.

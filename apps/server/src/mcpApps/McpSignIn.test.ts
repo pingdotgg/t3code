@@ -541,6 +541,22 @@ it.effect("checks the server against current settings, and spares a session alre
   }),
 );
 
+it.effect("keeps the session while the agent's sign-in to another server is pending", () =>
+  withHarness({ enabled: true, unrouted: true, sessionReleased: true }, ({ service, calls }) =>
+    Effect.gen(function* () {
+      const agentOnly = { ...input, server: McpServerName.make("agent-only") };
+      yield* service.start(agentOnly);
+      yield* service.start(input);
+      yield* service.complete({ ...input, callbackUrl });
+      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+      assert.strictEqual(calls.released(), 0);
+
+      yield* service.complete({ ...agentOnly, callbackUrl });
+      assert.deepStrictEqual(calls.native, ["start", "complete"]);
+    }),
+  ),
+);
+
 it.effect("keeps a provider session another thread still works on", () =>
   withHarness({ enabled: true, othersWorking: true }, ({ service, calls }) =>
     Effect.gen(function* () {

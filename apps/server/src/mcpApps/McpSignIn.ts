@@ -244,7 +244,8 @@ const make = Effect.gen(function* () {
       )?.providerSessionId;
       if (providerSessionId == null || !(yield* providerSessions.isLive(providerSessionId))) return;
       // Background tasks, live requests and other threads' work outlive a turn; closing the
-      // process would kill them, so any of those, or a failed check, keeps the session.
+      // process would kill them, so any of those, or a failed check, keeps the session. So does
+      // the agent's own sign-in to another server, which only this process can finish.
       const unfinished = Effect.gen(function* () {
         const others = yield* providerSessions.otherWorkingThreads({
           providerSessionId,
@@ -274,6 +275,7 @@ const make = Effect.gen(function* () {
         ownProviderThreadIds: [],
         throughRunOrdinal: 0,
         keepIf: unfinished,
+        keepForMcpSignIn: true,
         reason: "manual_shutdown",
         detail: `Signed in to ${input.server}; reopening through T3's MCP gateway.`,
       });

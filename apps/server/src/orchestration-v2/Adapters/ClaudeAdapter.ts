@@ -16829,6 +16829,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return context;
         });
 
+        let sessionClosed = false;
         const signInQueryLock = yield* Semaphore.make(1);
         // An idle release ends the process that announced the sign-in, so Sign in opens one itself.
         const signInQuery = (providerThread: OrchestrationV2ProviderThread) =>
@@ -16847,7 +16848,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 // Only a turn announces a sign-in, so the conversation already exists.
                 nativeThreadHasTurns: true,
               };
-              return yield* openQuery(
+              const opened = yield* openQuery(
                 open,
                 resolveAdoptedNativeThreadId(nativeId),
                 yield* queryPolicyForTurn(open),
@@ -16861,6 +16862,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     }),
                 ),
               );
+              // The session closed while Claude was starting, too early to close this process.
+              if (sessionClosed) {
+                opened.stopping = true;
+                yield* opened.query.close.pipe(Effect.ignore);
+                return yield* liveQueryForThread(providerThread);
+              }
+              return opened;
             }),
           );
 
@@ -17726,6 +17734,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         );
 
         const closeSession = Effect.fnUntraced(function* () {
+          sessionClosed = true;
           const existing = yield* Ref.get(queryContext);
           if (existing !== null) {
             // Marked first so a concurrent Stop skips or tolerates writes to the closing CLI;
