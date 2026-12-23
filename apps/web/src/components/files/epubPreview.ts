@@ -1,3 +1,4 @@
+import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { sha1 } from "@noble/hashes/legacy";
 import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
@@ -560,7 +561,14 @@ function archiveEntryPath(archive: JSZip, base: string, href: string) {
 }
 
 function localPath(archive: JSZip, base: string, href: string) {
-  return archiveEntryPath(archive, base, href.trim());
+  // Nonbreaking spaces can belong to a filename. Only fall back to the
+  // more permissive trim when the literal name is missing.
+  const path = trimAsciiWhitespace(href);
+  const trimmed = path.trim();
+  return (
+    archiveEntryPath(archive, base, path) ??
+    (path !== trimmed ? archiveEntryPath(archive, base, trimmed) : null)
+  );
 }
 
 function dimensions(width: number, height: number) {
