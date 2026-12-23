@@ -66,6 +66,7 @@ import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.t
 import {
   type Issue,
   isSettled,
+  matchesPullRequestQuery,
   type PullRequest,
   type PullRequestAddress,
   type PullRequestPage,
@@ -537,6 +538,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     sinceMillis: number,
   ) {
     const read: Array<PullRequest> = [];
+    const excludedByQuery = new Set<PullRequest>();
     let cursors: PullRequestListCursors | undefined;
     let incomplete = false;
     do {
@@ -548,9 +550,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
+      // Nonmatches still count for paging and for advancing the trigger's mark.
+      const matches = matchesPullRequestQuery(page.localSearchHosts, trigger.query);
       incomplete ||= page.incomplete;
       const oldestByRepository = new Map<string, number>();
       for (const entry of page.entries) {
+        if (!matches(entry)) excludedByQuery.add(entry);
         const key = `${entry.host}\n${entry.repository}`;
         const updated = millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY;
         oldestByRepository.set(key, Math.min(oldestByRepository.get(key) ?? updated, updated));
@@ -558,7 +563,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const readOn = [...oldestByRepository.values()].some((oldest) => oldest >= sinceMillis);
       cursors = readOn ? page.cursors : undefined;
     } while (cursors !== undefined);
-    return { entries: read, incomplete };
+    return { entries: read, incomplete, excludedByQuery };
   });
 
   /**
@@ -598,9 +603,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             Effect.fnUntraced(function* ({
               entries,
               incomplete,
+              excludedByQuery,
             }: {
               entries: ReadonlyArray<Issue | PullRequest>;
               incomplete: boolean;
+              excludedByQuery?: ReadonlySet<Issue | PullRequest>;
             }) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
@@ -624,7 +631,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 // The key is the address, so an issue seen twice is still one run. One the
                 // workflow turns down is passed over, so it does not hold back the ones after it.
                 const key = `trigger:${id}:${entry.url}`;
-                if (!turnedDown.has(key) && !(yield* store.runSeen(definition.name, key))) {
+                if (
+                  !excludedByQuery?.has(entry) &&
+                  !turnedDown.has(key) &&
+                  !(yield* store.runSeen(definition.name, key))
+                ) {
                   yield* start(definition.name, entry, { idempotencyKey: key }).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
