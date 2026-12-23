@@ -1883,6 +1883,7 @@ it("requestSecret delivers a fields card as one file per field", async () => {
     email: "/home/user/.t3/userdata/secrets/files/0123456789abcdef0123456789abcdef",
     password: "/home/user/.t3/userdata/secrets/files/fedcba9876543210fedcba9876543210",
   };
+  const recordReads: Array<ReadonlyArray<RunId> | undefined> = [];
   const projection = () => {
     const card = dispatched.find((command) => command.type === "secret_request.record");
     return {
@@ -1911,7 +1912,11 @@ it("requestSecret delivers a fields card as one file per field", async () => {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: () => Effect.sync(projection),
+          getThreadRecords: (_threadId, _kinds, options) =>
+            Effect.sync(() => {
+              if (options?.turnItemTypes?.includes("secret_request")) recordReads.push(options.runIds);
+              return projection();
+            }),
           getThreadShell: () =>
             Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
           dispatch: (command) => Effect.sync(() => void dispatched.push(command) as never),
@@ -1963,6 +1968,8 @@ it("requestSecret delivers a fields card as one file per field", async () => {
       delivery: "file",
       fields,
     });
+    expect(recordReads.length).toBeGreaterThan(0);
+    expect(recordReads.every((runIds) => runIds?.[0] === activeRunId)).toBe(true);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
