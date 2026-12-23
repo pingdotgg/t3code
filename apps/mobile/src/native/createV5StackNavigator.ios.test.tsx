@@ -34,7 +34,12 @@ vi.mock("./NativeScrollViewMarker", () => ({
 
 import { V5CardStackView, type V5StackViewProps } from "./createV5StackNavigator.ios";
 import { NativeWorkspaceTabActivityContext } from "./v5-workspace-context";
-import { createDeferredNavigation } from "../features/layout/deferred-navigation";
+import {
+  createDeferredNavigation,
+  threadSelectionDeferral,
+} from "../features/layout/deferred-navigation";
+import { openSettings } from "../features/settings/settings-navigation";
+import type { RootStackNavigation } from "../lib/root-stack-reset";
 
 const home = { key: "home", name: "Home" };
 const thread = { key: "thread", name: "Thread" };
@@ -162,6 +167,27 @@ it("opens a thread selected during native Back only after UIKit removes the popp
   stack.showRoutes([home, other]);
   expect([...screens.keys()]).toEqual(["home", "other"]);
   expect(screens.get("other")?.activityMode).toBe("attached");
+});
+
+// regression: #57773 a Settings page opened while native Back popped a card had no Back or tab bar
+it("opens a Settings page during native Back only after UIKit removes the popped card", async () => {
+  using stack = renderThreadStack(undefined, (key) => threadSelectionDeferral.hold(key !== null));
+  const log: string[] = [];
+  stack.navigation.dispatch.mockImplementation((action: { type: string }) => log.push(action.type));
+  const navigation: RootStackNavigation = {
+    dispatch: stack.navigation.dispatch,
+    getState: stack.navigation.getState,
+    getParent: () => undefined,
+  };
+
+  fire("thread", "onWillDisappear");
+  fire("home", "onWillAppear");
+  openSettings(navigation, "SettingsVoice");
+  expect(log).toEqual([]);
+
+  fire("thread", "onNativeDismiss");
+  await Promise.resolve();
+  expect(log).toEqual(["POP", "RESET"]);
 });
 
 // A held selection waits for the pop's end, also when no native dismissal reports it.
