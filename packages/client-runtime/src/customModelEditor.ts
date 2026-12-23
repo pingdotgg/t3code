@@ -160,7 +160,7 @@ function choiceFromPreset(choice: {
   return { key: newEditorKey(), id: choice.id, label: choice.label, isDefault: !!choice.isDefault };
 }
 
-export function descriptorFromPreset(preset: DescriptorPreset): EditorDescriptor {
+function descriptorFromPreset(preset: DescriptorPreset): EditorDescriptor {
   return {
     key: newEditorKey(),
     type: preset.type,
@@ -329,7 +329,7 @@ export const optionSources = (models: ReadonlyArray<ServerProviderModel>) =>
     (model) => !model.isCustom && (model.capabilities?.optionDescriptors?.length ?? 0) > 0,
   );
 
-export const EMPTY_CUSTOM_MODEL: CustomModelDraft = { slug: "", name: "", descriptors: [] };
+const EMPTY_CUSTOM_MODEL: CustomModelDraft = { slug: "", name: "", descriptors: [] };
 
 export const withOption = (
   draft: CustomModelDraft,

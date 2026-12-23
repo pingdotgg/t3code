@@ -152,7 +152,7 @@ export function ProviderModelOrderList(props: {
         }}
       >
         <LegendList
-          ref={scroller.attach}
+          ref={(next) => scroller.attach(next)}
           renderScrollComponent={NativeScrollView}
           contentInsetAdjustmentBehavior="never"
           data={rows}
