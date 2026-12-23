@@ -237,6 +237,9 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
     await expect
       .element(screen.getByRole("button", { name: "Load anyway" }))
       .not.toBeInTheDocument();
+    // The document had not loaded when the connection came back.
+    await screen.rerender(<PdfViewer key="missing" src={url} title="Missing PDF" reconnects={1} />);
+    await expect.element(screen.getByRole("button", { name: "Load anyway" })).toBeVisible();
 
     fetch
       .mockResolvedValueOnce(new Response(null, { status: 413 }))
