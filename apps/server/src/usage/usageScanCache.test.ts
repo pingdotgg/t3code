@@ -199,8 +199,20 @@ describe("scan cache round trip", () => {
       ...original.get("/a.jsonl")!,
       tailRecords: [record({ dedupeKey: "msg_tail:" })],
     });
+    original.set("/pi.jsonl", {
+      ...original.get("/a.jsonl")!,
+      provider: "pi",
+      records: [record({ provider: "pi", model: "Tools/summaries" })],
+      tailRecords: [],
+      position: position({ state: { sessionId: "session-a" } }),
+    });
     const claude = original.get("/a.jsonl")!;
+    const pi = original.get("/pi.jsonl")!;
     const cached = new Map(original);
+    cached.set("/pi.jsonl", {
+      ...pi,
+      records: [...pi.records, record({ provider: "pi", model: "faux/faux-1" })],
+    });
     cached.set("/a.jsonl", {
       ...claude,
       records: [...claude.records, record({ model: "<synthetic>" })],
@@ -211,7 +223,7 @@ describe("scan cache round trip", () => {
     });
     const restored = decodeScanCache(parse(makeScanCacheWriter()(cached, {})), TEST_FORMAT_MAP);
 
-    expect(restored.size).toBe(4);
+    expect(restored.size).toBe(5);
     expect(restored).toEqual(original);
     const encoded = parse(makeScanCacheWriter()(original, {}));
     const { mt: _dates, ...undated } = encoded.files["/codex.jsonl"]!;
@@ -253,7 +265,7 @@ describe("scan cache round trip", () => {
         provider: "pi",
         records: [record({ provider: "pi", model: "anthropic/claude-fable-5" })],
         malformedRecords: [1, 2, 3],
-        position: position({ state: { sessionId: "session-a", faux: false, startedAtMs: 0 } }),
+        position: position({ state: { sessionId: "session-a" } }),
       });
       const cleanCodex = {
         ...original.get("/gone-codex.jsonl")!,

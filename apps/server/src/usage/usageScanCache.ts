@@ -97,7 +97,6 @@ interface SerializedFile {
 interface SerializedCache {
   readonly grokTurnFallback?: boolean;
   readonly piCacheWrite1h?: boolean;
-  readonly piFauxExcluded?: boolean;
   readonly version: number;
   readonly models: readonly string[];
   readonly sessions: readonly string[];
@@ -185,7 +184,6 @@ export function makeScanCacheWriter(): (
       version: USAGE_SCAN_CACHE_VERSION,
       grokTurnFallback: true,
       piCacheWrite1h: true,
-      piFauxExcluded: true,
       models: tables.models,
       sessions: tables.sessions,
     });
@@ -349,9 +347,8 @@ export function decodeScanCache(
       }
 
       // Unchanged and deleted transcripts may only exist in the cache, so the
-      // parser cannot remove their previously saved local placeholders.
+      // parser cannot remove their previously saved synthetic rows.
       if (isClaude && model === CLAUDE_SYNTHETIC_MODEL) continue;
-      // Faux "Tools/summaries" rows carry no provider, so a deleted Pi transcript keeps all of them.
       if (isPi && model.startsWith(`${PI_FAUX_PROVIDER}/`)) continue;
 
       const calls = Math.trunc(modelCalls);
@@ -447,14 +444,14 @@ export function decodeScanCache(
     ) {
       continue;
     }
-    // Keep deleted rollouts' history, but re-parse incompatible state: v13 1h cache writes, v14 Codex
-    // ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok modelCalls, v19 Claude
-    // thinking tokens, v21 Grok negative model costs, `grokTurnFallback` all-zero Grok model counts,
-    // `piCacheWrite1h` Pi one-hour cache writes, `piFauxExcluded` Pi faux model selection.
+    // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 1h cache
+    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok
+    // modelCalls, v19 Claude thinking tokens, v21 Grok negative model costs, `grokTurnFallback`
+    // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
     const legacy =
       (entry.p === "claude" && version < 19) ||
       (entry.p === "grok" && (version < 21 || root.grokTurnFallback !== true)) ||
-      (entry.p === "pi" && (root.piCacheWrite1h !== true || root.piFauxExcluded !== true)) ||
+      (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
         (version < 6 ||
           (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
