@@ -320,12 +320,16 @@ export type DetailRoutes = AddProjectRoutes & {
 
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
-export type SettingsRoutes = {
-  Settings: undefined;
+/** The Environments pages, which the Chats and Settings stacks both hold. */
+export type EnvironmentRoutes = {
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
+};
+
+export type SettingsRoutes = EnvironmentRoutes & {
+  Settings: undefined;
   Notifications: undefined;
   General: undefined;
   Language: undefined;
@@ -397,7 +401,8 @@ export type TabStackRoutes = {
   Chats: undefined;
   PullRequestList: undefined;
   IssueList: undefined;
-} & DetailRoutes;
+} & EnvironmentRoutes &
+  DetailRoutes;
 
 export type TabRoutes = {
   Chats: undefined;

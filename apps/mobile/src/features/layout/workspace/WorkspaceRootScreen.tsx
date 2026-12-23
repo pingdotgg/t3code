@@ -6,7 +6,6 @@ import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
 import { WorkspaceSettingsList } from "../../settings/SettingsRouteScreen";
 import { WorkspaceSectionToolbar, useSectionHeaderCompose } from "./WorkspaceSectionToolbar";
 import { Toolbar } from "../../../components/ui/Toolbar";
-import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { use } from "react";
 import { View, useWindowDimensions } from "react-native";
@@ -50,7 +49,7 @@ import {
   useSidebarWorkspaceTabs,
   useSystemWorkspaceTabBar,
 } from "./useSystemWorkspaceTabBar";
-import { openSettings } from "../../settings/settings-navigation";
+import { useOpenEnvironments } from "./useOpenEnvironments";
 import { holdLaunchSplashForHomeRows } from "../../home/home-launch-splash";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
@@ -94,7 +93,7 @@ function WorkspaceRootTitle(props: {
 function WorkspaceRootContent() {
   const gt = useGT();
   const m = useMessages();
-  const navigation = useNavigation();
+  const openEnvironments = useOpenEnvironments();
   const { width: windowWidth } = useWindowDimensions();
   const { layout, startNewTask } = useAdaptiveWorkspaceLayout();
   const primaryColumn = use(NativePrimaryColumnContext);
@@ -121,10 +120,7 @@ function WorkspaceRootContent() {
   const settingsOpen = workspace.settingsOpen;
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const renderHeaderTitle = () => (
-    <WorkspaceRootTitle
-      columnWidth={width}
-      onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
-    />
+    <WorkspaceRootTitle columnWidth={width} onOpenEnvironments={openEnvironments} />
   );
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];
   const bottomClearance =

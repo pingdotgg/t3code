@@ -616,11 +616,15 @@ export function openAppLink(link: AppLink): void {
         container.navigate("Tabs", { screen: "SettingsTab" });
         return;
       }
-      const stack = stackOf("SettingsTab");
+      const active = activeTabEntry();
+      // Chats holds the form too, when Environments was opened from its connection status.
+      const tab =
+        active !== undefined && topOf(active.stack)?.name === name ? active.name : "SettingsTab";
+      const stack = stackOf(tab);
       const top = stack === undefined ? undefined : topOf(stack);
       // A pairing link over an open Add Environment form fills that form instead of stacking another.
       if (name === "AddEnvironment" && stack !== undefined && top?.name === "AddEnvironment") {
-        container.navigate("Tabs", { screen: "SettingsTab" });
+        container.navigate("Tabs", { screen: tab });
         container.dispatch({
           type: "SET_PARAMS",
           payload: { params },
