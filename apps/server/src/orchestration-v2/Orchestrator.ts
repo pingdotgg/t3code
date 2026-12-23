@@ -5713,7 +5713,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let snoozedUntil: DateTime.Utc | null = null;
     if (command.type === "thread.snooze") {
       const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
-        turnItemTypes: [],
+        runStatuses: ["queued"],
+        includeLatestExecutedRun: true,
+        runtimeRequestStatuses: ["pending"],
       });
       const parsedSnoozedUntil = DateTime.make(command.snoozedUntil);
       if (
