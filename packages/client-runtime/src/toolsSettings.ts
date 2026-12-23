@@ -436,27 +436,6 @@ export const mcpStartupChoice = (policy: ManagedPolicySummary | undefined) =>
       ? "locked"
       : "editable";
 
-/** The startup choice for a server Claude loads from the user's own config; null when it has none. */
-export function agentMcpServerStartup(
-  settings: ServerSettings | null,
-  policy: ManagedPolicySummary | undefined,
-  server: AgentMcpServer,
-) {
-  const choice = mcpStartupChoice(policy);
-  if (
-    settings === null ||
-    choice === null ||
-    server.transport?.type !== "stdio" ||
-    isAgentMcpServerOff(settings, server.name) ||
-    !server.sources.some(
-      (source) => source.driver === "claudeAgent" && source.project === undefined,
-    )
-  ) {
-    return null;
-  }
-  return { eager: settings.eagerMcpServers.includes(server.name), locked: choice === "locked" };
-}
-
 function sortAgentMcpServers(
   servers: ReadonlyArray<AgentMcpServer>,
   configs: Readonly<Record<string, McpServerConfig>>,

@@ -78,10 +78,7 @@ export function initialDraft(
         eager: eagerServers.includes(mode.name),
       };
     case "import":
-      return {
-        ...draftOf(mode.name, mode.server.transport),
-        eager: eagerServers.includes(mode.server.name),
-      };
+      return draftOf(mode.name, mode.server.transport);
   }
 }
 

@@ -114,8 +114,6 @@ export const gatewayStillAllows = (
 ): boolean => {
   if (thread === null) return false;
   const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
-  if ("fromClaude" in upstream && upstream.fromClaude)
-    return !tools.disabledAgentMcpServers?.includes(upstream.name);
   const server = tools.servers.find((candidate) => candidate.name === upstream.name);
   if (!server) return false;
   // The whole effective configuration, secrets included: a rotated or removed header or client

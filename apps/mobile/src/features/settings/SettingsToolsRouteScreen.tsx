@@ -1,8 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { STARTUP_LABEL, type McpServerFormMode } from "@t3tools/client-runtime/mcp-server-form";
+import type { McpServerFormMode } from "@t3tools/client-runtime/mcp-server-form";
 import {
   agentMcpServerList,
-  agentMcpServerStartup,
   ALL_AGENTS,
   classifyMcpServerGroup,
   formatAgentSourcesCompact,
@@ -269,9 +268,7 @@ function EnvironmentTools(props: {
           environmentId={environmentId}
           title={titled(gt`Found in your agents`)}
           settings={settings}
-          policy={policy}
           canSwitch={canWriteSettings && !projectScoped && agentServersLockedReason === undefined}
-          canSetStartup={canEdit}
           canAdd={canEdit && addLockedReason === undefined}
           lockedReason={agentServersLockedReason ?? addLockedReason}
           onImport={(server) =>
@@ -683,16 +680,13 @@ function AgentMcpServerSection(props: {
   readonly environmentId: SettingsTarget["environmentId"];
   readonly title: string;
   readonly settings: SettingsTarget["serverConfig"]["settings"];
-  readonly policy: SettingsTarget["serverConfig"]["managedPolicy"];
   readonly canSwitch: boolean;
-  readonly canSetStartup: boolean;
   readonly canAdd: boolean;
   /** Why an administrator's policy keeps the list, or the agents' servers that are off, as is. */
   readonly lockedReason: string | undefined;
   readonly onImport: (server: AgentMcpServer) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const query = useEnvironmentQuery(
     serverEnvironment.agentMcpServers({ environmentId: props.environmentId, input: {} }),
   );
@@ -735,24 +729,6 @@ function AgentMcpServerSection(props: {
       onPress={() => void turnOn(name)}
     />
   );
-  // T3 Code's own servers have this in their form.
-  const startupAction = (server: AgentMcpServer): ToolAction[] => {
-    const startup = agentMcpServerStartup(settings, props.policy, server);
-    if (startup === null) return [];
-    return [
-      {
-        id: "startup",
-        label: m(STARTUP_LABEL),
-        checked: startup.eager,
-        disabled: !props.canSetStartup || startup.locked,
-        onPress: () =>
-          void updateSettings({
-            environmentId: props.environmentId,
-            input: { patch: { setMcpServerEager: { name: server.name, eager: !startup.eager } } },
-          }).then(alertFailure),
-      },
-    ];
-  };
   const footer = [
     gt`Servers from your agents' own configs. Adding one copies it to T3 Code without changing their files.`,
     props.lockedReason,
@@ -855,19 +831,11 @@ function AgentMcpServerSection(props: {
               off ? (
                 turnOnAction(server.name)
               ) : added || server.transport === undefined ? undefined : (
-                <RowActions
-                  name={server.name}
-                  actions={[
-                    {
-                      id: "add",
-                      label: gt({ context: "verb, adds an agent's MCP server to T3 Code" })`Add`,
-                      accessibilityLabel: gt`Add ${{ server: server.name }} to T3 Code`,
-                      disabled: !props.canAdd,
-                      primary: true,
-                      onPress: () => props.onImport(server),
-                    },
-                    ...startupAction(server),
-                  ]}
+                <RowAction
+                  label={gt({ context: "verb, adds an agent's MCP server to T3 Code" })`Add`}
+                  accessibilityLabel={gt`Add ${{ server: server.name }} to T3 Code`}
+                  disabled={!props.canAdd}
+                  onPress={() => props.onImport(server)}
                 />
               )
             }
@@ -984,8 +952,6 @@ interface ToolAction {
   readonly disabled?: boolean;
   /** Shown as a button; the others wait in the row's menu. */
   readonly primary?: boolean;
-  /** Set for a choice the menu shows as on or off. */
-  readonly checked?: boolean;
   readonly onPress: () => void;
 }
 
@@ -1012,9 +978,6 @@ function RowActions(props: {
           actions={rest.map((action) => ({
             id: action.id,
             title: action.label,
-            ...(action.checked === undefined
-              ? {}
-              : { state: action.checked ? ("on" as const) : ("off" as const) }),
             attributes: { destructive: action.destructive, disabled: action.disabled },
           }))}
           onPressAction={({ nativeEvent }) =>

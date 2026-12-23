@@ -16,19 +16,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { STARTUP_LABEL } from "@t3tools/client-runtime/mcp-server-form";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import {
-  BuildingIcon,
-  CheckIcon,
-  EllipsisIcon,
-  PencilIcon,
-  PlusIcon,
-  Trash2Icon,
-} from "lucide-react";
+import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -56,7 +48,6 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
-import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
@@ -66,7 +57,6 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   agentMcpServerList,
-  agentMcpServerStartup,
   ALL_AGENTS,
   classifyMcpServerGroup,
   configOf,
@@ -387,54 +377,6 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       ) : null}
       {servers.dialog}
     </SettingsPageContainer>
-  );
-}
-
-/** How a server from the user's own Claude config starts. T3 Code's servers have this in Edit. */
-function AgentServerMenu({
-  environmentId,
-  server,
-  settings,
-  canSwitch,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly server: AgentMcpServer;
-  readonly settings: ServerSettings | null;
-  readonly canSwitch: boolean;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const update = useAtomCommand(serverEnvironment.updateSettings);
-  const startup = agentMcpServerStartup(settings, useManagedPolicy(environmentId), server);
-  if (startup === null) return null;
-  return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={gt`Actions for ${{ title: server.name }}`}
-          />
-        }
-      >
-        <EllipsisIcon aria-hidden />
-      </MenuTrigger>
-      <MenuPopup align="end">
-        <MenuCheckboxItem
-          checked={startup.eager}
-          disabled={!canSwitch || startup.locked}
-          onCheckedChange={(eager) =>
-            void update({
-              environmentId,
-              input: { patch: { setMcpServerEager: { name: server.name, eager } } },
-            })
-          }
-        >
-          {m(STARTUP_LABEL)}
-        </MenuCheckboxItem>
-      </MenuPopup>
-    </Menu>
   );
 }
 
@@ -1295,25 +1237,17 @@ function AgentMcpServerRows({
                     <T context="agent MCP server uses unsupported transport">Unsupported</T>
                   </SharedTooltipTrigger>
                 ) : (
-                  <div className="flex items-center gap-1.5">
-                    <AgentServerMenu
-                      environmentId={environmentId}
-                      server={server}
-                      settings={settings}
-                      canSwitch={canSwitch}
-                    />
-                    <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
-                        disabled={!canAdd}
-                        onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
-                      >
-                        <T context="verb, adds an agent's MCP server to T3 Code">Add</T>
-                      </Button>
-                    </EditControl>
-                  </div>
+                  <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+                      disabled={!canAdd}
+                      onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
+                    >
+                      <T context="verb, adds an agent's MCP server to T3 Code">Add</T>
+                    </Button>
+                  </EditControl>
                 )}
               </div>
             </div>

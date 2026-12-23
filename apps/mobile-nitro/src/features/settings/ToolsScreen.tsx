@@ -6,11 +6,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { STARTUP_LABEL, type McpServerFormMode } from "@t3tools/client-runtime/mcp-server-form";
+import type { McpServerFormMode } from "@t3tools/client-runtime/mcp-server-form";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import {
   agentMcpServerList,
-  agentMcpServerStartup,
   ALL_AGENTS,
   classifyMcpServerGroup,
   configOf,
@@ -310,9 +309,7 @@ function EnvironmentTools(props: {
           environmentId={environmentId}
           title={titled(m(msg("Found in your agents")))}
           settings={settings}
-          policy={policy}
           canSwitch={canWriteSettings && !projectScoped && agentServersLockedReason === undefined}
-          canSetStartup={canEdit}
           canAdd={canEdit && addLockedReason === undefined}
           lockedReason={agentServersLockedReason ?? addLockedReason}
           onImport={(server) =>
@@ -692,9 +689,7 @@ function AgentMcpServerSection(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly settings: SettingsTarget["serverConfig"]["settings"];
-  readonly policy: SettingsTarget["serverConfig"]["managedPolicy"];
   readonly canSwitch: boolean;
-  readonly canSetStartup: boolean;
   readonly canAdd: boolean;
   /** Why an administrator's policy keeps the list, or the agents' servers that are off, as is. */
   readonly lockedReason: string | undefined;
@@ -730,23 +725,6 @@ function AgentMcpServerSection(props: {
       onPress={() => void turnOn(name)}
     />,
   ];
-  // T3 Code's own servers have this in their form.
-  const startupAction = (server: AgentMcpServer): ToolAction[] => {
-    const startup = agentMcpServerStartup(settings, props.policy, server);
-    if (startup === null) return [];
-    return [
-      {
-        id: "startup",
-        label: m(STARTUP_LABEL),
-        checked: startup.eager,
-        disabled: !props.canSetStartup || startup.locked,
-        onPress: () =>
-          void updateSettings({
-            setMcpServerEager: { name: server.name, eager: !startup.eager },
-          }),
-      },
-    ];
-  };
   const footer = [
     m(
       msg(
@@ -836,23 +814,15 @@ function AgentMcpServerSection(props: {
                   : added || server.transport === undefined
                     ? []
                     : [
-                        <RowActions
+                        <RowAction
                           key="add"
-                          name={server.name}
-                          actions={[
-                            {
-                              id: "add",
-                              label: m(
-                                msg({
-                                  context: "verb, adds an agent's MCP server to T3 Code",
-                                })`Add`,
-                              ),
-                              disabled: !props.canAdd,
-                              primary: true,
-                              onPress: () => props.onImport(server),
-                            },
-                            ...startupAction(server),
-                          ]}
+                          label={m(
+                            msg({
+                              context: "verb, adds an agent's MCP server to T3 Code",
+                            })`Add`,
+                          )}
+                          disabled={!props.canAdd}
+                          onPress={() => props.onImport(server)}
                         />,
                       ]
               }
@@ -957,8 +927,6 @@ interface ToolAction {
   readonly disabled?: boolean;
   /** Shown as a button; the others wait in the row's menu. */
   readonly primary?: boolean;
-  /** Set for a choice the menu shows as on or off. */
-  readonly checked?: boolean;
   readonly onPress: () => void;
 }
 
@@ -986,7 +954,6 @@ function RowActions(props: {
           items={rest.map((action) => ({
             id: action.id,
             title: action.label,
-            on: action.checked === true,
             destructive: action.destructive === true,
             disabled: action.disabled === true,
           }))}

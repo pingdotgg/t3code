@@ -479,66 +479,6 @@ const makeMcpSession = (
   ...overrides,
 });
 
-it.effect("keeps MCP command arguments out of Claude’s argv and expanded values off disk", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* fs.makeTempDirectoryScoped();
-    const directory = path.join(cwd, "lists");
-    const args = ["--header", "Authorization: Bearer literal"];
-    yield* fs.writeFileString(
-      path.join(cwd, ".claude.json"),
-      JSON.stringify({
-        mcpServers: {
-          api: { command: "server", args },
-          other: { command: "other", args: ["${TOKEN}"] },
-        },
-      }),
-    );
-    const prepared = yield* prepareClaudeStdio({
-      session: makeMcpSession(ThreadId.make("thread-settings"), {
-        tools: {
-          servers: [],
-          disabledSkills: [],
-          disabledAgentMcpServers: ["disabled"],
-          fingerprint: "test",
-        },
-      }),
-      options: {
-        cwd,
-        env: { HOME: cwd, TOKEN: "expanded" },
-        sessionId: "test-session",
-        model: "test",
-        tools: [],
-        permissionMode: "default",
-        mcpServers: {},
-        settings: { deniedMcpServers: [{ serverName: "disabled" }] },
-      },
-      directory,
-      routes: new StdioRoutes(),
-      eager: [],
-      unit: undefined,
-      spawn: undefined,
-      pid: () => undefined,
-    });
-    assert.isDefined(prepared);
-    yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
-    const file = prepared.settings;
-    if (typeof file !== "string") return assert.fail("Expected a private settings file");
-    assert.notInclude(file, "literal");
-    if ((yield* HostProcess.Platform) !== "win32") {
-      assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
-      assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
-    }
-    assert.equal(
-      yield* fs.readFileString(file),
-      encodeJsonString({
-        deniedMcpServers: [{ serverName: "disabled" }, { serverCommand: ["server", ...args] }],
-      }),
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
 it.effect("keeps the newer MCP catalog across sessions and excludes echoed credentials", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -598,7 +538,6 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         pid: () => undefined,
       });
       assert.isDefined(prepared);
-      assert.isUndefined(prepared.settings);
       yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
       const [route] = routes.values();
       assert.isDefined(route);
