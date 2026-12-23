@@ -5,6 +5,7 @@ import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { rem } from "../../ui/typography.ts";
@@ -12,6 +13,8 @@ import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
 
 export const NOT_AVAILABLE_YET = msg("Not available yet");
+const NO_MENU_ITEMS: [] = [];
+const NOOP_SELECT = () => {};
 
 /**
  * A settings page body: grouped sections inset like the RN app's, on its page color: the sheet on
@@ -231,9 +234,18 @@ export function StepperField(props: {
     const parsed = Number(raw?.trim() || Number.NaN);
     if (Number.isFinite(parsed)) commit(parsed);
   };
-  const button = (icon: "minus" | "plus", amount: number, enabled: boolean) => (
-    <Pressable
-      onPress={() => commit(props.value + amount)}
+  // Nitro views have no accessible name of their own. The native overlay carries it.
+  const overlay = (name: string, onPress: () => void) =>
+    props.disabled ? null : (
+      <MenuOverlay
+        items={NO_MENU_ITEMS}
+        onSelect={NOOP_SELECT}
+        accessibilityTitle={name}
+        onPress={onPress}
+      />
+    );
+  const button = (icon: "minus" | "plus", name: string, amount: number, enabled: boolean) => (
+    <View
       layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
       style={{
         background: theme.subtle,
@@ -242,13 +254,14 @@ export function StepperField(props: {
       }}
     >
       <Icon name={icon} size={14} color={theme.foreground} />
-    </Pressable>
+      {enabled ? overlay(name, () => commit(props.value + amount)) : null}
+    </View>
   );
+  const label = props.promptTitle;
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      {button("minus", -step, props.value > props.min)}
-      <Pressable
-        onPress={() => void enter()}
+      {button("minus", m(msg`Decrease ${{ label }}`), -step, props.value > props.min)}
+      <View
         layout={{
           minWidth: 72,
           height: 32,
@@ -262,8 +275,9 @@ export function StepperField(props: {
         <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
           {props.label}
         </Text>
-      </Pressable>
-      {button("plus", step, props.value < props.max)}
+        {overlay(`${label}, ${props.label}`, () => void enter())}
+      </View>
+      {button("plus", m(msg`Increase ${{ label }}`), step, props.value < props.max)}
     </View>
   );
 }
