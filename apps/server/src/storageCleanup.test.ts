@@ -3037,6 +3037,8 @@ describe("storage cleanup reports and local file policies", () => {
         const folder = `${scratchRoot}/quiet-otter`;
         yield* fixture.fs.makeDirectory(folder, { recursive: true });
         yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
+        // Everything in this clone is on its remote.
+        yield* fixture.command(folder, ["clone", fixture.repo, "clone"]);
         fixture.setProjectRoots([scratchRoot]);
         fixture.setStoredWorktreePaths([]);
         // Only this rule lets cleanup delete untracked files, which is all a scratch folder has.
@@ -3059,6 +3061,28 @@ describe("storage cleanup reports and local file policies", () => {
       repository: "clone/.git",
       reason: "Contains a nested Git repository",
     },
+    {
+      name: "a clone with an unpushed commit",
+      policy: "tracked-changes",
+      inClone: [
+        ["config", "user.email", "cleanup@example.test"],
+        ["config", "user.name", "Cleanup test"],
+        ["commit", "--allow-empty", "-m", "local"],
+      ],
+      reason: "Git repository clone has commits not on a remote-tracking ref",
+    },
+    {
+      name: "a clone with an uncommitted change",
+      policy: "tracked-changes",
+      inClone: [["rm", "--cached", "tracked.txt"]],
+      reason: "Git repository clone has uncommitted changes (1 file)",
+    },
+    {
+      name: "a clone whose config runs a command",
+      policy: "tracked-changes",
+      inClone: [["config", "core.fsmonitor", "touch ../ran"]],
+      reason: "Git repository clone configures commands",
+    },
     { name: "files under the default keep rule", reason: "Has local files (notes.md)" },
     {
       name: "a scheduled task",
@@ -3071,11 +3095,13 @@ describe("storage cleanup reports and local file policies", () => {
     ({
       policy,
       repository,
+      inClone,
       scheduled,
       reason,
     }: {
       readonly policy?: WorktreeKeepWhen;
       readonly repository?: string;
+      readonly inClone?: ReadonlyArray<ReadonlyArray<string>>;
       readonly scheduled?: boolean;
       readonly reason: string;
     }) =>
@@ -3090,6 +3116,9 @@ describe("storage cleanup reports and local file policies", () => {
             { recursive: true },
           );
           yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
+          if (inClone !== undefined)
+            yield* fixture.command(folder, ["clone", fixture.repo, "clone"]);
+          for (const args of inClone ?? []) yield* fixture.command(`${folder}/clone`, [...args]);
           // No thread owns this one, so it is listed and never removed.
           const leftover = `${scratchRoot}/leftover`;
           yield* fixture.fs.makeDirectory(leftover);
@@ -3109,6 +3138,7 @@ describe("storage cleanup reports and local file policies", () => {
             { path: folder, outcome: "kept", reason },
           ]);
           expect(yield* fixture.fs.exists(`${folder}/notes.md`)).toBe(true);
+          expect(yield* fixture.fs.exists(`${folder}/ran`)).toBe(false);
         }),
       ),
   );

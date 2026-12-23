@@ -145,6 +145,19 @@ function reclaimableFileBytes(stat: FileSystem.File.Info) {
   });
 }
 
+/** Lists a commit, stash or reflog entry that no remote-tracking ref holds, if there is one. */
+const UNPUSHED_COMMIT_ARGS = [
+  "rev-list",
+  "--max-count=1",
+  "HEAD",
+  // Checkpoint refs hold workspace snapshots, not commits a user could lose.
+  "--exclude=refs/t3/*",
+  "--all",
+  "--reflog",
+  "--not",
+  "--remotes",
+];
+
 const worktreeCleanupEnabled = (rules: WorktreeCleanupRules) =>
   rules.worktreeAfterDays !== null ||
   rules.worktreeSettledAfterDays !== null ||
@@ -430,7 +443,8 @@ const make = Effect.gen(function* () {
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
     function* (
       worktreePath: string,
-      inspectRepositories: boolean | "plain-folder" = false,
+      /** A plain folder is not a checkout: it passes its rules, which decide on the clones in it. */
+      inspectRepositories: boolean | WorktreeCleanupRules = false,
       /** Relative paths of checkouts inspected and measured on their own; the walk skips them. */
       nestedCheckouts: ReadonlySet<string> = new Set(),
     ) {
@@ -442,8 +456,9 @@ const make = Effect.gen(function* () {
           bytes: null,
           reason: "worktree could not be fully inspected",
         });
-      // A plain folder is not a checkout, so a repository at its root counts like one below it.
-      const repositories = new Set(inspectRepositories === "plain-folder" ? [] : [pathKey(root)]);
+      const plainFolderRules = typeof inspectRepositories === "object" ? inspectRepositories : null;
+      // In a plain folder, a repository at its root counts like one below it.
+      const repositories = new Set(plainFolderRules === null ? [pathKey(root)] : []);
       const ownCheckouts = new Set(
         Array.from(nestedCheckouts, (checkout) => pathKey(path.join(root, checkout))),
       );
@@ -607,11 +622,19 @@ const make = Effect.gen(function* () {
               isNestedRepository(result.target, names) &&
               !(yield* isTrackedBareFixture(result.target, names))
             ) {
-              yield* Effect.annotateCurrentSpan({
-                "storage_cleanup.keep_cause": "nested_repository",
-                "storage_cleanup.nested_repository": path.relative(root, result.target),
-              });
-              return { bytes: null, reason: "contains a nested Git repository" };
+              const reason =
+                plainFolderRules === null || !names.some((name) => name.toLowerCase() === ".git")
+                  ? "contains a nested Git repository"
+                  : yield* cloneKeepReason(result.target, plainFolderRules);
+              if (reason !== null) {
+                yield* Effect.annotateCurrentSpan({
+                  "storage_cleanup.keep_cause": "nested_repository",
+                  "storage_cleanup.nested_repository": path.relative(root, result.target),
+                });
+                return { bytes: null, reason };
+              }
+              // The walk goes on below it, and its own Git data is no further repository.
+              repositories.add(pathKey(path.join(result.target, ".git")));
             }
           }
           let children = result.children;
@@ -1294,6 +1317,50 @@ const make = Effect.gen(function* () {
     return nested;
   });
 
+  // Why deleting a clone in a plain folder would lose something. Unlike a worktree's, its commits
+  // and stashes exist only here. Any other kind of repository, and one Git can't read, stays.
+  const cloneKeepReason = Effect.fn("StorageCleanup.cloneKeepReason")(
+    function* (cwd: string, rules: WorktreeCleanupRules) {
+      const inspect = (args: string[]) =>
+        git.execute({
+          operation: "StorageCleanup.clone",
+          cwd,
+          args,
+          maxOutputBytes: 64 * 1024,
+          allowNonZeroExit: true,
+          appendTruncationMarker: true,
+        });
+      const name = `Git repository ${path.basename(cwd)}`;
+      // An agent can write this config, and Git runs these commands during the checks below.
+      const commands = yield* inspect([
+        "config",
+        "--local",
+        "--includes",
+        "--get-regexp",
+        "^(core\\.(fsmonitor|sshcommand)|filter\\..*|remote\\..*\\.uploadpack)$",
+      ]);
+      if (commands.exitCode === 0) return `${name} configures commands`;
+      if (commands.exitCode !== 1) return "contains a nested Git repository";
+      for (const modules of [".gitmodules", ".git/modules"])
+        if (yield* fs.exists(path.join(cwd, modules))) return `${name} has submodules`;
+      // With a broken .git, Git answers for a repository further up; the path shows that.
+      const worktrees = (yield* inspect(["worktree", "list", "--porcelain"])).stdout
+        .split("\n")
+        .filter((line) => line.startsWith("worktree "));
+      if (
+        worktrees.length !== 1 ||
+        pathKey(path.resolve(worktrees[0]!.slice("worktree ".length))) !== pathKey(cwd)
+      )
+        return "contains a nested Git repository";
+      const unpushed = yield* inspect(UNPUSHED_COMMIT_ARGS);
+      if (unpushed.exitCode !== 0 || unpushed.stdout.trim() !== "")
+        return `${name} has commits not on a remote-tracking ref`;
+      const changes = yield* localChangesReason(cwd, rules);
+      return changes === null ? null : `${name} ${changes}`;
+    },
+    Effect.orElseSucceed(() => "contains a nested Git repository"),
+  );
+
   const submoduleRemoval = Effect.fn("StorageCleanup.submoduleRemoval")(
     function* (
       cwd: string,
@@ -1353,15 +1420,7 @@ const make = Effect.gen(function* () {
             directory,
             "--work-tree",
             cwd,
-            "rev-list",
-            "--max-count=1",
-            "HEAD",
-            // Checkpoint refs hold workspace snapshots, not commits a user could lose.
-            "--exclude=refs/t3/*",
-            "--all",
-            "--reflog",
-            "--not",
-            "--remotes",
+            ...UNPUSHED_COMMIT_ARGS,
           ]);
           if (unpushed.stdoutTruncated || unpushed.stderrTruncated)
             return { force: false, reason: "submodule inspection exceeded the limit" };
@@ -2110,13 +2169,13 @@ const make = Effect.gen(function* () {
             (yield* scratchKeepReason(worktreePath, threadIds, settings, false)) ??
             (yield* blockedSinceCheck(false));
           if (blocked !== null) return keep(blocked);
-          const inspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
+          const inspection = yield* measureWorktreeBounded(worktreePath, settings);
           if (inspection.reason !== null) return keep(inspection.reason);
           return yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
               // Walked again under the lease: a repository deleted with the folder is gone for good.
-              const finalInspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
+              const finalInspection = yield* measureWorktreeBounded(worktreePath, settings);
               if (finalInspection.reason !== null) return keep(finalInspection.reason);
               // The walk takes time, so the cheap checks run last, right before removal.
               const blockedWhileMeasuring =
