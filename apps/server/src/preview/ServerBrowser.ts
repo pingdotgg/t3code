@@ -606,6 +606,14 @@ const CLIPBOARD_WORLD = "t3-preview-clipboard";
 // Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
 const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
 
+const PASSKEY_DIALOG = "passkey";
+const PASSKEY_REFUSED =
+  "Passkeys and security keys can't be used in this browser tab because it runs on the server. Choose another way to sign in.";
+// The headless shell has no authenticator and never settles a passkey request, not even on its timeout.
+const PASSKEY_SCRIPT = rawAsset("preview/refusePasskeys.raw.js").replaceAll("__message__", () =>
+  JSON.stringify(PASSKEY_REFUSED),
+);
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
@@ -802,8 +810,8 @@ const make = Effect.gen(function* () {
       tab.cdp
         .send("Fetch.continueWithAuth", { requestId, authChallengeResponse })
         .then(Function.constVoid);
-    // Only one dialog can be answered at a time.
-    if (tab.closing || tab.dialog) {
+    // Only one dialog can be answered at a time, but the passkey notice holds nothing up.
+    if (tab.closing || (tab.dialog && tab.dialog.type !== PASSKEY_DIALOG)) {
       void respond({ response: "CancelAuth" }).catch(Function.constVoid);
       return;
     }
@@ -823,6 +831,19 @@ const make = Effect.gen(function* () {
     };
     broadcastControl(tab);
     for (const release of tab.authWaiters) release();
+  };
+
+  const showPasskeyRefused = (tab: ServerTab) => {
+    if (tab.closing || tab.dialog) return;
+    tab.dialog = {
+      dialogId: NodeCrypto.randomUUID(),
+      type: PASSKEY_DIALOG,
+      message: PASSKEY_REFUSED,
+      defaultValue: "",
+      accept: async () => {},
+      dismiss: async () => {},
+    };
+    broadcastControl(tab);
   };
 
   /** A sign-in prompt holds its navigation, so waiting for one ends when the prompt shows. */
@@ -1380,7 +1401,7 @@ const make = Effect.gen(function* () {
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
-    if (!desktop) await recordCopies(cdp);
+    if (!desktop) await installPageScripts(cdp);
     cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
       if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
     });
@@ -1489,10 +1510,10 @@ const make = Effect.gen(function* () {
       }
       // Same-document navigations (SPA routes) fire no load event.
       if (frame === page.mainFrame() && !tab.loading) void reportLoaded(tab);
-      if (!desktop) void recordFrameCopies(tab, frame);
+      if (!desktop) void installFrameScripts(tab, frame);
     });
     // An adopted popup's frames may have loaded before the tab listened.
-    if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
+    if (adopted) for (const frame of page.frames()) void installFrameScripts(tab, frame);
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
       pushBounded(tab.networkEntries, {
@@ -1543,11 +1564,14 @@ const make = Effect.gen(function* () {
       });
     });
     page.on("console", (message) => {
+      const text = ServerBrowserPage.consoleText(message);
       pushBounded(tab.consoleEntries, {
         level: message.type(),
-        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
+        text: text.slice(0, 2_000),
         timestamp: new Date().toISOString(),
       });
+      // The page script reports here because a CDP binding would be a global that sites can detect.
+      if (!desktop && text === PASSKEY_REFUSED) showPasskeyRefused(tab);
     });
     // Playwright reports what a page throws and never catches here, not as a console message.
     page.on("pageerror", (error) => {
@@ -1854,7 +1878,7 @@ const make = Effect.gen(function* () {
         : Option.some({ path: download.path, fileName: download.fileName });
     });
 
-  const recordCopies = async (cdp: CDPSession) => {
+  const installPageScripts = async (cdp: CDPSession) => {
     // Scripts for new documents run only while this session's Page domain is on.
     await cdp.send("Page.enable");
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
@@ -1862,10 +1886,14 @@ const make = Effect.gen(function* () {
       worldName: CLIPBOARD_WORLD,
       runImmediately: true,
     });
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: PASSKEY_SCRIPT,
+      runImmediately: true,
+    });
   };
 
-  /** Out-of-process frames need their own copy-recording session until target closure. */
-  const recordFrameCopies = async (tab: ServerTab, frame: Frame) => {
+  /** Out-of-process frames need their own session for the page scripts until target closure. */
+  const installFrameScripts = async (tab: ServerTab, frame: Frame) => {
     if (frame === tab.page.mainFrame() || tab.frameSessions.has(frame)) return;
 
     const cdp = await tab.page
@@ -1882,9 +1910,9 @@ const make = Effect.gen(function* () {
       if (tab.frameSessions.get(frame) !== cdp) return;
       tab.frameSessions.delete(frame);
 
-      if (!frame.isDetached()) void recordFrameCopies(tab, frame);
+      if (!frame.isDetached()) void installFrameScripts(tab, frame);
     });
-    await recordCopies(cdp).catch(Function.constVoid);
+    await installPageScripts(cdp).catch(Function.constVoid);
   };
 
   const takeSessionCopies = async (cdp: CDPSession, since: number, until: number) => {

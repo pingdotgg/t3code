@@ -3241,7 +3241,7 @@ it.live("a passkey request in a server tab fails promptly instead of hanging", (
       );
       const context = yield* Effect.promise(() => chromiumBrowser.newContext());
       realContextOverride = context;
-      yield* ready;
+      const { broker, tabId } = yield* ready;
       const page = context.pages()[0]!;
       const outcome = yield* Effect.promise(async () => {
         await page.route("https://login.example.com/", (route) =>
@@ -3261,6 +3261,16 @@ it.live("a passkey request in a server tab fails promptly instead of hanging", (
         ])`);
       });
       expect(outcome).toBe("NotAllowedError");
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.dialog, "the tab says why").toMatchObject({
+        type: "passkey",
+        message: expect.stringContaining("another way to sign in"),
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );
