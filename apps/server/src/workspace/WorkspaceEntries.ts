@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import type {
   FilesystemBrowseInput,
@@ -169,12 +171,17 @@ const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
 // Passive post-turn refreshes rescan live indexes; retire variants not searched recently
 // instead of rebuilding them after every turn for the full idle TTL.
 const PASSIVE_REFRESH_ACTIVE_WINDOW = Duration.minutes(2);
+// As long as a search waits for a first scan of its own root.
+const QUEUED_SCAN_WAIT = Duration.seconds(15);
 
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
+  const scope = yield* Effect.scope;
+  // A scan can outlast the search that started it, so the permit is held until the scan ends.
+  const queuedScans = yield* Semaphore.make(1);
   let pendingSymlinkTargetStats = 0;
   const statSymlinkTarget = (candidate: { readonly name: string; readonly fullPath: string }) => {
     if (pendingSymlinkTargetStats >= MAX_PENDING_SYMLINK_TARGET_STATS) {
@@ -382,28 +389,69 @@ export const make = Effect.gen(function* () {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
       const normalizedQuery = input.query.trim().replace(PATH_QUERY_PREFIX_PATTERN, "");
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
-      if (input.indexedOnly && !(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
-        return { entries: [], truncated: false };
-      }
       markSearched(indexKey, yield* Clock.currentTimeMillis);
-      const result = yield* Effect.gen(function* () {
-        const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-        return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
-      }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
-      if (input.kind === "directory" || input.imageOnly) return result;
-      const worktreeFiles = yield* findNestedWorktreeFiles(
-        normalizedCwd,
-        input.query,
-        result.entries,
+      const searchIndex = Effect.gen(function* () {
+        const index = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
+        const found = yield* index.search(
+          normalizedQuery,
+          input.limit,
+          input.kind,
+          input.imageOnly,
+        );
+        return { found, scanSettled: index.scanSettled };
+      });
+      const indexLayer = workspaceSearchIndexes.get(indexKey);
+      if (!input.queueScan || (yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
+        const { found } = yield* searchIndex.pipe(Effect.provide(indexLayer));
+        return yield* withNestedWorktreeFiles(normalizedCwd, input, found);
+      }
+      // Runs apart from this search: a scan nobody waits for any more is not started.
+      const answer = yield* Deferred.make<ProjectSearchEntriesResult, WorkspaceEntriesError>();
+      let waiting = true;
+      yield* Effect.suspend(() =>
+        waiting
+          ? Effect.gen(function* () {
+              const { found, scanSettled } = yield* searchIndex;
+              yield* Deferred.succeed(answer, found);
+              yield* scanSettled;
+            }).pipe(Effect.provide(indexLayer))
+          : Effect.void,
+      ).pipe(
+        Effect.catchCause((cause) => Deferred.failCause(answer, cause)),
+        queuedScans.withPermit,
+        Effect.forkIn(scope),
       );
-      if (worktreeFiles.length === 0) return result;
-      const entries = [...worktreeFiles, ...result.entries];
-      return {
-        entries: entries.slice(0, input.limit),
-        truncated: result.truncated || entries.length > input.limit,
-      };
+      const found = yield* Deferred.await(answer).pipe(
+        Effect.timeoutOption(QUEUED_SCAN_WAIT),
+        Effect.ensuring(
+          Effect.sync(() => {
+            waiting = false;
+          }),
+        ),
+      );
+      if (Option.isNone(found)) return { entries: [], truncated: true };
+      return yield* withNestedWorktreeFiles(normalizedCwd, input, found.value);
     },
   );
+
+  const withNestedWorktreeFiles = Effect.fn("WorkspaceEntries.withNestedWorktreeFiles")(function* (
+    normalizedCwd: string,
+    input: ProjectSearchEntriesInput,
+    result: ProjectSearchEntriesResult,
+  ) {
+    if (input.kind === "directory" || input.imageOnly) return result;
+    const worktreeFiles = yield* findNestedWorktreeFiles(
+      normalizedCwd,
+      input.query,
+      result.entries,
+    );
+    if (worktreeFiles.length === 0) return result;
+    const entries = [...worktreeFiles, ...result.entries];
+    return {
+      entries: entries.slice(0, input.limit),
+      truncated: result.truncated || entries.length > input.limit,
+    };
+  });
 
   // The index skips gitignored folders, where agents often put worktrees (`.worktrees/x`).
   // A path relative to such a worktree is found only when it names an existing file exactly.

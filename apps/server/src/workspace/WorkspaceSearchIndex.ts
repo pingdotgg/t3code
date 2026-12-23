@@ -173,6 +173,8 @@ export class WorkspaceSearchIndex extends Context.Service<
       WorkspaceSearchIndexScanTimedOut | WorkspaceSearchIndexSearchFailed
     >;
     readonly refresh: (mode?: "passive") => Effect.Effect<void, WorkspaceSearchIndexRefreshFailed>;
+    /** Ends once a first scan that outlasted the wait has finished or its index is gone. */
+    readonly scanSettled: Effect.Effect<void>;
   }
 >()("t3/workspace/WorkspaceSearchIndex") {}
 
@@ -1729,6 +1731,15 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     }
   });
   const hasIncompleteInitialScan = () => (initialScanTimedOut ? isScanning : Effect.succeed(false));
+  const scanSettled = Effect.gen(function* () {
+    if (!initialScanTimedOut) return;
+    for (;;) {
+      const ready = yield* Effect.promise(() =>
+        finder.waitForIndexReady(WORKSPACE_INDEX_SCAN_TIMEOUT_MS).catch(() => undefined),
+      );
+      if (!ready?.ok || ready.value) return;
+    }
+  });
 
   const isContentIndexReady = Effect.fn("WorkspaceSearchIndex.isContentIndexReady")(function* () {
     if (!contentIndexPending) return true;
@@ -2862,7 +2873,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
   });
 
-  return WorkspaceSearchIndex.of({ list, refresh, search, searchContents });
+  return WorkspaceSearchIndex.of({ list, refresh, scanSettled, search, searchContents });
 });
 
 export const WORKSPACE_SEARCH_INDEX_VARIANTS = ["paths", "content"] as const;

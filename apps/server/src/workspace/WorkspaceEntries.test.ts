@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { FileFinder } from "@ff-labs/fff-node";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -64,7 +65,6 @@ const searchWorkspaceEntries = (input: {
   query: string;
   limit: number;
   kind?: "file" | "directory";
-  indexedOnly?: boolean;
 }) =>
   Effect.gen(function* () {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -290,18 +290,74 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
-    it.effect("leaves a root without an index unscanned when asked for indexed roots only", () =>
+    it.effect("scans queued roots one at a time, holding the next until a slow scan ends", () =>
       Effect.gen(function* () {
-        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-indexed-only-" });
-        yield* writeTextFile(cwd, "src/index.ts");
-        const search = { cwd, query: "index.ts", limit: 10, indexedOnly: true };
+        const slow = yield* makeTempDir({ prefix: "t3code-workspace-queued-slow-" });
+        const next = yield* makeTempDir({ prefix: "t3code-workspace-queued-next-" });
+        yield* writeTextFile(next, "src/api/rules/categories.ts");
+        // Real finders; the slow root's scan reports running until `finishScan`.
+        const scanned: Array<string> = [];
+        let finishScan = () => {};
+        const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+        const workspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          // Answering at once lets the held search reach its wait before the clock moves.
+          Layer.provide(
+            Layer.succeed(
+              WorkspacePaths.WorkspacePaths,
+              WorkspacePaths.WorkspacePaths.of({
+                ...workspacePaths,
+                normalizeWorkspaceRoot: (root) => Effect.succeed(root),
+              }),
+            ),
+          ),
+          Layer.provide(
+            Layer.succeed(WorkspaceSearchIndex.FileFinderCreate, (options) => {
+              const created = FileFinder.create(options);
+              scanned.push(options.basePath);
+              if (!created.ok || options.basePath !== slow) return created;
+              const finder = created.value;
+              let waits = 0;
+              finder.waitForIndexReady = () =>
+                waits++ === 0
+                  ? Promise.resolve({ ok: true, value: false })
+                  : new Promise((resolve) => {
+                      finishScan = () => resolve({ ok: true, value: true });
+                    });
+              return created;
+            }),
+          ),
+        );
 
-        expect(yield* searchWorkspaceEntries(search)).toEqual({ entries: [], truncated: false });
+        const observed = yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          const search = (cwd: string) =>
+            workspaceEntries.search({
+              cwd,
+              query: "rules/categories.ts",
+              limit: 10,
+              kind: "file",
+              queueScan: true,
+            });
+          yield* search(slow);
+          const held = yield* search(next).pipe(Effect.forkChild({ startImmediately: true }));
+          yield* TestClock.adjust("15 seconds");
+          const whileScanning = { result: yield* Fiber.join(held), scanned: [...scanned] };
+          finishScan();
+          return { whileScanning, afterScan: yield* search(next) };
+        }).pipe(Effect.provide(Layer.provideMerge(workspaceEntriesLayer, TestClock.layer())));
 
-        yield* searchWorkspaceEntries({ ...search, indexedOnly: false });
-        expect((yield* searchWorkspaceEntries(search)).entries).toEqual([
-          { path: "src/index.ts", kind: "file" },
-        ]);
+        expect(observed).toEqual({
+          whileScanning: { result: { entries: [], truncated: true }, scanned: [slow] },
+          afterScan: {
+            entries: [{ path: "src/api/rules/categories.ts", kind: "file" }],
+            truncated: false,
+          },
+        });
+        expect(scanned).toEqual([slow, next]);
       }),
     );
 

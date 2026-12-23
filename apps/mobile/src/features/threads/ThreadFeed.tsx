@@ -3804,7 +3804,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const basenameLookup = needsWorkspaceBasenameLookup(relativePath);
     const originalPath = resolveWorkspaceFilePath(workspaceRoot, relativePath);
     const queryOptions = { signal, reportFailure: false, reportDefect: false };
-    const searchFiles = (root: string, indexedOnly?: true) =>
+    const searchFiles = (root: string, queueScan?: true) =>
       executeAtomQuery(
         appAtomRegistry,
         projectEnvironment.searchEntries({
@@ -3814,7 +3814,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
             kind: "file",
             limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
-            ...(indexedOnly ? { indexedOnly } : {}),
+            ...(queueScan ? { queueScan } : {}),
           },
         }),
         queryOptions,
@@ -3854,7 +3854,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               : [],
           );
         if (otherRoots.length > 0) {
-          // A project nobody has searched lately is skipped: scanning each one floods the disk.
+          // Projects nobody has searched lately are scanned one at a time: all at once floods the disk.
           projectSearches = await Promise.all(otherRoots.map((root) => searchRoot(root, true)));
           match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
         }

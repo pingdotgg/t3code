@@ -1117,7 +1117,7 @@ function useChatMarkdownState(
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
-    const searchRoot = async (root: string, indexedOnly?: true) => {
+    const searchRoot = async (root: string, queueScan?: true) => {
       const rootQuery = workspaceLinkLookupQuery(workspaceRelativePath, root);
       if (rootQuery === null) return { root, entries: [] };
       const result = await searchProjectEntries({
@@ -1127,7 +1127,7 @@ function useChatMarkdownState(
           query: rootQuery,
           limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
           kind: "file",
-          ...(indexedOnly ? { indexedOnly } : {}),
+          ...(queueScan ? { queueScan } : {}),
         },
       });
       return { root, entries: result._tag === "Success" ? result.value.entries : [] };
@@ -1156,7 +1156,7 @@ function useChatMarkdownState(
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
     if (otherRoots.length > 0) {
-      // A project nobody has searched lately is skipped: scanning each one floods the disk.
+      // Projects nobody has searched lately are scanned one at a time: all at once floods the disk.
       projectSearches = await Promise.all(otherRoots.map((root) => searchRoot(root, true)));
       const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
       if (projectMatch !== null) return projectMatch;

@@ -286,8 +286,9 @@ export const ProjectSearchEntriesInput = Schema.Struct({
   limit: PositiveInt.check(Schema.isLessThanOrEqualTo(PROJECT_SEARCH_ENTRIES_MAX_LIMIT)),
   kind: Schema.optional(ProjectEntryKind),
   imageOnly: Schema.optional(Schema.Boolean),
-  // Answers with no entries instead of scanning a root that has no index yet.
-  indexedOnly: Schema.optional(Schema.Boolean),
+  // A root with no index yet is scanned after the other such roots, one at a time. It answers
+  // truncated with no entries when its turn does not come in time.
+  queueScan: Schema.optional(Schema.Boolean),
 });
 export type ProjectSearchEntriesInput = typeof ProjectSearchEntriesInput.Type;
 
