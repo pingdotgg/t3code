@@ -312,6 +312,8 @@ export interface PlacementRankInput {
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
   readonly readingIntervalMs?: number;
+  /** Whether a banked reset is about to refill the selection's account. */
+  readonly refills?: (selection: ModelSelection) => boolean;
 }
 
 /**
@@ -771,6 +773,10 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     ...(session === undefined ? {} : { session }),
     ...(weekly === undefined ? {} : { weekly }),
   };
+  // What starts there now may be refused once, and continues as soon as the refill shows.
+  if (input.refills?.(selection)) {
+    return { ...base, ...readings, state: "ok", reason: "A banked reset is about to refill it." };
+  }
   if (all !== undefined && isUsageSpent(all.usedPercent)) {
     return {
       ...base,

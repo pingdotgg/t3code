@@ -16756,11 +16756,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
 
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
-          function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
+          function* (requested: ProviderAdapter.ProviderAdapterTurnInput) {
             const turnCatalog = yield* loadModelCatalog;
             modelCatalog = turnCatalog;
             const startedAt = yield* DateTime.now;
-            const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
+            const nativeThreadId = yield* getNativeThreadId(requested.providerThread);
+            const { resume, ...prompted } = requested;
+            const live = resume === true ? yield* Ref.get(queryContext) : null;
+            // Resuming reopens the session, which would end the process's background work. A process
+            // that has some is asked to continue instead, as a typed message would.
+            const turnInput: ProviderAdapter.ProviderAdapterTurnInput =
+              live !== null &&
+              live.nativeThreadId === nativeThreadId &&
+              !live.stopping &&
+              (yield* liveProcessRunsBackgroundWork(live))
+                ? { ...prompted, message: { ...prompted.message, text: CLAUDE_RESUME_PROMPT } }
+                : requested;
             const nativeTurnId = `turn:${turnInput.attemptId}`;
             // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
             const promptUuid = isClaudeProviderContinuationTurn(turnInput)

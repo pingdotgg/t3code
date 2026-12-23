@@ -1,4 +1,5 @@
 import type {
+  ModelSelection,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
   RunAttemptId,
@@ -13,7 +14,8 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import { placementReading } from "@t3tools/shared/placement";
+import { exhaustedUsageWindow, isUsageSpent, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -27,6 +29,7 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
@@ -37,6 +40,9 @@ const BACKOFF_MS = 2_000;
 // A start can wait out a short quota hold. A longer one refuses the start so the
 // run reports the limit instead of staying in "starting" until the reset.
 const MAX_HOLD_WAIT_MS = 5 * 60_000;
+
+/** The failure code of a run this refused to start; its provider never saw it. */
+export const DELEGATE_LAUNCH_HELD_CODE = "delegateLaunchHeld";
 
 export class DelegateLaunchHeld extends Schema.TaggedError<DelegateLaunchHeld>()(
   "DelegateLaunchHeld",
@@ -169,6 +175,8 @@ interface Job {
   ready: Deferred.Deferred<void, DelegateLaunchHeld>;
 }
 interface QuotaHold {
+  /** The gateway route that reported this limit. Different models can have separate windows. */
+  readonly route?: ModelSelection;
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
@@ -436,6 +444,9 @@ const make = Effect.gen(function* () {
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
   );
+  const usageSources = Option.getOrUndefined(
+    yield* Effect.serviceOption(UsageLimitSources.UsageLimitSources),
+  );
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
   const wake = yield* Queue.sliding<void>(1);
@@ -690,6 +701,41 @@ const make = Effect.gen(function* () {
               account.quota = quota;
               if (quota.reset && account.pressure.phase !== "recovering") limit(account, now);
             } else {
+              delete account.quota;
+              account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+            }
+          }
+          yield* signal;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
+  // Only the hub serving this route can confirm a refill. Instance usage may be another login's.
+  if (usageSources)
+    yield* usageSources.streamChanges.pipe(
+      Stream.runForEach((sources) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const refilled = (hold: QuotaHold) => {
+            const endpoint = hold.auth?.endpoint;
+            if (!hold.route || !endpoint) return false;
+            const hubs = sources.filter((source) => source.origin === endpoint);
+            const reading = placementReading(hold.route, [], hubs, now);
+            const window = hold.model;
+            return (
+              reading !== null &&
+              reading.checkedAt > hold.at &&
+              reading.windows.length > 0 &&
+              (typeof window !== "object" || reading.windows.some((w) => w.id === window.id)) &&
+              !reading.windows.some((w) => isUsageSpent(w.usedPercent))
+            );
+          };
+          for (const account of accounts.values()) {
+            for (const [id, hold] of account.modelResets) {
+              if (refilled(hold)) account.modelResets.delete(id);
+            }
+            if (account.quota && refilled(account.quota)) {
               delete account.quota;
               account.pressure = transition(account.pressure, now, { type: "quota-opened" });
             }
@@ -966,7 +1012,8 @@ const make = Effect.gen(function* () {
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
-      const key = launchKey(source.key, restoring ? item.model : context?.model);
+      const model = restoring ? item.model : context?.model;
+      const key = launchKey(source.key, model);
       const current = latest.get(key);
       const account = accountFor(key);
       for (const report of current ?? latest.get(source.key) ?? []) updateLogin(account, report);
@@ -992,6 +1039,7 @@ const make = Effect.gen(function* () {
       const awaitingProbe =
         restoring && (yield* instance?.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
       const hold: QuotaHold = {
+        ...(model && key !== source.key && { route: { instanceId, model } }),
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
         auth: restoring ? undefined : auth,
@@ -1003,7 +1051,7 @@ const make = Effect.gen(function* () {
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
-          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+          account.modelResets.set(id, { ...hold, model: windowId ? { id } : model, reset: end });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;

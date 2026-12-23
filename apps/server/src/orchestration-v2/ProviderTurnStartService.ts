@@ -3994,7 +3994,7 @@ export const layer: Layer.Layer<
                     attemptId: queuedRun.activeAttemptId,
                     rootNodeId: queuedRun.rootNodeId,
                     limit: {
-                      code: "delegateLaunchHeld",
+                      code: DelegateLaunches.DELEGATE_LAUNCH_HELD_CODE,
                       message: `${queuedRun.modelSelection.model} is at its usage limit, so this delegate did not start.`,
                       resetAt,
                     },
