@@ -835,7 +835,7 @@ function useChatMarkdownState(
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const expandMedia = (preview: ExpandedImagePreview) => {
-    if (!sourceControlMedia) {
+    if (!sourceControlContent) {
       showExpandedMedia(preview);
       return;
     }
@@ -844,7 +844,7 @@ function useChatMarkdownState(
       cwd,
       threadRef,
       environmentId: environmentId ?? undefined,
-      sourceControlMedia,
+      sourceControlMedia: sourceControlContent,
       sourceControlMediaRepository,
       httpBaseUrl:
         environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
@@ -887,7 +887,7 @@ function useChatMarkdownState(
         cwd,
         threadRef,
         environmentId: environmentId ?? undefined,
-        sourceControlMedia,
+        sourceControlMedia: sourceControlContent,
         sourceControlMediaRepository,
         // Read the connection on click; reconnect replaces it, and subscriptions would refresh every markdown
         // context.
