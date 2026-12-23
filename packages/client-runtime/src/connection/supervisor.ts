@@ -106,6 +106,11 @@ const BETTER_ROUTE_COOLDOWN_MS = 300_000;
 const HTTP_ORIGIN_CHECK_COOLDOWN_MS = 5_000;
 // Server config discovery runs sequential 5s timeouts (editors -> file manager), so wait past both.
 const HTTP_ORIGIN_CONFIG_REFRESH_TIMEOUT = "15 seconds";
+// Packets to an offline peer can stall Tailscale on iOS for every peer until
+// it drops them, about 100 seconds after the last one (tailscale/tailscale#21773).
+// So a VPN route that missed this many attempts in a row rests between probes.
+const UNANSWERED_VPN_ROUTE_MISSES = 2;
+const UNANSWERED_VPN_ROUTE_REST_MS = 120_000;
 
 interface SupervisorIntent {
   readonly desired: boolean;
@@ -254,6 +259,11 @@ function backOffSilentRoute(previous: SilentRoute | undefined, now: bigint): Sil
     BETTER_ROUTE_CHECK_INTERVAL_MS * 2 ** failures,
   );
   return { failures, until: now + BigInt(delayMs) * 1_000_000n };
+}
+
+interface UnansweredRoute {
+  readonly misses: number;
+  readonly lastProbeEndedAt: bigint;
 }
 
 function annotateTarget(target: ConnectionTarget) {
@@ -440,6 +450,67 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ),
       ),
     );
+  // Tailnet and VPN routes only. The generation keeps an attempt that started
+  // before a reset from recording its misses after it.
+  const unansweredRoutes = yield* Ref.make({
+    generation: 0,
+    routes: new Map<string, UnansweredRoute>() as ReadonlyMap<string, UnansweredRoute>,
+  });
+  const forgetUnansweredRoutes = Ref.update(unansweredRoutes, ({ generation }) => ({
+    generation: generation + 1,
+    routes: new Map(),
+  }));
+  // An attempt can miss on a route twice (its check, then its connect): that counts as one
+  // miss, and the rest starts when the later probe ended.
+  const recordRouteAnswer = Effect.fnUntraced(function* (
+    generation: number,
+    route: ConnectionRoute,
+    answered: boolean,
+    attemptMisses?: Set<string>,
+  ) {
+    const kind = connectionRouteKind(route);
+    if (kind !== "tailnet" && kind !== "vpn") return;
+    const id = connectionRouteId(route.target);
+    const now = yield* Clock.monotonicTimeNanos;
+    const missedBefore = attemptMisses?.has(id) === true;
+    if (!answered) attemptMisses?.add(id);
+    yield* Ref.update(unansweredRoutes, (previous) => {
+      // Any answer ends the misses; a miss counts only in the generation it started in.
+      if (answered ? !previous.routes.has(id) : previous.generation !== generation) {
+        return previous;
+      }
+      const routes = new Map(previous.routes);
+      if (answered) routes.delete(id);
+      else {
+        const misses = (routes.get(id)?.misses ?? 0) + (missedBefore ? 0 : 1);
+        routes.set(id, { misses, lastProbeEndedAt: now });
+      }
+      return { generation: previous.generation, routes };
+    });
+  });
+  // Each resting route with the time it may be probed again.
+  const restingRoutes = Effect.gen(function* () {
+    const now = yield* Clock.monotonicTimeNanos;
+    const { generation, routes } = yield* Ref.get(unansweredRoutes);
+    const resting = new Map<string, bigint>();
+    for (const [id, route] of routes) {
+      const until = route.lastProbeEndedAt + BigInt(UNANSWERED_VPN_ROUTE_REST_MS) * 1_000_000n;
+      if (route.misses >= UNANSWERED_VPN_ROUTE_MISSES && until > now) resting.set(id, until);
+    }
+    return { now, generation, resting };
+  });
+  // How long until the first resting usable route may be probed again (0 when none rests).
+  const firstRouteWakesInMs = Effect.fnUntraced(function* (onlyWhenAllRest: boolean) {
+    const { now, resting } = yield* restingRoutes;
+    let wakesAt: bigint | undefined;
+    for (const route of usableRoutes(yield* Ref.get(currentEntry))) {
+      const until = resting.get(connectionRouteId(route.target));
+      if (until === undefined && onlyWhenAllRest) return 0;
+      if (until !== undefined && (wakesAt === undefined || until < wakesAt)) wakesAt = until;
+    }
+    return wakesAt === undefined ? 0 : Math.ceil(Number(wakesAt - now) / 1_000_000);
+  });
+  const restingForMs = firstRouteWakesInMs(true);
 
   const activeCooldownIds = Effect.gen(function* () {
     const cooldowns = yield* Ref.get(routeCooldowns);
@@ -666,15 +737,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const now = yield* Clock.monotonicTimeNanos;
     const cooldowns = yield* Ref.get(routeCooldowns);
     const silent = yield* Ref.get(silentRoutes);
+    const { generation: answersGeneration, resting } = yield* restingRoutes;
     const better = connectionRoutes(latest)
       .slice(0, current)
       .filter((route) => {
         const id = connectionRouteId(route.target);
-        return (cooldowns.get(id) ?? 0n) <= now && (silent.routes.get(id)?.until ?? 0n) <= now;
+        return (
+          (cooldowns.get(id) ?? 0n) <= now &&
+          (silent.routes.get(id)?.until ?? 0n) <= now &&
+          !resting.has(id)
+        );
       });
     const results = yield* Effect.forEach(
       better,
-      (route: ConnectionRoute) => driver.preflight(latest, route),
+      (route: ConnectionRoute) =>
+        driver.preflight(latest, route, (reached) =>
+          recordRouteAnswer(answersGeneration, route, reached),
+        ),
       { concurrency: "unbounded" },
     );
     yield* Ref.update(silentRoutes, (previous) => {
@@ -730,14 +809,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const activeId = connectionRouteId(lease.prepared.target);
     const checkNow = yield* Clock.monotonicTimeNanos;
     const cooldowns = yield* Ref.get(routeCooldowns);
+    const { generation: answersGeneration, resting } = yield* restingRoutes;
     const alternates = usableRoutes(latest).filter((route) => {
       const id = connectionRouteId(route.target);
-      return id !== activeId && (cooldowns.get(id) ?? 0n) <= checkNow;
+      return id !== activeId && (cooldowns.get(id) ?? 0n) <= checkNow && !resting.has(id);
     });
     if (alternates.length === 0) return;
     const results = yield* Effect.forEach(
       alternates,
-      (route: ConnectionRoute) => driver.preflight(latest, route),
+      (route: ConnectionRoute) =>
+        driver.preflight(latest, route, (reached) =>
+          recordRouteAnswer(answersGeneration, route, reached),
+        ),
       { concurrency: "unbounded" },
     );
     if (!(yield* isLiveLease(lease))) return;
@@ -865,9 +948,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
+    skippedRoutes: Ref.Ref<ReadonlySet<string>>,
   ) {
     // Only the first attempt after a session leads with its route; retries use the saved order.
     const plan = yield* planFrom(yield* Ref.getAndSet(lastRouteId, Option.none()));
+    const { generation: answersGeneration, resting } = yield* restingRoutes;
+    yield* Ref.set(skippedRoutes, new Set(resting.keys()));
+    const attemptMisses = new Set<string>();
     return yield* driver.connect(
       plan.entry,
       (progress) =>
@@ -875,7 +962,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ? Ref.update(synchronizedRoutes, (count) => count + 1)
           : Effect.void
         ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
-      { ...plan.options, silentRouteOffset: Math.max(0, attempt - 1) },
+      {
+        ...plan.options,
+        silentRouteOffset: Math.max(0, attempt - 1),
+        skipRouteIds: new Set(resting.keys()),
+        reportAnswer: (route, answered) =>
+          recordRouteAnswer(answersGeneration, route, answered, attemptMisses),
+      },
     );
   });
 
@@ -983,9 +1076,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
     synchronizedRoutes: Ref.Ref<number>,
+    skippedRoutes: Ref.Ref<ReadonlySet<string>>,
   ) =>
     traceEstablishment(
-      establishConnection(attempt, nextGeneration, lastFailure, synchronizedRoutes),
+      establishConnection(attempt, nextGeneration, lastFailure, synchronizedRoutes, skippedRoutes),
       attempt,
       nextGeneration,
       pendingRetry,
@@ -1020,6 +1114,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
   });
+  const replacementSkippedRoutes = yield* Ref.make<ReadonlySet<string>>(new Set());
   const connectReplacement = Effect.fnUntraced(function* (lease: ConnectedLease) {
     yield* Effect.raceAll(
       Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
@@ -1030,10 +1125,24 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
-    return yield* connectBeside(lease, plan.entry, plan.options, (progress) =>
-      progress.stage === "synchronizing"
-        ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-        : Effect.void,
+    const { generation: answersGeneration, resting } = yield* restingRoutes;
+    const skipped = new Set(resting.keys());
+    skipped.delete(connectionRouteId(lease.prepared.target));
+    yield* Ref.set(replacementSkippedRoutes, skipped);
+    const attemptMisses = new Set<string>();
+    return yield* connectBeside(
+      lease,
+      plan.entry,
+      {
+        ...plan.options,
+        skipRouteIds: skipped,
+        reportAnswer: (route, answered) =>
+          recordRouteAnswer(answersGeneration, route, answered, attemptMisses),
+      },
+      (progress) =>
+        progress.stage === "synchronizing"
+          ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
+          : Effect.void,
     );
   });
   // Uninterruptible: an interrupt between taking the fiber and closing its
@@ -1425,6 +1534,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // A better route connected meanwhile and takes over instead.
           if (replacement !== undefined) continue;
           yield* Ref.set(replacementSynchronizedRoutes, 0);
+          yield* Ref.set(replacementSkippedRoutes, new Set());
           replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
           continue;
         }
@@ -1517,6 +1627,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
     ignoreOffline: boolean,
+    skippedRoutes: Ref.Ref<ReadonlySet<string>>,
   ) {
     const ledWithLastRoute = Option.isSome(yield* Ref.get(lastRouteId));
     const pending = replacement;
@@ -1549,6 +1660,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               lastFailure,
               pendingRetry,
               synchronizedRoutes,
+              skippedRoutes,
             ),
       ).pipe(
         Effect.map((exit): EstablishmentEvent => ({
@@ -1593,6 +1705,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }),
     ]);
 
+    if (adopting !== undefined) {
+      yield* Ref.set(skippedRoutes, yield* Ref.get(replacementSkippedRoutes));
+    }
     if (establishment._tag === "Interrupted") {
       return {
         _tag: "Interrupted",
@@ -1810,13 +1925,41 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
 
+      const restingMs = yield* restingForMs;
+      if (restingMs > 0) {
+        const restingIntent = yield* Ref.get(intent);
+        yield* setState({
+          desired: restingIntent.desired,
+          network: restingIntent.network,
+          phase: "backoff",
+          stage: null,
+          attempt: Math.max(failureCount, 1),
+          generation,
+          lastFailure: latestFailure,
+          retryAt: (yield* Clock.currentTimeMillis) + restingMs,
+          refusedRouteIds: NO_REFUSED_ROUTES,
+        });
+        if (yield* waitForRetrySignal(restingMs)) {
+          resetRetryLadder();
+        }
+        continue;
+      }
+
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
       wokeDuringSetup = false;
+      const skippedRoutes = yield* Ref.make<ReadonlySet<string>>(new Set());
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
-          runAttempt(attempt, nextGeneration, latestFailure, pendingRetry, ignoreOffline).pipe(
+          runAttempt(
+            attempt,
+            nextGeneration,
+            latestFailure,
+            pendingRetry,
+            ignoreOffline,
+            skippedRoutes,
+          ).pipe(
             Scope.provide(scope),
             Effect.catchCause((cause) =>
               logUnexpectedFailure("attempt", cause).pipe(
@@ -1873,7 +2016,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
-        const applicationActivated = yield* waitForSignal;
+        const skipped = yield* Ref.get(skippedRoutes);
+        const { now, resting } = yield* restingRoutes;
+        let wakesAt: bigint | undefined;
+        let eligible = false;
+        for (const route of usableRoutes(yield* Ref.get(currentEntry))) {
+          const id = connectionRouteId(route.target);
+          if (!skipped.has(id)) continue;
+          const until = resting.get(id);
+          if (until === undefined) eligible = true;
+          else if (wakesAt === undefined || until < wakesAt) wakesAt = until;
+        }
+        if (eligible) continue;
+        // A resting route was left out, so the refusal may not be the whole story once it wakes.
+        const applicationActivated =
+          wakesAt === undefined
+            ? yield* waitForSignal
+            : yield* waitForRetrySignal(Math.ceil(Number(wakesAt - now) / 1_000_000));
         if (applicationActivated) {
           resetRetryLadder();
         }
@@ -1903,16 +2062,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         backoffFailures > 1 &&
         error.httpStatus === undefined &&
         (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
-      const delayMs = awaitingApproval
-        ? APPROVAL_PENDING_RETRY_DELAY_MS
-        : firstLoss
-          ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
-          : error.reason === "approval-pending"
-            ? Math.max(
-                APPROVAL_PENDING_RETRY_DELAY_MS,
-                retryDelayMs(backoffFailures - 1, yield* Random.next),
-              )
-            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+      const delayMs = Math.max(
+        yield* restingForMs,
+        awaitingApproval
+          ? APPROVAL_PENDING_RETRY_DELAY_MS
+          : firstLoss
+            ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+            : error.reason === "approval-pending"
+              ? Math.max(
+                  APPROVAL_PENDING_RETRY_DELAY_MS,
+                  retryDelayMs(backoffFailures - 1, yield* Random.next),
+                )
+              : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next),
+      );
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -1975,9 +2137,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }).pipe(
       Effect.flatMap((changed) =>
         changed
-          ? (network === "offline" ? Effect.void : forgetSilentRoutes).pipe(
-              Effect.andThen(signal({ _tag: "NetworkChanged", network })),
-            )
+          ? (network === "offline"
+              ? Effect.void
+              : forgetSilentRoutes.pipe(Effect.andThen(forgetUnansweredRoutes))
+            ).pipe(Effect.andThen(signal({ _tag: "NetworkChanged", network })))
           : Effect.void,
       ),
     );
@@ -2000,7 +2163,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         reason === "application-active-long"
           ? forgetSilentRoutes
           : Effect.void
-        ).pipe(Effect.andThen(signal({ _tag: "Wakeup", reason }))),
+        ).pipe(
+          Effect.andThen(
+            reason === "application-active-long" ? forgetUnansweredRoutes : Effect.void,
+          ),
+          Effect.andThen(signal({ _tag: "Wakeup", reason })),
+        ),
       ),
     ),
   );
@@ -2044,10 +2212,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Effect.forkScoped,
   );
 
-  const connect = Ref.update(intent, (current) => ({
-    ...current,
-    desired: true,
-  })).pipe(
+  const connect = forgetUnansweredRoutes.pipe(
+    Effect.andThen(
+      Ref.update(intent, (current) => ({
+        ...current,
+        desired: true,
+      })),
+    ),
     Effect.andThen(signal({ _tag: "ConnectRequested" })),
     Effect.withSpan("EnvironmentSupervisor.connect"),
   );
@@ -2060,7 +2231,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Effect.withSpan("EnvironmentSupervisor.disconnect"),
   );
 
-  const retryNow = Ref.set(resetRetryState, true).pipe(
+  const retryNow = forgetUnansweredRoutes.pipe(
+    Effect.andThen(Ref.set(resetRetryState, true)),
     Effect.andThen(signal({ _tag: "RetryRequested" })),
     Effect.withSpan("EnvironmentSupervisor.retryNow"),
   );
