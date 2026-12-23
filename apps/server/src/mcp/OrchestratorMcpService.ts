@@ -277,6 +277,11 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadForceStopInput,
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestratorMcpFailure>;
+  /** Refuses a model switch that `delegateTask` would refuse. */
+  readonly requireThreadModel: (
+    thread: OrchestrationV2ThreadProjection["thread"],
+    modelSelection: ModelSelection,
+  ) => Effect.Effect<void, OrchestratorMcpFailure>;
 }
 
 export class OrchestratorMcpService extends Context.Service<
@@ -4552,6 +4557,40 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+    }),
+    requireThreadModel: Effect.fn("OrchestratorMcpService.requireThreadModel")(function* (
+      thread,
+      { instanceId, model, options },
+    ) {
+      // An options-only change keeps a model the provider has since stopped listing.
+      if (
+        thread.modelSelection.instanceId === instanceId &&
+        thread.modelSelection.model === model
+      ) {
+        return;
+      }
+      const cwd = yield* parentWorkspaceCwd({ thread });
+      const check = (
+        providers: ReadonlyArray<ServerProvider>,
+      ): Effect.Effect<void, OrchestratorMcpFailure> => {
+        const provider = withWorkspaceModels(providers, cwd).find(
+          (candidate) => candidate.instanceId === instanceId,
+        );
+        return provider === undefined ||
+          antigravitySuffixedModel(provider, model) !== undefined ||
+          modelCatalogSwitchedByOptions(provider, model, options) !== undefined
+          ? Effect.void
+          : requireAdvertisedModel(provider, model);
+      };
+      const checked = check(yield* loadProviders);
+      yield* cwd === undefined
+        ? checked
+        : checked.pipe(
+            Effect.catchIf(
+              (error) => error.code === "model_unavailable",
+              () => scanWorkspace(instanceId, cwd).pipe(Effect.flatMap(check)),
+            ),
+          );
     }),
   });
 });
