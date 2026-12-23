@@ -169,16 +169,6 @@ function leafOpacityStyle(opacity?: number) {
   return style;
 }
 
-function scaleHexAlpha(color: string, opacity?: number): string {
-  if (opacity === undefined || opacity === 1 || color.length !== 9 || !color.startsWith("#")) {
-    return color;
-  }
-  const baseAlpha = Number.parseInt(color.slice(7, 9), 16);
-  if (Number.isNaN(baseAlpha)) return color;
-  const scaled = Math.max(0, Math.min(255, Math.round(baseAlpha * opacity)));
-  return `${color.slice(0, 7)}${scaled.toString(16).padStart(2, "0")}`;
-}
-
 export type ProjectFaviconSource = Pick<
   EnvironmentProject,
   "environmentId" | "workspaceRoot" | "faviconPath" | "projectIcon"
@@ -266,12 +256,11 @@ const monogramStyleCache = new Map<
   { readonly background: string; readonly cornerRadius: number }
 >();
 
-function monogramStyle(background: string, size: number, opacity?: number) {
-  const effectiveBackground = scaleHexAlpha(background, opacity);
-  const key = `${effectiveBackground}:${size}`;
+function monogramStyle(background: string, size: number) {
+  const key = `${background}:${size}`;
   let style = monogramStyleCache.get(key);
   if (style === undefined) {
-    style = { background: effectiveBackground, cornerRadius: size * 0.25 };
+    style = { background, cornerRadius: size * 0.25 };
     monogramStyleCache.set(key, style);
   }
   return style;
@@ -304,6 +293,7 @@ function ProjectGlyph(props: {
   const colors = projectChipColors(
     props.title,
     icon !== null && "color" in icon ? icon.color : undefined,
+    opacity,
   );
   const symbol = icon?.kind === "lucide" ? SYMBOL_BY_LUCIDE_NAME.get(icon.name) : undefined;
   if (symbol !== undefined) {
@@ -330,7 +320,7 @@ function ProjectGlyph(props: {
   }
   const text = icon?.kind === "monogram" ? icon.text : projectMonogram(props.title);
   return (
-    <View layout={layout} style={monogramStyle(colors.background, size, opacity)}>
+    <View layout={layout} style={monogramStyle(colors.background, size)}>
       <Text
         fontSize={size * ([...text].length === 1 ? 0.6 : 0.515625)}
         fontWeight="bold"
