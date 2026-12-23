@@ -1757,7 +1757,11 @@ type PendingCodexRuntimeRequest =
     }
   | {
       readonly type: "user_input";
-      readonly answers: Deferred.Deferred<ProviderUserInputAnswers, never>;
+      readonly node: OrchestrationV2ExecutionNode;
+      readonly request: OrchestrationV2RuntimeRequest;
+      readonly turnItem: OrchestrationV2TurnItem;
+      /** Null cancels the request without an answer. */
+      readonly answers: Deferred.Deferred<ProviderUserInputAnswers | null, never>;
     };
 
 type CodexWebSearchItem = {
@@ -6063,19 +6067,48 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           return { node, request, turnItem, nativeQuestionIds };
         });
 
+        const cancelUserInput = Effect.fn("CodexAdapter.cancelUserInput")(function* (
+          pending: Extract<PendingCodexRuntimeRequest, { readonly type: "user_input" }>,
+        ) {
+          if (!(yield* Deferred.succeed(pending.answers, null))) return;
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "runtime_request.updated",
+            driver: CODEX_PROVIDER,
+            threadId: pending.node.threadId,
+            runtimeRequest: { ...pending.request, status: "cancelled", resolvedAt: now },
+          });
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CODEX_PROVIDER,
+            node: { ...pending.node, status: "cancelled", completedAt: now },
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: {
+              ...pending.turnItem,
+              status: "cancelled",
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
+
         const awaitUserInputAnswers = Effect.fn("CodexAdapter.awaitUserInputAnswers")(function* (
           artifacts: Omit<
             Effect.Success<ReturnType<typeof buildUserInputRequestArtifacts>>,
             "nativeQuestionIds"
           >,
         ) {
-          const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+          const pending = {
+            ...artifacts,
+            type: "user_input" as const,
+            answers: yield* Deferred.make<ProviderUserInputAnswers | null, never>(),
+          };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
             const updated = new Map(current);
-            updated.set(String(artifacts.request.id), {
-              type: "user_input",
-              answers,
-            });
+            updated.set(String(artifacts.request.id), pending);
             return updated;
           });
           yield* emitProviderEvent({
@@ -6095,7 +6128,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             runtimeRequest: artifacts.request,
           });
 
-          return yield* Deferred.await(answers).pipe(
+          return yield* Deferred.await(pending.answers).pipe(
+            // Codex can resolve the request itself, which interrupts this handler.
+            Effect.onInterrupt(() => cancelUserInput(pending)),
             Effect.ensuring(
               Ref.update(pendingRuntimeRequests, (current) => {
                 const updated = new Map(current);
@@ -7554,7 +7589,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   })),
                 },
               });
-              const content = form.content(answers);
+              const content = answers === null ? undefined : form.content(answers);
               return (
                 content === undefined ? { action: "cancel" } : { action: "accept", content }
               ) satisfies CodexSchema.McpServerElicitationRequestResponse;
@@ -7856,7 +7891,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
             const resolved = yield* awaitUserInputAnswers(artifacts);
             return {
-              answers: toCodexUserInputAnswers(resolved, artifacts.nativeQuestionIds),
+              answers: toCodexUserInputAnswers(resolved ?? {}, artifacts.nativeQuestionIds),
             } satisfies CodexSchema.ToolRequestUserInputResponse;
           }).pipe(Effect.orDie),
         );
@@ -8374,6 +8409,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 input.context.latestProviderFailure ??= input.stalledRetry.failure;
               }
               input.context.fileChangeKindsByItem.clear();
+              for (const pending of (yield* Ref.get(pendingRuntimeRequests)).values()) {
+                if (
+                  pending.type === "user_input" &&
+                  pending.request.providerTurnId === input.context.providerTurnId
+                ) {
+                  yield* cancelUserInput(pending);
+                }
+              }
               const providerRetry = yield* Ref.modify(providerRetries, (current) => {
                 const retry = current.get(input.context.providerTurnId);
                 if (retry === undefined) {
@@ -11042,7 +11085,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 });
               }
               if (pending.type === "user_input") {
-                if (requestInput.answers === undefined) {
+                if (requestInput.answers === undefined && requestInput.decision !== "cancel") {
                   return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                     driver: CODEX_PROVIDER,
                     requestId: requestInput.requestId,
@@ -11051,7 +11094,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ),
                   });
                 }
-                yield* Deferred.succeed(pending.answers, requestInput.answers);
+                yield* Deferred.succeed(pending.answers, requestInput.answers ?? null);
                 return;
               }
               if (requestInput.decision === undefined) {
