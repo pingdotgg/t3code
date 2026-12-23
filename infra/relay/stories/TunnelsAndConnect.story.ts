@@ -23,6 +23,15 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       const wrongHost = Story.Host.impostorOf(box);
       const manual = Story.Host.ref("env-manual-1");
       const dpop = Story.Dpop.ref("connect-mobile");
+      const setRevokedAt = (label: string, revokedAt: string | null) =>
+        Story.do(label, ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .update(RelaySchema.relayEnvironmentLinks)
+              .set({ revokedAt })
+              .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, box.id)),
+          ),
+        );
 
       return story(
         Story.User.link(alice, box),
@@ -38,6 +47,14 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           });
           expect(typeof (res.body as { readonly credential: string }).credential).toBe("string");
         }),
+
+        // A revoked link authorizes nothing, even while its tunnel allocation still exists.
+        setRevokedAt("revoke the link only", TUNNEL_START),
+        Story.User.checkStatus(alice, box, { dpop }),
+        Story.status(403),
+        Story.User.connect(alice, box, { dpop }),
+        Story.status(403),
+        setRevokedAt("restore the link", null),
 
         // Unsigned descriptor mutation in health response is rejected.
         Story.Host.respondWith(box, {

@@ -8020,7 +8020,6 @@
   "f65d50129cd76fd7": "Limita lo que puede hacer el cliente emparejado.",
   "4e3d361728cb9b37": "Solo lectura",
   "e9b142be5c4b1e9a": "Selecciona al menos un permiso.",
-  "3ac47fc45cfe7327": "Este cliente puede crear o revocar el acceso de otros dispositivos.",
   "d7b3a54919b1e460": "No hay enlaces de emparejamiento ni sesiones de clientes.",
   "cbff27b770de81c2": "Configuración necesaria",
   "1c5879d287821457": "Establecer como predeterminado",
@@ -12778,5 +12777,13 @@
   "a51bc05af73b61af": ["Introduce la carpeta de configuración de ", ["provider"], " con la que esta cuenta tiene la sesión iniciada."],
   "64de83dfff7365ff": "Se quitarán sus ajustes guardados, incluida cualquier ruta de binario personalizada. También se desactivará.",
   "9b48dee535176302": ["El proyecto seleccionado no tiene ningún checkout en ", ["environment"], "."],
-  "80fc2800a419891f": "Activado en algunos checkouts de este proyecto y desactivado en otros."
+  "80fc2800a419891f": "Activado en algunos checkouts de este proyecto y desactivado en otros.",
+  "bf60cc833b8ad1a8": "Usado o revocado",
+  "a23b92692940232f": "Se desconecta ahora y necesitará un enlace de emparejamiento nuevo para volver a conectarse.",
+  "ba804d5da65a41af": "Se desconecta ahora. Si es otro dispositivo, tiene que aprobarse aquí antes de poder volver a conectarse.",
+  "d94faa282a751961": "Este cliente puede crear o revocar el acceso de otros dispositivos.",
+  "8dd67277f2d1cd24": "La aprobación de nuevos dispositivos está desactivada, así que un dispositivo revocado con sesión iniciada en tu cuenta de T3 Connect puede volver a conectarse por sí solo.",
+  "2a2edb6abfed5ac8": "Conecta este entorno para gestionar quién puede acceder a él.",
+  "084c575a3deafc62": "Esta conexión no tiene permiso para gestionar el acceso.",
+  "05eafb32f5469017": "Se revocó el acceso de todos los demás dispositivos"
 }
