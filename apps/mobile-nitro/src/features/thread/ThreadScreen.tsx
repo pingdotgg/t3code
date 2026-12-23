@@ -45,6 +45,7 @@ import {
   type ThreadFeedCache,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
+  isAsyncFeedMessage,
   isContextCompactionActivityGroup,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
@@ -1703,7 +1704,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         nullRunResponseIndex += 1;
         continue;
       }
-      if (entry.message.role === "assistant") {
+      if (entry.message.role === "assistant" && !isAsyncFeedMessage(entry.message)) {
         const key = entry.message.runId
           ? `run:${entry.message.runId}`
           : `unkeyed:${nullRunResponseIndex}`;

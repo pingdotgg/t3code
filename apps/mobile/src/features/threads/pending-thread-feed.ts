@@ -5,6 +5,7 @@ import {
   type ThreadGuestShare,
 } from "@t3tools/contracts";
 import {
+  isAsyncFeedMessage,
   LIVE_ACTIVITY_ROW_ID,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -99,7 +100,7 @@ export function createThreadFeedGrouping() {
         nullRunResponseIndex += 1;
         continue;
       }
-      if (entry.message.role === "assistant") {
+      if (entry.message.role === "assistant" && !isAsyncFeedMessage(entry.message)) {
         const key = entry.message.runId
           ? `run:${entry.message.runId}`
           : `unkeyed:${nullRunResponseIndex}`;
