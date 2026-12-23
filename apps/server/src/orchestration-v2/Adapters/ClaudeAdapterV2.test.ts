@@ -12747,9 +12747,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
     Effect.gen(function* () {
+      const promptSuggestions = yield* Ref.make(true);
       let serverListening = true;
       const h = yield* makeClaudeHarness({
-        promptSuggestions: Effect.succeed(true),
+        promptSuggestions: Ref.get(promptSuggestions),
         query: { hasListeningServer: Effect.sync(() => serverListening) },
       });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
@@ -12767,14 +12768,49 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const resumed = h.claude.latestOptions();
       assert.isTrue(resumed?.promptSuggestions);
       assert.equal(resumed?.resume, NATIVE_SESSION);
-      yield* h.claude.emitAndWait(backgroundTaskStarted);
       yield* h.finishTurn();
 
       yield* h.startTurn("Check the build.", agent);
       assert.strictEqual(h.claude.latestOptions(), resumed);
+      assert.equal(h.claude.processCount(), 2);
       yield* h.finishTurn();
       yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
       assert.isEmpty(h.harness.eventsOf("prompt_suggestion.updated"));
+
+      const followUp = yield* h.startTurn("Ship it.");
+      assert.strictEqual(h.claude.latestOptions(), resumed);
+      assert.equal(h.claude.processCount(), 2);
+      yield* h.finishTurn();
+      yield* h.claude.emit(F.promptSuggestion("Tag the release"));
+      assert.deepEqual(yield* h.harness.awaitEventOf("prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+        threadId: h.threadId,
+        runId: followUp.runId,
+        text: "Tag the release",
+      });
+
+      yield* Ref.set(promptSuggestions, false);
+      yield* h.startTurn("Pause suggestions.");
+      assert.equal(h.claude.processCount(), 3);
+      assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
+      yield* h.finishTurn();
+
+      yield* Ref.set(promptSuggestions, true);
+      yield* h.startTurn("Resume suggestions.");
+      const reenabled = h.claude.latestOptions();
+      assert.equal(h.claude.processCount(), 4);
+      assert.isTrue(reenabled?.promptSuggestions);
+      yield* h.claude.emitAndWait(backgroundTaskStarted);
+      yield* h.finishTurn();
+
+      yield* Ref.set(promptSuggestions, false);
+      yield* h.startTurn("Check again.");
+      assert.strictEqual(h.claude.latestOptions(), reenabled);
+      assert.equal(h.claude.processCount(), 4);
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
+      assert.lengthOf(h.harness.eventsOf("prompt_suggestion.updated"), 1);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
