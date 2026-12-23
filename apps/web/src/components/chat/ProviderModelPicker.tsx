@@ -101,7 +101,9 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
 }
 
 /** What a docked effort column needs from its picker: the model it serves. */
-export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
+export const DockedPickerContext = createContext<{ modelLabel: string; runway?: boolean }>({
+  modelLabel: "",
+});
 
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
@@ -333,7 +335,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     : undefined;
   const picker = (
     <ModelPickerContent
-      runway={cast}
+      runway={Boolean(cast)}
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
@@ -446,7 +448,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               popupRef.current?.querySelector<HTMLButtonElement>("[data-runway-done]") ?? true
             }
             data-runway-dialog=""
-            className="fixed top-1/2 left-1/2 z-50 grid h-[min(92dvh,840px)] w-[min(95vw,1010px)] -translate-1/2 grid-cols-[minmax(0,1fr)_minmax(330px,41%)] overflow-hidden rounded-2xl shadow-2xl outline-none [-webkit-app-region:no-drag] max-sm:h-[96dvh] max-sm:grid-cols-1"
+            className="fixed top-1/2 left-1/2 z-50 grid h-[min(92dvh,840px)] w-[min(95vw,820px)] -translate-1/2 grid-cols-1 overflow-hidden rounded-2xl shadow-2xl outline-none [-webkit-app-region:no-drag] max-sm:h-[96dvh]"
             onKeyDown={(event) => {
               if (
                 event.target instanceof Element &&
@@ -472,7 +474,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               onKey={navigate}
             />
             {isMenuOpen && (
-              <DockedPickerContext value={{ modelLabel: triggerTitle }}>
+              <DockedPickerContext value={{ modelLabel: triggerTitle, runway: true }}>
                 {picker}
                 <div data-runway-settings="">
                   <div data-model-picker-effort="" className="flex min-h-0 flex-1 flex-col">

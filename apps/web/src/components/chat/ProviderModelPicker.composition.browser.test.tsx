@@ -195,7 +195,7 @@ it("opens the warm runway directly from the composer and keeps model options in 
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
   };
-  await page.viewport(1100, 780);
+  await page.viewport(660, 540);
   await using screen = await render(<Picker composer />);
   const trigger = page.getByRole("button", { name: "Choose model" });
   const stage = () => document.querySelector("[data-runway-stage]");
@@ -206,22 +206,15 @@ it("opens the warm runway directly from the composer and keeps model options in 
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Model Picker" });
   await expect.element(dialog).toBeVisible();
-  await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
-  await expect
-    .element(dialog.getByRole("button", { name: "Add to favorites" }).first())
-    .toBeVisible();
-  const portraits = document.querySelectorAll<HTMLImageElement>("[data-runway-card] img");
-  expect(portraits).toHaveLength(2);
-  expect(new Set(Array.from(portraits, (image) => image.src)).size).toBe(2);
-  expect(document.querySelector("[data-runway-card][aria-pressed=true] img")).toBe(portraits[0]);
-  const high = dialog.getByRole("radio", { name: "High" });
-  await expect.element(high).not.toBeInTheDocument();
+  await expect.element(dialog.getByRole("button", { name: "Add to favorites" })).toBeVisible();
+  expect(document.querySelector("[data-runway-book]")).toBeNull();
+  const slider = dialog.getByRole("slider", { name: "Reasoning effort" });
+  await expect.element(slider).toHaveAttribute("max", "1");
   await userEvent.keyboard("{ArrowRight}");
-  expect(document.querySelector("[data-runway-card][aria-pressed=true] img")).toBe(portraits[1]);
-  const highButton = high.element();
-  if (!(highButton instanceof HTMLElement)) throw new Error("Missing picker control");
-  await act(() => highButton.click());
-  await expect.element(high).toHaveAttribute("aria-checked", "true");
+  await expect.element(slider).toHaveAttribute("max", "2");
+  (slider.element() as HTMLInputElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
   await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
   await expect
@@ -231,6 +224,14 @@ it("opens the warm runway directly from the composer and keeps model options in 
   if (!(triggerButton instanceof HTMLElement)) throw new Error("Missing picker control");
   await act(() => triggerButton.click());
   expect(stage()?.querySelector("iframe")).toBe(frame);
+  await dialog.getByRole("button", { name: "Search models..." }).click();
+  const search = dialog.getByPlaceholder("Search models...");
+  await search.fill("Original");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(search).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("original");
 });

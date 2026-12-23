@@ -1,4 +1,3 @@
-import { runwaySlot } from "./runwayCasting";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
@@ -380,7 +379,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
   docked?: boolean;
-  runway?: ReadonlyMap<string, number> | undefined;
+  runway?: boolean;
   /** Right at the end of the search text moves into the popup's effort column. */
   onFocusEffort?: () => void;
   /** Closes the list column, inside the popup's fixed height. */
@@ -452,6 +451,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
     );
+  const [finding, setFinding] = useState(false);
   const [allDesigners, setAllDesigners] = useState(true);
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
     () => {
@@ -1019,163 +1019,169 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   };
 
   if (props.runway) {
-    const cast = props.runway;
+    const closeSearch = () => {
+      setFinding(false);
+      setSearchQuery("");
+      view.requestAnimationFrame(() =>
+        view.document.querySelector<HTMLButtonElement>("[data-runway-done]")?.focus(),
+      );
+    };
     return (
       <TooltipProvider>
         <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
-        <section data-runway-book="" aria-label={gt`Models`}>
-          <header>
-            <h2>{gt`Models`}</h2>
+        <div data-runway-index="">
+          <button
+            type="button"
+            aria-label={gt`Search models...`}
+            aria-expanded={finding}
+            onClick={() => {
+              if (finding) closeSearch();
+              else {
+                setFinding(true);
+                view.requestAnimationFrame(focusSearchInput);
+              }
+            }}
+          >
+            <SearchIcon size={14} />
             <output>
               {current < 0 ? "00" : String(current + 1).padStart(2, "0")} /{" "}
               {String(lineup.length).padStart(2, "0")}
             </output>
-            <button type="button" aria-label={gt`Close`} onClick={onRequestClose}>
-              <XIcon size={15} />
-            </button>
-          </header>
-          <div data-runway-tools="">
-            <label>
-              <SearchIcon size={14} />
-              <input
-                ref={searchInputRef}
-                type="search"
-                aria-label={gt`Search models...`}
-                placeholder={gt`Search models...`}
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return;
-                  if (event.key === "Enter" && lineup[0]) {
-                    event.preventDefault();
-                    handleModelSelect(lineup[0].slug, lineup[0].instanceId, event.shiftKey);
-                  }
-                  if (event.key === "ArrowDown") {
-                    event.preventDefault();
-                    pickerContentRef.current
-                      ?.querySelector<HTMLButtonElement>("[data-runway-card]")
-                      ?.focus();
-                  }
-                  if (event.key === "Escape" && searchQuery) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setSearchQuery("");
-                  }
-                }}
-              />
-            </label>
-            <button
-              type="button"
-              aria-label={gt`Favorites`}
-              aria-pressed={!allDesigners && selectedInstanceId === "favorites"}
-              onClick={() => {
-                if (!allDesigners && selectedInstanceId === "favorites") {
-                  setAllDesigners(true);
-                  setSelectedInstanceId(props.activeInstanceId);
-                } else handleSelectInstance("favorites");
-              }}
-            >
-              <StarIcon size={15} />
-            </button>
-            {props.onAddProvider && (
-              <button type="button" aria-label={gt`Add provider`} onClick={props.onAddProvider}>
-                <PlusIcon size={15} />
-              </button>
-            )}
-          </div>
-          <div data-runway-filters="">
-            <button
-              type="button"
-              aria-pressed={allDesigners}
-              onClick={() => {
-                setAllDesigners(true);
-                setSelectedInstanceId(props.activeInstanceId);
-              }}
-            >{gt`Models`}</button>
-            {sidebarInstanceEntries.filter(matchesLockedProvider).map((entry) => (
+          </button>
+        </div>
+        {finding && (
+          <section data-runway-book="" aria-label={gt`Models`}>
+            <div data-runway-tools="">
+              <label>
+                <SearchIcon size={14} />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  aria-label={gt`Search models...`}
+                  placeholder={gt`Search models...`}
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === "Enter" && lineup[0]) {
+                      event.preventDefault();
+                      handleModelSelect(lineup[0].slug, lineup[0].instanceId, event.shiftKey);
+                      closeSearch();
+                    }
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      pickerContentRef.current
+                        ?.querySelector<HTMLButtonElement>("[data-runway-card]")
+                        ?.focus();
+                    }
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeSearch();
+                    }
+                  }}
+                />
+              </label>
               <button
                 type="button"
-                key={entry.instanceId}
-                aria-pressed={!allDesigners && selectedInstanceId === entry.instanceId}
-                onClick={() => handleSelectInstance(entry.instanceId)}
+                aria-label={gt`Favorites`}
+                aria-pressed={!allDesigners && selectedInstanceId === "favorites"}
+                onClick={() => {
+                  if (!allDesigners && selectedInstanceId === "favorites") {
+                    setAllDesigners(true);
+                    setSelectedInstanceId(props.activeInstanceId);
+                  } else handleSelectInstance("favorites");
+                }}
               >
-                {entry.displayName}
+                <StarIcon size={15} />
               </button>
-            ))}
-          </div>
-          <div data-runway-cast="" ref={pickerContentRef}>
-            {lineup.map((model, i) => {
-              const key = modelPickerModelKey(model.instanceId, model.slug);
-              const picked = selectedModelKeySet.has(key);
-              const fav = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
-              return (
+              {props.onAddProvider && (
+                <button type="button" aria-label={gt`Add provider`} onClick={props.onAddProvider}>
+                  <PlusIcon size={15} />
+                </button>
+              )}
+              <button type="button" aria-label={gt`Close`} onClick={closeSearch}>
+                <XIcon size={15} />
+              </button>
+            </div>
+            <div data-runway-filters="">
+              <button
+                type="button"
+                aria-pressed={allDesigners}
+                onClick={() => {
+                  setAllDesigners(true);
+                  setSelectedInstanceId(props.activeInstanceId);
+                }}
+              >{gt`Models`}</button>
+              {sidebarInstanceEntries.filter(matchesLockedProvider).map((entry) => (
                 <button
                   type="button"
-                  key={key}
-                  data-runway-card=""
-                  aria-pressed={picked}
-                  aria-label={model.name + " · " + model.instanceDisplayName}
-                  ref={i === current ? scrollToPortrait : undefined}
-                  onClick={(event) =>
-                    handleModelSelect(model.slug, model.instanceId, event.shiftKey)
-                  }
-                  onKeyDown={(event) => {
-                    const delta =
-                      event.key === "ArrowRight"
-                        ? 1
-                        : event.key === "ArrowLeft"
-                          ? -1
-                          : event.key === "ArrowUp"
-                            ? -3
-                            : event.key === "ArrowDown"
-                              ? 3
-                              : 0;
-                    if (!delta) return;
-                    event.preventDefault();
-                    const target =
-                      pickerContentRef.current?.querySelectorAll<HTMLButtonElement>(
-                        "[data-runway-card]",
-                      )[i + delta];
-                    if (target) target.focus();
-                    else if (i + delta < 0) searchInputRef.current?.focus();
-                  }}
+                  key={entry.instanceId}
+                  aria-pressed={!allDesigners && selectedInstanceId === entry.instanceId}
+                  onClick={() => handleSelectInstance(entry.instanceId)}
                 >
-                  <img
-                    src={`/runway-looks/${cast.get(model.slug) ?? runwaySlot(model.slug)}.jpg`}
-                    alt=""
-                    loading="lazy"
-                  />
-                  {fav && <StarIcon data-runway-fav="" />}
-                  {picked && <CheckIcon />}
-                  <strong>{model.shortName || model.name}</strong>
-                  <small>{model.instanceDisplayName}</small>
+                  {entry.displayName}
                 </button>
-              );
-            })}
-            {!lineup.length && (
-              <div className="col-span-full">
-                <ModelPickerProviderNotices
-                  setupEntries={providerSetupEntries}
-                  updateRequiredNotices={updateRequiredNotices}
-                  emptyLabel={
-                    !allDesigners && selectedInstanceId === "favorites"
-                      ? gt`No favorites yet`
-                      : workspaceModelsScanning
-                        ? gt`Searching project models...`
-                        : gt`No models found`
-                  }
-                  onRequestClose={onRequestClose}
-                  onOpenProviderSetup={onOpenProviderSetup}
-                />
-              </div>
-            )}
-            <div className="col-span-full">{props.listFooter}</div>
-          </div>
-        </section>
-        <div
-          data-runway-controls=""
-          className="col-start-1 row-start-3 max-sm:row-start-2 flex items-center justify-center gap-2 bg-black px-3 pt-1 pb-4 text-white"
-        >
+              ))}
+            </div>
+            <div data-runway-cast="" ref={pickerContentRef}>
+              {lineup.map((model, i) => {
+                const key = modelPickerModelKey(model.instanceId, model.slug);
+                const picked = selectedModelKeySet.has(key);
+                const fav = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    data-runway-card=""
+                    aria-pressed={picked}
+                    aria-label={model.name + " · " + model.instanceDisplayName}
+                    onClick={(event) => {
+                      handleModelSelect(model.slug, model.instanceId, event.shiftKey);
+                      if (!event.shiftKey) closeSearch();
+                    }}
+                    onKeyDown={(event) => {
+                      const delta =
+                        event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+                      if (!delta) return;
+                      event.preventDefault();
+                      const target =
+                        pickerContentRef.current?.querySelectorAll<HTMLButtonElement>(
+                          "[data-runway-card]",
+                        )[i + delta];
+                      if (target) target.focus();
+                      else if (i + delta < 0) searchInputRef.current?.focus();
+                    }}
+                  >
+                    {fav && <StarIcon data-runway-fav="" />}
+                    {picked && <CheckIcon />}
+                    <strong>{model.shortName || model.name}</strong>
+                    <small>{model.instanceDisplayName}</small>
+                  </button>
+                );
+              })}
+              {!lineup.length && (
+                <div className="col-span-full">
+                  <ModelPickerProviderNotices
+                    setupEntries={providerSetupEntries}
+                    updateRequiredNotices={updateRequiredNotices}
+                    emptyLabel={
+                      !allDesigners && selectedInstanceId === "favorites"
+                        ? gt`No favorites yet`
+                        : workspaceModelsScanning
+                          ? gt`Searching project models...`
+                          : gt`No models found`
+                    }
+                    onRequestClose={onRequestClose}
+                    onOpenProviderSetup={onOpenProviderSetup}
+                  />
+                </div>
+              )}
+              <div className="col-span-full">{props.listFooter}</div>
+            </div>
+          </section>
+        )}
+        <div data-runway-controls="" className="flex items-center justify-center gap-2 text-white">
           <button
             type="button"
             className="grid size-9 place-items-center rounded-full border border-white/25 hover:bg-white/15 disabled:opacity-40"
@@ -1532,7 +1538,3 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     </TooltipProvider>
   );
 });
-
-function scrollToPortrait(node: HTMLButtonElement | null) {
-  node?.scrollIntoView({ block: "nearest", inline: "nearest" });
-}

@@ -54,7 +54,7 @@ export function RunwayStage(props: {
   }, [loaded, ready, open, provider, name, slug, slot]);
   return (
     <div
-      className="relative col-start-1 row-start-1 row-span-2 max-sm:row-span-1 min-h-0 overflow-hidden bg-black"
+      className="relative col-start-1 row-start-1  min-h-0 overflow-hidden bg-black"
       aria-busy={!ready}
       data-runway-stage=""
     >

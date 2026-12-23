@@ -331,6 +331,7 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
   const gt = useGT();
   const messages = useMessages();
   const { control, traits } = props;
+  const { runway } = use(DockedPickerContext);
   const { descriptor } = control;
   if (control.kind === "boolean") {
     return (
@@ -354,6 +355,41 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
   const choices = selectableProviderOptionChoices(control.descriptor);
   // An "Ultrathink:" prefix selects a level the column does not offer.
   const shown = choices.some((option) => option.id === value);
+  if (runway && choices.length) {
+    const position = Math.max(
+      0,
+      choices.findIndex((option) => option.id === value),
+    );
+    const label = locked
+      ? messages(ULTRATHINK_IN_BODY_NOTE)
+      : shown
+        ? choices[position]?.label
+        : traits.currentLabel(descriptor);
+    return (
+      <label data-runway-slider="">
+        <span>{descriptor.label}</span>
+        <input
+          type="range"
+          min={0}
+          max={choices.length - 1}
+          step={1}
+          value={position}
+          aria-label={descriptor.label}
+          aria-valuetext={label ?? ""}
+          data-effort-level={label ?? ""}
+          disabled={locked || choices.length === 1}
+          style={{
+            backgroundSize: String((100 * position) / Math.max(1, choices.length - 1)) + "% 100%",
+          }}
+          onChange={(event) => {
+            const option = choices[event.currentTarget.valueAsNumber];
+            if (option) traits.changeSelect(control.descriptor, option.id);
+          }}
+        />
+        <strong>{label}</strong>
+      </label>
+    );
+  }
   return (
     <div role="radiogroup" aria-label={descriptor.label} className="flex flex-col gap-0.5">
       {locked ? (
@@ -551,6 +587,7 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
   const gt = useGT();
   const messages = useMessages();
   const picker = use(DockedPickerContext);
+  if (picker.runway) return props.traits ? <EffortLevels traits={props.traits} /> : null;
   const visibility = props.traits
     ? getTraitsSectionVisibility({ ...props.traits, resolve: messages })
     : null;
