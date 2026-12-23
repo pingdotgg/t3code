@@ -49,7 +49,7 @@ export function SettingsScopeNotice({
   target: "environment" | "all" | "project" | "checkout";
   targetId?: string;
   eligibleEnvironmentIds?: readonly EnvironmentId[];
-  /** A project row's own control, shown on hover, on focus and always on touch. */
+  /** A project row's own control, shown on hover, on focus and always on touch. Phones leave it out. */
   renderProjectAction?: (group: SidebarProjectSnapshot) => ReactNode;
 }) {
   const gt = useGT();
@@ -182,7 +182,7 @@ export function SettingsScopeNotice({
               </SharedTooltipTrigger>
             ) : null}
           </span>
-          {choice.action ? <span aria-hidden className="w-7 shrink-0 sm:w-6" /> : null}
+          {choice.action ? <span aria-hidden className="hidden w-6 shrink-0 sm:block" /> : null}
           <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         </button>
       );
@@ -190,7 +190,7 @@ export function SettingsScopeNotice({
       return (
         <div key={key} className="group/choice relative first:rounded-t-xl last:rounded-b-xl">
           {row}
-          <span className="absolute inset-y-0 end-10 flex items-center opacity-0 transition-opacity group-focus-within/choice:opacity-100 group-hover/choice:opacity-100 pointer-coarse:opacity-100 sm:end-11">
+          <span className="absolute inset-y-0 end-11 hidden items-center opacity-0 transition-opacity group-focus-within/choice:opacity-100 group-hover/choice:opacity-100 pointer-coarse:opacity-100 sm:flex">
             {choice.action}
           </span>
         </div>

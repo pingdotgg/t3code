@@ -14,7 +14,11 @@ import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { projectEnvironment } from "../state/projects";
 import { environmentShell } from "../state/shell";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { checkProjectAccess, reportProjectFailure } from "./useProjectGroupUpdate";
+import {
+  checkProjectAccess,
+  checkProjectConnection,
+  reportProjectFailure,
+} from "./useProjectGroupUpdate";
 
 /**
  * Confirms, then removes `members` of `group`, which may be one machine's part of `allMembers`.
@@ -59,6 +63,7 @@ export function useRemoveProjectMembers() {
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return false;
     if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return false;
+    if (checkProjectConnection(members, gt`Failed to remove project`, resolveMessage)) return false;
 
     const draftStore = useComposerDraftStore.getState();
     const remainingMember = allMembers.find(
