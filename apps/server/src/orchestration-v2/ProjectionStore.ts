@@ -938,6 +938,15 @@ export interface ProjectionStoreV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, ProjectionStoreV2Error>;
+  /** When each command of the run that may have checked out `branch` ran, judged by its text. */
+  readonly getRunCheckoutCommands: (
+    threadId: ThreadId,
+    runId: RunId,
+    branch: string,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly startedAt: string; readonly completedAt: string | null }>,
+    ProjectionStoreV2Error
+  >;
   readonly getMessagesById: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
@@ -9989,6 +9998,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getRunCheckoutCommands: ProjectionStoreV2Shape["getRunCheckoutCommands"] = (
+      threadId,
+      runId,
+      branch,
+    ) =>
+      sql<{ readonly startedAt: string; readonly completedAt: string | null }>`
+        SELECT json_extract(payload_json, '$.startedAt') AS "startedAt",
+          json_extract(payload_json, '$.completedAt') AS "completedAt"
+        FROM orchestration_v2_projection_turn_items
+        WHERE run_id = ${runId} AND thread_id = ${threadId} AND type = 'command_execution'
+          AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+          AND (
+            json_extract(payload_json, '$.input') LIKE '%checkout%'
+            OR json_extract(payload_json, '$.input') LIKE '%switch%'
+            OR instr(json_extract(payload_json, '$.input'), ${branch}) > 0
+          )
+      `.pipe(Effect.mapError(controlReadError(threadId)));
+
     const getTurnItem: ProjectionStoreV2Shape["getTurnItem"] = ({ threadId, itemId }) =>
       sql<{ payload_json: string }>`SELECT payload_json
         FROM orchestration_v2_projection_turn_items
@@ -14794,6 +14821,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
+      getRunCheckoutCommands: readOnReader(getRunCheckoutCommands),
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
       getThreadRecords: (threadId, fields, filter) =>

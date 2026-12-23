@@ -16,10 +16,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
@@ -149,7 +149,7 @@ export const layerObserver = Layer.effect(
   Effect.gen(function* () {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     const vcsStatus = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-    const git = yield* GitWorkflowService.GitWorkflowService;
+    const git = yield* GitVcsDriver.GitVcsDriver;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const projects = yield* ProjectService.ProjectService;
@@ -183,16 +183,50 @@ export const layerObserver = Layer.effect(
           ),
         ),
     );
-    // Only the thread whose turn ended follows the checkout; others in the folder keep the branch
-    // they worked on. Worktree threads follow WorktreeBranchSync.
+    // Threads, the app and terminals share the project folder, so a changed branch alone does not
+    // say who changed it. The run did if one of its checkout commands spans Git's own record of it.
+    const runCheckedOut = Effect.fn("RunFinalizationService.runCheckedOut")(function* (
+      thread: OrchestrationV2ThreadShell,
+      runId: RunId,
+      cwd: string,
+      branch: string,
+    ) {
+      const commands = yield* projections.getRunCheckoutCommands(thread.id, runId, branch);
+      if (commands.length === 0) return false;
+      const { stdout } = yield* git.execute({
+        operation: "RunFinalizationService.runCheckedOut",
+        cwd,
+        args: [
+          "log",
+          "-g",
+          "-1",
+          "--date=unix",
+          "--format=%gd%x00%gs",
+          "--grep-reflog=^checkout: moving from ",
+          "HEAD",
+        ],
+      });
+      const [selector = "", subject = ""] = stdout.trimEnd().split("\0");
+      if (!subject.endsWith(` to ${branch}`)) return false;
+      const checkedOutAt = Number(selector.slice("HEAD@{".length, -1)) * 1000;
+      // The reflog drops the milliseconds, and a provider can report a command just after it starts.
+      return commands.some(
+        ({ startedAt, completedAt }) =>
+          Date.parse(startedAt) - 2_000 < checkedOutAt &&
+          (completedAt === null || checkedOutAt <= Date.parse(completedAt)),
+      );
+    });
+    // Worktree threads follow WorktreeBranchSync.
     const adoptProjectFolderBranch = Effect.fn("RunFinalizationService.adoptProjectFolderBranch")(
       function* (
         thread: OrchestrationV2ThreadShell,
-        branch: string | null,
+        runId: RunId,
+        branch: string,
         cwd: string,
         dispatch: DispatchThreadCommand,
       ) {
         if (thread.branch === null || thread.worktreePath !== null) return false;
+        if (!(yield* runCheckedOut(thread, runId, cwd, branch))) return false;
         const project = yield* projects.getById(thread.projectId);
         if (Option.isNone(project) || project.value.workspaceRoot !== cwd) return false;
         yield* dispatch({
@@ -246,26 +280,28 @@ export const layerObserver = Layer.effect(
             [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
             { concurrency: "unbounded" },
           );
-          const isAppCheckout = yield* git.isAppCheckout(cwd, local.refName);
           const thread = yield* projections.getThreadShell(threadId);
           if (!thread) return;
           // Forge discovery probes can take seconds; like the PR lookup, the next turn must not wait.
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
-          const refreshesFor = (threadBranch: string | null) =>
-            shouldRefreshPullRequestStatus({
+          // Ending on the default branch keeps the thread's branch, so a merged PR still settles it.
+          const adopted =
+            local.refName !== null &&
+            !local.isDefaultRef &&
+            local.refName !== thread.branch &&
+            (yield* adoptProjectFolderBranch(thread, runId, local.refName, cwd, dispatch));
+          if (
+            !shouldRefreshPullRequestStatus({
               refName: local.refName,
               isDefaultRef: local.isDefaultRef,
-              threadBranch,
+              threadBranch: adopted ? local.refName : thread.branch,
               activeRunId: thread.activeRunId,
               completedRunId: runId,
-            });
-          if (!refreshesFor(thread.branch)) {
-            // Ending on the default branch keeps the thread's branch, so a merged PR still settles it.
-            // A branch the user picked in the app, often for another thread, is not this agent's.
-            if (isAppCheckout || !refreshesFor(local.refName)) return;
-            if (!(yield* adoptProjectFolderBranch(thread, local.refName, cwd, dispatch))) return;
+            })
+          ) {
+            return;
           }
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.

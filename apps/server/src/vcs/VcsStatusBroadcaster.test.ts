@@ -119,7 +119,6 @@ function makeTestWorkflowService(
     deleteLocalBranch: () => unimplemented("deleteLocalBranch"),
     createRef: () => unimplemented("createRef"),
     switchRef: () => unimplemented("switchRef"),
-    isAppCheckout: () => Effect.succeed(false),
     renameBranch: () => unimplemented("renameBranch"),
     ...overrides,
   });

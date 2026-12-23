@@ -167,11 +167,6 @@ export class GitWorkflowService extends Context.Service<
       input: VcsSwitchRefInput,
       options?: GitWorkflowCheckoutOptions,
     ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
-    /**
-     * Whether the user put `cwd` on `refName` through the app, rather than an agent or a terminal.
-     * Asking about another branch means the folder has moved on, which forgets the app's checkout.
-     */
-    readonly isAppCheckout: (cwd: string, refName: string | null) => Effect.Effect<boolean>;
     readonly renameBranch: (input: {
       readonly exactName?: boolean;
       readonly cwd: string;
@@ -247,12 +242,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     fileSystem.realPath(rootPath).pipe(Effect.orElseSucceed(() => rootPath));
   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
     checkoutRoot(rootPath).pipe(Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)));
-
-  const appCheckouts = new Map<string, string>();
-  const recordAppCheckout = (cwd: string, refName: string | null | undefined) =>
-    Effect.sync(() => {
-      if (refName) appCheckouts.set(cwd, refName);
-    });
 
   const ensureGit = Effect.fn("GitWorkflowService.ensureGit")(function* (
     operation: string,
@@ -520,9 +509,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
             gitManager.runStackedAction(input, { ...options, withLocalChanges }),
           ),
         ),
-        Effect.tap(({ branch }) =>
-          branch.status === "created" ? recordAppCheckout(input.cwd, branch.name) : Effect.void,
-        ),
       );
     }),
     resolvePullRequest: routeGitManager(
@@ -538,7 +524,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
                   handle.repository.rootPath,
                   (options?.beforeCheckout ?? Effect.void).pipe(
                     Effect.andThen(gitManager.preparePullRequestThread(input)),
-                    Effect.tap(({ branch }) => recordAppCheckout(input.cwd, branch)),
                   ),
                 )
               : gitManager.preparePullRequestThread(input),
@@ -645,10 +630,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           input.switchRef
             ? withCheckoutLease(
                 handle.repository.rootPath,
-                (options?.beforeCheckout ?? Effect.void).pipe(
-                  Effect.andThen(git.createRef(input)),
-                  Effect.tap(({ refName }) => recordAppCheckout(input.cwd, refName)),
-                ),
+                (options?.beforeCheckout ?? Effect.void).pipe(Effect.andThen(git.createRef(input))),
               )
             : git.createRef(input),
         ),
@@ -661,18 +643,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
             handle.repository.rootPath,
             (options?.beforeCheckout ?? Effect.void).pipe(
               Effect.andThen(Effect.scoped(git.switchRef(input))),
-              Effect.tap(({ refName }) => recordAppCheckout(input.cwd, refName)),
             ),
           ),
         ),
       );
-    }),
-    isAppCheckout: Effect.fn("GitWorkflowService.isAppCheckout")(function (cwd, refName) {
-      return Effect.sync(() => {
-        if (appCheckouts.get(cwd) === refName) return true;
-        appCheckouts.delete(cwd);
-        return false;
-      });
     }),
     renameBranch: Effect.fn("GitWorkflowService.renameBranch")(function (input) {
       return ensureGit("GitWorkflowService.renameBranch", input.cwd).pipe(
