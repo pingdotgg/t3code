@@ -1,10 +1,9 @@
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadShell,
-  type ServerConfig,
-  type WrappedHistory,
-  type WrappedModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { WrappedHistory, WrappedModel } from "@t3tools/contracts/wrapped";
 import {
   COMPARED_FROM,
   EVERYONE,

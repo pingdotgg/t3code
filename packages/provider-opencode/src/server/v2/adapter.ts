@@ -17,11 +17,22 @@ import {
 } from "@opencode/client/effect";
 import * as Shell from "@opencode/schema/shell";
 import { Mcp } from "@opencode/schema/mcp";
+import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import {
+  type MessageId,
+  type PlanId,
+  type RunId,
+  type RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ChatAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   isOrchestrationV2WorkActive,
   parseGoalCommand,
-  type ChatAttachment,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -35,16 +46,9 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
-  type MessageId,
-  type ModelSelection,
-  type PlanId,
-  type ProviderApprovalDecision,
-  mcpServerVariableRecord,
-  type ProviderInstanceId,
-  type RunId,
-  type RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -425,7 +429,13 @@ const mcpRules = (
   ].toSorted((left, right) => left.action.length - right.action.length),
 ];
 
+// Stored OpenCode code jobs also use the session permissions. Keep automation.list available.
+const nativeSchedulerDenials = ["create", "update", "pause", "resume", "delete"].map((tool) =>
+  rule(`automation_${tool}`, "deny"),
+);
+
 interface UserToolRules {
+  readonly denyNativeScheduler: boolean;
   /** Registered names of the thread's MCP servers. */
   readonly mcpServers: ReadonlyArray<string>;
   /** Registered names OpenCode may still hold that settings no longer give the thread. */
@@ -461,6 +471,7 @@ const sessionRules = (
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
+  ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
   // Skills the user switched off follow every allow, including saved grants.
   ...userTools.disabledSkills.map((name): Rule => ({
     action: "skill",
@@ -1988,17 +1999,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
       const sessions = sessionsOf(state);
-      const roster: Array<import("@t3tools/contracts").OrchestrationV2PendingBackgroundTask> =
-        runningCalls(state)
-          .filter((call) => call.background)
-          .map((call) => ({
-            taskId: call.nativeId,
-            kind: "subagent" as const,
-            ...(call.title?.trim() ? { description: call.title.trim() } : {}),
-            ...(call.child?.subagent === undefined
-              ? {}
-              : { childThreadId: call.child.subagent.appThread.id }),
-          }));
+      const roster: Array<
+        import("@t3tools/contracts/orchestrationV2").OrchestrationV2PendingBackgroundTask
+      > = runningCalls(state)
+        .filter((call) => call.background)
+        .map((call) => ({
+          taskId: call.nativeId,
+          kind: "subagent" as const,
+          ...(call.title?.trim() ? { description: call.title.trim() } : {}),
+          ...(call.child?.subagent === undefined
+            ? {}
+            : { childThreadId: call.child.subagent.appThread.id }),
+        }));
       for (const [taskId, shell] of shells) {
         if (shell.running && sessions.includes(shell.state)) {
           roster.push({
@@ -4532,6 +4544,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
+          // External servers never receive T3's scheduler. A temporary MCP failure on a managed
+          // server must not silently send a follow-up outside the thread.
+          denyNativeScheduler: appThreadId !== null && !connection.external,
           mcpServers,
           staleMcpServers: registered
             .map((mcp) => mcp.name)

@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { EVERYONE } from "@t3tools/shared/wrappedEveryone";
 import { wrappedModelName } from "@t3tools/shared/wrappedReport";
 

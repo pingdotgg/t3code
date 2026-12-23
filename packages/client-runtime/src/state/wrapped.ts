@@ -1,8 +1,9 @@
-import type { EnvironmentId, WrappedHistory } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import type { WrappedHistory } from "@t3tools/contracts/wrapped";
 import { buildWrappedReport, type WrappedReport } from "@t3tools/shared/wrappedReport";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { isUnknownRequestTag } from "./server.ts";

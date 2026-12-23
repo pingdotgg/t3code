@@ -1,5 +1,5 @@
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
-import type { WrappedFamily } from "@t3tools/contracts";
+import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import type { CSSProperties } from "react";
 

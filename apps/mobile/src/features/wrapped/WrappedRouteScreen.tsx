@@ -8,7 +8,7 @@ import {
   type WrappedMachineStatus,
   wrappedWebDocument,
 } from "@t3tools/client-runtime/state/wrapped";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import * as FileSystem from "expo-file-system/legacy";

@@ -1,4 +1,4 @@
-import type { WrappedFamily, WrappedHistory, WrappedModel } from "@t3tools/contracts";
+import type { WrappedFamily, WrappedHistory, WrappedModel } from "@t3tools/contracts/wrapped";
 import * as DateTime from "effect/DateTime";
 
 import {
