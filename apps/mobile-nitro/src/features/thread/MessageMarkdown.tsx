@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  AssetResource,
-  EnvironmentId,
   OrchestrationV2MessageMediaSizes,
   OrchestrationV2ProjectedTurnItem,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
@@ -69,6 +69,7 @@ import {
 } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
@@ -1342,6 +1343,8 @@ function EnvironmentMessageImage(props: {
   }
 
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
+  const bitmap = useAssetImageLoader(props.environmentId, props.resource, props.svg ? null : state);
+  const loader = props.svg && url !== null ? svgImageLoaderFor(url) : bitmap;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
   const [measured, setMeasured] = useState<{
     readonly key: string;
@@ -1356,9 +1359,8 @@ function EnvironmentMessageImage(props: {
 
   // Only probe dimensions via loadImage() when the server didn't provide them (e.g. SVG or older server).
   useEffect(() => {
-    if (url === null || knownDimensions !== undefined) return;
+    if (loader === null || knownDimensions !== undefined) return;
     let live = true;
-    const loader = props.svg ? svgImageLoaderFor(url) : imageLoaderFor(url);
     loader.loadImage().then(
       (loaded) => {
         const dimensions = { width: loaded.width, height: loaded.height };
@@ -1372,7 +1374,7 @@ function EnvironmentMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, knownDimensions, props.svg, url]);
+  }, [cacheKey, knownDimensions, loader, url]);
 
   if (state._tag === "Failure") {
     const detail =
@@ -1387,7 +1389,7 @@ function EnvironmentMessageImage(props: {
   }
 
   const size = displaySize(props.width, knownDimensions);
-  if (url === null) {
+  if (loader === null) {
     return (
       <View layout={IMAGE_BLOCK_LAYOUT}>
         <View
@@ -1401,7 +1403,6 @@ function EnvironmentMessageImage(props: {
     );
   }
 
-  const loader = props.svg ? svgImageLoaderFor(url) : imageLoaderFor(url);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable

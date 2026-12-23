@@ -7,15 +7,10 @@ import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  AgentSessionImportSource,
-  EventId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerSettings as ContractServerSettings,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AgentSessionImportSource } from "@t3tools/contracts/agentSessions";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings as ContractServerSettings } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -2465,6 +2460,39 @@ describe("parseAgentSessionTranscript", () => {
     });
 
     expect(thread?.title).toBe("Fix the failing login test");
+  });
+
+  it("titles a Codex session whose attached image could not be read after the prompt text", () => {
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
+        // `codex exec -i shot.png` with a missing file records the read error in place of the image.
+        encodeTranscriptRecord({
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Codex could not read the local image at `/tmp/project/shot.png`: No such file or directory (os error 2)",
+              },
+              { type: "input_text", text: "Why is this button red?" },
+            ],
+          },
+        }),
+        encodeTranscriptRecord({
+          type: "event_msg",
+          payload: { type: "user_message", message: "Why is this button red?" },
+        }),
+      ].join("\n"),
+      source: "codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
+    });
+
+    expect(thread?.title).toBe("Why is this button red?");
   });
 
   it("uses the canonical Codex event when its turn has generated response context", () => {

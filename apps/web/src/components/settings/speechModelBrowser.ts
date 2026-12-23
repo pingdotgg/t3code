@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contracts";
+import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contracts/speech";
 import { speechModelMatchesSearch } from "@t3tools/client-runtime/speech-model-search";
 import { recommendSpeechModels } from "@t3tools/shared/speech";
 

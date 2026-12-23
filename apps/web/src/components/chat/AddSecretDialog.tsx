@@ -8,12 +8,10 @@ import {
   type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type SecretProviderId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
@@ -76,23 +74,25 @@ export function AddSecretDialog(props: {
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
   const trimmedValue = value.trim();
-  const problem = name === "" ? null : pastedSecretNameProblem(name, props.takenNames);
+  const trimmedName = name.trim();
+  const problem =
+    trimmedName === "" ? null : pastedSecretNameProblem(trimmedName, props.takenNames);
   const canAdd =
     (source === null ? trimmedValue !== "" : reference.trim() !== "") &&
-    name !== "" &&
+    trimmedName !== "" &&
     problem === null;
   const submit = () => {
     if (!canAdd) return;
     if (source === null) {
       // A pasted `NAME=value` line saves only the key.
-      props.onAdd(name, { value: detectPastedSecret(trimmedValue)?.value ?? trimmedValue });
+      props.onAdd(trimmedName, { value: detectPastedSecret(trimmedValue)?.value ?? trimmedValue });
     } else {
       const parsed = secretRequestReference(source, reference);
       if (parsed === undefined) {
         setReferenceError(source.invalidReferenceMessage);
         return;
       }
-      props.onAdd(name, { reference: parsed });
+      props.onAdd(trimmedName, { reference: parsed });
     }
     props.close();
   };

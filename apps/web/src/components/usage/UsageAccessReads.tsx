@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { T } from "gt-react";
 
 /** What turning on usage access lets T3 Code read for this agent. Keep in step with its usage reader. */
