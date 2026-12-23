@@ -3,7 +3,7 @@
  * mobile:metrics' interactions. Each measured step opens a probe window, makes one real tap,
  * swipe or typed string through agent-device, waits until the app is quiet, and reads the window.
  */
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -227,7 +227,7 @@ const scrollHome = (name: "scroll-home" | "fling-home") =>
     yield* ctx.device.waitFor(
       "the populated chat list",
       (state) =>
-        (state.homeList?.filter((item) => item.type === "v2-thread").length ?? 0) >=
+        (state.homeList?.filter((item) => item.type === "list-thread").length ?? 0) >=
         SCROLL_HOME_THREAD_COUNT,
       15_000,
     );

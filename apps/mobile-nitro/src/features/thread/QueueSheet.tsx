@@ -1,14 +1,21 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  composerModelMentionsToPlainText,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+  resolveUserMessagePresentation,
+  withoutVoiceReferences,
+} from "@t3tools/client-runtime/user-message";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type {
+  EnvironmentId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -23,21 +30,23 @@ import {
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
+  isQueuedRunEditSaving,
   removeQueuedRun,
   reorderQueuedRun,
   resumeQueue,
   sendQueuedRunNow,
   useQueuedRunEdit,
+  useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -47,7 +56,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { loadComposerDraft } from "./Composer.tsx";
+import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -55,6 +64,30 @@ type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: T
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
 const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
+
+function QueuedAutomationSender(props: {
+  readonly environmentId: EnvironmentId;
+  readonly scheduledTaskId: ScheduledTaskId | undefined;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const taskTitle = useScheduledTaskTitle(props.environmentId, props.scheduledTaskId);
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Icon name="calendar.badge.clock" size={11} color={theme.muted} />
+      <Text
+        fontSize={11}
+        fontWeight="medium"
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flexShrink: 1 }}
+      >
+        {taskTitle ?? m(msg("Automation"))}
+      </Text>
+    </View>
+  );
+}
 
 /** apps/mobile's queue row text: references and citations as plain text, bootstrap prompts blank. */
 function queuedDisplayText(text: string): string {
@@ -82,10 +115,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
+  const savingEdit = useQueuedRunEditSaving(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const mentionedModels = useMentionedModels(
+    target.environmentId,
+    queuedRuns.map(({ text, message }) => message?.text ?? text).join("\n"),
+  );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
   const editBlockedReason = queuedRunEditBlockedReason(
@@ -107,11 +145,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     const entry = queuedRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
-        stripAttachmentOnlyBootstrapPrompt(entry.text),
+        withoutVoiceReferences(
+          stripAttachmentOnlyBootstrapPrompt(entry.text),
+          entry.context,
+          entry.attachments,
+        ),
         (text) => [
           ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
           ...collectComposerModelMentions(text).filter((mention) =>
@@ -130,7 +172,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,
       });
-      loadComposerDraft(target, originalText);
       uikit().dismissSheet();
       return;
     }
@@ -215,12 +256,22 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const canSend =
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
-          !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
-        const displayText = queuedDisplayText(text);
+          !busy &&
+          !savingEdit &&
+          !isEditing &&
+          context?.guest === undefined &&
+          editBlockedReason === null;
+        const presentation = message ? resolveUserMessagePresentation(message) : null;
+        const attribution = presentation?.attribution ?? null;
+        const displayText = composerModelMentionsToPlainText(
+          queuedDisplayText(
+            withoutVoiceReferences(presentation?.text ?? text, context, attachments),
+          ),
+          (source) => mentionedModels.find((model) => model.source === source)?.label,
+        );
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
-        const attribution = message ? resolveUserMessagePresentation(message).attribution : null;
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -237,7 +288,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "t3code" ? (
+                  {attribution === "automation" ? (
+                    <QueuedAutomationSender
+                      environmentId={target.environmentId}
+                      scheduledTaskId={presentation?.scheduledTaskId}
+                    />
+                  ) : attribution === "t3code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
                       {m(msg("Sent by T3 Code"))}
                     </Text>
@@ -255,7 +311,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   <Text fontSize={11} color={theme.primary}>
                     {m(
                       msg({ context: "status badge on the queued message being edited" })`Editing`,
-                    ).toLocaleUpperCase()}
+                    ).toUpperCase()}
                   </Text>
                 ) : null}
                 <MenuOverlay

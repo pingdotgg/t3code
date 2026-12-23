@@ -7,18 +7,23 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
-import * as ProjectionReplay from "../../orchestration-v2/testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { runMigrations } from "../Migrations.ts";
 import Migration0066 from "./066_RepairClientSettlementTimestamps.ts";
 
-const layer = it.layer(
-  ProjectionReplay.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        EventStore.layer,
-        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
-      ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
+// Built after the migrations, as the server does: the event store writes to its tables on start.
+const rebuild = ProjectionReplay.ProjectionReplay.pipe(
+  Effect.flatMap((maintenance) => maintenance.rebuild),
+  Effect.provide(
+    ProjectionReplay.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          EventStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+        ),
+      ),
     ),
   ),
 );
@@ -365,8 +370,9 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
       yield* Migration0066;
       assert.deepEqual(yield* snapshot, repaired);
 
-      const maintenance = yield* ProjectionReplay.ProjectionReplay;
-      assert.isTrue((yield* maintenance.rebuild).valid);
+      // A rebuild always runs on the full schema; the current projector writes later tables.
+      yield* runMigrations();
+      assert.isTrue((yield* rebuild).valid);
       assert.deepEqual(yield* imported, expectedImported);
     }),
   );

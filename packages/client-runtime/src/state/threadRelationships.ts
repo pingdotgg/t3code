@@ -1,8 +1,9 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  orchestrationV2SubagentDisplayStatus,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure } from "./models.ts";
@@ -144,7 +145,7 @@ export function deriveThreadRelationshipGraph(input: {
           child?.activityRunStatus ??
           (child?.latestRunId != null && !isOrchestrationV2WorkActive(subagent.status)
             ? child.status
-            : subagent.status),
+            : orchestrationV2SubagentDisplayStatus(subagent)),
       });
     }
     for (const transfer of input.projection.contextTransfers) {
@@ -153,7 +154,9 @@ export function deriveThreadRelationshipGraph(input: {
         sourceThreadId: transfer.sourceThreadId,
         targetThreadId: transfer.targetThreadId,
         kind: "transfer",
-        status: transfer.status,
+        // A fork's transfer stays pending until the fork's first turn starts, so the fork is idle, not queued.
+        status:
+          transfer.type === "fork" && transfer.status === "pending" ? "idle" : transfer.status,
       });
     }
   }

@@ -10,21 +10,25 @@ import { readableSearchText } from "../../orchestration-v2/messageSearchIndex.ts
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pageSize = 500;
-  let afterMessageId = "";
+  // Read payloads in table order. A text cursor preserves all 64 bits of SQLite's rowid.
+  let afterRowid: string | undefined;
   while (true) {
     const rows = yield* sql<{
+      readonly cursor: string;
       readonly message_id: string;
       readonly text: string;
       readonly search_text: string | null;
     }>`
-      SELECT message_id, json_extract(payload_json, '$.text') AS text, search_text
+      SELECT CAST(rowid AS TEXT) AS cursor, message_id,
+             json_extract(payload_json, '$.text') AS text, search_text
       FROM orchestration_v2_projection_messages
-      WHERE message_id > ${afterMessageId}
+      WHERE message_id > ''
+        ${afterRowid === undefined ? sql`` : sql`AND rowid > ${afterRowid}`}
         AND streaming = 0
         AND payload_json LIKE '%](%'
         AND json_valid(payload_json)
         AND json_type(payload_json, '$.text') = 'text'
-      ORDER BY message_id
+      ORDER BY rowid
       LIMIT ${pageSize}
     `;
     for (const row of rows) {
@@ -37,6 +41,6 @@ export default Effect.gen(function* () {
       `;
     }
     if (rows.length < pageSize) break;
-    afterMessageId = rows.at(-1)!.message_id;
+    afterRowid = rows.at(-1)!.cursor;
   }
 });

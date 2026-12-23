@@ -3,20 +3,21 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
-  ProviderDriverKind,
   RunId,
   TurnItemId,
-  type GuestShareView,
-  type GuestStreamEvent,
-  type OrchestrationV2TurnItem,
-  type ThreadGuestMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
+import type { GuestShareView, GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import {
   applyGuestStreamEvent,
+  createGuestAttachmentUrls,
   initialGuestStreamState,
   unplacedGuestMessages,
   type GuestStreamState,
@@ -257,5 +258,54 @@ describe("unplacedGuestMessages", () => {
       "dismissed",
       "late",
     ]);
+  });
+});
+
+describe("createGuestAttachmentUrls", () => {
+  const rowOf = (item: OrchestrationV2TurnItem, position: number) => ({
+    position,
+    visibility: "local" as const,
+    sourceThreadId: projection.thread.id,
+    sourceItemId: item.id,
+    item,
+  });
+
+  const userWithAttachments = (id: string, attachmentIds: ReadonlyArray<string>) =>
+    rowOf(
+      {
+        ...base,
+        id: TurnItemId.make(id),
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make(id),
+        inputIntent: "turn_start",
+        text: "Look",
+        attachments: attachmentIds.map((attId) => ({
+          type: "image" as const,
+          id: ChatAttachmentId.make(attId),
+          name: `${attId}.png`,
+          mimeType: "image/png",
+          sizeBytes: 100,
+        })),
+      },
+      0,
+    );
+
+  it("keeps Map identity across streaming ticks when attachment ids are unchanged", () => {
+    const resolveUrls = createGuestAttachmentUrls("share-1");
+    const first = resolveUrls([userWithAttachments("u1", ["att-1"]), rowOf(reply("a1", "Hel"), 1)]);
+    const second = resolveUrls([
+      userWithAttachments("u1", ["att-1"]),
+      rowOf(reply("a1", "Hello"), 1),
+    ]);
+    expect(second).toBe(first);
+
+    const third = resolveUrls([
+      userWithAttachments("u1", ["att-1", "att-2"]),
+      rowOf(reply("a1", "Hello"), 1),
+    ]);
+    expect(third).not.toBe(first);
+    expect(third.size).toBe(2);
   });
 });
