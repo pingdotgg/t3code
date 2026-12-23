@@ -1,3 +1,5 @@
+import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
@@ -13,6 +15,7 @@ import { type ComponentProps, useEffect, useState } from "react";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
+import { environmentCatalog } from "~/connection/catalog";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -42,11 +45,23 @@ function ExpandedHtmlRender(
   const [page, setPage] = useState({ src: props.src, reconnects });
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
-    setPage({ src: fullscreenSrc(assetUrl.url), reconnects });
+    setPage({ src: pageAttemptUrl(fullscreenSrc(assetUrl.url), reconnects), reconnects });
   }
   return (
     <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
   );
+}
+
+/** Mounted only for a page that is unfinished: a thread can show many that need not follow the connection. */
+function NewSessionListener(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onSession: () => void;
+}) {
+  const sessionGeneration = environmentCatalog.sessionGenerationAtom(props.environmentId);
+  // A listener alone does not compute the atom, so nothing would follow the connection.
+  useAtomMount(sessionGeneration);
+  useAtomSubscribe(sessionGeneration, props.onSession);
+  return null;
 }
 
 export function HtmlRenderFrame(props: {
@@ -79,13 +94,16 @@ export function HtmlRenderFrame(props: {
     mimeType: "text/html",
     disposition: "inline" as const,
   };
-  // The frame keeps the first URL it loads, so later mints do not reload the page.
+  // The frame keeps the first URL it loads, so later mints do not reload the page. One that is
+  // unfinished when the environment has connected again takes the URL from then.
   const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
   const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
   if (loaded === null && assetUrl._tag === "Success") {
     setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
   }
-  const src = loaded?.src ?? null;
+  const [attempt, setAttempt] = useState(0);
+  const [isComplete, setIsComplete] = useState(false);
+  const src = loaded === null ? null : pageAttemptUrl(loaded.src, attempt);
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
@@ -104,12 +122,23 @@ export function HtmlRenderFrame(props: {
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
       {src !== null ? (
         <>
+          {isComplete ? null : (
+            <NewSessionListener
+              environmentId={props.environmentId}
+              onSession={() => {
+                setLoaded(null);
+                setAttempt((value) => value + 1);
+              }}
+            />
+          )}
           <HtmlRenderDocument
+            key={src}
             src={src}
             title={title}
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
+            onComplete={() => setIsComplete(true)}
             onContentHeight={(displayHeight, measured) => {
               // Older published pages only send a height.
               rememberRenderHeight(

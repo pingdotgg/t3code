@@ -489,8 +489,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         />
       );
     }
-    if (previewsHtml)
-      return <HtmlFilePreview environmentId={threadRef.environmentId} url={htmlUrl} />;
+    if (previewsHtml) return <HtmlFilePreview url={htmlUrl} />;
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
     if (props.kind === "svg" && rendered) {
       return <SvgFilePreview svg={file.contents} />;

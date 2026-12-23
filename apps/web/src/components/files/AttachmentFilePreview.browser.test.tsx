@@ -907,6 +907,10 @@ it("keeps an open HTML page while disconnected and loads it again after reconnec
     refresh.mockResolvedValue(second!);
     await screen.rerender(preview());
     await vi.waitFor(() => expect(sources(screen)).toEqual([second]));
+    // The server signs the same URL for a while, so the reconnect itself has to start a new load.
+    refreshers = new WeakMap();
+    await screen.rerender(preview());
+    await vi.waitFor(() => expect(sources(screen)).toEqual([`${second}?attempt=1`]));
   } finally {
     URL.revokeObjectURL(first!);
     URL.revokeObjectURL(second!);

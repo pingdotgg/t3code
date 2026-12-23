@@ -1,5 +1,8 @@
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
+  HTML_RENDER_NATIVE_LOADED_MESSAGE,
+  HTML_RENDER_NATIVE_LOADED_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -15,12 +18,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import {
-  pageAttemptUrl,
-  refreshAssetUrl,
-  useAssetUrlState,
-  useNewSession,
-} from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -38,11 +36,6 @@ const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
 // apps/mobile's HtmlRenderWebView: an inline frame reports whether its page overflows, and only
 // then takes scroll gestures from the timeline.
 const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
-
-// Android also ends a load when the page changes its own address, which every render does at its
-// start. Only the page's own load event tells that all of it is there.
-const LOADED_MESSAGE = "t3-html-render-loaded";
-const LOADED_SCRIPT = `(function(){function done(){window.ReactNativeWebView.postMessage(${JSON.stringify(LOADED_MESSAGE)});}if(document.readyState==="complete")done();else window.addEventListener("load",done,{once:true});})();`;
 
 type Overflow = { readonly x: boolean; readonly y: boolean };
 
@@ -127,7 +120,7 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        injectedScript={props.nested ? LOADED_SCRIPT + OVERFLOW_SCRIPT : LOADED_SCRIPT}
+        injectedScript={HTML_RENDER_NATIVE_LOADED_SCRIPT + (props.nested ? OVERFLOW_SCRIPT : "")}
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -142,7 +135,7 @@ function HtmlRenderFrame(props: {
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
-          if (data === LOADED_MESSAGE) return props.onLoad();
+          if (data === HTML_RENDER_NATIVE_LOADED_MESSAGE) return props.onLoad();
           const next = props.nested ? readOverflowMessage(data) : null;
           if (next !== null) setOverflow(next);
         }}
@@ -175,7 +168,7 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
-  const loaded = useRef(false);
+  const [loaded, setLoaded] = useState(false);
   const handleLoadError = () => {
     if (retried.current) {
       setFailed(true);
@@ -183,7 +176,7 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     }
     retried.current = true;
     void refreshAssetUrl(environmentId, resource).then((next) => {
-      loaded.current = false;
+      setLoaded(false);
       setFailed(next === null);
       if (next === null) return;
       if (next !== uri) setUri(next);
@@ -201,13 +194,11 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     uri: failed || uri === null ? null : pageAttemptUrl(uri, attempt),
     key: `${uri}:${attempt}`,
     failed: failed || (uri === null && asset._tag === "Failure"),
-    handleLoad: () => {
-      loaded.current = true;
-    },
+    /** Whether a new session should load the page again. */
+    isUnfinished: uri !== null && (failed || !loaded),
+    handleLoad: () => setLoaded(true),
     handleLoadError,
-    /** Loads a page again that failed or has not finished. */
     handleNewSession: () => {
-      if (uri === null || (loaded.current && !failed)) return;
       retried.current = false;
       handleLoadError();
     },
@@ -215,7 +206,10 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
   };
 }
 
-/** Mounted only for a page that failed: a thread can show many that need not follow the connection. */
+/**
+ * Mounted only for a page that is unfinished: a thread can show many that need not follow the
+ * connection. Android sets no time limit, so a load over a connection that went silent never fails.
+ */
 function NewSessionListener(props: {
   readonly environmentId: EnvironmentId;
   readonly onSession: () => void;
@@ -290,6 +284,12 @@ export function TimelineHtmlRender(props: {
         ) : null}
       </View>
       <View layout={{ height }}>
+        {page.isUnfinished ? (
+          <NewSessionListener
+            environmentId={props.environmentId}
+            onSession={page.handleNewSession}
+          />
+        ) : null}
         {page.uri !== null ? (
           <HtmlRenderFrame
             key={page.key}
@@ -299,13 +299,7 @@ export function TimelineHtmlRender(props: {
             onLoadError={page.handleLoadError}
           />
         ) : page.failed ? (
-          <>
-            <NewSessionListener
-              environmentId={props.environmentId}
-              onSession={page.handleNewSession}
-            />
-            <PageUnavailable onReload={page.reload} />
-          </>
+          <PageUnavailable onReload={page.reload} />
         ) : (
           <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
             <ActivityIndicator />
@@ -322,10 +316,14 @@ export function HtmlRenderScreen() {
   const params = useRoute().params as DetailRoutes["HtmlRender"];
   const resource = htmlRenderResource(params.attachmentId, params.title);
   const page = useHtmlRenderPage(params.environmentId, resource);
-  // Android sets no time limit, so a load over a connection that went silent never fails.
-  useNewSession(params.environmentId, page.handleNewSession);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {page.isUnfinished ? (
+        <NewSessionListener
+          environmentId={params.environmentId}
+          onSession={page.handleNewSession}
+        />
+      ) : null}
       {page.uri !== null ? (
         <HtmlRenderFrame
           key={page.key}

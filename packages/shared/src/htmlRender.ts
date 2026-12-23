@@ -507,6 +507,16 @@ function rootRule(theme: HtmlRenderTheme): string {
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
 
+/** What `HTML_RENDER_NATIVE_LOADED_SCRIPT` posts. */
+export const HTML_RENDER_NATIVE_LOADED_MESSAGE = "t3-html-render-loaded";
+
+/**
+ * Tells a native WebView that the whole document has arrived. Android also ends a load when the
+ * page changes its own address, which every render does at its start, and the page's `load` event
+ * can wait forever for an outside image.
+ */
+export const HTML_RENDER_NATIVE_LOADED_SCRIPT = `(function(){function done(){window.ReactNativeWebView.postMessage(${JSON.stringify(HTML_RENDER_NATIVE_LOADED_MESSAGE)});}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",done,{once:true});else done();})();true;`;
+
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.
 function hasViewportMeta(markup: string): boolean {

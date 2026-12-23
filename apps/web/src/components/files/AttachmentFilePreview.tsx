@@ -1,3 +1,4 @@
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
@@ -227,7 +228,11 @@ export function AttachmentFilePreview(props: {
   const [saving, setSaving] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
-  const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
+  /** `repeats` counts the reconnects that gave the same URL again, as an HTML attachment's can. */
+  const [remote, setRemote] = useState<{ readonly url: string | null; readonly repeats: number }>({
+    url: null,
+    repeats: 0,
+  });
   const [reconnects, setReconnects] = useState(0);
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
@@ -237,7 +242,7 @@ export function AttachmentFilePreview(props: {
   const [contentError, setContentError] = useState<string | FilePreviewDecodeError | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
-  /** The request that `remoteUrl` answers. */
+  /** The request that `remote` answers. */
   const openRequest = useRef<string | null>(null);
   /** The URL whose bytes a viewer that downloads for itself has read. */
   const loadedViewerUrl = useRef<string | null>(null);
@@ -269,7 +274,7 @@ export function AttachmentFilePreview(props: {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
   }, [props.file, props.name, revision]);
-  const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
+  const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remote.url;
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
@@ -292,7 +297,7 @@ export function AttachmentFilePreview(props: {
           throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         if (target !== url) {
-          setRemoteUrl(target);
+          setRemote({ url: target, repeats: 0 });
           return;
         }
       }
@@ -346,7 +351,7 @@ export function AttachmentFilePreview(props: {
     let cancelled = false;
     if (!isOpen) {
       openRequest.current = null;
-      setRemoteUrl(null);
+      setRemote({ url: null, repeats: 0 });
       setError(null);
     }
     void refresh()
@@ -359,7 +364,10 @@ export function AttachmentFilePreview(props: {
         authorizedAt.current = Date.now();
         openRequest.current = request;
         setError(null);
-        setRemoteUrl(next);
+        setRemote((current) => ({
+          url: next,
+          repeats: current.url === next ? current.repeats + 1 : 0,
+        }));
         if (isOpen) setReconnects((value) => value + 1);
       })
       .catch((cause: unknown) => {
@@ -515,7 +523,7 @@ export function AttachmentFilePreview(props: {
     </Suspense>
   ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
-      src={url}
+      src={kind === "html" ? pageAttemptUrl(url, remote.repeats) : url}
       title={props.name}
       pdf={kind === "pdf"}
       isLocalFile={isLocalFile}
