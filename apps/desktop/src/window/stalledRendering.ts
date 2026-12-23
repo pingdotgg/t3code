@@ -66,11 +66,11 @@ export const recoverStalledRendering = Effect.fn("desktop.window.recoverStalledR
     yield* Effect.logWarning(
       "Window stopped drawing after display wake; restarting the GPU process",
     );
-    nextRestartAt = (yield* Clock.currentTimeMillis) + RESTART_INTERVAL_MS;
     yield* Effect.try({
       try: () => NodeProcess.kill(gpu.pid, "SIGTERM"),
       catch: (cause) =>
         new StalledRenderingRecoveryError({ operation: "restart-gpu-process", cause }),
     });
+    nextRestartAt = (yield* Clock.currentTimeMillis) + RESTART_INTERVAL_MS;
   },
 );
