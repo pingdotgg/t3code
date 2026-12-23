@@ -7730,5 +7730,11 @@
   "92a87c41f8368428": "T3 Code kan inte avgöra om det är den här enheten du använder. Öppna en av dessa miljöer för att återkalla den.",
   "24c2ed79ad9fe161": ["Återkalla alla andra klienter på ", ["environment"], "?"],
   "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
-  "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera."
+  "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera.",
+  "500f1a4e69bb3c98": "Senast använd",
+  "0bf62ec4a057e34d": "Kunde inte logga in",
+  "857c613f1c7bb186": ["Fortsätt med ", ["provider"]],
+  "5cc8a72654d365e9": "Fortsätt med e-post",
+  "daa1b999ef958e7c": ["Logga in", " ", { "t": "Text", "i": 1, "c": "med kontot på din dator." }],
+  "4bc83d5eb5fc22c3": "Försök igen eller anslut lokalt istället."
 }

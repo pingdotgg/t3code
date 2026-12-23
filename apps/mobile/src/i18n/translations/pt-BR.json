@@ -7934,5 +7934,11 @@
   "92a87c41f8368428": "O T3 Code não consegue saber se este é o dispositivo que você está usando. Para revogá-lo, abra um destes ambientes.",
   "24c2ed79ad9fe161": ["Revogar todos os outros clientes em ", ["environment"], "?"],
   "bd119eaca90fe559": ["Serão desconectados: ", ["clients"], "."],
-  "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar."
+  "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar.",
+  "500f1a4e69bb3c98": "Usado por último",
+  "0bf62ec4a057e34d": "Não foi possível entrar",
+  "857c613f1c7bb186": ["Continuar com ", ["provider"]],
+  "5cc8a72654d365e9": "Continuar com e-mail",
+  "daa1b999ef958e7c": ["Entre", " ", { "t": "Text", "i": 1, "c": "com a conta do seu computador." }],
+  "4bc83d5eb5fc22c3": "Tente novamente ou conecte-se localmente."
 }

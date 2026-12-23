@@ -8130,5 +8130,11 @@
   "92a87c41f8368428": "T3 Code kann nicht erkennen, ob dies das Gerät ist, das du gerade verwendest. Öffne zum Widerrufen eine dieser Umgebungen.",
   "24c2ed79ad9fe161": ["Alle anderen Clients auf ", ["environment"], " widerrufen?"],
   "bd119eaca90fe559": ["Abgemeldet werden: ", ["clients"], "."],
-  "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr."
+  "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr.",
+  "500f1a4e69bb3c98": "Zuletzt verwendet",
+  "0bf62ec4a057e34d": "Anmeldung fehlgeschlagen",
+  "857c613f1c7bb186": ["Weiter mit ", ["provider"]],
+  "5cc8a72654d365e9": "Weiter mit E-Mail",
+  "daa1b999ef958e7c": ["Melde dich an", " ", { "t": "Text", "i": 1, "c": "mit dem Konto von deinem Computer." }],
+  "4bc83d5eb5fc22c3": "Versuche es erneut oder verbinde dich stattdessen lokal."
 }

@@ -1,65 +1,129 @@
-import { useAuth } from "@clerk/expo";
+import { useAuth, useClerk, useSSO } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import * as Application from "expo-application";
+import { T, useGT } from "gt-react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, StatusBar, StyleSheet, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { CompactBrandTitle } from "../../components/CompactBrandTitle";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { preloadWelcomeArt, WelcomeIntro } from "../../components/ui/WelcomeIntro";
 import { useControlTheme } from "../../components/ui/useControlTheme";
-import { releaseLaunchSplashForWelcome } from "../../lib/launch-splash";
+import { environmentCatalog } from "../../connection/catalog";
+import { cn } from "../../lib/cn";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
-import { environmentCatalog } from "../../connection/catalog";
+import { AuthProviderIcon, type AuthOAuthProvider } from "../cloud/AuthProviderIcons";
+import { WELCOME_DIRECT_SSO_SUPPORTED } from "../cloud/welcomeSsoSupport";
 import { accountSheetPresentedAtom, openAccount } from "../layout/account-presentation";
 
-// Backgrounds match the native splash and the edges of the welcome artwork.
+// Backgrounds match the native splash.
 const palettes = {
-  dark: {
-    background: "#000000",
-    foreground: "#ffffff",
-    muted: "#aaa9b2",
-    underline: "#626168",
-    statusBar: "light-content",
-  },
-  light: {
-    background: "#ffffff",
-    foreground: "#000000",
-    muted: "#6c6b74",
-    underline: "#b4b3ba",
-    statusBar: "dark-content",
-  },
+  dark: { background: "#000000", foreground: "#ffffff", statusBar: "light-content" },
+  light: { background: "#ffffff", foreground: "#000000", statusBar: "dark-content" },
 } as const;
+
+type WelcomeOAuthStrategy = "oauth_apple" | "oauth_github" | "oauth_google";
+
+const OAUTH_PROVIDERS: ReadonlyArray<{
+  readonly id: AuthOAuthProvider;
+  readonly strategy: WelcomeOAuthStrategy;
+  readonly label: string;
+}> = [
+  { id: "github", strategy: "oauth_github", label: "GitHub" },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- provider brand name stays in English
+  { id: "google", strategy: "oauth_google", label: "Google" },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- provider brand name stays in English
+  { id: "apple", strategy: "oauth_apple", label: "Apple" },
+];
+
+function enabledOAuthProviders(clerk: object): ReadonlyArray<(typeof OAUTH_PROVIDERS)[number]> {
+  const env =
+    "__internal_environment" in clerk
+      ? (
+          clerk as {
+            __internal_environment?: {
+              userSettings?: { authenticatableSocialStrategies?: readonly string[] };
+            };
+          }
+        ).__internal_environment
+      : undefined;
+  const social = env?.userSettings?.authenticatableSocialStrategies;
+  // Unknown settings show every row; known settings show only what the instance turns on.
+  if (!social) return OAUTH_PROVIDERS;
+  return OAUTH_PROVIDERS.filter((provider) => social.includes(provider.strategy));
+}
+
+type WelcomeSsoResult = "signed_in" | "cancelled" | "fallback" | "error";
+
+async function runWelcomeSso(
+  startSSOFlow: ReturnType<typeof useSSO>["startSSOFlow"],
+  strategy: WelcomeOAuthStrategy,
+  isCurrent: () => boolean,
+): Promise<WelcomeSsoResult> {
+  try {
+    const result = await startSSOFlow({
+      strategy,
+      // Clerk authorizes only this callback for a registered native app.
+      redirectUrl: `${Application.applicationId}://callback`,
+    });
+    // Leaving or starting another method retired this attempt while Clerk finished it.
+    if (!isCurrent()) return "cancelled";
+    if (result.createdSessionId && result.setActive) {
+      await result.setActive({ session: result.createdSessionId });
+      return "signed_in";
+    }
+    const sessionType = String(result.authSessionResult?.type ?? "");
+    if (sessionType === "cancel" || sessionType === "dismiss") {
+      return "cancelled";
+    }
+    // Second factor, client trust, or missing sign-up fields fall back to Clerk's native AuthView.
+    return "fallback";
+  } catch {
+    return "error";
+  }
+}
 
 export function WelcomeRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const insets = useSafeAreaInsets();
-  const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
   const pair = gt`Connect locally instead`;
   const focused = useIsFocused();
   const accountPresented = useAtomValue(accountSheetPresentedAtom);
   const colors = palettes[useControlTheme().colorScheme];
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const clerk = useClerk();
+  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { startSSOFlow } = useSSO();
+  const attemptRef = useRef(0);
+  const [busyProvider, setBusyProvider] = useState<AuthOAuthProvider | null>(null);
   const paired = useAtomValue(
     environmentCatalog.catalogValueAtom,
     (catalog) => catalog.entries.size > 0,
   );
+  const providers = !WELCOME_DIRECT_SSO_SUPPORTED
+    ? []
+    : isLoaded
+      ? enabledOAuthProviders(clerk)
+      : OAUTH_PROVIDERS;
+  // Clerk keeps this on the client through a sign-out. Codes, passwords and passkeys all start
+  // from the email row.
+  // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
+  const lastStrategy = isLoaded ? (clerk.client?.lastAuthenticationStrategy ?? null) : null;
+  const lastUsed = gt({ context: "badge on the sign-in method used last time" })`Last used`;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React mounts Welcome before iOS presents it; hiding the launch splash before then shows what is under it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Welcome is on screen once iOS finishes presenting it; the sign-out cover can lift then.
   useEffect(
     () =>
       navigation.addListener("transitionEnd", (event) => {
-        if (event.data.closing) return;
-        releaseLaunchSplashForWelcome();
-        uncoverSignOut?.();
+        if (!event.data.closing) uncoverSignOut?.();
       }),
     [navigation],
   );
@@ -85,6 +149,41 @@ export function WelcomeRouteScreen() {
     }
   }, [accountPresented, focused, isSignedIn, navigation, paired]);
 
+  const handleOAuth = async (provider: (typeof OAUTH_PROVIDERS)[number]) => {
+    if (busyProvider !== null || !isLoaded) return;
+    const current = ++attemptRef.current;
+    const isCurrent = () => current === attemptRef.current;
+    setBusyProvider(provider.id);
+    const outcome = await runWelcomeSso(startSSOFlow, provider.strategy, isCurrent);
+    if (!isCurrent()) return;
+    setBusyProvider(null);
+    if (outcome === "fallback") {
+      openAccount();
+    } else if (outcome === "error") {
+      Dialog.alert(gt`Could not sign in`, gt`Try again, or connect locally instead.`);
+    }
+  };
+
+  const openFallbackAuth = () => {
+    attemptRef.current += 1;
+    setBusyProvider(null);
+    openAccount();
+  };
+
+  const openLocalPairing = () => {
+    attemptRef.current += 1;
+    setBusyProvider(null);
+    // Replace Welcome with [Home, ConnectionsNew] so Back lands on Home instead of trapping the user.
+    resetRootStack(navigation, (state) => {
+      const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
+      return {
+        ...state,
+        index: 1,
+        routes: [home, { name: "ConnectionsNew", params: { mode: "direct" } }],
+      };
+    });
+  };
+
   if (isSignedIn) {
     return (
       <View
@@ -96,79 +195,182 @@ export function WelcomeRouteScreen() {
     );
   }
 
+  const emailLastUsed = lastStrategy !== null && !lastStrategy.startsWith("oauth_");
+  const leadStrategy = emailLastUsed
+    ? null
+    : (providers.find((provider) => provider.strategy === lastStrategy) ?? providers[0])?.strategy;
+
   return (
-    <View className="flex-1" style={{ backgroundColor: colors.background }}>
+    <View
+      className="flex-1"
+      style={{
+        backgroundColor: colors.background,
+        paddingTop: insets.top,
+        paddingBottom: Math.max(insets.bottom, 12),
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+    >
       {focused ? <StatusBar barStyle={colors.statusBar} /> : null}
+      {/* The brand sits where Home's header has it, so leaving reads as one surface. */}
+      <View className="h-[64px] flex-row items-center pl-5">
+        <CompactBrandTitle accessibilityLabel="T3 Code" size={36 / 21} bold showStage={false} />
+      </View>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical={false}
         contentContainerStyle={{
           flexGrow: 1,
-          justifyContent: "center",
           alignItems: "center",
-          paddingTop: insets.top,
-          paddingBottom: Math.max(insets.bottom, 20) + 24,
+          paddingHorizontal: 16,
+          paddingTop: 24,
+          paddingBottom: 4,
         }}
       >
-        <WelcomeIntro>
+        <View className="w-full max-w-[430px] grow justify-end gap-7">
           <Text
             accessibilityRole="header"
-            className="text-center font-t3-bold"
-            style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25, color: colors.foreground }}
+            className="px-1 font-t3-bold text-[36px] leading-[40px] tracking-[-1px] text-foreground"
           >
-            {gt`Welcome to ${{ product: "T3 Code" }}`}
+            <T>
+              Sign in{" "}
+              <Text className="font-t3-bold text-foreground-muted">
+                with the account on your computer.
+              </Text>
+            </T>
           </Text>
-          <Text
-            className="mt-3 max-w-[246px] text-center"
-            style={{ fontSize: 17, lineHeight: 24, color: colors.muted }}
-          >
-            {gt`Sign in once to connect to all your computers.`}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={signIn}
-            onPress={openAccount}
-            className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] px-4 py-3 active:opacity-75"
-            style={{ backgroundColor: colors.foreground }}
-          >
-            <Text
-              className="shrink text-center font-t3-bold"
-              style={{ fontSize: 17, color: colors.background }}
-            >
-              {signIn}
-            </Text>
-            <SymbolView
-              name="arrow.right"
-              size={17}
-              weight="semibold"
-              tintColor={colors.background}
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={pair}
-            accessibilityHint={gt`Pair with a QR code or address`}
-            onPress={() => navigation.navigate("ConnectionsNew", { mode: "direct" })}
-            className="mt-1.5 min-h-[54px] w-full items-center justify-center px-4 py-3 active:opacity-70"
-          >
-            <Text
-              className="text-center underline"
-              style={{ fontSize: 15, color: colors.muted, textDecorationColor: colors.underline }}
-            >
-              {pair}
-            </Text>
-          </Pressable>
-        </WelcomeIntro>
+          {/* Inset to the headline's text edge, which lines up with the brand. */}
+          <View className="gap-2.5 px-1">
+            {providers.length === 0 ? (
+              <SignInRow
+                prominent
+                label={gt`Sign in to ${{ product: "T3 Connect" }}`}
+                disabled={!isLoaded}
+                onPress={openFallbackAuth}
+              />
+            ) : (
+              <>
+                {providers.map((provider) => {
+                  const prominent = provider.strategy === leadStrategy;
+                  return (
+                    <SignInRow
+                      key={provider.id}
+                      label={gt`Continue with ${{ provider: provider.label }}`}
+                      prominent={prominent}
+                      badge={lastStrategy === provider.strategy ? lastUsed : undefined}
+                      loading={busyProvider === provider.id}
+                      disabled={!isLoaded || busyProvider !== null}
+                      onPress={() => void handleOAuth(provider)}
+                      icon={
+                        <AuthProviderIcon
+                          provider={provider.id}
+                          size={20}
+                          color={prominent ? colors.background : colors.foreground}
+                        />
+                      }
+                    />
+                  );
+                })}
+                <SignInRow
+                  label={gt`Continue with email`}
+                  prominent={emailLastUsed}
+                  badge={emailLastUsed ? lastUsed : undefined}
+                  disabled={busyProvider !== null}
+                  onPress={openFallbackAuth}
+                  icon={
+                    <SymbolView
+                      name="envelope"
+                      size={20}
+                      tintColor={emailLastUsed ? colors.background : colors.foreground}
+                      type="monochrome"
+                    />
+                  }
+                />
+              </>
+            )}
+          </View>
+        </View>
       </ScreenScrollView>
+      <View className="w-full px-5">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint={gt`Pair with a QR code or address`}
+          onPress={openLocalPairing}
+          className="h-[52px] w-full max-w-[422px] self-center items-center justify-center rounded-full active:opacity-70"
+        >
+          <Text className="text-base font-t3-medium text-foreground-muted">{pair}</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
 
+/**
+ * A full-width row with its icon held at the leading edge and its label centered, so a stack
+ * of them lines up whatever the label lengths.
+ */
+function SignInRow({
+  label,
+  icon,
+  prominent = false,
+  badge,
+  loading = false,
+  disabled = false,
+  onPress,
+}: {
+  readonly label: string;
+  readonly icon?: ReactNode;
+  /** The one high-contrast button of the stack. */
+  readonly prominent?: boolean;
+  readonly badge?: string | undefined;
+  readonly loading?: boolean;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={badge}
+      accessibilityState={{ disabled, busy: loading }}
+      disabled={disabled}
+      onPress={onPress}
+      className={cn(
+        "h-[52px] flex-row items-center justify-center rounded-full px-14 active:opacity-80",
+        prominent ? "bg-foreground" : "bg-grouped-card",
+        disabled && !loading && "opacity-50",
+      )}
+    >
+      <View className="absolute left-5 h-6 w-6 items-center justify-center">
+        {loading ? (
+          <AppActivityIndicator
+            colorClassName={prominent ? "accent-screen" : "accent-icon-muted"}
+          />
+        ) : (
+          icon
+        )}
+      </View>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
+        className={cn("text-base font-t3-medium", prominent ? "text-screen" : "text-foreground")}
+      >
+        {label}
+      </Text>
+      {badge ? (
+        // On the top edge, clear of the label however long a translation makes it.
+        <View className="absolute -top-2 right-5 rounded-full bg-grouped-card px-2 py-0.5">
+          <Text className="text-3xs font-t3-medium text-foreground-muted">{badge}</Text>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
 const SIGN_OUT_FADE_MS = 250;
-// Bundled images decode in a few frames; the limits keep a failed decode or a stuck navigation
-// from holding the cover.
-const SIGN_OUT_PRELOAD_MS = 1_500;
+// Keeps a stuck navigation from holding the cover.
 const SIGN_OUT_COVER_MS = 4_000;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let uncoverSignOut: (() => void) | null = null;
@@ -204,11 +406,7 @@ export function WelcomeAfterSignOut() {
     const uncover = () => setCover("hidden");
     uncoverSignOut = uncover;
     let cancelled = false;
-    // Welcome's first frame must already hold the decoded artwork, as at launch.
-    void Promise.all([
-      Promise.race([preloadWelcomeArt(colorScheme).catch(() => {}), wait(SIGN_OUT_PRELOAD_MS)]),
-      wait(SIGN_OUT_FADE_MS),
-    ]).then(() => {
+    void wait(SIGN_OUT_FADE_MS).then(() => {
       if (!cancelled) setCover("ready");
     });
     const limit = setTimeout(uncover, SIGN_OUT_COVER_MS);
@@ -217,7 +415,7 @@ export function WelcomeAfterSignOut() {
       clearTimeout(limit);
       if (uncoverSignOut === uncover) uncoverSignOut = null;
     };
-  }, [colorScheme, covering]);
+  }, [covering]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- UIKit cannot present Welcome until the account sheet has finished dismissing.
   useEffect(() => {
