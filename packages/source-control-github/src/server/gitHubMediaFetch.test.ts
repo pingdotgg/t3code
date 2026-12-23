@@ -610,6 +610,8 @@ describe("GitHubMediaFetch", () => {
             JSON.stringify({
               type: "file",
               download_url: `${directMediaUrl}?token=${pinned?.credentialFingerprint ?? "none"}-${mintCount}`,
+              encoding: "base64",
+              content: Buffer.from(LFS_POINTER).toString("base64"),
             }),
           );
         },
@@ -773,7 +775,15 @@ describe("GitHubMediaFetch", () => {
               }),
             );
           }
-          return contentsOk(JSON.stringify({ type: "file", download_url: downloadUrl }));
+          return contentsOk(
+            JSON.stringify({
+              type: "file",
+              download_url: downloadUrl,
+              ...(input.path.includes("/no-content.png")
+                ? {}
+                : { encoding: "base64", content: Buffer.from(LFS_POINTER).toString("base64") }),
+            }),
+          );
         },
         onHttp: ({ url, authorization, range }) => {
           if (url.hostname === "raw.githubusercontent.com") {
@@ -819,6 +829,12 @@ describe("GitHubMediaFetch", () => {
               return new Response(null, {
                 status: 416,
                 headers: { "content-range": "bytes */76543" },
+              });
+            }
+            if (url.pathname.endsWith(".svg")) {
+              return new Response(url.pathname.endsWith("/lfs.svg") ? LFS_POINTER : "<svg/>", {
+                status: 200,
+                headers: { "content-type": "image/svg+xml" },
               });
             }
             if (url.pathname.endsWith("/missing.png")) {
@@ -873,6 +889,19 @@ describe("GitHubMediaFetch", () => {
         });
         expect(directNonLfs?.status).toBe(200);
         expect(fixture.restCalls).toHaveLength(0);
+
+        // GitHub labels an SVG's pointer image/svg+xml; only a real pointer leaves the raw host.
+        const svgBody = (name: string) =>
+          fetchMedia({
+            url: `https://raw.githubusercontent.com/acme/private-repo/main/${name}`,
+            headers: {},
+          }).pipe(Effect.flatMap((response) => response?.text ?? Effect.succeed(null)));
+        expect(yield* svgBody("lfs.svg")).toBe("png-bytes");
+        fixture.state.signedOut = true;
+        expect(yield* svgBody("plain.svg")).toBe("<svg/>");
+        fixture.state.signedOut = false;
+        expect(yield* rawStatus("no-content.png")).toBe(404);
+        fixture.restCalls.length = 0;
 
         // 2. Truncated directory array on an earlier slash split continues to the real branch,
         // and explicit refs/heads/feat%2Fui plus malformed % paths resolve cleanly.

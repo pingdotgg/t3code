@@ -108,9 +108,12 @@ const isAuthFailure = (r: MediaResponse) =>
 const isPlainTextOk = (r: MediaResponse) =>
   r !== null && (r.status === 200 || r.status === 206) && contentTypeOf(r) === "text/plain";
 
+// The raw host labels by extension, so an SVG's LFS pointer arrives as image/svg+xml.
+const isSvgOk = (r: MediaResponse) => r?.status === 200 && contentTypeOf(r) === "image/svg+xml";
+
 const rawIndicatesLfs = (r: MediaResponse) => {
   if (r === null) return false;
-  if (r.status !== 416 && !isPlainTextOk(r)) return false;
+  if (r.status !== 416 && !isPlainTextOk(r) && !isSvgOk(r)) return false;
   const size =
     r.status === 200
       ? Number(r.headers["content-length"])
@@ -135,7 +138,7 @@ const validRawOrError = (r: MediaResponse) =>
 
 const peekLfsPointer = (r: MediaResponse) =>
   Effect.promise(async () => {
-    if (r?.status !== 200 || contentTypeOf(r) !== "text/plain") return null;
+    if (r?.status !== 200 || !(isPlainTextOk(r) || isSvgOk(r))) return null;
     const web = HttpClientResponse.toWeb(r);
     if (Option.isNone(web)) return null;
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -433,7 +436,7 @@ export const make = Effect.gen(function* () {
         decoded.value.encoding === "base64" && decoded.value.content !== undefined
           ? Buffer.from(decoded.value.content, "base64").toString("utf8")
           : null;
-      if (content !== null && content !== expectedPointer) continue;
+      if (content !== expectedPointer) continue;
       return { url: signed.toString(), status: undefined };
     }
     return { url: null, status: sawNonLfs ? 502 : undefined };
@@ -522,6 +525,8 @@ export const make = Effect.gen(function* () {
       } else {
         const lfsUrl = gitHubLfsMediaUrl(effectiveUrl);
         if (lfsUrl === null || !rawIndicatesLfs(res)) return validRawOrError(res);
+        // The media host has no copy of an ordinary SVG.
+        if (isSvgOk(res) && (yield* peekLfsPointer(res)) === null) return res;
         const lfs = yield* get(lfsUrl, request.headers, signedIn?.token ?? null);
         if (isLfsMedia(lfs)) return drop(res, lfs);
         if (isPlainTextOk(lfs)) return res?.status === 416 ? drop(res, lfs) : drop(lfs, res);
