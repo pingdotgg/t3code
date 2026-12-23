@@ -109,8 +109,10 @@ import {
   LONE_VIDEO_MIN_SIDE_PX,
   loneImageFrameSize,
   loneVideoFrameSize,
+  readVideoSize,
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
+  writeVideoSize,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -331,7 +333,7 @@ function UserVideoAttachment({
   const [natural, setNatural] = useState<{
     readonly width: number;
     readonly height: number;
-  } | null>(null);
+  } | null>(() => (lone ? readVideoSize(file.id) : null));
   // Row updates rebuild attachment objects, so the asset follows only the
   // fields it reads.
   const { downloadable, id, mimeType, name } = file;
@@ -376,18 +378,20 @@ function UserVideoAttachment({
       }}
       onNaturalDimensions={
         lone
-          ? (dimensions) =>
+          ? (dimensions) => {
               setNatural((current) =>
                 current?.width === dimensions.width && current.height === dimensions.height
                   ? current
                   : dimensions,
-              )
+              );
+              writeVideoSize(file.id, dimensions);
+            }
           : undefined
       }
       className={cn("block", frame ? "size-full" : "aspect-[4/3] w-full")}
       videoClassName={cn(
         "aspect-auto size-full",
-        frame && "bg-transparent",
+        frame && "bg-transparent object-scale-down",
         !standalone && "rounded-lg border border-border/80",
       )}
       stateClassName={cn(
@@ -1093,7 +1097,8 @@ function UserTimelineRow({
         ))}
         {userVideos.map((file) => (
           <UserVideoAttachment
-            key={file.id}
+            // The sent copy gets a new id; a lone video keeps its measured frame through that swap.
+            key={loneVideo ? "lone" : file.id}
             file={file}
             standalone={standaloneMedia}
             lone={loneVideo}
