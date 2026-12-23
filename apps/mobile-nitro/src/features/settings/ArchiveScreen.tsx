@@ -1,4 +1,6 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -85,10 +87,10 @@ function archivedGroups(input: {
   readonly query: string;
   readonly sortOrder: SortOrder;
 }): ReadonlyArray<ArchivedGroup> {
-  const query = input.query.trim().toLocaleLowerCase();
+  const query = foldSearchText(input.query.trim());
   const foldedQuery = foldSearchQuery(input.query);
   const matches = (value: string | null | undefined) =>
-    value?.toLocaleLowerCase().includes(query) ?? false;
+    value != null && foldSearchText(value).includes(query);
   const timestampOrder = input.sortOrder === "newest" ? Order.flip(Order.Number) : Order.Number;
   const groups: ArchivedGroup[] = [];
   for (const entry of input.snapshots) {
@@ -164,7 +166,7 @@ async function runThreadAction(
   const failure = squashAtomCommandFailure(result);
   const message =
     failure instanceof Error && failure.message.trim() !== ""
-      ? failure.message
+      ? (errorDisplayMessage(failure, mNow) ?? failure.message)
       : action === "unarchive"
         ? mNow(msg("The thread could not be unarchived."))
         : mNow(msg("The thread could not be deleted."));

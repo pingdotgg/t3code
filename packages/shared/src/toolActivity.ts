@@ -12,11 +12,17 @@ export function commandNotificationLabel(
   notification: Pick<OrchestrationV2Notification, "source" | "summary">,
 ) {
   if (notification.source.kind !== "command") return undefined;
+  const { commandCount } = notification.source;
+  if (commandCount !== undefined && commandCount !== 1) return undefined;
   const match =
     /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
       notification.summary,
     );
-  if (!match || MULTI_COMMAND_NOTIFICATION_JOINER.test(match[2]!)) return undefined;
+  if (!match) return undefined;
+  // Notifications stored before commandCount existed only show grouping in the summary.
+  if (commandCount === undefined && MULTI_COMMAND_NOTIFICATION_JOINER.test(match[2]!)) {
+    return undefined;
+  }
   return { label: match[1]!, command: match[2]!, suffix: match[3]! };
 }
 
@@ -459,8 +465,9 @@ export function formatSearchToolLabel(
   data: Record<string, unknown> | undefined,
 ): string | undefined {
   const { query, glob, target } = searchToolLabelParts(data);
-  if (query && target) {
-    return `Searched ${query} in ${target}`;
+  const scope = target ?? glob;
+  if (query && scope) {
+    return `Searched ${query} in ${scope}`;
   }
   if (glob && target) {
     return `Searched files ${glob} in ${target}`;

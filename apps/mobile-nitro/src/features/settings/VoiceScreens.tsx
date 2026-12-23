@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -1005,10 +1006,10 @@ function CloudModelPickerSection(props: {
   const m = useMessages();
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const selected = props.models.find((model) => model.id === props.value);
   const matches = props.models.filter((model) =>
-    `${model.name} ${model.id}`.toLowerCase().includes(needle),
+    foldSearchText(`${model.name} ${model.id}`).includes(needle),
   );
   const shown = showAll ? matches : matches.slice(0, MODEL_ROWS);
   const delisted =
