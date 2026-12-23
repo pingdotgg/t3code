@@ -287,6 +287,10 @@ function isSameRepositoryRemote(a: string, b: string): boolean {
   const repositoryA = parseGitRemoteRepository(a);
   const repositoryB = parseGitRemoteRepository(b);
   if (repositoryA === null || repositoryB === null) return a.trim() === b.trim();
+  // Only a known provider guarantees that path case, SCP and URL forms name one repository.
+  const isUnknownHost = (remoteUrl: string) =>
+    (sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind ?? "unknown") === "unknown";
+  if (isUnknownHost(a) || isUnknownHost(b)) return a.trim() === b.trim();
   if (
     sourceControlDefinitions.repositoryKeyFromRemote(a) !==
     sourceControlDefinitions.repositoryKeyFromRemote(b)

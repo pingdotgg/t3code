@@ -525,14 +525,25 @@ it.effect("accepts an occupied destination only when it is a checkout of the sam
       const azure = { ...input, remoteUrl: "https://dev.azure.com/octo/project/_git/t3code" };
       assert.isTrue((yield* service.prepareClone(azure, accept)).existingCheckout);
 
-      remotes = "remote.origin.url git@forge.example:team/repo.git\n";
-      const forge = (port: string) => ({
+      remotes = "remote.origin.url git@gitlab.example:team/repo.git\n";
+      const gitlab = (port: string) => ({
         ...input,
-        remoteUrl: `ssh://git@forge.example${port}/team/repo.git`,
+        remoteUrl: `ssh://git@gitlab.example${port}/team/repo.git`,
       });
-      assert.isTrue((yield* service.prepareClone(forge(":22"), accept)).existingCheckout);
-      const otherPort = yield* Effect.flip(service.prepareClone(forge(":2222"), accept));
+      assert.isTrue((yield* service.prepareClone(gitlab(":22"), accept)).existingCheckout);
+      const otherPort = yield* Effect.flip(service.prepareClone(gitlab(":2222"), accept));
       assert.include(otherPort.detail, "not empty");
+
+      remotes = "remote.origin.url ssh://git@forge.example/team/repo.git\n";
+      const forge = (remoteUrl: string) => service.prepareClone({ ...input, remoteUrl }, accept);
+      assert.isTrue((yield* forge("ssh://git@forge.example/team/repo.git")).existingCheckout);
+      for (const remoteUrl of [
+        "ssh://git@forge.example/Team/repo.git",
+        "ssh://git@forge.example:22/team/repo.git",
+        "git@forge.example:team/repo.git",
+      ]) {
+        assert.include((yield* Effect.flip(forge(remoteUrl))).detail, "not empty");
+      }
 
       remotes = "remote.origin.url git@gitlab.com:team/repo.git\n";
       const alias = { ...input, remoteUrl: "ssh://git@altssh.gitlab.com:443/team/repo.git" };
