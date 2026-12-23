@@ -1,4 +1,3 @@
-import type { VcsCreateWorktreeInput } from "@t3tools/contracts/git";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
@@ -344,9 +343,7 @@ export const makeRpcInstrumentationLayer = (client: {
   return Layer.succeed(RpcInstrumentation)((effect, { rpc, payload }) => {
     const method = rpc._tag;
     // Open for minutes by design, so it would only skew the timings.
-    if (method === WS_METHODS.vcsCreateWorktree && (payload as VcsCreateWorktreeInput).ahead) {
-      return effect;
-    }
+    if ((payload as { ahead?: boolean } | undefined)?.ahead) return effect;
     const measured = effect.pipe(
       withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
     );

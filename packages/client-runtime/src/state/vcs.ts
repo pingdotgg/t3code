@@ -458,10 +458,7 @@ export function createVcsEnvironmentAtoms<R, E>(
     createWorktreeAhead: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:create-worktree-ahead",
       tag: WS_METHODS.vcsCreateWorktree,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
-      },
+      concurrency: { mode: "singleFlight", key: (target) => JSON.stringify(target) },
     }),
     worktreeSetup: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:vcs:worktree-setup",
@@ -553,13 +550,16 @@ export async function readRefExists<E>(
 /** Call on each edit of a draft that will start in a new worktree, so it is ready on send. */
 export function createWorktreeWhileTyping(
   registry: AtomRegistry.AtomRegistry,
-  command: ReturnType<typeof createVcsEnvironmentAtoms>["createWorktreeAhead"],
+  vcs: Pick<ReturnType<typeof createVcsEnvironmentAtoms>, "createWorktreeAhead">,
   config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
-  environmentId: EnvironmentId,
-  input: { readonly cwd: string; readonly refName: string; readonly startFromOrigin: boolean },
+  project: { environmentId: EnvironmentId; workspaceRoot: string } | null | undefined,
+  refName: string | null | undefined,
+  startFromOrigin: boolean,
 ): void {
-  if (!config?.settings.fastWorktreeCheckout) return;
-  if (!config.environment.capabilities.createWorktreeAhead) return;
-  const target = { environmentId, input: { ...input, path: null, ahead: true } };
-  void runAtomCommand(registry, command, target, { reportFailure: false, reportDefect: false });
+  const on =
+    config?.settings.fastWorktreeCheckout && config.environment.capabilities.createWorktreeAhead;
+  if (!on || !project || !refName) return;
+  const input = { cwd: project.workspaceRoot, refName, startFromOrigin, path: null, ahead: true };
+  const target = { environmentId: project.environmentId, input };
+  void runAtomCommand(registry, vcs.createWorktreeAhead, target, { reportFailure: false });
 }

@@ -598,17 +598,13 @@ export function NewTaskDraftScreen(props: {
   const changeDraft = (text: string) => {
     flow.setPrompt(text);
     if (flow.workspaceMode !== "worktree" || flow.pullRequestReference) return;
-    if (!flow.selectedProject || !selectedBranchName) return;
     createWorktreeWhileTyping(
       appAtomRegistry,
-      vcsEnvironment.createWorktreeAhead,
+      vcsEnvironment,
       selectedEnvironmentServerConfig,
-      flow.selectedProject.environmentId,
-      {
-        cwd: flow.selectedProject.workspaceRoot,
-        refName: selectedBranchName,
-        startFromOrigin: flow.startFromOrigin,
-      },
+      flow.selectedProject,
+      selectedBranchName,
+      flow.startFromOrigin,
     );
   };
   const showBranchLoading =

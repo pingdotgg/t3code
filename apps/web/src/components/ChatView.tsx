@@ -2762,13 +2762,13 @@ export default function ChatView(props: ChatViewProps) {
   });
   const prepareWorktreeOnEdit = useStableCallback(() => {
     if (!isLocalDraftThread || sendEnvMode !== "worktree" || activeWorktreePath) return;
-    if (!activeProject || !activeThreadBranch) return;
     createWorktreeWhileTyping(
       appAtomRegistry,
-      vcsEnvironment.createWorktreeAhead,
+      vcsEnvironment,
       serverConfig,
-      activeProject.environmentId,
-      { cwd: activeProject.workspaceRoot, refName: activeThreadBranch, startFromOrigin },
+      activeProject,
+      activeThreadBranch,
+      startFromOrigin,
     );
   });
   // Only a new thread's draft holds a choice; anything else leaves it to the server's default.

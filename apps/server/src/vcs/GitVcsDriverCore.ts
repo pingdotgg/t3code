@@ -10805,58 +10805,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return line?.slice(ref.length + 1) ?? "";
   });
 
-  // By project folder: a worktree checked out while the message that will use it is typed.
-  const earlyWorktrees = new Map<
-    string,
-    {
-      readonly path: string;
-      readonly commit: string;
-      readonly checkedOut: Deferred.Deferred<void, GitCommandError>;
-      /** Completed once, by the thread that takes the worktree or by its deletion. */
-      readonly claimed: Deferred.Deferred<void>;
-    }
-  >();
-  const resolveWorktreeBase = (cwd: string, refName: string) =>
-    qualifyBranchName(cwd, refName).pipe(
-      Effect.flatMap((revision) => resolveCommit({ cwd, revision })),
-      Effect.map(({ commitSha }) => commitSha),
-    );
-
-  const takeEarlyWorktree = Effect.fn("takeEarlyWorktree")(function* (
-    input: VcsCreateWorktreeInput,
-    progress: GitVcsDriver.CreateWorktreeProgress | undefined,
-  ) {
-    const early = earlyWorktrees.get(input.cwd);
-    const branch = input.newRefName;
-    if (!early || !branch || input.path !== null) return null;
-    const usable = resolveWorktreeBase(input.cwd, input.refName).pipe(
-      Effect.map((commit) => commit === early.commit),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!(yield* usable)) return null;
-    if (Exit.isFailure(yield* Effect.exit(Deferred.await(early.checkedOut)))) return null;
-    return yield* Effect.gen(function* () {
-      if (!(yield* usable) || !(yield* Deferred.succeed(early.claimed, undefined))) return null;
-      yield* createBranchAt(
-        "GitVcsDriver.createWorktree.createBranch",
-        { cwd: input.cwd, branch, startPoint: input.refName },
-        "git branch failed",
-      ).pipe(
-        Effect.andThen(
-          runGit("GitVcsDriver.createWorktree.setBranch", early.path, [
-            "symbolic-ref",
-            "HEAD",
-            `refs/heads/${branch}`,
-          ]),
-        ),
-        Effect.onError(() =>
-          removeWorktree({ cwd: input.cwd, path: early.path, force: true }).pipe(Effect.ignore),
-        ),
-      );
-      yield* progress?.onWorktreeClaimed?.(early.path) ?? Effect.void;
-      return early.path;
-    }).pipe(Effect.uninterruptible);
+  // By project folder: a worktree created while the message that will use it is typed.
+  const makeEarlyWorktree = (path: string, commitSha: string) => ({
+    path,
+    commitSha,
+    ready: Deferred.makeUnsafe<void, GitCommandError>(),
+    used: Deferred.makeUnsafe<void>(),
   });
+  const earlyWorktrees = new Map<string, ReturnType<typeof makeEarlyWorktree>>();
 
   const createWorktree = Effect.fn("createWorktree")(function* (
     input: VcsCreateWorktreeInput,
@@ -10978,8 +10934,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let createdBranch = false;
     let claimed = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
-    const early = yield* takeEarlyWorktree(input, progress);
-    const createNow = withWorktreeCreationLock(
+    const worktreePath = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
       Effect.gen(function* () {
         if (newRefName) {
@@ -11011,6 +10966,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ) {
             worktreePath = `${basePath}-${suffix}`;
           }
+        }
+        const early = input.path == null ? earlyWorktrees.get(input.cwd) : undefined;
+        if (early && newRefName) {
+          const ref = `refs/heads/${newRefName}`;
+          const git = (cwd: string, ...args: string[]) =>
+            runGit("GitVcsDriver.createWorktree.useEarly", cwd, args);
+          const { commitSha } = yield* resolveCommit({ cwd: input.cwd, revision: ref });
+          // Only one move can succeed, so neither a second send nor the deletion can share it.
+          const used = Deferred.await(early.ready).pipe(
+            Effect.andThen(
+              git(input.cwd, "worktree", "move", "--", early.path, worktreePath).pipe(
+                Effect.andThen(git(worktreePath, "symbolic-ref", "HEAD", ref)),
+                Effect.andThen(Deferred.succeed(early.used, undefined)),
+                Effect.andThen(onWorktreeClaimed?.(worktreePath) ?? Effect.void),
+                Effect.uninterruptible,
+              ),
+            ),
+          );
+          if (commitSha === early.commitSha && (yield* Effect.isSuccess(used))) return worktreePath;
         }
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
@@ -11138,8 +11112,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
-    const worktreePath = early ?? (yield* createNow);
-
     yield* updateWorktreeSubmodules(worktreePath, options);
 
     // Before the worktree is returned: a refresh holds index.lock, so running it in the
@@ -11187,51 +11159,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
-  /** Holds a detached worktree until a thread takes it, five minutes pass or the caller goes. */
+  /** Keeps a worktree until a thread moves it, five minutes pass or the caller goes. */
   const createWorktreeAhead = Effect.fn("createWorktreeAhead")(
-    function* (
-      input: VcsCreateWorktreeInput,
-      options: GitVcsDriver.CreateWorktreeOptions | undefined,
-    ) {
+    function* (input: VcsCreateWorktreeInput, options?: GitVcsDriver.CreateWorktreeOptions) {
       const { cwd } = input;
-      const fetched = input.startFromOrigin ? yield* fetchWorktreeBaseCommit(input) : null;
-      const commit = fetched?.commitSha ?? (yield* resolveWorktreeBase(cwd, input.refName));
-      const parent =
-        resolveWorktreesDirectory(
-          options?.worktreesDirectory ?? "",
-          worktreesDir,
-          path,
-          yield* HostProcess.HomeDirectory,
-        ) ?? worktreesDir;
-      const early = {
-        path: path.join(parent, path.basename(cwd), `t3-${(yield* random.uuidV4()).slice(0, 8)}`),
-        commit,
-        checkedOut: Deferred.makeUnsafe<void, GitCommandError>(),
-        claimed: Deferred.makeUnsafe<void>(),
-      };
+      const { commitSha } =
+        (input.startFromOrigin ? yield* fetchWorktreeBaseCommit(input) : null) ??
+        (yield* resolveCommit({ cwd, revision: input.refName }));
+      const home = yield* HostProcess.HomeDirectory;
+      const custom = options?.worktreesDirectory ?? "";
+      const parent = resolveWorktreesDirectory(custom, worktreesDir, path, home) ?? worktreesDir;
+      // Beside the final one, so moving it never leaves the drive or needs a new folder.
+      const folder = path.join(parent, path.basename(cwd), `.early-${yield* random.uuidV4()}`);
+      const early = makeEarlyWorktree(folder, commitSha);
       earlyWorktrees.set(cwd, early);
-      yield* createWorktree(
-        { cwd, refName: commit, path: early.path },
-        options,
-        readGitCommonDir(cwd),
-      ).pipe(
+      const detached = { cwd, refName: commitSha, path: early.path };
+      yield* createWorktree(detached, options, readGitCommonDir(cwd)).pipe(
         Effect.asVoid,
-        Deferred.into(early.checkedOut),
-        // Killed midway on Windows, Git leaves the worktree locked and it cannot be removed.
+        Deferred.into(early.ready),
+        // Killed midway, Git can leave a folder it refuses to remove.
         Effect.uninterruptible,
-        Effect.andThen(Deferred.await(early.claimed)),
+        Effect.andThen(Deferred.await(early.used)),
         Effect.timeoutOption("5 minutes"),
-        Effect.ensuring(
-          Effect.gen(function* () {
-            if (earlyWorktrees.get(cwd) === early) earlyWorktrees.delete(cwd);
-            if (!(yield* Deferred.succeed(early.claimed, undefined))) return;
-            yield* removeWorktree({ cwd, path: early.path, force: true }).pipe(Effect.ignore);
-          }),
-        ),
+        Effect.ensuring(removeWorktree({ cwd, path: early.path, force: true }).pipe(Effect.ignore)),
       );
-      return { worktree: { path: early.path, refName: commit } };
-      // Every edit asks again once this ends, so a failed fetch must not end it at once.
+      return { worktree: { path: early.path, refName: commitSha } };
     },
+    // Every edit asks again once this ends, so a failed fetch must not end it at once.
     Effect.tapError(() => Effect.sleep("5 minutes")),
   );
 
