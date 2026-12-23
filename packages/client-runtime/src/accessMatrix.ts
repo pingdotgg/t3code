@@ -67,10 +67,10 @@ export function createAccessEnvironmentsAtom(input: {
 }): Atom.Atom<ReadonlyArray<AccessEnvironment>> {
   const listsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      const event = AsyncResult.getOrElse(
-        get(input.accessChanges({ environmentId, input: null })),
-        () => null,
-      );
+      // Lost connections are retried within the stream, so a failure is final and the snapshot it
+      // still carries is out of date.
+      const changes = get(input.accessChanges({ environmentId, input: null }));
+      const event = AsyncResult.isSuccess(changes) ? changes.value : null;
       return event?.type === "snapshot" ? environmentAccessLists(event.payload) : null;
     }).pipe(Atom.withLabel(`access-lists:${environmentId}`)),
   );
@@ -196,6 +196,15 @@ function environmentClients(environment: AccessEnvironment, deviceKey: string | 
   }
   return clients;
 }
+
+/** When a client last connected to a place, on this device's clock so that places compare. */
+const placeConnectedMs = ({ environment, sessions: [session] }: AccessPlace) =>
+  session === undefined
+    ? Number.NEGATIVE_INFINITY
+    : lastConnectedMs(session) - toServerClock(environment.environmentId, 0);
+
+const latestPlace = (places: ReadonlyArray<AccessPlace>) =>
+  places.reduce((left, right) => (placeConnectedMs(right) > placeConnectedMs(left) ? right : left));
 
 /** The name an environment has for a client. */
 function accessPlaceName(
@@ -422,11 +431,7 @@ export function buildAccessClientRows(
   }
 
   const rows = [...groups.values()].map(({ key, kind, proofKey, places }): AccessClientRow => {
-    const best = places.reduce((left, right) =>
-      lastConnectedMs(right.sessions[0] ?? NEVER) > lastConnectedMs(left.sessions[0] ?? NEVER)
-        ? right
-        : left,
-    );
+    const best = latestPlace(places);
     const limited =
       places.some(({ sessions }) => sessions.length > 0) &&
       places.every(({ sessions }) => !sessions.some(canOperate));
@@ -468,15 +473,7 @@ export function buildAccessClientRows(
       states: statesOf((environment) => {
         const here = places.filter((place) => place.environment === environment);
         if (here.length === 0) return undefined;
-        return accessPlaceState(
-          here.reduce((left, right) =>
-            lastConnectedMs(right.sessions[0] ?? NEVER) > lastConnectedMs(left.sessions[0] ?? NEVER)
-              ? right
-              : left,
-          ),
-          nowMs,
-          resolve,
-        );
+        return accessPlaceState(latestPlace(here), nowMs, resolve);
       }),
       added: has,
     };
@@ -489,12 +486,6 @@ export function buildAccessClientRows(
       left.key.localeCompare(right.key),
   );
 }
-
-const NEVER = {
-  current: false,
-  connected: false,
-  lastConnectedAt: null,
-} as AccessClientSession;
 
 const lookAlikeKey = (session: AccessClientSession) =>
   JSON.stringify([
@@ -520,7 +511,7 @@ function reportedName(places: ReadonlyArray<AccessPlace>, resolve: M): string {
   const names = new Map<string, { count: number; last: number }>();
   for (const place of places) {
     const name = accessPlaceName(place, resolve);
-    const last = lastConnectedMs(place.sessions[0] ?? NEVER);
+    const last = placeConnectedMs(place);
     const seen = names.get(name);
     names.set(name, {
       count: (seen?.count ?? 0) + 1,
@@ -727,8 +718,8 @@ export function hiddenAccessNote(
 }
 
 /**
- * What an empty clients list says. A failed read has its own row and no text here, because it
- * doesn't mean that nobody has access.
+ * What an empty clients list says. A failed or denied read doesn't mean that nobody has access: a
+ * failed one has its own row and no text here, and denied ones are named.
  */
 export function emptyAccessNote(
   environments: ReadonlyArray<AccessEnvironment>,
@@ -736,9 +727,9 @@ export function emptyAccessNote(
   const columns = accessColumns(environments);
   if (columns.some(({ read }) => read === "pending")) return msg("Checking…");
   if (!environments.some(({ online }) => online)) return msg("No connected environments.");
-  return columns.length > 0 && columns.every(({ read }) => read === "ready")
-    ? msg("No authorized clients.")
-    : hiddenAccessNote(environments);
+  const hidden = hiddenAccessNote(environments);
+  if (hidden !== null) return hidden;
+  return columns.every(({ read }) => read === "ready") ? msg("No authorized clients.") : null;
 }
 
 /** Which environments the clients list leaves out while they're offline, or null for none. */

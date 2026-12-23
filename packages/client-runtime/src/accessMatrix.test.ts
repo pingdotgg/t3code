@@ -1,19 +1,29 @@
-import type { AuthClientSession, AuthConnectDevice } from "@t3tools/contracts/auth";
+import type {
+  AuthAccessStreamEvent,
+  AuthClientSession,
+  AuthConnectDevice,
+  AuthSessionState,
+} from "@t3tools/contracts/auth";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type AccessEnvironment,
   buildAccessClientRows,
+  createAccessEnvironmentsAtom,
   deviceRevocation,
   deviceRevocationFailure,
   revokeDevice,
   withUnansweredPlaces,
 } from "./accessMatrix.ts";
+import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { environmentAccessLists } from "./environmentAccess.ts";
 import { RemoteEnvironmentAuthTimeoutError } from "./rpc/http.ts";
 
@@ -183,6 +193,49 @@ describe("access clients", () => {
 
     const answered = [environment("mac", []), environment("vps", [])];
     expect(withUnansweredPlaces(rowsOf(answered)[0], kept, answered)).toBeUndefined();
+  });
+
+  it("keeps a list through a refresh, and drops it once its stream has failed", () => {
+    const id = EnvironmentId.make("vps");
+    const snapshot = AsyncResult.success<AuthAccessStreamEvent, Error>(
+      {
+        version: 1,
+        revision: 1,
+        type: "snapshot",
+        payload: { pairingLinks: [], clientSessions: [session("a", "ipad")] },
+      },
+      { waiting: true },
+    );
+    const changes = Atom.make<AsyncResult.AsyncResult<AuthAccessStreamEvent, Error>>(snapshot);
+    const presentation = {
+      entry: { enabled: true, target: { label: "vps" } },
+      connection: { phase: "connected" },
+      serverConfig: null,
+    } as unknown as EnvironmentPresentation;
+    const grant = { authenticated: true, scopes: ["access:read"] } as unknown as AuthSessionState;
+    const atom = createAccessEnvironmentsAtom({
+      presentationsAtom: Atom.make(new Map([[id, presentation]])),
+      sessionStateAtom: () => Atom.make(AsyncResult.success(grant)),
+      accessChanges: () => changes,
+    });
+    const registry = AtomRegistry.make();
+    const read = () => {
+      const [found] = registry.get(atom);
+      return [found!.read, found!.lists?.clientSessions.length ?? null, found!.retrying];
+    };
+    expect(read()).toEqual(["ready", 1, false]);
+    registry.set(changes, AsyncResult.waitingFrom(Option.some(snapshot)));
+    expect(read()).toEqual(["ready", 1, false]);
+
+    const failed = AsyncResult.failWithPrevious(new Error("closed"), {
+      previous: Option.some(snapshot),
+    });
+    registry.set(changes, failed);
+    expect(read()).toEqual(["failed", null, false]);
+    registry.set(changes, AsyncResult.waitingFrom(Option.some(failed)));
+    expect(read()).toEqual(["failed", null, true]);
+    registry.set(changes, snapshot);
+    expect(read()).toEqual(["ready", 1, false]);
   });
 
   it("does not take an environment's word for which key is this device's", () => {
