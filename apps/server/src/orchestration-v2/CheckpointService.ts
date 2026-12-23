@@ -1002,7 +1002,11 @@ export const layer: Layer.Layer<
         const nested = yield* resolveNestedScopePaths(input.scopes);
         const realPath = (cwd: string) =>
           fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
-        const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
+        const snapshots: Array<
+          Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead"> & {
+            readonly putIndexBack: Effect.Effect<void>;
+          }
+        > = [];
         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
         const unrecovered = new Set<string>();
         yield* Effect.forEach(
@@ -1036,6 +1040,10 @@ export const layer: Layer.Layer<
                   threadId: target.scope.threadId,
                   checkpointRef: preRewindRef,
                 });
+                // Next to a kept snapshot, the index may be what the earlier attempt left behind.
+                const putIndexBack = kept
+                  ? Effect.void
+                  : yield* checkpointStore.saveIndex(folder.cwd, target.scope.threadId);
                 if (!kept) {
                   yield* checkpointStore.captureCheckpoint({
                     ...folder,
@@ -1043,7 +1051,7 @@ export const layer: Layer.Layer<
                   });
                   yield* Cache.invalidate(preparationAttempts, folder.cwd);
                 }
-                snapshots.push({ ...folder, checkpointRef: preRewindRef });
+                snapshots.push({ ...folder, checkpointRef: preRewindRef, putIndexBack });
                 // What this process knew of the folder no longer holds.
                 repositoryStates.delete(target.scope.id);
                 const restored = yield* checkpointStore
@@ -1081,7 +1089,7 @@ export const layer: Layer.Layer<
                     .pipe(
                       Effect.flatMap((restored) =>
                         restored
-                          ? Effect.void
+                          ? snapshot.putIndexBack
                           : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
                       ),
                     ),
@@ -1117,6 +1125,7 @@ export const layer: Layer.Layer<
           ),
         );
       },
+      Effect.scoped,
     );
 
     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =

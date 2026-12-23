@@ -1,7 +1,6 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
 import { type ModelSelection, ProviderDriverKind, type RuntimeMode } from "@t3tools/contracts";
 import type { TrogonAiSettings } from "../settings.ts";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -114,7 +113,7 @@ export const makeTrogonAiAcpRuntime = Effect.fn("makeTrogonAiAcpRuntime")(functi
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
+  ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
   const { settings, environment, ...runtimeOptions } = input;
   const context = yield* Layer.build(

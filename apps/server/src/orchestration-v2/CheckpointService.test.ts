@@ -582,6 +582,7 @@ it.effect.each(["rollback failure", "unconfirmed guest exit"] as const)(
                 preRewindRefs.set(input.cwd, input.checkpointRef);
                 return null;
               }),
+            saveIndex: () => Effect.succeed(Effect.void),
             restoreCheckpoint: (input) =>
               Effect.gen(function* () {
                 restored.push(input.checkpointRef);

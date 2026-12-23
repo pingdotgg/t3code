@@ -125,7 +125,9 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
     // same merge with the repository's rules stood down, not a way into a repository this
     // account may not write to at all.
     mergeBypass: access.canWrite && access.canAdminister,
-    ...(access.canUpdateBranch === true ? { updateMethods: CAPABILITIES.updateMethods } : {}),
+    ...(access.canUpdateBranch === true
+      ? { updateMethods: access.mergeOnlyUpdate ? ["merge"] : CAPABILITIES.updateMethods }
+      : {}),
     labels: access.canTriage,
   };
 }
