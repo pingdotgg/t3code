@@ -36,6 +36,8 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { summarizeT3ToolCalls } from "../../../../../packages/client-runtime/src/t3ToolSummary.ts";
+import { projectTurnItemForWire } from "../WireProjection.ts";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
@@ -1781,13 +1783,26 @@ describe("AntigravityAdapter html_render pages", () => {
           previewRecordingIdFromToolItem(toolOf(turn1, "recording-stop")!),
           `${threadId}-rec-1`,
         );
-        assert.strictEqual(toolOf(turn1, "issue-reported")?.output, "The issue's long body");
-        assert.deepEqual(toolOf(turn1, "issue-omitted")?.output, {
-          host: "github.com",
-          tracker: "github",
-          scope: "a/b",
-          key: "7",
+        const issue = { host: "github.com", tracker: "github", scope: "a/b", key: "7" };
+        assert.deepEqual(toolOf(turn1, "issue-reported")?.output, {
+          content: "The issue's long body",
+          structuredContent: issue,
         });
+        assert.deepEqual(toolOf(turn1, "issue-omitted")?.output, issue);
+        assert.strictEqual(
+          summarizeT3ToolCalls(
+            "read-issue",
+            ["issue-reported", "issue-omitted"].map((nativeId) => {
+              const item = projectTurnItemForWire(toolOf(turn1, nativeId)!);
+              return {
+                input: item.type === "dynamic_tool" ? item.input : undefined,
+                output: item.type === "dynamic_tool" ? item.output : undefined,
+                outcome: "completed" as const,
+              };
+            }),
+          ).label,
+          "Read 1 issue",
+        );
         assert.deepEqual(toolOutputImages(toolOf(turn1, "snapshot")?.output), [
           { mimeType: "image/png", data: "AAAA" },
         ]);

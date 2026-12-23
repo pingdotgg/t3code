@@ -6714,9 +6714,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }
                 if (recoveredOutput !== undefined) {
                   context.claimedToolResults.set(callInputKey, recoveredOutput);
-                  // A record that only names the call's target is no substitute for a reported result.
                   if (output === undefined || !toolOutputNamesOnlyTarget(recoveredOutput)) {
                     output = recoveredOutput;
+                  } else if (typeof output === "string" || Array.isArray(output)) {
+                    // A record that only names the call's target is no substitute for the reported
+                    // result: the row shows `content`, and summaries read the target beside it.
+                    output = { content: output, structuredContent: recoveredOutput };
                   }
                 }
               }
