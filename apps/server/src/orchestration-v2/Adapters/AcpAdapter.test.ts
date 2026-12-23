@@ -13,6 +13,7 @@ import {
   type OrchestrationV2UserInputQuestion,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   ProviderSessionId,
   type ProviderUserInputAnswers,
   type RuntimeMode,
@@ -4118,12 +4119,14 @@ describe("AcpAdapter", () => {
       yield* acp
         .controller()
         .emitSessionUpdate({ sessionUpdate: "usage_update", used: 1_000, size: 10_000 });
+      const storedProviderThreadId = ProviderThreadId.make("provider-thread-acp-rollback-stored");
       const reopened = yield* acp.harness.session.ensureThread({
         threadId: rollbackThreadId,
         modelSelection: acp.modelSelection,
         runtimePolicy: acp.runtimePolicy,
-        existingProviderThread: rolledBack.providerThread,
+        existingProviderThread: { ...rolledBack.providerThread, id: storedProviderThreadId },
       });
+      assert.equal(reopened.id, storedProviderThreadId);
       assert.equal(
         acp.runtimeInputs[1]?.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
         "Bearer rollback-target-token",

@@ -12693,10 +12693,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                   const contextUsage =
                     (yield* Ref.get(contextUsageBySessionId)).get(sessionId) ?? null;
-                  const providerThread =
-                    threadInput.forceNewNativeThread && threadInput.existingProviderThread
-                      ? { ...created, id: threadInput.existingProviderThread.id }
-                      : { ...created, contextUsage };
+                  // Reports sent before the turn starts must update the stored row, not add another.
+                  const providerThread = {
+                    ...created,
+                    id: threadInput.existingProviderThread?.id ?? created.id,
+                    contextUsage: threadInput.forceNewNativeThread ? null : contextUsage,
+                  };
                   yield* Ref.update(providerThreadByNativeSessionId, (current) =>
                     new Map(current).set(sessionId, providerThread),
                   );
