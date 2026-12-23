@@ -1948,6 +1948,19 @@ export const makeClaudeQueryRunner = (
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
       const cliId = NodeCrypto.randomUUID();
+      // MCP commands carry the CLI's marker too, so a tracker has to know those already running.
+      const mcpCommands = new Set<number>();
+      let unwatchJobs: (() => void) | undefined;
+      const trackCli = (pid: number) => {
+        if (descendants !== undefined) return descendants;
+        const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
+        for (const command of mcpCommands) tracker.commands.add(command);
+        if (!input.untracked) {
+          unwatchJobs = agentScope.watchJobs(input.threadId, tracker.hasDetachedJob);
+        }
+        descendants = tracker;
+        return tracker;
+      };
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
         ((spawnOptions: ClaudeSpawnOptions) => {
@@ -1980,11 +1993,7 @@ export const makeClaudeQueryRunner = (
                   input.untracked ? undefined : input.threadId,
                 );
                 if (unregister) child.once("exit", unregister);
-                const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
-                descendants = tracker;
-                if (!input.untracked) {
-                  child.once("exit", agentScope.watchJobs(input.threadId, tracker.hasDetachedJob));
-                }
+                trackCli(pid);
               };
               if (child.pid !== undefined) track(child.pid);
               else child.once("spawn", () => child.pid !== undefined && track(child.pid));
@@ -2038,8 +2047,10 @@ export const makeClaudeQueryRunner = (
                 startedStdio = true;
                 if (unit && platform === "win32") runFork(agentScope.hold(unit, pid));
                 const unregister = agentScope.processes?.register(pid, "claude", input.threadId);
+                mcpCommands.add(pid);
                 descendants?.commands.add(pid);
                 return () => {
+                  mcpCommands.delete(pid);
                   descendants?.commands.delete(pid);
                   unregister?.();
                 };
@@ -2048,10 +2059,7 @@ export const makeClaudeQueryRunner = (
               unscoped: (pid) => {
                 const cli = cliPid();
                 if (!cli || processExited) return;
-                const tracker = (descendants ??= trackDescendants(
-                  cli,
-                  `${CLAUDE_CLI_MARKER_ENV}=${cliId}`,
-                ));
+                const tracker = trackCli(cli);
                 tracker.commands.add(pid);
                 return () => tracker.commands.delete(pid);
               },
@@ -2081,6 +2089,7 @@ export const makeClaudeQueryRunner = (
           if (descendants) {
             // Stop polling the dead CLI's pid immediately, but give MCP helpers time to exit.
             descendants.retire();
+            unwatchJobs?.();
             const stop = descendants.stop;
             runFork(startedStdio ? Effect.delay(stop, "2 seconds") : stop);
           }
