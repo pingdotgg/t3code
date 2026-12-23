@@ -410,6 +410,10 @@ export interface SupportedProject {
   readonly credentialScope: string;
 }
 
+interface WorkspaceProject extends Omit<SupportedProject, "credentialScope"> {
+  readonly scoped: Effect.Effect<SupportedProject>;
+}
+
 interface IndexedProjectRepo {
   readonly key: string;
   readonly host: string;
@@ -420,7 +424,7 @@ interface IndexedProjectRepo {
 interface WorkspaceProjects {
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
-  readonly supported: ReadonlyArray<SupportedProject>;
+  readonly supported: ReadonlyArray<WorkspaceProject>;
   readonly unimplemented: ReadonlyMap<
     string,
     { readonly kind: SourceControlProviderKind; readonly projectCount: number }
@@ -1195,6 +1199,14 @@ const make = Effect.gen(function* () {
       Effect.succeed("")
     ).pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
 
+  const withLazyScope = (project: Omit<SupportedProject, "credentialScope">) =>
+    Effect.cached(withCredentialScope(project)).pipe(
+      Effect.map((scoped): WorkspaceProject => ({ ...project, scoped })),
+    );
+
+  const withScopes = (projects: ReadonlyArray<WorkspaceProject>) =>
+    Effect.forEach(projects, ({ scoped }) => scoped, { concurrency: REPOSITORY_CONCURRENCY });
+
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
@@ -1383,9 +1395,7 @@ const make = Effect.gen(function* () {
     }
     return {
       projects: expanded,
-      supported: yield* Effect.forEach(supported, withCredentialScope, {
-        concurrency: REPOSITORY_CONCURRENCY,
-      }),
+      supported: yield* Effect.forEach(supported, withLazyScope),
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
@@ -1406,7 +1416,7 @@ const make = Effect.gen(function* () {
             candidate.repository.toLowerCase() === repository.toLowerCase() &&
             (host === undefined || host === candidate.host),
         );
-        if (match !== undefined) return Effect.succeed(match);
+        if (match !== undefined) return match.scoped;
         if (host === undefined) {
           if (own === undefined) {
             return Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }));
@@ -1489,7 +1499,7 @@ const make = Effect.gen(function* () {
             }
             return route.repositoryKey !== null ||
               route.repository.toLowerCase() === repository.toLowerCase()
-              ? Effect.succeed(route)
+              ? route.scoped
               : withCredentialScope({
                   ...route,
                   repository,
@@ -1800,12 +1810,9 @@ const make = Effect.gen(function* () {
     const involvement = input.involvement ?? "all";
     const epochAtStart = epochCounter;
     const continuation = yield* decodeCursors(input.cursors);
-    const {
-      supported: projects,
-      unimplemented,
-      viewerRoots,
-      refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    const { supported, unimplemented, viewerRoots, refinedProjectIdsByHost } =
+      yield* listWorkspaceProjects(input);
+    const projects = yield* withScopes(supported);
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3277,7 +3284,7 @@ const make = Effect.gen(function* () {
     const repositories = [
       ...new Map(supported.map((project) => [project.cursorKey, project])).values(),
     ];
-    const refOf = (project: SupportedProject) => ({
+    const refOf = (project: WorkspaceProject) => ({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
       host: project.host,
@@ -3286,7 +3293,7 @@ const make = Effect.gen(function* () {
     // One repository the host cannot read leaves the others' options standing, as a listing does.
     const gather = <A>(
       read: (
-        project: SupportedProject,
+        project: WorkspaceProject,
       ) => Effect.Effect<ProviderFilterOptionPage<A>, PullRequestProviderError> | undefined,
     ) =>
       Effect.forEach(
@@ -3415,7 +3422,9 @@ const make = Effect.gen(function* () {
     const supported = (yield* Effect.forEach(
       new Set(input.refs.map((ref) => ref.projectId)),
       (projectId) =>
-        listWorkspaceProjects({ projectId }).pipe(Effect.map((read) => read.supported)),
+        listWorkspaceProjects({ projectId }).pipe(
+          Effect.flatMap((read) => withScopes(read.supported)),
+        ),
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     // A multi-repository project supports several repositories under one id, and can track a

@@ -1485,6 +1485,7 @@ it.effect("resolves a project's repository identity when its shell has none cach
 it.effect("routes a hosted reference to another repository through a project on that host", () =>
   Effect.gen(function* () {
     const seen: Array<{ cwd: string; repository: string; host: string }> = [];
+    const scopesAsked = new Set<string | undefined>();
     let projectReads = 0;
     let failNextRead = false;
     const service = yield* makeService({
@@ -1497,9 +1498,15 @@ it.effect("routes a hosted reference to another repository through a project on 
       },
       projects: [
         project({ id: "frontend", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+        project({ id: "zine", title: "zine", workspaceRoot: "/zine", repository: "acme/zine" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          credentialScope: ({ repository }) =>
+            Effect.sync(() => {
+              scopesAsked.add(repository);
+              return "";
+            }),
           getChangeRequestSummary: (input) =>
             Effect.sync(() => {
               seen.push({ cwd: input.cwd, repository: input.repository, host: input.host });
@@ -1516,6 +1523,7 @@ it.effect("routes a hosted reference to another repository through a project on 
 
     assert.strictEqual(summary.number, 7);
     assert.deepStrictEqual(seen, [{ cwd: "/web", repository: "acme/api", host: "github.com" }]);
+    assert.deepStrictEqual([...scopesAsked], ["acme/api"]);
 
     // A sync sweep resolves the project once for all of its references, then reads fresh again.
     const readsPerReference = projectReads;
