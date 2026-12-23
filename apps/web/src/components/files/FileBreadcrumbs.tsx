@@ -53,6 +53,7 @@ function pathLabel(path: string, projectName: string): string {
 
 function BreadcrumbLabel(props: {
   readonly current?: boolean;
+  readonly dir: "ltr" | "auto";
   readonly label: string;
   readonly pathLabel: string;
 }) {
@@ -60,6 +61,7 @@ function BreadcrumbLabel(props: {
     <SharedTooltipTrigger
       render={
         <span
+          dir={props.dir}
           className={cn(
             "block max-w-40 truncate rounded-sm px-0.5",
             props.current ? "font-medium text-foreground" : "text-muted-foreground",
@@ -170,6 +172,7 @@ function BreadcrumbMenuContent(props: {
                   <SharedTooltipTrigger
                     render={
                       <span
+                        dir="ltr"
                         className={cn(
                           "min-w-0 flex-1 truncate",
                           entry.ignored && "text-muted-foreground",
@@ -299,7 +302,9 @@ function FolderBreadcrumb(props: {
       }
       label={props.crumb.path ? <TooltipPath>{props.crumb.path}</TooltipPath> : props.projectName}
     >
-      <span className="block truncate">{props.crumb.label}</span>
+      <span dir={props.crumb.path ? "ltr" : "auto"} className="block truncate">
+        {props.crumb.label}
+      </span>
     </SharedTooltipTrigger>
   );
 }
@@ -328,12 +333,13 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
                 <span aria-current="page">
                   <BreadcrumbLabel
                     current
+                    dir={crumb.path ? "ltr" : "auto"}
                     label={crumb.label}
                     pathLabel={crumb.path || props.projectName}
                   />
                 </span>
               ) : hostPath && !isListableHostFolder(crumb.path) ? (
-                <BreadcrumbLabel label={crumb.label} pathLabel={crumb.path} />
+                <BreadcrumbLabel dir="ltr" label={crumb.label} pathLabel={crumb.path} />
               ) : (
                 <FolderBreadcrumb
                   crumb={crumb}

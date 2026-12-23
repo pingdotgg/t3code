@@ -2249,16 +2249,9 @@ export function markdownWithHtml(markdown: string, preserveAnchorImages = false)
     : markdownWithHtmlFlatAnchorImages(markdown);
 }
 
-function wholePreparedMarkdown(
-  text: string,
-  nativeAutolinks: boolean,
-  windowsDrivePaths?: boolean,
-) {
+export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = markdownWithHtml(text, nativeAutolinks);
-  return markdownWithMultilineFileLinks(
-    nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
-    windowsDrivePaths,
-  );
+  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
@@ -2289,7 +2282,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       blockNeedsHtml(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
+      return markdownWithMultilineFileLinks(
+        markdownWithoutFileLinks(text, nativeAutolinks),
+        windowsDrivePaths,
+      );
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
   });
