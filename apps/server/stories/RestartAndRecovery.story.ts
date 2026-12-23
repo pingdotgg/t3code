@@ -29,6 +29,31 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  // regression: #63041 the scheduled retry was refused because the dropped turn had ended
+  it.effect(
+    "starts a continuation again after its provider turn failed with a dropped prompt",
+    () => {
+      const t1 = Thread.ref("restart-dropped-prompt");
+      return autoContinueStory(
+        Story.runningTurn(t1, "refactor parser"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1),
+        Story.emit(
+          Provider.turnFailed(t1, {
+            message: "The provider timed out.",
+            class: "transport_error",
+            promptDropped: true,
+          }),
+        ),
+        Story.runs(t1, ["cancelled", "failed"]),
+
+        Story.advance("61 seconds"),
+        Story.turnStarts(t1),
+        Story.runs(t1, ["cancelled", "failed", "running"]),
+      );
+    },
+  );
+
   it.effect("cancels an interrupted turn without continuing when continuation is disabled", () => {
     const t1 = Thread.ref("restart-disabled");
     return noContinueStory(

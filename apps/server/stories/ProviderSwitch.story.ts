@@ -5,7 +5,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskId,
+  type ThreadId,
 } from "@t3tools/contracts";
+import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
 
@@ -28,6 +30,103 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   });
   const { codex, claude } = story.providers;
+
+  const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
+
+  const askToDelete = (t: ThreadId): ProviderEventBuilder => {
+    const request = Provider.userInputRequest(t, { id: "ask", responseMode: "message" });
+    const questions = [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }];
+    return {
+      ...request,
+      build: (turn, ctx) =>
+        Effect.map(request.build(turn, ctx), (built) => ({
+          ...built,
+          events: built.events.map((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
+              ? { ...event, turnItem: { ...event.turnItem, questions } }
+              : event,
+          ),
+        })),
+    };
+  };
+
+  const scheduledRunAsks = (t: ThreadId) =>
+    [
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "check the branches", daily)),
+      Story.turnStarts(t, /check the branches/),
+      Story.emit(askToDelete(t)),
+      Story.emit(Provider.assistantMessage(t, "REPORT_1")),
+      Story.emit(Provider.turnCompleted(t)),
+    ] as const;
+
+  it.effect(
+    "[#63583] the answer to a scheduled run's question continues the session that asked",
+    () => {
+      const t = Thread.ref("scheduled-ask");
+      return story(
+        ...scheduledRunAsks(t),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        Story.turnStarts(t, /Delete these\?\nYes$/),
+        Story.projection(t, ({ runs }) => {
+          assert.equal(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
+  it.effect("[#63583] the answer to a scheduled run's question does not quote a later run", () => {
+    const t = Thread.ref("scheduled-ask-rerun");
+    return story(
+      ...scheduledRunAsks(t),
+      Story.when(Thread.send(t, "check the branches", daily)),
+      Story.turnStarts(t, /check the branches/),
+      Story.emit(Provider.assistantMessage(t, "REPORT_2")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      Story.turnStarts(t, /^(?![\s\S]*REPORT_2)[\s\S]*Delete these\?\nYes$/),
+    );
+  });
+
+  it.effect(
+    "[#63583] an answer given during a conversation turn waits for the session that asked",
+    () => {
+      const t = Thread.ref("scheduled-ask-busy");
+      return story(
+        ...scheduledRunAsks(t),
+        Story.when(Thread.send(t, "keep planning")),
+        Story.turnStarts(t, /keep planning$/),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /Delete these\?\nYes$/),
+        Story.emit(Provider.assistantMessage(t, "Deleted A. Delete B too?")),
+        Story.emit(Provider.turnCompleted(t)),
+        // The conversation never saw the session's reply, so a bare "yes" needs it quoted.
+        Story.when(Thread.send(t, "yes")),
+        Story.turnStarts(t, /Deleted A\. Delete B too\?[\s\S]*User message:\nyes$/),
+        Story.projection(t, ({ runs }) => {
+          assert.equal(runs[3]?.providerThreadId, runs[1]?.providerThreadId);
+          assert.equal(runs[4]?.providerThreadId, runs[0]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
+  it.effect("[#63583] resuming a stopped answer turn stays on the session that asked", () => {
+    const t = Thread.ref("scheduled-ask-resume");
+    return story(
+      ...scheduledRunAsks(t),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.emit(Provider.turnInterrupted(t, { promptDropped: true })),
+      Story.when(Thread.continue(t)),
+      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.projection(t, ({ runs }) => {
+        assert.equal(runs[3]?.providerThreadId, runs[1]?.providerThreadId);
+      }),
+    );
+  });
 
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
@@ -107,6 +206,78 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.runs(t1, ["completed", "completed", "completed"]),
     );
   });
+
+  it.effect("reads only the newest tool items of a long history for the new provider", () => {
+    const t1 = Thread.ref("long-history-switch");
+    const command = (index: number) =>
+      Provider.commandItem(t1, {
+        id: `command-${index}`,
+        command: `step ${index}`,
+        status: "completed",
+      });
+    return story(
+      Story.runningTurn(t1, "run every step"),
+      ...Array.from({ length: 300 }, (_, index) => Story.emit(command(index))),
+      Story.emit(Provider.assistantMessage(t1, "All steps passed")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.switchProvider(t1, claudeModel)),
+      Story.when(Thread.send(t1, "summarize")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /run every step[\s\S]*step 299\n[\s\S]*All steps passed/, {
+        provider: claude,
+        model: "claude-sonnet-4-6",
+      }),
+      Story.projection(t1, ({ contextHandoffs, runs }) => {
+        const history = contextHandoffs.at(-1)?.history;
+        assert.isDefined(history);
+        // Every item is still accounted for; the unread ones are covered by their run, not by ID.
+        assert.equal(history.messages.length + history.omittedItems, 302);
+        assert.equal(history.omittedItems - (history.omittedItemIds?.length ?? 0), 300 - 256);
+        assert.deepEqual(
+          history.omittedRuns?.map((run) => run.runId),
+          [runs[0]!.id],
+        );
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
+  it.effect(
+    "a retry carries messages added to a run after its restart handoff left items out",
+    () => {
+      const t1 = Thread.ref("restart-then-retry");
+      return story(
+        Story.runningTurn(t1, "run every step"),
+        ...Array.from({ length: 300 }, (_, index) =>
+          Story.emit(
+            Provider.commandItem(t1, {
+              id: `restart-command-${index}`,
+              command: `step ${index}`,
+              status: "completed",
+            }),
+          ),
+        ),
+        // The restart keeps the run, so its handoff and the later steer share one run ID.
+        Story.when(Thread.restart(t1, "continue on Claude", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t1),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /run every step[\s\S]*continue on Claude/, { provider: claude }),
+        Story.when(Thread.restart(t1, "SKIP_THE_LINTER", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t1, { provider: claude }),
+        Story.call(claude.startTurn, { threadId: t1, text: /SKIP_THE_LINTER/ }),
+        Story.fail(
+          claude.startTurn,
+          Provider.startError("rate limit exceeded", { refusedBeforePrompt: true }),
+        ),
+        Story.runs(t1, ["failed"]),
+        Story.when(Thread.send(t1, "go on")),
+        Story.turnStarts(t1, /SKIP_THE_LINTER[\s\S]*go on/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
 
   const recording = ChatFileAttachment.make({
     type: "file",
@@ -353,6 +524,89 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.turnStarts(t1, "second on mini", { provider: codex, model: "gpt-5.4-mini" }),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#62929] the first message after a fresh scheduled run on a new provider gets the conversation",
+    () => {
+      const t = Thread.ref("scheduled-reply");
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.switchProvider(t, claudeModel)),
+        Story.when(
+          Thread.send(t, "daily check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          }),
+        ),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "first reply")),
+        Story.turnStarts(t, /CODEX_PLAN[\s\S]*first reply/, { provider: claude }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#62929] a message queued behind a fresh scheduled run on a new provider gets the conversation",
+    () => {
+      const t = Thread.ref("queued-reply");
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.switchProvider(t, claudeModel)),
+        Story.when(
+          Thread.send(t, "daily check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          }),
+        ),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
+        Story.when(Thread.queue(t, "queued reply")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#62929] queued messages that name their model do not follow a scheduled run queued ahead of them",
+    () => {
+      const t = Thread.ref("queued-behind-queued-schedule");
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.when(
+          Thread.queue(t, "daily check", {
+            modelSelection: claudeModel,
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          }),
+        ),
+        Story.when(Thread.queue(t, "queued reply", { modelSelection: claudeModel })),
+        Story.when(Thread.queue(t, "second reply", { modelSelection: claudeModel })),
+        Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, "second reply", { provider: claude }),
+        Story.projection(t, (p) => {
+          const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
+          assert.notEqual(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+          assert.equal(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
+        }),
       );
     },
   );
