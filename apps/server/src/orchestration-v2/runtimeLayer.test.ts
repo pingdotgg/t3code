@@ -5799,6 +5799,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       status: "failed",
       wakes: ["#19: merged, stopped watching", "#20: closed, stopped watching"],
     },
+    // Seen while the command still ran, the end may be someone else's.
+    {
+      name: "failed-after-sweep",
+      status: "failed",
+      sweepWhileRunning: true,
+      wakes: ["#19: merged, stopped watching", "#20: closed, stopped watching"],
+    },
     {
       name: "exit-1",
       status: "completed",
@@ -5889,7 +5896,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 commits: [],
               }),
             // A fingerprint that never changes, so only a forced read sees an end.
-            watchFingerprint: () => Effect.succeed({ status: "steady", remarks: "" }),
+            watchFingerprint: () =>
+              Effect.sync(() => ({
+                status: "sweepWhileRunning" in row ? states.get(19)! : "steady",
+                remarks: "",
+              })),
             invalidate: () => Effect.void,
             changes: () => Effect.succeed(Stream.never),
           }),
@@ -5966,6 +5977,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* PubSub.publish(agentEvents, yield* command("running"));
         states.set(19, "merged");
         states.set(20, "closed");
+        if ("sweepWhileRunning" in row) {
+          yield* TestClock.adjust("1 second");
+          yield* reactor.sweep;
+          yield* worker.drain();
+          const shell = yield* orchestrator.getThreadShell(threadId);
+          assert.isDefined(shell?.pullRequests?.find((link) => link.number === 19)?.watch);
+        }
         // The command's end reads the thread's watches in full, after that sweep.
         yield* PubSub.publish(agentEvents, yield* command(ended));
         yield* Deferred.await(agentRead);
