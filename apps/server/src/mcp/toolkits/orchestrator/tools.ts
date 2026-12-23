@@ -273,7 +273,9 @@ const ThreadReadTool = Tool.make("t3_thread_read", {
 })
   .annotate(Tool.Title, "Read a T3 thread")
   .annotate(Tool.Strict, true)
-  .annotate(Tool.Readonly, false)
+  // Marking a child's result delivered only spares the parent a repeat notice, and needs a calling
+  // thread. Clients ask before each call to a tool that is not read-only.
+  .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
