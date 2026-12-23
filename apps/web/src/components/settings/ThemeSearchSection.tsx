@@ -8,7 +8,7 @@ import {
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
   type OpenVsxThemeSort,
-} from "../../openVsxThemes";
+} from "@t3tools/shared/openVsxThemes";
 import {
   getCustomThemes,
   getStoredCustomThemeCollection,
@@ -94,7 +94,8 @@ type SearchThemes = typeof searchOpenVsxThemes;
 export function createThemeSearch(
   view: ThemeSearchView,
   signal: AbortSignal,
-  search: SearchThemes = searchOpenVsxThemes,
+  search: SearchThemes = async (query, options) =>
+    searchOpenVsxThemes(query, { ...options, resolve: await getMessages() }),
 ) {
   let query = "";
   let sortBy: OpenVsxThemeSort = "downloadCount";
@@ -289,7 +290,7 @@ export function ThemeSearchSection({
     const installSignal = themeSearch.beginInstall();
     setInstallingId(extension.id);
     try {
-      const themes = await importOpenVsxThemeExtension(extension, installSignal);
+      const themes = await importOpenVsxThemeExtension(extension, installSignal, messages);
       if (!installSignal.aborted) {
         const imported = replaceCustomThemeCollection(extension.collectionId, themes, {
           expectedCollection: installedCollection,
@@ -450,7 +451,9 @@ export function ThemeSearchSection({
                   <div className="flex min-w-0 gap-3">
                     <ThemeExtensionIcon key={extension.iconUrl} extension={extension} />
                     <div className="min-w-0 flex-1">
-                      <h4 className="truncate text-sm font-medium">{extension.name}</h4>
+                      <h4 dir="auto" className="truncate text-sm font-medium">
+                        {extension.name}
+                      </h4>
                       <p className="truncate text-muted-foreground text-xs">
                         {extension.publisher} ·{" "}
                         {gt`${plural(
@@ -463,7 +466,10 @@ export function ThemeSearchSection({
                       </p>
                     </div>
                   </div>
-                  <p className="line-clamp-2 min-h-8 text-muted-foreground text-xs leading-4">
+                  <p
+                    dir="auto"
+                    className="line-clamp-2 min-h-8 text-muted-foreground text-xs leading-4"
+                  >
                     {extension.description || gt`A community color theme for your editor.`}
                   </p>
                   <div className="mt-auto flex items-center justify-between gap-2">

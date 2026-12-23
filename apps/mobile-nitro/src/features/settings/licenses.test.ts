@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { NITRO_LICENSES } from "./licenses.ts";
+import { m } from "../../i18n/messages.ts";
+import { filterNitroLicenses, NITRO_LICENSES } from "./licenses.ts";
 
 describe("NITRO_LICENSES", () => {
   it("provides unique keys and non-empty notice text for every entry", () => {
@@ -10,5 +11,14 @@ describe("NITRO_LICENSES", () => {
       expect(entry.noticeText.trim().length).toBeGreaterThan(20);
       expect(entry.source).toMatch(/^https:\/\//);
     }
+  });
+});
+
+describe("filterNitroLicenses", () => {
+  it("matches every word against any field of the same entry", () => {
+    const keys = (query: string) =>
+      filterNitroLicenses(NITRO_LICENSES, query, m).map((entry) => entry.key);
+    expect(keys("  okhttp   apache ")).toEqual(["okhttp"]);
+    expect(keys("okhttp mit")).toEqual([]);
   });
 });
