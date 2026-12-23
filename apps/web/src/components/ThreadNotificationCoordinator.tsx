@@ -8,6 +8,7 @@ import {
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -34,6 +35,7 @@ import {
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
+import { resolveThreadLastVisitedAt } from "./Sidebar.logic";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
@@ -95,8 +97,18 @@ export function startThreadNotifications(
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
     scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
 
-  const visitedAtMs = (thread: EnvironmentThreadShell) =>
-    thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
+  const visitedAtMs = (thread: EnvironmentThreadShell) => {
+    const lastVisitedAt = resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      useUiStateStore.getState().threadLastVisitedAtById[
+        scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id })
+      ],
+    );
+    const parsed = lastVisitedAt ? Date.parse(lastVisitedAt) : Number.NEGATIVE_INFINITY;
+    return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+  };
+  const isCompletionVisited = (state: NotificationState) =>
+    state.completedAt !== null && visitedAtMs(state.thread) >= state.completedAt;
   const trackNotification = (
     environmentId: EnvironmentId,
     thread: EnvironmentThreadShell,
@@ -380,6 +392,7 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
+          isCompletionVisited(state) ||
           !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
@@ -394,10 +407,23 @@ export function startThreadNotifications(
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);
         if (!state) return;
+        const stateVisitedAtMs = visitedAtMs(state.thread);
+        if (
+          kind === "completion" &&
+          state.completedAt !== null &&
+          stateVisitedAtMs >= state.completedAt
+        ) {
+          return;
+        }
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
-          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
+          if (
+            current &&
+            visitedAtMs(current.thread) <= stateVisitedAtMs &&
+            (kind !== "completion" ||
+              (!isCompletionVisited(current) && current.completedAt === state.completedAt))
+          ) {
             present(environmentId, state, kind, m);
           }
         });
