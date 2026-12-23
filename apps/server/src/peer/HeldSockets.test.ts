@@ -17,6 +17,7 @@ import * as Redacted from "effect/Redacted";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -115,7 +116,7 @@ const serve = (linkedOrigin: string, expiresAt = "2126-01-01T00:00:00.000Z") =>
       );
       return { socket, next, nextFrame };
     });
-    return { auth, connect, session, signIn };
+    return { auth, connect, session, signIn, sql };
   });
 
 const openFrame = (outbox: HeldOutbox, url: string) =>
@@ -290,6 +291,47 @@ it.live("a busy machine is let go while the client is away, and waits for one th
     expect(text(last)).toBe('{"code":1013,"reason":"too far behind"}');
     expect(bytes).toBeLessThan(1024 * 1024);
   }).pipe(Effect.scoped),
+);
+
+it.effect("a linked socket outlives link checks, and unlinking the machine ends it", () =>
+  Effect.gen(function* () {
+    const peer = yield* servePeer;
+    const { connect, sql } = yield* serve(peer.origin);
+    const client = yield* connect(0);
+    yield* client.next;
+    client.socket.send(openFrame(new HeldOutbox(), `${peer.origin.replace("http", "ws")}/ws`));
+    const upstream = yield* Effect.promise(() => peer.first);
+    upstream.send("before");
+    expect(text(yield* client.nextFrame)).toBe("before");
+    yield* TestClock.adjust("5 minutes");
+    upstream.send("still linked");
+    expect(text(yield* client.nextFrame)).toBe("still linked");
+
+    yield* sql`DELETE FROM peer_environment_links`;
+    yield* TestClock.adjust("1 minute");
+    expect(text(yield* client.nextFrame)).toBe('{"code":1008,"reason":"not linked"}');
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a client that stays silent for an hour is let go, even if its connection looks open",
+  () =>
+    Effect.gen(function* () {
+      const peer = yield* servePeer;
+      const { connect } = yield* serve(peer.origin);
+      const client = yield* connect(0);
+      yield* client.next;
+      client.socket.send(openFrame(new HeldOutbox(), `${peer.origin.replace("http", "ws")}/ws`));
+      const upstream = yield* Effect.promise(() => peer.first);
+      upstream.send("before");
+      yield* client.nextFrame;
+      const closed = new Promise<void>((resolve) => upstream.on("close", () => resolve()));
+      yield* TestClock.adjust("59 minutes");
+      upstream.send("still held");
+      expect(text(yield* client.nextFrame)).toBe("still held");
+      yield* TestClock.adjust("2 minutes");
+      yield* Effect.promise(() => closed);
+    }).pipe(Effect.scoped),
 );
 
 it.live("signing a device out ends what is held for it while it is away", () =>
