@@ -3147,6 +3147,7 @@
     ]
   ],
   "0cf800d9fc9b0151": [["runtime", "select", { "codex": ["Aktualisiere die Codex CLI auf ", ["version"], " oder neuer, um ", ["names"], " zu verwenden."], "other": ["Aktualisiere ", ["providerName"], " auf ", ["version"], " oder neuer, um ", ["names"], " zu verwenden."] }]],
+  "c1ee0149c3c8a3bd": ["Kein Projekt hier ist ein Checkout von ", ["repository"], ". Füge es als Projekt hinzu und versuche es erneut."],
   "59f4536684883ae6": ["Kein Projekt in dieser Umgebung kann ", ["host"], "/", ["repository"], " lesen."],
   "932382623564401f": "Füge die vollständige Pull-Request-URL ein. Dieser Thread hat kein Repository, in dem die Nummer aufgelöst werden kann.",
   "5bff70a6466d1937": ["Füge eine vollständige URL ein. Für den Host dieses Projekts ist kein ", ["changeRequest"], "-URL-Format bekannt."],

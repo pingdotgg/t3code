@@ -45,6 +45,7 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import {
   appendPullRequestAgentPrompt,
   pullRequestAgentPrompt,
+  pullRequestCheckoutProject,
   pullRequestComposerContext,
   type PullRequestAgentTask,
 } from "@t3tools/client-runtime/pull-request-agent-tasks";
@@ -120,12 +121,14 @@ export function usePullRequestThreads(
             },
           )} requires source control write access.`,
         );
+      const place = thread ? null : pullRequestCheckoutProject(pr, target.input.projectId);
+      if (place !== null && "refused" in place) throw new Error(m(place.refused));
       await waitForComposerDraftsLoaded();
       const draftKey = thread
         ? scopedThreadKey(target.environmentId, ThreadId.make(thread.id))
         : createNewTaskDraft({
             environmentId: target.environmentId,
-            projectId: target.input.projectId,
+            projectId: place?.projectId ?? target.input.projectId,
           });
       if (!thread)
         updateComposerDraftSettings(draftKey, {

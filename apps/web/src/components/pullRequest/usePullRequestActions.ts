@@ -1,6 +1,7 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { pullRequestCheckoutProject } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -456,7 +457,8 @@ export function prepareDraftCheckout(
 export type PullRequestHandoffDetail = Pick<
   PullRequestDetail,
   "projectId" | "workspaceRoot" | "url"
->;
+> &
+  Partial<Pick<PullRequestDetail, "checkout" | "repository">>;
 
 export function usePullRequestHandoffs({
   environmentId,
@@ -485,6 +487,27 @@ export function usePullRequestHandoffs({
     mode: "worktree" | "local" = "worktree",
   ) => {
     if (!detail || handoff !== null) return;
+    const place = pullRequestCheckoutProject(
+      { ...detail, repository: detail.repository ?? detail.url },
+      detail.projectId,
+    );
+    if ("refused" in place) {
+      toastManager.add({
+        type: "error",
+        title: m(
+          msg`Could not prepare the ${select(
+            { term: changeRequestTermKind(terminology) },
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )} checkout`,
+        ),
+        description: m(place.refused),
+      });
+      return "failed";
+    }
     setHandoff(kind);
     // Dismissing the loading toast cancels the handoff before it touches a draft.
     const cancel = new AbortController();

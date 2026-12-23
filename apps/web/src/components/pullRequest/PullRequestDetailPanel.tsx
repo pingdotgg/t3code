@@ -6,6 +6,7 @@ import {
 } from "@t3tools/shared/pullRequestAnchor";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
+import { pullRequestCheckoutProject } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
@@ -993,8 +994,18 @@ export function PullRequestDetailPanel({
   const acting =
     pickableEnvironments.find((entry) => entry.environmentId === chosenEnvironmentId) ?? null;
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
+  // Before the detail loads, the summary alone names the checkout's project.
   const checkoutRoot =
-    acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
+    acting?.workspaceRoot ??
+    detail?.workspaceRoot ??
+    (sharedSummary?.checkout === true
+      ? projects.find(
+          (candidate) =>
+            candidate.environmentId === environmentId && candidate.id === sharedSummary.projectId,
+        )?.workspaceRoot
+      : undefined) ??
+    project?.workspaceRoot ??
+    null;
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
   const prepareThread = usePreparePullRequestThreadAction({
     environmentId: actingEnvironmentId,
@@ -1228,6 +1239,29 @@ export function PullRequestDetailPanel({
     }
     if (checkoutRoot === null) {
       releaseClaim();
+      return;
+    }
+    // Another environment's copy of the project is that environment's to judge.
+    const place =
+      acting !== null && acting.environmentId !== environmentId
+        ? null
+        : pullRequestCheckoutProject(handoffSummary, handoffSummary.projectId);
+    if (place !== null && "refused" in place) {
+      releaseClaim();
+      toastManager.add({
+        type: "error",
+        title: resolve(
+          msg`Could not prepare the ${select(
+            { term: changeRequestTermKind(terminology) },
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )} checkout`,
+        ),
+        description: resolve(place.refused),
+      });
       return;
     }
     if (

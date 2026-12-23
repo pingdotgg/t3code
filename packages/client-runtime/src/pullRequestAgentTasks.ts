@@ -1,13 +1,40 @@
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   ComposerContextId,
+  type ProjectId,
   type PullRequestContextMetadata,
+  type PullRequestDetail,
   type PullRequestLinkedThreadsResult,
   type ReviewCommentContextRecord,
 } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
+
+/**
+ * Where a handoff checks a pull request out. A server that says whether the project it names is
+ * a checkout is believed; an older one names whichever project lent its credentials, so the
+ * caller's own project stands.
+ */
+export function pullRequestCheckoutProject(
+  pullRequest: Pick<PullRequestDetail, "projectId" | "repository" | "url"> & {
+    readonly checkout?: boolean | undefined;
+  },
+  fallbackProjectId: ProjectId,
+): { readonly projectId: ProjectId } | { readonly refused: ReturnType<typeof noCheckout> } {
+  if (pullRequest.checkout === undefined) return { projectId: fallbackProjectId };
+  if (pullRequest.checkout) return { projectId: pullRequest.projectId };
+  return {
+    refused: noCheckout(
+      sourceControlClients.parseChangeRequestUrl(pullRequest.url)?.link.repository ??
+        pullRequest.repository,
+    ),
+  };
+}
+
+const noCheckout = (repository: string) =>
+  msg`No project here is a checkout of ${{ repository }}. Add it as a project, then try again.`;
 
 export type PullRequestAgentTask = "ask" | "explain" | "feedback" | "conflicts" | "watch";
 

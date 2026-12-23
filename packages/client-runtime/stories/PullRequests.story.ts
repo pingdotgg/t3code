@@ -469,6 +469,75 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       );
     });
 
+    it.effect.each([
+      {
+        case: "the project that is a checkout of the renamed repository",
+        url: "https://github.com/acme/app/pull/7",
+        expected: { projectId: "app", workspaceRoot: "/srv/app", checkout: true },
+      },
+      {
+        case: "no project when none is a checkout",
+        url: "https://github.com/acme/backend/pull/7",
+        expected: { projectId: "project-1", workspaceRoot: "/srv/web", checkout: false },
+      },
+    ])("names $case on a routed detail the origin read with borrowed credentials", (input) => {
+      const reference: PullRequestRef = {
+        projectId: ProjectId.make("project-1"),
+        host: "github.com",
+        repository: "old-org/app",
+        number: 7,
+      };
+
+      return Story.make({
+        name: `pr-routed-detail-borrowed-origin-${String(input.expected.checkout)}`,
+        hosts: [ORIGIN_HOST, LOCAL_HOST],
+      })(
+        ...connectRoutingPair(
+          {
+            // The origin's route borrows `unrelated`; it names the asking project, not the lender.
+            routingResult: {
+              accountId: "123",
+              projectId: ProjectId.make("project-1"),
+              projectTitle: "web",
+              workspaceRoot: "/srv/web",
+              checkout: false,
+              checkoutCandidates: [
+                {
+                  projectId: ProjectId.make("unrelated"),
+                  projectTitle: "unrelated",
+                  workspaceRoot: "/srv/unrelated",
+                  repository: "acme/unrelated",
+                },
+                {
+                  projectId: ProjectId.make("app"),
+                  projectTitle: "app",
+                  workspaceRoot: "/srv/app",
+                  repository: "acme/app",
+                },
+              ],
+            },
+            hold: "detail",
+          },
+          {
+            failSummary: null,
+            routingIdentity: { accountId: "123" },
+            detail: makeDetail({
+              projectId: ProjectId.make("local-project"),
+              projectTitle: "local project",
+              workspaceRoot: "/Users/local/repo",
+              checkout: true,
+              repository: "old-org/app",
+              number: 7,
+              url: input.url,
+            }),
+          },
+        ),
+        PullRequests.openClient(),
+        PullRequests.route(ORIGIN_HOST, "detail", reference),
+        PullRequests.expectLastResult({ successMatch: input.expected }),
+      );
+    });
+
     it.effect(
       "preserves origin workspace metadata on routed detail reads and reports draft state",
       () => {

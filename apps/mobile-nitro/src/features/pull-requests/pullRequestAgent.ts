@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   appendPullRequestAgentPrompt,
   pullRequestAgentThread,
+  pullRequestCheckoutProject,
   pullRequestComposerContext,
   type PullRequestAgentTask,
 } from "@t3tools/client-runtime/pull-request-agent-tasks";
@@ -149,13 +150,19 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       );
       return;
     }
+    const place =
+      thread === undefined ? pullRequestCheckoutProject(pr, params.projectId) : undefined;
+    if (place !== undefined && "refused" in place) {
+      alert(mNow(msg("Couldn't open a thread")), mNow(place.refused));
+      return;
+    }
     const ref =
       thread === undefined
         ? {
             environmentId: params.environmentId,
             threadId: beginNewChatFromPullRequest({
               environmentId: params.environmentId,
-              projectId: params.projectId,
+              projectId: place?.projectId ?? params.projectId,
               pullRequestReference: pr.url,
             }).threadId,
           }

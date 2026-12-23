@@ -944,8 +944,10 @@ it.effect("routing verifies the current account on the requested host without ca
       provider: SourceControlProviderKind.make("github"),
       viewer: "first-account",
       accountId: "123",
+      projectId: "p1" as ProjectId,
       projectTitle: "web",
       workspaceRoot: "/a",
+      checkout: true,
     });
     viewer = "second-account";
     assert.strictEqual((yield* service.routing(ref)).viewer, "second-account");
@@ -1578,6 +1580,71 @@ it.effect.each([
     assert.notStrictEqual(detail.projectId, "unrelated");
     assert.notStrictEqual(detail.workspaceRoot, "/unrelated");
   }),
+);
+
+it.effect(
+  "names the checkout of a borrowed read apart from the project that lends credentials",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [
+          {
+            ...project({
+              id: "unrelated",
+              title: "unrelated",
+              workspaceRoot: "/unrelated",
+              repository: "acme/unrelated",
+            }),
+            createdAt: "2020-01-01T00:00:00.000Z",
+          },
+          project({ id: "app", title: "app", workspaceRoot: "/app", repository: "acme/app" }),
+          project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            // The host answers a renamed repository under its current name.
+            getChangeRequest: ({ repository }) =>
+              Effect.succeed({
+                ...hostedChangeRequest("body"),
+                url: `https://github.com/${repository === "old-org/app" ? "acme/app" : repository}/pull/2`,
+              }),
+            getRoutingIdentity: () => Effect.succeed({ viewer: "octocat", accountId: "1" }),
+          }),
+        ],
+      });
+      const renamed = { projectId: "web" as ProjectId, host: "github.com", number: 2 };
+
+      const moved = yield* service.detail({ ...renamed, repository: "old-org/app" });
+      assert.deepStrictEqual(
+        [moved.projectId, moved.workspaceRoot, moved.checkout, moved.servingProjectId],
+        ["app", "/app", true, "unrelated"],
+      );
+      // No project is a checkout: the answer stays with the project that asked and says so.
+      const absent = yield* service.detail({ ...renamed, repository: "acme/backend" });
+      assert.deepStrictEqual(
+        [absent.projectId, absent.workspaceRoot, absent.checkout, absent.servingProjectId],
+        ["web", "/web", false, "unrelated"],
+      );
+      // A fork keeps the repository's name under another owner.
+      const fork = yield* service.detail({ ...renamed, repository: "upstream/web" });
+      assert.deepStrictEqual([fork.projectId, fork.checkout], ["web", true]);
+      const own = yield* service.detail({ ...renamed, repository: "acme/web" });
+      assert.deepStrictEqual(
+        [own.projectId, own.checkout, own.servingProjectId],
+        ["web", true, undefined],
+      );
+
+      // Routing does not read the pull request, so it hands the client what to match instead.
+      const routing = yield* service.routing({ ...renamed, repository: "old-org/app" });
+      assert.deepStrictEqual(
+        [routing.projectId, routing.workspaceRoot, routing.checkout],
+        ["web", "/web", false],
+      );
+      assert.deepStrictEqual(
+        routing.checkoutCandidates?.map((candidate) => candidate.repository),
+        ["acme/unrelated", "acme/app", "acme/web"],
+      );
+    }),
 );
 
 it.effect("routes Azure reads and writes through the requested organization's checkout", () =>

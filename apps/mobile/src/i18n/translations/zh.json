@@ -3100,6 +3100,7 @@
     ]
   ],
   "0cf800d9fc9b0151": [["runtime", "select", { "codex": ["请将 Codex CLI 更新到 ", ["version"], " 或更高版本以使用 ", ["names"], "。"], "other": ["请将 ", ["providerName"], " 更新到 ", ["version"], " 或更高版本以使用 ", ["names"], "。"] }]],
+  "c1ee0149c3c8a3bd": ["此处没有项目是 ", ["repository"], " 的检出。请将其添加为项目，然后重试。"],
   "59f4536684883ae6": ["此环境中没有项目能读取 ", ["host"], "/", ["repository"], "。"],
   "932382623564401f": "请粘贴完整的 pull request URL；此会话没有可用于解析编号的仓库。",
   "5bff70a6466d1937": ["请粘贴完整 URL；此项目的托管平台没有已知的 ", ["changeRequest"], " URL。"],

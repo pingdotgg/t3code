@@ -190,6 +190,7 @@
     ]
   ],
   "0cf800d9fc9b0151": [["runtime", "select", { "codex": ["Uppdatera Codex CLI till ", ["version"], " eller senare för att använda ", ["names"], "."], "other": ["Uppdatera ", ["providerName"], " till ", ["version"], " eller senare för att använda ", ["names"], "."] }]],
+  "c1ee0149c3c8a3bd": ["Inget projekt här är en utcheckning av ", ["repository"], ". Lägg till det som projekt och försök igen."],
   "59f4536684883ae6": ["Inget projekt i den här miljön kan läsa ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Klistra in hela pull request-URL:en; den här tråden har inget repo att slå upp numret i.",
   "5bff70a6466d1937": ["Klistra in en fullständig URL; det här projektets värd har ingen känd URL för ", ["changeRequest"], "."],
