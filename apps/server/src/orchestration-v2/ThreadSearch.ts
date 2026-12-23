@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
   IsoDateTime,
@@ -465,10 +465,12 @@ export const messageHitsQuery = (
         ELSE ${substringMissWithGlob}
       END`
     : substringMissWithGlob;
+  // Keep threads first so a project scope cannot turn the few-hit thread ID lookups
+  // into a walk of the project's threads, even when the ID list is empty.
   const visibleThreads = sql`
     SELECT threads.thread_id, threads.project_id
     FROM orchestration_v2_projection_threads AS threads
-    INNER JOIN projection_projects AS projects
+    CROSS JOIN projection_projects AS projects
       ON projects.project_id = threads.project_id
     WHERE ${searchableThreadCondition(sql, "threads")}
       AND projects.deleted_at IS NULL
@@ -496,11 +498,11 @@ export const messageHitsQuery = (
       indexMatch === null
         ? visibleThreads
         : sql`
-          -- With few hits, only their threads are checked: scanning every thread costs a rare
-          -- word its speed. With many, each thread is checked once, as checking each hit would
-          -- cost a common word or a busy thread.
-          ${visibleThreads}
-            AND (SELECT count(*) FROM few_hits) > ${HIT_THREAD_PROBE_LIMIT}
+          -- Check the hit count before opening the thread scan. In WHERE, SQLite can
+          -- walk the entire active index just to reject each row on the same count.
+          SELECT visible.*
+          FROM (SELECT 1 WHERE (SELECT count(*) FROM few_hits) > ${HIT_THREAD_PROBE_LIMIT})
+          CROSS JOIN (${visibleThreads}) AS visible
           UNION ALL
           ${visibleThreads}
             AND threads.thread_id IN (
@@ -801,6 +803,16 @@ const reuseSubjects = Effect.fn("ThreadSearch.reuseSubjects")(function* <
     next.size <= SUBJECTS_KEPT && chars <= SUBJECT_CHARS_KEPT ? next : new Map<ThreadId, S>();
   return { subjects, kept };
 });
+
+const sameScope = (
+  left: ReadonlyArray<ProjectId> | undefined,
+  right: ReadonlyArray<ProjectId> | undefined,
+) =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.length === right.length &&
+    left.every((projectId, index) => projectId === right[index]));
 
 const isUntouchedAutomated = (
   createdBy: string | null | undefined,
@@ -1198,6 +1210,17 @@ export const make = Effect.gen(function* () {
   });
 
   let olderSettledSubjects = new Map<ThreadId, OlderSettledSubject>();
+  // The last search's candidates, in row order, reused while its connection has seen no commit:
+  // data_version moves on other connections' commits, total_changes() on its own.
+  let olderSettledCandidates: {
+    readonly connection: unknown;
+    readonly dataVersion: number;
+    readonly writes: number;
+    readonly before: string;
+    readonly projectIds: ReadonlyArray<ProjectId> | undefined;
+    readonly environmentLabel: string | null;
+    readonly subjects: ReadonlyArray<OlderSettledSubject>;
+  } | null = null;
   const olderSettledSubject = (
     row: typeof OlderSettledTitleRow.Type,
     environmentLabel: string | null,
@@ -1252,17 +1275,60 @@ export const make = Effect.gen(function* () {
   )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const rows = yield* read(
-      olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
-    );
     const label = environmentLabel ?? null;
-    const { subjects: candidates, kept } = yield* reuseSubjects(
-      rows,
-      olderSettledSubjects,
-      (subject) => subject.environmentLabel === label,
-      (row) => olderSettledSubject(row, label),
+    const found = yield* read(
+      Effect.gen(function* () {
+        const readRows = olderSettledTitleCandidates({ before, projectIds: projectIds ?? null });
+        const [connection, depth] = Option.getOrThrow(
+          yield* Effect.serviceOption(sql.transactionService),
+        );
+        // Inside a caller's transaction a rollback could undo what this search read, so no reuse.
+        if (depth > 0) return { rows: yield* readRows, version: null };
+        const [probe] = yield* sql<{ readonly dataVersion: number; readonly writes: number }>`
+          SELECT data_version AS "dataVersion", total_changes() AS writes FROM pragma_data_version
+        `;
+        const version = { connection, dataVersion: probe!.dataVersion, writes: probe!.writes };
+        const cached = olderSettledCandidates;
+        if (
+          cached !== null &&
+          cached.connection === version.connection &&
+          cached.dataVersion === version.dataVersion &&
+          cached.writes === version.writes &&
+          cached.before === before &&
+          sameScope(cached.projectIds, projectIds) &&
+          cached.environmentLabel === label
+        ) {
+          return { subjects: cached.subjects };
+        }
+        return { rows: yield* readRows, version };
+      }),
     );
-    olderSettledSubjects = kept;
+    let candidates: ReadonlyArray<OlderSettledSubject>;
+    if ("subjects" in found) {
+      candidates = found.subjects;
+    } else {
+      const reused = yield* reuseSubjects(
+        found.rows,
+        olderSettledSubjects,
+        (subject) => subject.environmentLabel === label,
+        (row) => olderSettledSubject(row, label),
+      );
+      candidates = reused.subjects;
+      olderSettledSubjects = reused.kept;
+      if (found.version !== null) {
+        // Past the subject bounds reuseSubjects keeps nothing, and neither does this.
+        olderSettledCandidates =
+          reused.kept.size === candidates.length
+            ? {
+                ...found.version,
+                before,
+                projectIds: projectIds && [...projectIds],
+                environmentLabel: label,
+                subjects: candidates,
+              }
+            : null;
+      }
+    }
     const ranked = yield* rankTitles({
       candidates,
       normalizedQuery,

@@ -101,7 +101,7 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..1cb27e23e72fced648035a3b6c324a3d
  
    @available(iOS 18, *)
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40aec9179f44 100644
+index c226d16550bdb66acfe23c318cd2719a58445beb..4eb3acfb3baf67ba314eb9a0cea211beff63eefe 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
 @@ -47,6 +47,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
@@ -236,7 +236,17 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
        }
      }
    }
-@@ -221,6 +267,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -207,6 +253,9 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+   }
+ 
+   func removeChild(child: any HybridViewSpec) throws {
++    if let screen = child as? HybridNavigationScreen {
++      coverWhileLeaving(screen.viewController.viewController)
++    }
+     screens.removeAll { $0 === child }
+     child.parentReference = nil
+     updateControllersSoon()
+@@ -221,6 +270,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      return ListenerSubscription(remove: remove)
    }
  
@@ -252,7 +262,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    func restoreScreens() throws {
      updateControllersSoon()
    }
-@@ -245,11 +300,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -245,11 +303,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
  
    func showSidebar() throws {
      if isCollapsed { return }
@@ -271,7 +281,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
      splitController.hide(.primary)
    }
  
-@@ -313,8 +375,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -313,8 +378,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private func setCollapsed(_ collapsed: Bool) {
      guard isCollapsed != collapsed else { return }
      isCollapsed = collapsed
@@ -285,7 +295,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
      let currentListeners = Array(collapsedListeners.values)
      for listener in currentListeners {
        do {
-@@ -374,6 +441,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -374,6 +444,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      if animated, !isCollapsed, !details.isEmpty, detail.last !== shownDetail, splitController.displayMode == .oneOverSecondary {
        splitController.hide(.primary)
      }
@@ -293,7 +303,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    }
  
    private func setControllers(_ controllers: [UIViewController], in column: SplitColumn, animated: Bool) {
-@@ -384,6 +452,35 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -384,6 +455,35 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      column.navigation.setViewControllers(controllers, animated: animated)
    }
  
@@ -329,7 +339,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    private func didShow(in column: SplitColumn) {
      let count = column.navigation.viewControllers.count
      let removedCount = column.expectedCount - count
-@@ -413,15 +510,62 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -413,15 +513,62 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -395,7 +405,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
        }
        return
      }
-@@ -437,12 +581,122 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -437,12 +584,134 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func didHideInspector() {
@@ -434,6 +444,18 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
 +    else { return }
 +    coversClosingInspector = false
 +    cover(secondary.navigation.view)
++  }
++
++  // React empties a leaving screen's list cells (portals) in the commit that removes it, and the column
++  // only replaces it on a later turn. It shows as it was until then; the cover leaves with its view.
++  private func coverWhileLeaving(_ controller: UIViewController) {
++    guard let view = controller.viewIfLoaded, view.window != nil, !view.bounds.isEmpty,
++      controller.navigationController?.topViewController === controller,
++      let cover = view.snapshotView(afterScreenUpdates: false)
++    else { return }
++    cover.frame = view.bounds
++    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++    view.addSubview(cover)
 +  }
 +
 +  private func cover(_ view: UIView?) {
@@ -521,7 +543,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    // The user closed the inspector. React hears of it here and hides it as well.
    private func didCloseInspector() {
      showsInspectorColumn = false
-@@ -457,14 +711,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -457,14 +726,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -725,7 +747,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40ae
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +920,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -477,9 +935,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
