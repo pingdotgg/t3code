@@ -19,7 +19,8 @@ const LEAD_MS = 2 * 60_000;
 const CLAUDE_SESSION_CRON_TASK_PREFIX = "claude-session-cron:";
 
 // ScheduleWakeup and session crons live only in the Claude process without
-// blocking process replacement; owed wakes are already about to start a turn.
+// blocking process replacement. An owed subagent wake is a background_task too; owed command
+// and monitor wakes keep their kind, so IdleCompactionService asks the live session.
 function blocksIdleCompaction(
   task: Pick<OrchestrationV2PendingBackgroundTask, "taskId" | "kind">,
 ): boolean {
