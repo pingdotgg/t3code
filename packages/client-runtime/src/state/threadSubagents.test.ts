@@ -426,7 +426,7 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(remoteRow?.childCount).toBe(2);
     expect(overview.rows.map((row) => row.depth)).toEqual([0, 1, 1]);
     expect(overview.totalCount).toBe(3);
-    expect(overview.rows.map((row) => row.linkedEnvironmentId)).toEqual([
+    expect(overview.rows.map((row) => row.linkedEnvironment?.environmentId ?? null)).toEqual([
       null,
       "environment-b",
       "environment-b",

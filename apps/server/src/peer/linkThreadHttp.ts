@@ -1,7 +1,9 @@
 import {
   OrchestrationV2GetTurnItemResult,
+  OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
+  PEER_LINK_THREAD_FAMILY_ROUTE,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
@@ -35,6 +37,7 @@ const encodeStreamItem = Schema.encodeEffect(
 );
 const encodeHistoryPage = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
 const encodeItem = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const encodeFamily = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadFamily));
 
 const refusal = (status: number, error: string) =>
   HttpServerResponse.jsonUnsafe({ error }, { status, headers: NO_STORE });
@@ -177,5 +180,29 @@ const itemRoute = HttpRouter.add(
   }),
 );
 
+const familyRoute = HttpRouter.add(
+  "GET",
+  PEER_LINK_THREAD_FAMILY_ROUTE,
+  Effect.gen(function* () {
+    const admitted = yield* admitLink;
+    if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const body = yield* threads
+      .readShellSnapshot({ location: "active", familyOf: admitted.threadId })
+      .pipe(
+        Effect.flatten,
+        Effect.flatMap(({ snapshotSequence, threads }) =>
+          encodeFamily({ snapshotSequence, threads, compactShell: true, idTable: true }),
+        ),
+        Effect.option,
+      );
+    if (body._tag === "None") return refusal(500, "thread_read_failed");
+    return withLinkExpiry(
+      HttpServerResponse.jsonUnsafe(body.value, { headers: NO_STORE }),
+      admitted.linkExpiresAt,
+    );
+  }),
+);
+
 /** What an environment serves of its threads to the environments linked to it. */
-export const layer = Layer.mergeAll(streamRoute, historyRoute, itemRoute);
+export const layer = Layer.mergeAll(streamRoute, historyRoute, itemRoute, familyRoute);

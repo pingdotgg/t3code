@@ -45,7 +45,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
-  subagentOverviewShells,
+  subagentOverviewShellsAtom,
   threadFamilies,
 } from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -317,7 +317,12 @@ function AgentRow(props: {
   readonly stem: TreeRowProps["stem"];
   readonly tree: AgentTreeContext;
 }) {
-  if (props.row.stopTarget !== null) {
+  const { linkedEnvironment, stopTarget } = props.row;
+  // Without a connection of its own to the linked environment, this app can only read there.
+  const canReach =
+    linkedEnvironment === null ||
+    props.tree.reach.ownConnection(linkedEnvironment.environmentId)?.connected === true;
+  if (stopTarget !== null && canReach) {
     return <StoppableAgentRow {...props} />;
   }
   return <AgentRowBody {...props} stop={null} />;
@@ -332,7 +337,7 @@ function StoppableAgentRow(props: {
 }) {
   const { row, tree } = props;
   const stop = useSubagentStop({
-    environmentId: row.linkedEnvironmentId ?? tree.environmentId,
+    environmentId: row.linkedEnvironment?.environmentId ?? tree.environmentId,
     subagent: row.rawSubagent ?? row.subagent,
     childThreadId: row.childThreadId,
     childShell: row.childShell,
@@ -353,7 +358,10 @@ function AgentRowBody(props: {
   const theme = useTheme();
   const m = useMessages();
   const { row, tree } = props;
-  const environmentId = row.linkedEnvironmentId ?? tree.environmentId;
+  const linkedChild =
+    row.linkedEnvironment === null || row.childThreadId === null
+      ? undefined
+      : { ...row.linkedEnvironment, threadId: row.childThreadId };
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -371,17 +379,16 @@ function AgentRowBody(props: {
       : null);
   if (displaySubagent === null) return null;
 
-  const target: SubagentThreadTarget | null =
-    row.subagent !== null
-      ? subagentThreadTarget(
-          row.subagent,
-          tree.environmentId,
-          tree.reach.ownConnection,
-          tree.reach.isLinked,
-        )
-      : row.childThreadId !== null
-        ? { environmentId, threadId: row.childThreadId }
-        : null;
+  const opened =
+    linkedChild !== undefined
+      ? { childThreadId: null, remoteChild: linkedChild }
+      : (row.subagent ?? { childThreadId: row.childThreadId });
+  const target = subagentThreadTarget(
+    opened,
+    tree.environmentId,
+    tree.reach.ownConnection,
+    tree.reach.isLinked,
+  );
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
 
   return (
@@ -411,19 +418,18 @@ function AgentRowBody(props: {
           )}
           <MetaSeparator />
           <SubagentMetadataSegments
-            environmentId={environmentId}
-            subagent={displaySubagent}
-            // The hoisted lookups hold only the screen's own environment.
-            {...(row.linkedEnvironmentId === null
-              ? {
-                  hoisted: {
-                    providerLookup: tree.providerLookup,
-                    parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
-                    childShell: row.childShell,
-                    projectsById: tree.projectsById,
-                  },
-                }
-              : {})}
+            environmentId={tree.environmentId}
+            subagent={
+              linkedChild === undefined
+                ? displaySubagent
+                : { ...displaySubagent, remoteChild: linkedChild }
+            }
+            hoisted={{
+              providerLookup: tree.providerLookup,
+              parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
+              childShell: row.childShell,
+              projectsById: tree.projectsById,
+            }}
           />
         </>
       }
@@ -471,8 +477,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   );
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
-  useAtomMount(subagentOverviewShells.mountLinkedFamiliesAtom(threadRef));
-  const descendantShells = useAtomValue(subagentOverviewShells.shellsAtom(threadRef));
+  const descendantShells = useAtomValue(subagentOverviewShellsAtom(threadRef));
   const parentShell =
     useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef))?.source ?? null;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));

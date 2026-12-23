@@ -106,12 +106,13 @@ export const peerLinkFailureKind = (
 /**
  * Where an environment serves one of its threads to an environment linked to it, signed in with
  * the link's own session as on `/mcp`. The stream carries the same items the owner's thread
- * subscription does; history pages and item detail are the owner's too.
+ * subscription does; history pages, item detail and the thread's family are the owner's too.
  */
 const PEER_LINK_THREAD_ROUTE_PREFIX = "/api/links/thread";
 export const PEER_LINK_THREAD_STREAM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/stream`;
 export const PEER_LINK_THREAD_HISTORY_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/history`;
 export const PEER_LINK_THREAD_ITEM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/item`;
+export const PEER_LINK_THREAD_FAMILY_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/family`;
 
 /** A thread on a linked environment, as a client of this environment names it. */
 export const PeerLinkThreadInput = Schema.Struct({

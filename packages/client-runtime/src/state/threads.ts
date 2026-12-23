@@ -50,6 +50,7 @@ export * from "./threadDetail.ts";
 export * from "./threadFamilies.ts";
 export * from "./olderSettledThreads.ts";
 export * from "./threadShell.ts";
+export * from "./subagentOverviewShells.ts";
 export * from "./threadState.ts";
 export * from "./threadTagFilter.ts";
 export * from "./idleThreadPages.ts";

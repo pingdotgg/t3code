@@ -52,7 +52,7 @@ import {
 import {
   environmentThreadDetails,
   environmentThreadShells,
-  subagentOverviewShells,
+  subagentOverviewShellsAtom,
   threadFamilies,
 } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -686,8 +686,7 @@ export function useDescendantSubagentShells(
 export function useSubagentOverviewShells(
   ref: ScopedThreadRef,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
-  useAtomMount(subagentOverviewShells.mountLinkedFamiliesAtom(ref));
-  return useAtomValue(subagentOverviewShells.shellsAtom(ref));
+  return useAtomValue(subagentOverviewShellsAtom(ref));
 }
 
 const NO_SUBAGENTS_ATOM = Atom.make(false);

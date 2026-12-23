@@ -58,7 +58,10 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./Peer
 import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", { linkThreadStream: true });
+const box = descriptorOf("environment-box", "Box", {
+  linkThreadStream: true,
+  linkThreadFamily: true,
+});
 const boxThread = ThreadId.make("thread:box");
 const boxItem = TurnItemId.make("item:box");
 const input = { environmentId: box.environmentId, threadId: boxThread };
@@ -221,6 +224,42 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
         items: [],
       });
       expect(yield* a.relay.item({ ...input, itemId: boxItem })).toEqual({ item: null });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("reads a linked thread's own subagents once, and never asks a box that cannot", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox();
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "read-only");
+      const grandchild = ThreadId.make("thread:box-subagent");
+      const lineage = {
+        rootThreadId: boxThread,
+        parentThreadId: boxThread,
+        relationshipToParent: "subagent" as const,
+      };
+      yield* b.publish(
+        threadCreatedEvent("event:subagent", {
+          ...boxProjection.thread,
+          id: grandchild,
+          lineage,
+        }),
+      );
+      const family = yield* a.relay.family(input);
+      expect(family.threads.map(({ id }) => id).toSorted()).toEqual([boxThread, grandchild]);
+      expect(family.threads.find(({ id }) => id === grandchild)?.lineage).toMatchObject(lineage);
+
+      yield* Ref.set(b.bearers, []);
+      yield* Ref.set(
+        b.descriptor,
+        descriptorOf("environment-box", "Box", { linkThreadStream: true }),
+      );
+      expect(yield* a.relay.family(input).pipe(Effect.flip)).toMatchObject({
+        reason: "incompatible",
+      });
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

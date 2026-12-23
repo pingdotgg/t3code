@@ -3,7 +3,6 @@ import type { M } from "gt-i18n";
 import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
-  OrchestrationV2Subagent,
   OrchestrationV2ThreadFamily,
   ProjectId,
   ScopedProjectRef,
@@ -1423,69 +1422,5 @@ export function createEnvironmentThreadShellAtoms(input: {
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
-  };
-}
-
-/**
- * Shells for a thread's subagent overview: its own descendants, plus those of each task it ran on
- * a linked environment. The latter come from this app's own connection to that environment, so
- * there are none without one.
- */
-export function createSubagentOverviewShellAtoms(input: {
-  readonly subagentsSourceAtom: (
-    ref: ScopedThreadRef,
-  ) => Atom.Atom<{ readonly subagents: ReadonlyArray<OrchestrationV2Subagent> } | null>;
-  readonly descendantSubagentsAtom: (
-    ref: ScopedThreadRef,
-  ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
-  readonly mountFamilyAtom: (
-    environmentId: EnvironmentId,
-    threadId: ThreadId,
-    scope: string,
-  ) => Atom.Atom<null>;
-}) {
-  const remoteChildrenAtomFamily = Atom.family((key: string) => {
-    const sourceAtom = input.subagentsSourceAtom(parseThreadKey(key));
-    return Atom.make((get): ReadonlyArray<string> => {
-      const keys = new Set<string>();
-      for (const { remoteChild } of get(sourceAtom)?.subagents ?? []) {
-        if (remoteChild !== undefined) keys.add(threadKey(remoteChild));
-      }
-      return [...keys];
-    }).pipe(
-      Atom.withEquality(arrayElementsEqual<string>),
-      Atom.withLabel(`environment-subagent-remote-children:${key}`),
-    );
-  });
-  const shellsAtomFamily = Atom.family((key: string) =>
-    Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
-      const own = get(input.descendantSubagentsAtom(parseThreadKey(key)));
-      const linked = get(remoteChildrenAtomFamily(key)).flatMap((remoteKey) =>
-        get(input.descendantSubagentsAtom(parseThreadKey(remoteKey))),
-      );
-      return linked.length === 0 ? own : [...own, ...linked];
-    }).pipe(
-      Atom.withEquality(arrayElementsEqual<OrchestrationV2ThreadShell>),
-      Atom.withLabel(`environment-subagent-overview-shells:${key}`),
-    ),
-  );
-  // Apart from the shells atom, because mounting a family invalidates the shells it reads.
-  const mountLinkedFamiliesAtomFamily = Atom.family((key: string) =>
-    Atom.make((get) => {
-      for (const remoteKey of get(remoteChildrenAtomFamily(key))) {
-        const { environmentId, threadId } = parseThreadKey(remoteKey);
-        get(input.mountFamilyAtom(environmentId, threadId, "linked-subagents"));
-      }
-      return null;
-    }).pipe(
-      Atom.setIdleTTL(0),
-      Atom.withLabel(`environment-subagent-linked-families-mount:${key}`),
-    ),
-  );
-  return {
-    shellsAtom: (ref: ScopedThreadRef) => shellsAtomFamily(threadKey(ref)),
-    /** While subscribed, loads the finished subagents a linked environment's shell leaves out. */
-    mountLinkedFamiliesAtom: (ref: ScopedThreadRef) =>
-      mountLinkedFamiliesAtomFamily(threadKey(ref)),
   };
 }

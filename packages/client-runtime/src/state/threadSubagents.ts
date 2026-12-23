@@ -437,13 +437,15 @@ export function resolveOverviewSubagentStopTarget(input: {
   return null;
 }
 
+type LinkedEnvironmentName = Pick<NonNullable<Subagent["remoteChild"]>, "environmentId" | "label">;
+
 export interface ThreadSubagentOverviewRow {
   readonly key: string;
   readonly depth: number;
   readonly parentThreadId: ThreadId;
   readonly childThreadId: ThreadId | null;
   /** The linked environment that holds `childThreadId`, or null for the overview's own. */
-  readonly linkedEnvironmentId: EnvironmentId | null;
+  readonly linkedEnvironment: LinkedEnvironmentName | null;
   readonly subagent: Subagent | null;
   readonly rawSubagent: Subagent | null;
   readonly childShell: OrchestrationV2ThreadShell | null;
@@ -862,9 +864,9 @@ export function deriveThreadSubagentsOverview(input: {
     readonly projected: Subagent | null;
     readonly workflowGroup?: SubagentWorkflowGroup | null;
     readonly launcherId?: NodeId | null;
-    readonly linkedEnvironmentId?: EnvironmentId | null;
+    readonly linkedEnvironment?: LinkedEnvironmentName | null;
   }): OverviewTreeNode => {
-    const { childThreadId, projected, linkedEnvironmentId = null } = params;
+    const { childThreadId, projected, linkedEnvironment = null } = params;
     const remoteChild = projected?.remoteChild;
     if (childThreadId !== null) visited.add(childThreadId);
     const childShell = childThreadId === null ? null : (shellsById.get(childThreadId) ?? null);
@@ -920,7 +922,7 @@ export function deriveThreadSubagentsOverview(input: {
               parentThreadId: shellParentId,
               childThreadId: nestedShell.id,
               projected: null,
-              linkedEnvironmentId: remoteChild?.environmentId ?? linkedEnvironmentId,
+              linkedEnvironment: remoteChild ?? linkedEnvironment,
             }),
           );
         }
@@ -934,7 +936,7 @@ export function deriveThreadSubagentsOverview(input: {
         depth: params.depth,
         parentThreadId: params.parentThreadId,
         childThreadId,
-        linkedEnvironmentId,
+        linkedEnvironment,
         subagent: reconciled,
         rawSubagent: projected,
         childShell,

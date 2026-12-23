@@ -47,7 +47,7 @@ import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "..
 import {
   environmentThreadDetails,
   environmentThreadShells,
-  subagentOverviewShells,
+  subagentOverviewShellsAtom,
   threadFamilies,
 } from "../../state/threads";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
@@ -319,8 +319,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   );
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
-  useAtomMount(subagentOverviewShells.mountLinkedFamiliesAtom(target));
-  const descendantShells = useAtomValue(subagentOverviewShells.shellsAtom(target));
+  const descendantShells = useAtomValue(subagentOverviewShellsAtom(target));
   const parentShell = useQuietThreadShell(target)?.source ?? null;
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
   const allProjects = useProjects();
@@ -584,7 +583,12 @@ function AgentRow(props: {
   readonly trunkLines?: ReadonlyArray<TrunkLine>;
   readonly tree: AgentTreeContext;
 }) {
-  if (props.row.stopTarget !== null) {
+  const { linkedEnvironment, stopTarget } = props.row;
+  // Without a connection of its own to the linked environment, this app can only read there.
+  const canReach =
+    linkedEnvironment === null ||
+    props.tree.reach.ownConnection(linkedEnvironment.environmentId)?.connected === true;
+  if (stopTarget !== null && canReach) {
     return <StoppableAgentRow key={props.row.key} {...props} />;
   }
   return <AgentRowBody {...props} stop={null} />;
@@ -600,7 +604,7 @@ function StoppableAgentRow(props: {
 }) {
   const { row, tree } = props;
   const stop = useSubagentStop({
-    environmentId: row.linkedEnvironmentId ?? tree.environmentId,
+    environmentId: row.linkedEnvironment?.environmentId ?? tree.environmentId,
     subagent: row.rawSubagent ?? row.subagent,
     childThreadId: row.childThreadId,
     childShell: row.childShell,
@@ -620,7 +624,10 @@ function AgentRowBody(props: {
   readonly stop: TreeRowStop | null;
 }) {
   const { row, tree } = props;
-  const environmentId = row.linkedEnvironmentId ?? tree.environmentId;
+  const linkedChild =
+    row.linkedEnvironment === null || row.childThreadId === null
+      ? undefined
+      : { ...row.linkedEnvironment, threadId: row.childThreadId };
   const gt = useGT();
   const messages = useMessages();
   const displaySubagent =
@@ -640,17 +647,16 @@ function AgentRowBody(props: {
       : null);
   if (displaySubagent === null) return null;
 
-  const target: SubagentThreadTarget | null =
-    row.subagent !== null
-      ? subagentThreadTarget(
-          row.subagent,
-          tree.environmentId,
-          tree.reach.ownConnection,
-          tree.reach.isLinked,
-        )
-      : row.childThreadId !== null
-        ? { environmentId, threadId: row.childThreadId }
-        : null;
+  const opened =
+    linkedChild !== undefined
+      ? { childThreadId: null, remoteChild: linkedChild }
+      : (row.subagent ?? { childThreadId: row.childThreadId });
+  const target = subagentThreadTarget(
+    opened,
+    tree.environmentId,
+    tree.reach.ownConnection,
+    tree.reach.isLinked,
+  );
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, messages);
 
   return (
@@ -682,19 +688,18 @@ function AgentRowBody(props: {
           ) : null}
           <MetaSeparator />
           <SubagentMetadataSegments
-            environmentId={environmentId}
-            subagent={displaySubagent}
-            // The hoisted lookups hold only the sheet's own environment.
-            {...(row.linkedEnvironmentId === null
-              ? {
-                  hoisted: {
-                    providerLookup: tree.providerLookup,
-                    parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
-                    childShell: row.childShell,
-                    projectsById: tree.projectsById,
-                  },
-                }
-              : {})}
+            environmentId={tree.environmentId}
+            subagent={
+              linkedChild === undefined
+                ? displaySubagent
+                : { ...displaySubagent, remoteChild: linkedChild }
+            }
+            hoisted={{
+              providerLookup: tree.providerLookup,
+              parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
+              childShell: row.childShell,
+              projectsById: tree.projectsById,
+            }}
           />
         </>
       }

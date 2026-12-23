@@ -1,7 +1,10 @@
 import {
+  type ExecutionEnvironmentCapabilities,
   OrchestrationV2GetTurnItemResult,
+  OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
+  PEER_LINK_THREAD_FAMILY_ROUTE,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
@@ -57,6 +60,10 @@ export class PeerThreadRelay extends Context.Service<
     readonly item: (
       input: PeerLinkThreadItemInput,
     ) => Effect.Effect<OrchestrationV2GetTurnItemResult, PeerLinkThreadReadError>;
+    /** The thread and its subagents at every depth, as the owner lists them now. */
+    readonly family: (
+      input: PeerLinkThreadInput,
+    ) => Effect.Effect<OrchestrationV2ThreadFamily, PeerLinkThreadReadError>;
   }
 >()("t3/peer/PeerThreadRelay") {}
 
@@ -67,6 +74,7 @@ const decodeHistoryPage = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
 const decodeItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const decodeFamily = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2ThreadFamily));
 const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
 const unreachable = (label: string, cause?: unknown) =>
@@ -133,6 +141,7 @@ const make = Effect.gen(function* () {
     input: PeerLinkThreadInput,
     route: string,
     params: Record<string, string>,
+    capability: keyof ExecutionEnvironmentCapabilities = "linkThreadStream",
   ): Effect.fn.Return<
     {
       readonly label: string;
@@ -172,7 +181,7 @@ const make = Effect.gen(function* () {
     const resolved = yield* links
       .resolve(input.environmentId)
       .pipe(Effect.mapError((error) => fromLinkError(error, label)));
-    if (resolved.capabilities.linkThreadStream !== true) {
+    if (resolved.capabilities[capability] !== true) {
       return yield* fromStatus(404, undefined, label);
     }
     const timeout = PeerLinks.probeTimeout(resolved.url);
@@ -284,6 +293,12 @@ const make = Effect.gen(function* () {
     ),
     item: Effect.fn("PeerThreadRelay.item")((input) =>
       readJson(open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }), decodeItem),
+    ),
+    family: Effect.fn("PeerThreadRelay.family")((input) =>
+      readJson(
+        open(input, PEER_LINK_THREAD_FAMILY_ROUTE, {}, "linkThreadFamily"),
+        decodeFamily,
+      ).pipe(Effect.map((family) => ({ ...family, compactShell: true, idTable: true }))),
     ),
   });
 });

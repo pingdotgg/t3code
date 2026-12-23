@@ -126,9 +126,10 @@ interface PanelCtxValue {
   readonly openPhases: ReadonlyMap<string, ReadonlyMap<number, boolean>>;
   readonly setWorkflowExpanded: (rowKey: string, expanded: boolean) => void;
   readonly setPhaseOpen: (rowKey: string, phaseIndex: number, open: boolean) => void;
+  readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
-  readonly openSideThread: (childRef: ScopedThreadRef, intent: SideThreadOpenIntent) => void;
-  readonly openInMain: (childRef: ScopedThreadRef) => void;
+  readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
+  readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (
     stopKey: string,
     environmentId: EnvironmentId,
@@ -463,22 +464,47 @@ function RemoteSubagentRow(props: {
   );
 }
 
+/** A linked environment's own subagent, which opens the way the remote row above it does. */
+function LinkedSubagentRowItem(props: {
+  readonly row: ThreadSubagentOverviewRow;
+  readonly linkedEnvironment: NonNullable<ThreadSubagentOverviewRow["linkedEnvironment"]>;
+}) {
+  const ctx = use(PanelCtx)!;
+  const { row, linkedEnvironment } = props;
+  const { environmentId } = linkedEnvironment;
+  const connected = useEnvironmentConnected(environmentId);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const child =
+    row.childThreadId === null ? undefined : { ...linkedEnvironment, threadId: row.childThreadId };
+  const opener = useLinkedThreadOpener(ctx.threadRef, child, row.childShell?.title ?? null);
+  return (
+    <SubagentRowItem
+      row={row}
+      linked={{ environmentId, opener, canOperate: connected && canOperate }}
+    />
+  );
+}
+
 function SubagentRowItem(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly depthOverride?: number;
+  readonly linked?: {
+    readonly environmentId: EnvironmentId;
+    readonly opener: ReturnType<typeof useLinkedThreadOpener>;
+    readonly canOperate: boolean;
+  };
 }) {
   const ctx = use(PanelCtx)!;
   const gt = useGT();
   const m = useMessages();
   const trigger = useSideThreadTrigger();
-  const { row } = props;
+  const { row, linked } = props;
   const { subagent, rawSubagent, childShell, childThreadId, workflowGroup, status, active } = row;
   const depth = props.depthOverride ?? row.depth;
   const workflowExpanded =
     ctx.expandedWorkflows.get(row.key) ?? (workflowGroup !== null && row.subtreeActive);
   const phaseOpen = ctx.openPhases.get(row.key);
-  const environmentId = row.linkedEnvironmentId ?? ctx.threadRef.environmentId;
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const environmentId = linked?.environmentId ?? ctx.threadRef.environmentId;
 
   if (subagent?.remoteChild !== undefined) {
     return (
@@ -500,10 +526,10 @@ function SubagentRowItem(props: {
   const provider =
     providerInstanceId === undefined
       ? undefined
-      : row.linkedEnvironmentId === null
+      : linked === undefined
         ? ctx.providersByInstanceId.get(providerInstanceId)
         : ctx.providersByEnvironment
-            .get(row.linkedEnvironmentId)
+            .get(linked.environmentId)
             ?.find((entry) => entry.instanceId === providerInstanceId);
   const driver = provider?.driver ?? subagent?.driver;
   const childProject =
@@ -548,7 +574,7 @@ function SubagentRowItem(props: {
     childThreadId,
     childThread: childShell,
     active,
-    canOperate,
+    canOperate: linked?.canOperate ?? ctx.canOperate,
     canOperateWorkflow: ctx.canOperateWorkflow,
   });
   const stopKey =
@@ -556,13 +582,7 @@ function SubagentRowItem(props: {
       ? stopTarget.input.subagentId
       : (childThreadId ?? subagent?.id ?? row.key);
   const openTrigger = (id: ThreadId | null) =>
-    id !== null
-      ? trigger(
-          (intent) => ctx.openSideThread(scopeThreadRef(environmentId, id), intent),
-          // The right panel only shows threads of its own environment.
-          { panel: row.linkedEnvironmentId === null },
-        )
-      : null;
+    id !== null ? trigger((intent) => ctx.openSideThread(id, intent)) : null;
   const openDot = (id: ThreadId | null) =>
     id !== null && ctx.openSurfaceIds.has(`thread:${id}`) ? (
       <span className="size-1.5 shrink-0 rounded-full bg-primary/70" />
@@ -726,7 +746,13 @@ function SubagentRowItem(props: {
           ) : null
         }
         updatedAt={!active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null}
-        triggerProps={openTrigger(childThreadId)}
+        triggerProps={
+          linked === undefined
+            ? openTrigger(childThreadId)
+            : linked.opener === null
+              ? null
+              : trigger(linked.opener.open, { panel: linked.opener.mode === "linked" })
+        }
         tooltip={
           subagent && providerInstanceId ? (
             <ThreadHoverCardPopup side="left">
@@ -809,7 +835,9 @@ function SubagentRowItem(props: {
               {childThreadId !== null ? (
                 <RowActionButton
                   label={gt`Open in main view`}
-                  onClick={() => ctx.openInMain(scopeThreadRef(environmentId, childThreadId))}
+                  onClick={() =>
+                    linked?.opener ? linked.opener.open("main") : ctx.openInMain(childThreadId)
+                  }
                 >
                   <ArrowUpRightIcon aria-hidden className="size-3.5" />
                 </RowActionButton>
@@ -893,6 +921,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
@@ -945,11 +974,11 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   for (const provider of providers ?? []) {
     providersByInstanceId.set(provider.instanceId, provider);
   }
-  const openInMain = (childRef: ScopedThreadRef) => {
-    if (childRef.threadId === threadId) return;
+  const openInMain = (targetThreadId: ThreadId) => {
+    if (targetThreadId === threadId) return;
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(childRef),
+      params: buildThreadRouteParams(scopeThreadRef(environmentId, targetThreadId)),
     });
   };
   const stopTarget = async (
@@ -1039,10 +1068,11 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             setOpenPhases((current) =>
               new Map(current).set(rowKey, new Map(current.get(rowKey)).set(phaseIndex, open)),
             ),
+          canOperate,
           canOperateWorkflow,
-          openSideThread: (childRef, intent) => {
+          openSideThread: (targetThreadId, intent) => {
             const target = openSideThread({
-              threadRef: childRef,
+              threadRef: scopeThreadRef(environmentId, targetThreadId),
               panelRef: threadRef,
               intent,
               navigate: (ref) =>
@@ -1051,7 +1081,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                   params: buildThreadRouteParams(ref),
                 }),
             });
-            if (target === "panel") focusOpenedPanelThread(threadRef, childRef.threadId);
+            if (target === "panel") focusOpenedPanelThread(threadRef, targetThreadId);
           },
           openInMain,
           stopTarget: (stopKey, targetEnvironmentId, target) =>
@@ -1076,7 +1106,13 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 scrollElement={scrollElement}
                 data={overview.rows}
                 keyExtractor={(row) => row.key}
-                renderItem={({ item: row }) => <SubagentRowItem row={row} />}
+                renderItem={({ item: row }) =>
+                  row.linkedEnvironment === null ? (
+                    <SubagentRowItem row={row} />
+                  ) : (
+                    <LinkedSubagentRowItem row={row} linkedEnvironment={row.linkedEnvironment} />
+                  )
+                }
                 estimatedItemSize={48}
                 drawDistance={480}
               />

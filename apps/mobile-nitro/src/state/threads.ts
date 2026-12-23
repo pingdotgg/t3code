@@ -14,7 +14,7 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
-  createSubagentOverviewShellAtoms,
+  createSubagentOverviewShellsAtom,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
@@ -248,10 +248,12 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   snapshotAtom: threadEnvironment.snapshotAtom,
 });
 
-export const subagentOverviewShells = createSubagentOverviewShellAtoms({
+export const subagentOverviewShellsAtom = createSubagentOverviewShellsAtom(connectionAtomRuntime, {
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
   descendantSubagentsAtom: environmentThreadShells.descendantSubagentsAtom,
-  mountFamilyAtom: threadFamilies.mountAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  shellStateAtom: environmentShell.stateValueAtom,
+  threadFamilyAtom: threadFamilies.familyAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
