@@ -2074,14 +2074,6 @@ export const makeClaudeQueryRunner = (
           child.once("exit", releaseRoot);
           child.once("error", releaseRoot);
         }
-        child.once("exit", () => {
-          if (descendants) {
-            // Stop polling the dead CLI's pid immediately, but give MCP helpers time to exit.
-            descendants.retire();
-            const stop = descendants.stop;
-            runFork(startedStdio ? Effect.delay(stop, "2 seconds") : stop);
-          }
-        });
         if (stdio) {
           child.once("error", stdio.close);
         }

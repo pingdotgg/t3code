@@ -555,7 +555,7 @@ export const make = Effect.gen(function* () {
     });
 
   return DesktopAppSettings.of({
-    get: SynchronizedRef.get(settingsRef).pipe(
+    get: get.pipe(
       Effect.map((settings) =>
         environment.privateClient ? { ...settings, localEnvironmentEnabled: false } : settings,
       ),
