@@ -1,4 +1,4 @@
-import { defaultRemoteScheme, readHostedPairingRequest } from "@t3tools/shared/remote";
+import { defaultsToPlainHttp, readHostedPairingRequest } from "@t3tools/shared/remote";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -34,9 +34,9 @@ export function buildPairingUrl(host: string, code: string): string {
   if (!h) return "";
   if (!c) return h;
   try {
-    const url = new URL(
-      h.includes("://") ? h : `${isIpLiteral(h) ? "http" : defaultRemoteScheme(h)}://${h}`,
-    );
+    const hasScheme = h.includes("://");
+    const url = new URL(hasScheme ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
+    if (!hasScheme && defaultsToPlainHttp(url)) url.protocol = "http:";
     // The code goes to the address shown, so a query cannot name another destination.
     url.search = "";
     url.hash = new URLSearchParams([["token", c]]).toString();

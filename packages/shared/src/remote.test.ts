@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPairingAppLink,
-  defaultRemoteScheme,
+  defaultsToPlainHttp,
   readPairingAppLink,
   resolveRemotePairingTarget,
 } from "./remote.ts";
@@ -100,7 +100,7 @@ describe("remote", () => {
     ["backend.example.com:3773", "https"],
     ["10.0.0.10@backend.example.com:3773", "https"],
   ])("defaults %s to %s", (address, scheme) => {
-    expect(defaultRemoteScheme(address)).toBe(scheme);
+    expect(defaultsToPlainHttp(new URL(`https://${address}`)) ? "http" : "https").toBe(scheme);
   });
 
   it("round-trips pairing urls through app links on every channel scheme", () => {

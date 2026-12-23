@@ -1,8 +1,10 @@
-export const normalizeHostname = (host: string): string =>
-  host
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "")
-    .replace(/\.+$/u, "");
+export const normalizeHostname = (host: string): string => {
+  const name = host.toLowerCase().replace(/^\[|\]$/g, "");
+  // Not `/\.+$/`, which is quadratic on a long run of dots inside a pasted host.
+  let end = name.length;
+  while (name[end - 1] === ".") end -= 1;
+  return name.slice(0, end);
+};
 
 const parseIpv4Address = (host: string): readonly number[] | null => {
   const parts = normalizeHostname(host).split(".").map(Number);

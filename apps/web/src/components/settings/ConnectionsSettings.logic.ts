@@ -6,7 +6,7 @@ import { mSource, msg, plural, part as gtPart } from "gt-react";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import {
-  defaultRemoteScheme,
+  defaultsToPlainHttp,
   getPairingTokenFromUrl,
   setPairingTokenOnUrl,
 } from "@t3tools/shared/remote";
@@ -262,11 +262,8 @@ export function parsePairingUrlFields(
   if (!trimmed) return null;
 
   try {
-    const urlLikeInput =
-      /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//")
-        ? trimmed
-        : `${defaultRemoteScheme(trimmed)}://${trimmed}`;
-    const url = new URL(urlLikeInput, window.location.origin);
+    const hasScheme = /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//");
+    const url = new URL(hasScheme ? trimmed : `https://${trimmed}`, window.location.origin);
     const hostedPairingRequest = readHostedPairingRequest(url);
     if (hostedPairingRequest) {
       return {
@@ -277,6 +274,7 @@ export function parsePairingUrlFields(
 
     const pairingCode = getPairingTokenFromUrl(url);
     if (!pairingCode) return null;
+    if (!hasScheme && defaultsToPlainHttp(url)) url.protocol = "http:";
     return {
       host: url.origin,
       pairingCode,

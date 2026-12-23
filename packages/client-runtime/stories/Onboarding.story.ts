@@ -55,6 +55,18 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
     },
   );
 
+  it.effect("[#27862] finds the scheme of a bare LAN address before sending the code", () => {
+    const plain = Story.Host.define("env-lan-plain", { httpBaseUrl: "http://10.0.0.10:3773" });
+    const tls = Story.Host.define("env-lan-tls", { httpBaseUrl: "https://10.0.0.11:8443" });
+
+    return Story.make({ name: "pairing-bare-lan-address", hosts: [plain, tls] })(
+      Story.Client.pair(plain, { host: "10.0.0.10:3773" }),
+      Story.Client.awaitConnected(plain, { minGeneration: 1 }),
+      Story.Client.pair(tls, { host: "10.0.0.11:8443" }),
+      Story.Client.awaitConnected(tls, { minGeneration: 1 }),
+    );
+  });
+
   it.effect(
     "blocks pairing for protocol-incompatible, hijacked, or 401-rejected hosts while allowing self-updatable outdated hosts",
     () => {

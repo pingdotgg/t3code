@@ -5,7 +5,10 @@ import type {
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
-import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import {
+  resolveRemotePairingTarget,
+  type ResolvedRemotePairingTarget,
+} from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -28,6 +31,7 @@ import {
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -147,14 +151,44 @@ function differentMachineError(label: string) {
   });
 }
 
+/**
+ * An address typed without a scheme cannot say whether its server speaks TLS, so one that does not
+ * answer as an environment over HTTP is asked again over HTTPS before the pairing code is sent.
+ * Never the other way round: that would let a blocked TLS connection expose the code.
+ */
+const reachPairingTarget = Effect.fn("clientRuntime.connection.onboarding.reachPairingTarget")(
+  function* (target: ResolvedRemotePairingTarget) {
+    const reach = (candidate: ResolvedRemotePairingTarget) =>
+      fetchRemoteEnvironmentDescriptor({ httpBaseUrl: candidate.httpBaseUrl }).pipe(
+        Effect.map((descriptor) => ({ descriptor, target: candidate })),
+      );
+    if (!target.httpBaseUrl.startsWith("http:")) return yield* reach(target);
+    const overTls = (error: RemoteEnvironmentRequestError) =>
+      reach({
+        ...target,
+        httpBaseUrl: target.httpBaseUrl.replace(/^http:/, "https:"),
+        wsBaseUrl: target.wsBaseUrl.replace(/^ws:/, "wss:"),
+      }).pipe(Effect.mapError(() => error));
+    return yield* reach(target).pipe(
+      // A timeout is left out: the host is unreachable, and asking again doubles the wait.
+      Effect.catchTags({
+        RemoteEnvironmentAuthFetchError: overTls,
+        RemoteEnvironmentAuthInvalidJsonError: overTls,
+        RemoteEnvironmentAuthUndeclaredStatusError: overTls,
+      }),
+    );
+  },
+);
+
 const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
 )(function* (input: PairingConnectionInput) {
-  const target = yield* resolvePairingTarget(input);
   const presentation = yield* ClientCapabilities.ClientPresentation;
-  const descriptor = yield* fetchRemoteEnvironmentDescriptor({
-    httpBaseUrl: target.httpBaseUrl,
-  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  const { descriptor, target } = yield* resolvePairingTarget(input).pipe(
+    Effect.flatMap((resolved) =>
+      reachPairingTarget(resolved).pipe(Effect.mapError(mapRemoteEnvironmentError)),
+    ),
+  );
   // Checked before redeeming the one-time code, so a wrong link is not spent.
   if (
     input.expectedEnvironmentId !== undefined &&

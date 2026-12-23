@@ -78,15 +78,14 @@ const hasSupportedRemoteBackendProtocol = (url: URL): boolean =>
   SUPPORTED_REMOTE_BACKEND_PROTOCOLS.has(url.protocol);
 
 /**
- * The scheme for an address typed without one. A server reached directly on a private network serves
- * plain HTTP on its own port; public hosts, MagicDNS names (`tailscale serve`) and addresses on the
- * default port sit behind TLS.
+ * Whether an address typed without a scheme, parsed as `https:`, defaults to plain HTTP instead. A
+ * server reached directly on a private network serves HTTP on its own port; public hosts, MagicDNS
+ * names (`tailscale serve`) and addresses on the default port sit behind TLS.
  */
-export const defaultRemoteScheme = (address: string): "http" | "https" => {
-  const url = parseUrl(`https://${address}`);
-  if (!url || url.port === "" || url.hostname.endsWith(".ts.net")) return "https";
-  return isPrivateNetworkHost(url.hostname) || url.hostname.endsWith(".lan") ? "http" : "https";
-};
+export const defaultsToPlainHttp = (url: URL): boolean =>
+  url.port !== "" &&
+  !url.hostname.endsWith(".ts.net") &&
+  (isPrivateNetworkHost(url.hostname) || url.hostname.endsWith(".lan"));
 
 const normalizeRemoteBaseUrl = (
   rawValue: string,
@@ -98,9 +97,8 @@ const normalizeRemoteBaseUrl = (
   }
 
   const withoutLeadingSlashes = trimmed.replace(/^\/+/, "");
-  const normalizedInput = /^[a-zA-Z][a-zA-Z\d+-]*:\/\//.test(withoutLeadingSlashes)
-    ? withoutLeadingSlashes
-    : `${defaultRemoteScheme(withoutLeadingSlashes)}://${withoutLeadingSlashes}`;
+  const hasScheme = /^[a-zA-Z][a-zA-Z\d+-]*:\/\//.test(withoutLeadingSlashes);
+  const normalizedInput = hasScheme ? withoutLeadingSlashes : `https://${withoutLeadingSlashes}`;
   let url: URL;
   try {
     url = new URL(normalizedInput);
@@ -113,6 +111,7 @@ const normalizeRemoteBaseUrl = (
       protocol: url.protocol,
     });
   }
+  if (!hasScheme && defaultsToPlainHttp(url)) url.protocol = "http:";
   url.pathname = "/";
   url.search = "";
   url.hash = "";
