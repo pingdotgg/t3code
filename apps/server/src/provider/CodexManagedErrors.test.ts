@@ -150,3 +150,13 @@ it("recognizes Codex rejecting an audio data URL as too long", () => {
     }),
   );
 });
+
+it("recognizes a model whose backend rejects the audio that Codex says it supports", () => {
+  assert.isTrue(
+    isCodexRejectedAudioInput({
+      code: "other",
+      message:
+        '{"error":{"code":"invalid_value","message":"Audio input is not supported by this model.","param":"input","type":"invalid_request_error"}}',
+    }),
+  );
+});
