@@ -17800,8 +17800,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
-  // A finished delegate otherwise keeps its provider process until the idle timeout. Callers hold
-  // the parent lock; the child lock orders this after any follow-up that started a run meanwhile.
+  // A finished delegate otherwise keeps its provider process until the idle timeout. Callers fork
+  // this: they hold the parent lock, which the parent's wake needs, and it can inspect the child's
+  // processes. The child lock orders it after any follow-up that started a run meanwhile.
+  const delegateReleases = yield* FiberSet.make();
   const releaseFinishedDelegateSessions = Effect.fn("Orchestrator.releaseFinishedDelegateSessions")(
     function* (childThreadId: ThreadId, resultRunId: RunId, taskId: NodeId) {
       yield* threadDispatch.withLock(
@@ -18246,12 +18248,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       ];
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
-      // The parent's wake does not wait for the release, which can inspect the child's processes.
-      yield* (
-        completionPlan.offer && completionPlan.parentRun !== undefined
-          ? offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id)
-          : Effect.void
-      ).pipe(Effect.ensuring(releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id)));
+      yield* FiberSet.run(
+        delegateReleases,
+        releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id),
+      );
+
+      if (completionPlan.offer && completionPlan.parentRun !== undefined) {
+        yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
+      }
     },
   );
 
