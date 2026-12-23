@@ -716,7 +716,6 @@ function useSidebarThreads(input: {
           ],
     settledVisibleCount,
     settledCount,
-    listedSettledThreads: shelves.listedSettledThreads,
     olderSettledShelf,
     olderSettledFailed,
     hiddenSettledCount,
@@ -1180,6 +1179,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
+  const unsettlingThreadKeysRef = useRef(new Set<string>());
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
@@ -1481,7 +1481,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     searchableThreads,
     settledVisibleCount,
     settledCount,
-    listedSettledThreads,
     olderSettledShelf,
     olderSettledFailed,
     hiddenSettledCount,
@@ -1964,6 +1963,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const threadKey = scopedThreadKey(threadRef);
       if (settlingThreadKeysRef.current.has(threadKey)) return;
       settlingThreadKeysRef.current.add(threadKey);
+      unsettlingThreadKeysRef.current.delete(threadKey);
       const navigateAfterSettle = planForwardNavigation(threadKey, opts.coSettlingKeys);
       if (navigateAfterSettle) departRouteThread(threadKey);
       const result = await settleThread(threadRef);
@@ -2017,7 +2017,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const attemptUnsettle = (threadRef: ScopedThreadRef) => {
     void (async () => {
+      const threadKey = scopedThreadKey(threadRef);
+      unsettlingThreadKeysRef.current.add(threadKey);
       const result = await unsettleThread(threadRef);
+      unsettlingThreadKeysRef.current.delete(threadKey);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
@@ -2037,12 +2040,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     const matches = isSearchingThreads ? new Set(searchResultKeys) : null;
-    const candidates = isSearchingThreads ? settledThreads : listedSettledThreads;
-    const thread = candidates.find(
-      (candidate) =>
-        (matches === null || matches.has(threadShellKey(candidate))) &&
-        threadTriagePermitted(candidate.environmentId),
-    );
+    // A second press can arrive before the list drops the thread the first one restored.
+    const thread = settledThreads.find((candidate) => {
+      const threadKey = threadShellKey(candidate);
+      return (
+        !unsettlingThreadKeysRef.current.has(threadKey) &&
+        (matches === null || matches.has(threadKey)) &&
+        serverConfigs.has(candidate.environmentId) &&
+        threadTriagePermitted(candidate.environmentId)
+      );
+    });
     if (!thread) return false;
     event.preventDefault();
     event.stopPropagation();
