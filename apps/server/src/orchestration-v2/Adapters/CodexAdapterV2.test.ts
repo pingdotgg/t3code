@@ -1191,6 +1191,7 @@ describe("CodexAdapterV2 process exit", () => {
   it.effect("counts the app-server as a running agent until its session closes", () => {
     let runningAgents = 0;
     const factoryLayer = CodexAdapterV2.layerAppServerClientFactory.pipe(
+      Layer.provide(FileSystem.layerNoop({})),
       Layer.provide(
         Layer.mock(PortScanner.PortDiscovery)({
           trackAgent: () => {
@@ -1258,6 +1259,7 @@ describe("CodexAdapterV2 process exit", () => {
       stop: (unit) => Effect.sync(() => void stoppedUnits.push(unit)),
     };
     const factoryLayer = CodexAdapterV2.layerAppServerClientFactory.pipe(
+      Layer.provide(FileSystem.layerNoop({})),
       Layer.provide(Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => {} })),
       Layer.provide(
         Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
