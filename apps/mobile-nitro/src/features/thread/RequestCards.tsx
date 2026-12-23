@@ -176,8 +176,8 @@ export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly approval: ThreadPendingApproval;
   readonly canOperate: boolean;
-  /** In a height-capped parent, the text scrolls as one and the answers stay below it. */
-  readonly bodyScrolls?: boolean;
+  /** In a height-capped parent, the text scrolls and the answers stay below it in one row. */
+  readonly heightCapped?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -206,13 +206,21 @@ export function PendingApprovalCard(props: {
   const detailText = (parts: ReadonlyArray<{ readonly text: string }>) =>
     parts.map((part) => part.text).join("");
   // Cut text keeps its own short boxes, so the notice between them isn't thousands of lines down.
-  const DetailText = props.bodyScrolls && !detail?.hiddenLength ? ApprovalText : ApprovalTextScroll;
+  const DetailText =
+    props.heightCapped && !detail?.hiddenLength ? ApprovalText : ApprovalTextScroll;
+  const warningText = warning ? (
+    <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
+      {warning}
+    </Text>
+  ) : null;
   const body = (
     <>
       <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>
       <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
         {pushHooks ? m(PUSH_HOOKS_APPROVAL_QUESTION) : (approval.appName ?? approval.requestKind)}
       </Text>
+      {/* Its answer is in the menu, so a long command must not push the warning out of view. */}
+      {props.heightCapped ? warningText : null}
       {pushHooks ? (
         <View layout={{ gap: 6 }}>
           {pushHooksApprovalRows(pushHooks, m).map((row) => (
@@ -263,16 +271,12 @@ export function PendingApprovalCard(props: {
           {m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
-      {warning ? (
-        <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
-          {warning}
-        </Text>
-      ) : null}
+      {props.heightCapped ? null : warningText}
     </>
   );
   return (
-    <Card shrinks={props.bodyScrolls === true}>
-      {props.bodyScrolls ? (
+    <Card shrinks={props.heightCapped === true}>
+      {props.heightCapped ? (
         <ScrollView
           contentInsetAdjustmentBehavior="never"
           isNestedScrollingEnabled
@@ -283,36 +287,59 @@ export function PendingApprovalCard(props: {
       ) : (
         body
       )}
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        {offered.filter(isPrimaryApprovalOption).map((option) => (
-          <View key={option.decision} layout={{ flex: 1 }}>
+      {props.heightCapped ? (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {offered.filter(isPrimaryApprovalOption).map((option) => (
+            <View key={option.decision} layout={{ flex: 1 }}>
+              <Button
+                label={option.label}
+                tone={option.decision === "accept" ? "primary" : "danger"}
+                disabled={!canRespond || responding || !props.canOperate}
+                onPress={() =>
+                  void respondToApproval(props.threadRef, approval.requestId, option.decision)
+                }
+                fullWidth
+              />
+            </View>
+          ))}
+          {more.length > 0 ? (
+            <EllipsisMenu
+              accessibilityTitle={m(msg("More approval options"))}
+              items={more.map((option) => ({
+                id: option.decision,
+                title: option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label,
+              }))}
+              onSelect={(id) => {
+                const option = more.find(({ decision }) => decision === id);
+                if (option)
+                  void respondToApproval(props.threadRef, approval.requestId, option.decision);
+              }}
+              disabled={!canRespond || responding || !props.canOperate}
+            />
+          ) : null}
+        </View>
+      ) : (
+        <View layout={{ gap: 8 }}>
+          {offered.map((option) => (
             <Button
-              label={option.label}
-              tone={option.decision === "accept" ? "primary" : "danger"}
+              key={option.decision}
+              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
+              tone={
+                option.decision === "accept"
+                  ? "primary"
+                  : option.decision === "decline"
+                    ? "danger"
+                    : "secondary"
+              }
               disabled={!canRespond || responding || !props.canOperate}
               onPress={() =>
                 void respondToApproval(props.threadRef, approval.requestId, option.decision)
               }
               fullWidth
             />
-          </View>
-        ))}
-        {more.length > 0 ? (
-          <EllipsisMenu
-            accessibilityTitle={m(msg("More approval options"))}
-            items={more.map((option) => ({
-              id: option.decision,
-              title: option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label,
-            }))}
-            onSelect={(id) => {
-              const option = more.find(({ decision }) => decision === id);
-              if (option)
-                void respondToApproval(props.threadRef, approval.requestId, option.decision);
-            }}
-            disabled={!canRespond || responding || !props.canOperate}
-          />
-        ) : null}
-      </View>
+          ))}
+        </View>
+      )}
       {props.canOperate ? null : (
         <Text fontSize={12} color={theme.muted}>
           {m(msg("This connection cannot respond to approvals."))}

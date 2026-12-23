@@ -31,8 +31,8 @@ export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
   readonly respondingApprovalId: RuntimeRequestId | null;
-  /** In a height-capped parent, the text scrolls as one and the answers stay below it. */
-  readonly bodyScrolls?: boolean;
+  /** In a height-capped parent, the text scrolls and the answers stay below it in one row. */
+  readonly heightCapped?: boolean;
   readonly onRespond: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
@@ -64,7 +64,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
   // Cut text keeps its own short boxes, so the notice between them isn't thousands of lines down.
   const DetailText =
-    props.bodyScrolls && !detail?.hiddenLength ? ApprovalTextParts : ApprovalTextScroll;
+    props.heightCapped && !detail?.hiddenLength ? ApprovalTextParts : ApprovalTextScroll;
+  const warningText = warning ? (
+    <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
+  ) : null;
   const body = (
     <>
       <Text className="font-t3-bold text-2xs tracking-[1.1px] text-foreground-secondary">
@@ -75,6 +78,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
           : (props.approval.appName ?? props.approval.requestKind)}
       </Text>
+      {/* Its answer is in the menu, so a long command must not push the warning out of view. */}
+      {props.heightCapped ? warningText : null}
       {pushHooks ? (
         <View className="gap-1.5">
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
@@ -136,14 +141,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </T>
         </Text>
       ) : null}
-      {warning ? (
-        <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
-      ) : null}
+      {props.heightCapped ? null : warningText}
     </>
   );
   return (
     <View className="shrink gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      {props.bodyScrolls ? (
+      {props.heightCapped ? (
         <ScrollView
           className="shrink grow-0"
           contentContainerClassName="gap-2.5"
@@ -156,39 +159,60 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ) : (
         body
       )}
-      <View className="flex-row items-center gap-2">
-        {offered.filter(isPrimaryApprovalOption).map((option) => (
-          <View key={option.decision} className="flex-1">
+      {props.heightCapped ? (
+        <View className="flex-row items-center gap-2">
+          {offered.filter(isPrimaryApprovalOption).map((option) => (
+            <View key={option.decision} className="flex-1">
+              <Button
+                label={option.label}
+                tone={option.decision === "accept" ? "primary" : "danger"}
+                disabled={disabled || !props.canOperateThread}
+                onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+                fullWidth
+              />
+            </View>
+          ))}
+          {more.length > 0 ? (
+            <Menu
+              actions={more.map((option) => ({
+                id: option.decision,
+                title: option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label,
+                attributes: { disabled: disabled || !props.canOperateThread },
+              }))}
+              onPressAction={({ nativeEvent }) => {
+                const option = more.find(({ decision }) => decision === nativeEvent.event);
+                if (option) void props.onRespond(props.approval.requestId, option.decision);
+              }}
+            >
+              <IconButton
+                icon="ellipsis"
+                variant="tonal"
+                accessibilityLabel={gt`More approval options`}
+                disabled={disabled || !props.canOperateThread}
+              />
+            </Menu>
+          ) : null}
+        </View>
+      ) : (
+        <View className="gap-2">
+          {offered.map((option) => (
             <Button
-              label={option.label}
-              tone={option.decision === "accept" ? "primary" : "danger"}
+              key={option.decision}
+              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
+              tone={
+                option.decision === "accept"
+                  ? "primary"
+                  : option.decision === "decline"
+                    ? "danger"
+                    : "secondary"
+              }
               disabled={disabled || !props.canOperateThread}
               onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
               fullWidth
             />
-          </View>
-        ))}
-        {more.length > 0 ? (
-          <Menu
-            actions={more.map((option) => ({
-              id: option.decision,
-              title: option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label,
-              attributes: { disabled: disabled || !props.canOperateThread },
-            }))}
-            onPressAction={({ nativeEvent }) => {
-              const option = more.find(({ decision }) => decision === nativeEvent.event);
-              if (option) void props.onRespond(props.approval.requestId, option.decision);
-            }}
-          >
-            <IconButton
-              icon="ellipsis"
-              variant="tonal"
-              accessibilityLabel={gt`More approval options`}
-              disabled={disabled || !props.canOperateThread}
-            />
-          </Menu>
-        ) : null}
-      </View>
+          ))}
+        </View>
+      )}
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">
           <T>This connection cannot respond to approvals.</T>

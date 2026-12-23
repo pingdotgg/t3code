@@ -33,7 +33,7 @@ function ChildApproval(props: { readonly entry: ChildThreadApproval }) {
         threadRef={entry.thread}
         approval={entry.approval}
         canOperate={canOperate}
-        bodyScrolls
+        heightCapped
       />
     </View>
   );
