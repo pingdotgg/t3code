@@ -1,8 +1,11 @@
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   CommandId,
+  GuestMessageId,
+  GuestShareId,
   MessageId,
   EventId,
   NodeId,
@@ -46,6 +49,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -2340,12 +2344,11 @@ it.effect("rejects thread.create for an existing id", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("records a new thread and delegates work without reading the parent's history", () =>
+const finishDelegatedTask = () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const eventSink = yield* EventSink.EventSinkV2;
-    const sql = yield* SqlClient.SqlClient;
     const parentThreadId = ThreadId.make("thread:long-parent");
     const now = yield* DateTime.now;
     yield* orchestrator.dispatch({
@@ -2518,6 +2521,79 @@ it.effect("records a new thread and delegates work without reading the parent's 
       ["completed", "claimed", "completed", "completed", [task.id]],
     );
 
+    return { task, parentRun, providerTurnId, statements, recordStatements };
+  });
+
+it.effect("locks the parent before a guest follow-up on a completed child", () =>
+  Effect.gen(function* () {
+    const { task, parentRun } = yield* finishDelegatedTask();
+    const parentThreadId = parentRun.threadId;
+    const childThreadId = task.childThreadId!;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const shareId = GuestShareId.make("share:child");
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.open",
+      commandId: CommandId.make("open-child"),
+      threadId: childThreadId,
+      shareId,
+      host: "env.t3.test",
+      mode: "full-access",
+      expiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.redeem",
+      commandId: CommandId.make("redeem-child"),
+      threadId: childThreadId,
+      shareId,
+      guestName: "Sam",
+    });
+
+    // Stand in for a parent Stop in flight. The guest must wait before taking the child lock.
+    const firstLock = yield* Deferred.make<ThreadId>();
+    const { withLock } = executor;
+    const observeLock: typeof withLock = (key, effect) =>
+      Deferred.succeed(firstLock, key).pipe(Effect.andThen(withLock(key, effect)));
+    const followUp = yield* withLock(
+      parentThreadId,
+      Effect.gen(function* () {
+        using _lock = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+        const guest = yield* orchestrator
+          .dispatch({
+            type: "thread.guest-message.submit",
+            commandId: CommandId.make("guest-follow-up"),
+            threadId: childThreadId,
+            shareId,
+            guestMessageId: GuestMessageId.make("guest-follow-up"),
+            text: "One more thing",
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const requested = yield* Effect.raceFirst(
+          Deferred.await(firstLock),
+          Fiber.join(guest).pipe(Effect.as(null)),
+        );
+        assert.equal(requested, parentThreadId);
+        return guest;
+      }),
+    );
+    yield* Fiber.join(followUp);
+    const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+    assert.deepEqual(
+      parent.subagents.filter((row) => row.id !== task.id).map((row) => row.childThreadId),
+      [childThreadId],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("records a new thread and delegates work without reading the parent's history", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const { task, parentRun, providerTurnId, statements, recordStatements } =
+      yield* finishDelegatedTask();
+    const parentThreadId = parentRun.threadId;
+    const childThreadId = task.childThreadId!;
     // A person's follow-up to the finished child binds a new task to the parent's running run.
     yield* orchestrator
       .dispatch({

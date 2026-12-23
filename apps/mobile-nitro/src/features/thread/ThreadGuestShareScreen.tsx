@@ -39,13 +39,14 @@ import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useDeadlinePassed } from "../../state/threadList.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { ChoiceRow, FieldRow } from "../settings/controls.tsx";
+import { FieldRow } from "../settings/controls.tsx";
 
 const PENDING_MESSAGES_NOTICE = msg(
   "Send or dismiss pending guest messages in the thread before creating a new link.",
@@ -113,6 +114,18 @@ export function ThreadGuestShareScreen() {
     "full-access": getGuestFullAccessHint(canCreateFullAccess, runtimeMode),
   };
   const [mode, setMode] = useState<GuestShareMode>("review");
+  const accessLabel = m(msg("Guest access"));
+  const modeLabel = m(GUEST_SHARE_MODE_LABEL[mode]);
+  const modeOptions = GUEST_SHARE_MODES.filter(
+    (option) => supportsOptions || option !== "full-access",
+  ).map((option) => ({
+    id: option,
+    group: "guest-access",
+    title: m(GUEST_SHARE_MODE_LABEL[option]),
+    subtitle: m(modeHints[option] ?? GUEST_SHARE_MODE_DESCRIPTION[option]),
+    on: mode === option,
+    disabled: modeHints[option] !== undefined,
+  }));
   const [duration, setDuration] = useState("24");
   const [unit, setUnit] = useState<GuestDurationUnit>("hours");
   const durationMinutes = guestDurationMinutes(duration, unit);
@@ -265,19 +278,28 @@ export function ThreadGuestShareScreen() {
               </Text>
             </View>
             {supportsModes ? (
-              <GroupedSection key="access" title={m(msg("Guest access"))} separated>
-                {GUEST_SHARE_MODES.filter(
-                  (option) => supportsOptions || option !== "full-access",
-                ).map((option) => (
-                  <ChoiceRow
-                    key={option}
-                    title={m(GUEST_SHARE_MODE_LABEL[option])}
-                    description={m(modeHints[option] ?? GUEST_SHARE_MODE_DESCRIPTION[option])}
-                    selected={mode === option}
-                    disabled={creating || modeHints[option] !== undefined}
-                    onPress={() => setMode(option)}
+              <GroupedSection
+                key="access"
+                title={accessLabel}
+                footer={m(modeHints[mode] ?? GUEST_SHARE_MODE_DESCRIPTION[mode])}
+              >
+                <View>
+                  <GroupedRow
+                    title={modeLabel}
+                    disabled={creating}
+                    accessory={<Icon name="chevron.down" size={16} color={theme.chevron} />}
                   />
-                ))}
+                  {creating ? null : (
+                    <MenuOverlay
+                      accessibilityTitle={`${accessLabel}, ${modeLabel}`}
+                      items={modeOptions}
+                      onSelect={(id) => {
+                        const option = modeOptions.find((item) => item.id === id);
+                        if (option && !option.disabled) setMode(option.id);
+                      }}
+                    />
+                  )}
+                </View>
               </GroupedSection>
             ) : (
               <Text fontSize={14} color={theme.secondary} numberOfLines={0}>

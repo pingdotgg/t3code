@@ -13,9 +13,11 @@ model.
   returns a credential to the caller requires `access:write` and every scope that credential
   carries: a pairing link, an MCP sign-in approval, a link code from a linked environment, and a
   guest link. Direct chat also requires `orchestration:operate`. Full access requires the same
-  grant as a full-access peer link. The orchestrator rechecks the link and thread mode under
-  the thread lock before starting a guest turn. Revocation is independent of the delegating
-  session's scopes. T3 Connect device admission follows [T3 Connect](./06_t3-connect.md).
+  grant as a full-access peer link. For Direct chat and Full access submissions, the orchestrator
+  rechecks the link and thread mode under the thread lock before starting a turn. With per-message
+  review, the owner can still send a pending message after the link expires.
+  Revocation is independent of the delegating session's scopes. T3 Connect device admission
+  follows [T3 Connect](./06_t3-connect.md).
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
   so withholding access or relay management from the default grant would not be a real boundary.

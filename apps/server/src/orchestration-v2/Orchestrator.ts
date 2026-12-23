@@ -9666,7 +9666,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
-    if (options?.directGuest && shouldQueue) {
+    // A failed launch without a first run leaves nothing to queue behind. Check after
+    // the workspace hold above, since preparation records the failure before releasing it.
+    if (
+      options?.directGuest &&
+      (shouldQueue ||
+        (projection.thread.worktreePath === null &&
+          (yield* worktreeSetupTracker.workspaceFailure(command.threadId)) !== null))
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -20190,10 +20197,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // place ahead of later messages to the same thread.
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
-    if (message?.type === "message.dispatch")
+    // Guest submissions may start a follow-up. The live grant is read under the child lock.
+    if (message?.type === "message.dispatch" || message?.type === "thread.guest-message.submit")
       return yield* messageIntake.withLock(
         message.threadId,
-        mayStartSubagentFollowup(message)
+        message.type === "thread.guest-message.submit" || mayStartSubagentFollowup(message)
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );

@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { GUEST_FAILURE } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -310,6 +311,38 @@ it.effect(
       });
       assert.equal(sent?.attachments[0]?.id, "guestimage");
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses a guest turn after worktree setup fails until a worktree is bound", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* openLink("full-access", "worktree-link");
+    const release = yield* tracker.holdWorkspace(threadId);
+    yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
+    yield* release;
+
+    assert.propertyVal(
+      yield* Effect.flip(submitGuest("wrong-checkout")),
+      "cause",
+      GUEST_FAILURE.directBusy,
+    );
+    const blocked = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(blocked.thread.guestShare?.messages, []);
+    assert.lengthOf(blocked.runs, 0);
+
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("bind-guest-worktree"),
+      threadId,
+      worktreePath: "/repo-worktrees/guest",
+    });
+    yield* submitGuest("bound-worktree");
+    const resumed = yield* projections.getThreadProjection(threadId);
+    assert.lengthOf(resumed.runs, 1);
+    assert.equal(resumed.runs[0]?.status, "starting");
+  }).pipe(Effect.provide(Layer.merge(layerTest, WorktreeSetupTracker.layer))),
 );
 
 it.effect("rechecks the current grant and runtime mode at submission under the thread lock", () =>
