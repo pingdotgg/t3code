@@ -17,6 +17,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
+  codexAppServerEnvironment,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
   codexSupportedRuntimeModes,
@@ -395,4 +396,17 @@ it("offers only the modes whose sandbox Codex's managed requirements allow", () 
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: null }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
+});
+
+it("keeps Codex's requests to T3's loopback MCP endpoint off an HTTP proxy", () => {
+  const environment = codexAppServerEnvironment({
+    HTTP_PROXY: "http://proxy.example:8080",
+    NO_PROXY: "intranet.example",
+  });
+
+  assert.includeMembers(environment.NO_PROXY?.split(",") ?? [], [
+    "intranet.example",
+    "127.0.0.1",
+    "localhost",
+  ]);
 });
