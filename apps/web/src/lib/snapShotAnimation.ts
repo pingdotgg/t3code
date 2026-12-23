@@ -59,10 +59,9 @@ export function updateSnapShotAnimationSource(id: string, source: SnapShotSource
 }
 
 export async function dismissSnapShotAnimation(id: string): Promise<void> {
-  if (!pendingAnimations.some((capture) => capture.id === id)) return;
   finishSnapShotAnimation(id);
   const bridge = getDesktopSnapShotBridge();
-  if (typeof bridge?.dismissSnapShotAnimation !== "function") return;
+  if (!bridge) return;
   await bridge.dismissSnapShotAnimation(id).catch(() => undefined);
 }
 
@@ -74,7 +73,7 @@ export function dismissAllSnapShotAnimations(): void {
   destinationMountCounts.clear();
   emitChange();
   const bridge = getDesktopSnapShotBridge();
-  if (typeof bridge?.dismissSnapShotAnimation !== "function") return;
+  if (!bridge) return;
   for (const id of ids) {
     void bridge.dismissSnapShotAnimation(id).catch(() => undefined);
   }
@@ -108,7 +107,7 @@ export function setSnapShotAnimationDestination(
     return;
   }
   const bridge = getDesktopSnapShotBridge();
-  if (typeof bridge?.setSnapShotAnimationDestination !== "function") return;
+  if (!bridge) return;
   const frame = target.getBoundingClientRect();
   if (frame.width <= 0 || frame.height <= 0) return;
   const style = window.getComputedStyle(target);

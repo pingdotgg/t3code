@@ -1,7 +1,9 @@
+import { fileDisplayName } from "@t3tools/shared/path";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope";
 
+type ScopeCheckout = SidebarProjectSnapshot["memberProjects"][number];
 type ScopeEnvironment = Pick<EnvironmentPresentation, "environmentId" | "label" | "displayUrl">;
 
 export function settingsScopeEnvironmentAddress(environment: ScopeEnvironment) {
@@ -15,19 +17,21 @@ export function settingsScopeEnvironmentAddress(environment: ScopeEnvironment) {
 
 export function settingsScopeEnvironmentLabels(
   environment: ScopeEnvironment,
-  environments?: readonly ScopeEnvironment[],
+  environments: readonly ScopeEnvironment[],
 ) {
-  const duplicates = environments?.filter(
+  const duplicates = environments.filter(
     (other) =>
       other.environmentId !== environment.environmentId && other.label === environment.label,
   );
   const address = settingsScopeEnvironmentAddress(environment);
-  const secondary = duplicates?.some((other) => settingsScopeEnvironmentAddress(other) === address)
-    ? environment.displayUrl || environment.environmentId
-    : address;
+  const secondary = duplicates.some((other) => other.displayUrl === environment.displayUrl)
+    ? environment.environmentId
+    : duplicates.some((other) => settingsScopeEnvironmentAddress(other) === address)
+      ? environment.displayUrl || environment.environmentId
+      : address;
   return {
     primary: environment.label,
-    secondary: environments === undefined || duplicates?.length ? secondary : "",
+    secondary: duplicates.length ? secondary : "",
   };
 }
 
@@ -37,6 +41,16 @@ export function settingsScopeEnvironmentLabel(
 ) {
   const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
   return secondary ? `${primary} · ${secondary}` : primary;
+}
+
+export function countProjectDisplayNames(
+  groups: readonly Pick<SidebarProjectSnapshot, "displayName">[],
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const group of groups) {
+    counts.set(group.displayName, (counts.get(group.displayName) ?? 0) + 1);
+  }
+  return counts;
 }
 
 export function settingsScopeProjectMachines(
@@ -57,6 +71,7 @@ export function settingsScopeProjectMachines(
 
 export const ALL_ENVIRONMENTS_VALUE = "all";
 export const ALL_PROJECTS_VALUE = "all";
+export const ALL_CHECKOUTS_VALUE = "all";
 
 export function environmentAxisValue(
   search: SettingsScopeSearch,
@@ -67,6 +82,17 @@ export function environmentAxisValue(
 
 export function projectAxisValue(search: SettingsScopeSearch): string {
   return search.project ?? ALL_PROJECTS_VALUE;
+}
+
+export function projectScopeMenuGroups(
+  groups: readonly SidebarProjectSnapshot[],
+  search: Pick<SettingsScopeSearch, "machine">,
+) {
+  const { machine } = search;
+  if (machine === undefined) return groups;
+  return groups.filter((group) =>
+    group.memberProjects.some((member) => member.environmentId === machine),
+  );
 }
 
 export function selectEnvironmentAxis(
@@ -84,6 +110,46 @@ export function selectProjectAxis(search: SettingsScopeSearch, value: string): S
   if (value !== ALL_PROJECTS_VALUE) next.project = value;
   if (search.machine) next.machine = search.machine;
   return next;
+}
+
+/** Empty unless the selection spans several checkouts of one environment, which only this axis can split. */
+export function settingsScopeCheckoutChoices(
+  group: SidebarProjectSnapshot,
+  search: Pick<SettingsScopeSearch, "machine" | "checkout">,
+): readonly ScopeCheckout[] {
+  const selected = group.memberProjects.find(
+    (member) => member.physicalProjectKey === search.checkout,
+  );
+  const environmentId = search.machine ?? selected?.environmentId;
+  const members =
+    environmentId === undefined
+      ? group.memberProjects
+      : group.memberProjects.filter((member) => member.environmentId === environmentId);
+  return members.length > 1 &&
+    members.every((member) => member.environmentId === members[0]!.environmentId)
+    ? members
+    : [];
+}
+
+export function selectCheckoutAxis(
+  search: SettingsScopeSearch,
+  checkout: ScopeCheckout | null,
+): SettingsScopeSearch {
+  const { checkout: _previous, ...rest } = search;
+  return checkout
+    ? { ...rest, machine: checkout.environmentId, checkout: checkout.physicalProjectKey }
+    : rest;
+}
+
+/** Repeated folder names fall back to the full path so the closed menu still identifies the checkout. */
+export function settingsScopeCheckoutLabel(
+  checkout: ScopeCheckout,
+  checkouts: readonly ScopeCheckout[],
+) {
+  const name = fileDisplayName(checkout.workspaceRoot);
+  return checkouts.filter((other) => fileDisplayName(other.workspaceRoot) === name).length > 1
+    ? checkout.workspaceRoot
+    : name;
 }
 
 export function selectSingleEnvironmentScope(

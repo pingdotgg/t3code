@@ -1,12 +1,19 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import { ProviderInstanceId, type ProviderOptionSelection } from "@t3tools/contracts";
+import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 
 import type { ModelOption } from "../../lib/modelOptions";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { modelOptionMemoryAtom } from "../../state/use-composer-drafts";
+import {
+  rememberModelOptions,
+  withRememberedModelOptions,
+} from "../../state/use-model-option-memory";
 import {
   canCommitPendingModel,
-  favoritesFirst,
-  modelMatchesCatalogQuery,
+  favoriteCatalogModels,
   pendingModelAfterPress,
 } from "./thread-settings-sheet-state";
 
@@ -16,6 +23,7 @@ function modelOption(
 ): ModelOption {
   return {
     key: `codex:${model}`,
+    slug: model,
     label: model,
     subtitle: "",
     providerKey: "codex",
@@ -23,7 +31,30 @@ function modelOption(
     providerDriver: "codex",
     isDefault: false,
     isLegacy: false,
-    capabilities: null,
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "effort",
+          label: "Reasoning",
+          type: "select",
+          options: [
+            { id: "medium", label: "Medium", isDefault: true },
+            { id: "high", label: "High" },
+          ],
+          currentValue: "medium",
+        },
+        {
+          id: "serviceTier",
+          label: "Service Tier",
+          type: "select",
+          options: [
+            { id: "default", label: "Standard", isDefault: true },
+            { id: "priority", label: "Fast" },
+          ],
+          currentValue: "default",
+        },
+      ],
+    },
     selection: {
       instanceId: ProviderInstanceId.make("codex"),
       model,
@@ -32,109 +63,53 @@ function modelOption(
   };
 }
 
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  appAtomRegistry.set(modelOptionMemoryAtom, {});
+});
+
 describe("thread settings sheet state", () => {
-  it("keeps favorites in catalog order ahead of other models", () => {
-    const models = [
-      modelOption("first"),
-      modelOption("second"),
-      modelOption("third"),
-      modelOption("fourth"),
+  it("excludes a retired selection from the visible favorites", () => {
+    const retired = { ...modelOption("old"), isRetired: true };
+    expect(
+      favoriteCatalogModels(
+        [{ providerKey: "codex", providerLabel: "Codex", models: [retired, modelOption("new")] }],
+        new Set([retired.key]),
+      ),
+    ).toEqual([]);
+  });
+
+  it("restores remembered options when switching models", () => {
+    const remembered = [
+      { id: "effort", value: "high" },
+      { id: "serviceTier", value: "priority" },
     ];
-    const favorites = new Set([models[2]!.key, models[0]!.key]);
-
-    expect(favoritesFirst(models, favorites).map((model) => model.selection.model)).toEqual([
-      "first",
-      "third",
-      "second",
-      "fourth",
-    ]);
-    expect(models.map((model) => model.selection.model)).toEqual([
-      "first",
-      "second",
-      "third",
-      "fourth",
-    ]);
-  });
-
-  it("matches visible model and provider terms", () => {
-    const model = modelOption("gpt-next");
-
-    expect(modelMatchesCatalogQuery({ model, providerLabel: "Codex", query: "NEXT" })).toBe(true);
-    expect(modelMatchesCatalogQuery({ model, providerLabel: "Codex", query: "codex" })).toBe(true);
-    expect(modelMatchesCatalogQuery({ model, providerLabel: "Codex", query: "claude" })).toBe(
-      false,
-    );
-  });
-
-  it("treats whitespace-only catalog searches as empty", () => {
-    expect(
-      modelMatchesCatalogQuery({
-        model: modelOption("gpt-next"),
-        providerLabel: "Codex",
-        query: "   ",
-      }),
-    ).toBe(true);
-  });
-
-  it("matches the upstream provider's display name", () => {
-    const model = {
-      ...modelOption("opencode/claude-fable-5"),
-      label: "Claude Fable 5",
-      subtitle: "OpenCode Zen",
-    };
-
-    expect(modelMatchesCatalogQuery({ model, providerLabel: "OpenCode", query: " ZEN " })).toBe(
-      true,
-    );
-    expect(modelMatchesCatalogQuery({ model, providerLabel: "OpenCode", query: "copilot" })).toBe(
-      false,
-    );
-  });
-
-  it("clears staging when the applied model is pressed", () => {
-    expect(
-      pendingModelAfterPress({
-        current: modelOption("gpt-next"),
-        pressed: modelOption("gpt-current"),
-        pressedIsApplied: true,
-      }),
-    ).toBeNull();
-  });
-
-  it("preserves staged options when the highlighted model is pressed again", () => {
-    const pending = modelOption("gpt-next", [{ id: "effort", value: "high" }]);
-
-    expect(
-      pendingModelAfterPress({
-        current: pending,
-        pressed: modelOption("gpt-next"),
-        pressedIsApplied: false,
-      }),
-    ).toBe(pending);
-  });
-
-  it("stages a different model", () => {
+    rememberModelOptions("codex", "gpt-other", remembered);
     const pressed = modelOption("gpt-other");
 
-    expect(
-      pendingModelAfterPress({
-        current: modelOption("gpt-next"),
-        pressed,
-        pressedIsApplied: false,
-      }),
-    ).toBe(pressed);
+    const pending = pendingModelAfterPress({
+      pressed,
+      pressedIsApplied: false,
+      restoreSelection: withRememberedModelOptions,
+    });
+
+    expect(pending?.selection).toEqual({ ...pressed.selection, options: remembered });
+    const preview = getProviderOptionDescriptors({
+      caps: pressed.capabilities!,
+      selections: pending?.selection.options,
+    });
+    expect(preview.map(({ id, currentValue }) => ({ id, value: currentValue }))).toEqual(
+      remembered,
+    );
+    expect(pending?.selection).toEqual(withRememberedModelOptions(pressed.selection));
   });
 
-  it("cannot select a hidden model exposed only for visibility management", () => {
-    const pending = modelOption("gpt-next");
-    expect(
-      canCommitPendingModel(pending, [
-        { providerKey: "codex", providerLabel: "Codex", models: [{ ...pending, isHidden: true }] },
-      ]),
-    ).toBe(false);
-  });
-
-  it("cannot save a staged model after sign-out removes it from the catalog", () => {
+  it("cannot select a model after sign-out removes it from the catalog", () => {
     const pending = modelOption("gemini-native");
     const group = { providerKey: "codex", providerLabel: "Codex", models: [pending] };
 

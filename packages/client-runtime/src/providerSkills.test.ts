@@ -1,21 +1,24 @@
 import {
-  PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
+  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { describe, expect, it } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  dedupeProviderSkillsByName,
-  getProviderSlashCommandsForSlashMenu,
+  createProviderWorkspaceSnapshotRefreshAtomFamily,
+  dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
-  hasCompleteProviderWorkspaceSnapshot,
-  hasCurrentProviderWorkspaceSnapshot,
+  getProviderSlashCommandsForSlashMenu,
+  providerSkillInstructions,
+  isProviderWorkspaceSnapshotScanning,
+  resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-  resolveProviderSkillSourceKind,
+  resolveProvidersForCwd,
 } from "./providerSkills.ts";
 
 const provider = {
@@ -40,87 +43,26 @@ const provider = {
   ],
 } satisfies ServerProvider;
 
-describe("formatProviderSkillDisplayName", () => {
-  it("prefers the provider display name", () => {
-    expect(
-      formatProviderSkillDisplayName({
-        name: "review-follow-up",
-        displayName: "Review Follow-up",
-      }),
-    ).toBe("Review Follow-up");
+describe("providerSkillInstructions", () => {
+  it.each([
+    [
+      "---\nname: verify\ndescription: Verification reminder\n---\nRun the relevant checks.\n",
+      "Run the relevant checks.",
+    ],
+    ["\uFEFF---\r\nname: verify\r\n...\r\nRead the diff.\r\n", "Read the diff."],
+    ["Read the diff.\n\n---\n\nRun checks.", "Read the diff.\n\n---\n\nRun checks."],
+    ["---\nname: empty\n---\n", null],
+  ])("inserts the instruction body from %j", (contents, expected) => {
+    expect(providerSkillInstructions({ contents: contents!, truncated: false })).toBe(expected);
   });
 
-  it("falls back to a title-cased skill name", () => {
-    expect(
-      formatProviderSkillDisplayName({
-        name: "review-follow-up",
-      }),
-    ).toBe("Review Follow Up");
-  });
-});
-
-describe("dedupeProviderSkillsByName", () => {
-  it("keeps the first resolved skill and preserves unrelated skill order", () => {
-    const firstSkill = {
-      name: "branch-audit",
-      path: "/Users/matt/.codex/skills/branch-audit/SKILL.md",
-      enabled: true,
-    };
-    const otherSkill = {
-      name: "browser",
-      path: "/Users/matt/.agents/skills/browser/SKILL.md",
-      enabled: true,
-    };
-    const duplicateSkill = {
-      name: "Branch-Audit",
-      path: "/Users/matt/.agents/skills/branch-audit/SKILL.md",
-      enabled: true,
-    };
-
-    expect(dedupeProviderSkillsByName([firstSkill, otherSkill, duplicateSkill])).toEqual([
-      firstSkill,
-      otherSkill,
-    ]);
+  it("refuses missing or partial instructions", () => {
+    expect(providerSkillInstructions({ contents: "partial", truncated: true })).toBeNull();
+    expect(providerSkillInstructions({ contents: "", truncated: false, exists: false })).toBeNull();
   });
 });
 
 describe("getProviderSkillsForSlashMenu", () => {
-  it("keeps the skill alias when the provider also exposes it as a slash command", () => {
-    const askMatt = {
-      name: "ask-matt",
-      path: "/Users/matt/.agents/skills/ask-matt/SKILL.md",
-      enabled: true,
-    };
-    expect(getProviderSkillsForSlashMenu([askMatt], true).map((skill) => skill.name)).toEqual([
-      "ask-matt",
-    ]);
-  });
-
-  it("shows one row when enabled skills share a name", () => {
-    const skills = [
-      {
-        name: "babysit-pr",
-        path: "/Users/matt/.codex/skills/babysit-pr/SKILL.md",
-        enabled: true,
-      },
-      {
-        name: "browser",
-        path: "/Users/matt/.agents/skills/browser/SKILL.md",
-        enabled: true,
-      },
-      {
-        name: "babysit-pr",
-        path: "/Users/matt/.agents/skills/babysit-pr/SKILL.md",
-        enabled: true,
-      },
-    ];
-
-    expect(getProviderSkillsForSlashMenu(skills, true).map((skill) => skill.name)).toEqual([
-      "babysit-pr",
-      "browser",
-    ]);
-  });
-
   it("keeps an enabled skill when a disabled duplicate appears first", () => {
     const enabledSkill = {
       name: "babysit-pr",
@@ -140,106 +82,36 @@ describe("getProviderSkillsForSlashMenu", () => {
   });
 });
 
-describe("getProviderSkillsForSlashMenu", () => {
-  it("drops a skill the provider reserves for the agent", () => {
-    const skills = [
-      {
-        name: "legacy-system-context",
-        path: "/Users/matt/.claude/skills/legacy-system-context/SKILL.md",
-        enabled: true,
-        userInvocable: false,
-      },
-      {
-        name: "deploy",
-        path: "/Users/matt/.claude/skills/deploy/SKILL.md",
-        enabled: true,
-        userInvocationOnly: true,
-      },
-    ];
-
-    expect(getProviderSkillsForSlashMenu(skills, true).map((skill) => skill.name)).toEqual([
-      "deploy",
-    ]);
-  });
-});
-
 describe("getProviderSlashCommandsForSlashMenu", () => {
-  const commands = [
-    { name: "ask-matt", description: "Ask which skill fits your situation." },
-    { name: "compact", description: "Compact the conversation." },
-  ];
+  // Claude Code reports each user-invocable skill both as a skill and as a native command.
   const skills = [
-    {
-      name: "ask-matt",
-      path: "/Users/matt/.agents/skills/ask-matt/SKILL.md",
-      enabled: true,
-    },
+    { name: "pstack:bro", path: "/plugins/pstack/skills/bro/SKILL.md", enabled: true },
   ];
+  const slashCommands = [{ name: "pstack:bro", description: "(pstack) bro" }, { name: "compact" }];
 
-  it("lets the skill alias win when a provider command has the same name", () => {
+  it("hides a skill's same-named command when skills are hidden from the slash menu", () => {
+    expect(getProviderSkillsForSlashMenu(skills, false)).toEqual([]);
     expect(
-      getProviderSlashCommandsForSlashMenu(commands, skills).map((command) => command.name),
-    ).toEqual(["compact"]);
+      getProviderSlashCommandsForSlashMenu(
+        slashCommands,
+        skills,
+        ProviderDriverKind.make("claudeAgent"),
+        false,
+      ),
+    ).toEqual([{ name: "compact" }]);
   });
 
-  it("keeps the provider command when the matching skill alias is hidden", () => {
-    const visibleSkills = getProviderSkillsForSlashMenu(skills, false);
+  it("prefers a matching native Antigravity command and keeps the skill as a fallback", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const skill = { name: "review", path: "/review/SKILL.md", enabled: true };
+    const command = { name: "Review" };
+    const skillItem = { type: "skill", skill };
+    const commandItem = { type: "provider-slash-command", command };
 
-    expect(
-      getProviderSlashCommandsForSlashMenu(commands, visibleSkills).map((command) => command.name),
-    ).toEqual(["ask-matt", "compact"]);
-  });
-});
-
-describe("resolveProviderSkillSourceKind", () => {
-  it("marks plugin-backed skills as app installs", () => {
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/Users/julius/.codex/plugins/cache/openai-curated/github/skills/gh-fix-ci/SKILL.md",
-        scope: "user",
-      }),
-    ).toBe("app");
-  });
-
-  it("maps standard scopes to source kinds", () => {
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/workspace/.codex/skills/review-follow-up/SKILL.md",
-        scope: "repo",
-      }),
-    ).toBe("repo");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/workspace/.codex/skills/review-follow-up/SKILL.md",
-        scope: "project",
-      }),
-    ).toBe("project");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/Users/julius/.agents/skills/agent-browser/SKILL.md",
-        scope: "user",
-      }),
-    ).toBe("personal");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/usr/local/share/codex/skills/imagegen/SKILL.md",
-        scope: "system",
-      }),
-    ).toBe("system");
-  });
-
-  it("keeps unknown and missing scopes usable", () => {
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/opt/skills/team-review/SKILL.md",
-        scope: "team_shared",
-      }),
-    ).toBe("other");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/opt/skills/team-review/SKILL.md",
-      }),
-    ).toBe("other");
+    expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver)).toEqual([command]);
+    expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
+    expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
+    expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
   });
 });
 
@@ -253,53 +125,213 @@ describe("workspace provider snapshots", () => {
     ]);
   });
 
+  it("links sent messages by retained name until the folder's own scan answers", () => {
+    const retained = [
+      {
+        instanceId: provider.instanceId,
+        checkedAt: "2026-01-01T00:02:00.000Z",
+        skills: [{ name: "land" }],
+      },
+    ];
+    const perFolder = { ...provider, skills: [] } satisfies ServerProvider;
+
+    // The name alone: another folder's file and description may not be this folder's.
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-b", retained)).toEqual(
+      [{ name: "land" }],
+    );
+    expect(resolveProviderSkillsForCwd(perFolder, "/workspace/project-b")).toEqual([]);
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-a", retained)).toBe(
+      provider.workspaceSnapshots[0]?.skills,
+    );
+    expect(resolveProviderMentionSkillsForCwd(provider, "/workspace/project-b", retained)).toBe(
+      provider.skills,
+    );
+  });
+
   it("keeps the machine snapshot before this cwd has a provider snapshot", () => {
     expect(resolveProviderSkillsForCwd(provider, "/workspace/project-b")).toEqual(provider.skills);
     expect(resolveProviderSlashCommandsForCwd(provider, null)).toEqual(provider.slashCommands);
   });
 
-  it("uses partial workspace skills and commands while keeping discovery retryable", () => {
-    const partial = {
+  it("lists a project's own models only for that project", () => {
+    const projectModel = {
+      slug: "uni/medium-gpt",
+      name: "Medium GPT",
+      isCustom: false,
+      capabilities: null,
+    } satisfies ServerProvider["models"][number];
+    const withProjectModels = {
       ...provider,
       workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
         ...snapshot,
-        slashCommands: [{ name: "compact" }],
-        slashCommandsPending: true,
+        models: [projectModel],
       })),
     } satisfies ServerProvider;
-    expect(resolveProviderSkillsForCwd(partial, "/workspace/project-a")).toEqual(
-      provider.workspaceSnapshots[0]?.skills,
-    );
-    expect(resolveProviderSlashCommandsForCwd(partial, "/workspace/project-a")).toEqual([
-      { name: "compact" },
+    const providers = [provider, withProjectModels];
+
+    expect(resolveProvidersForCwd(providers, "/workspace/project-a").map((p) => p.models)).toEqual([
+      [],
+      [projectModel],
     ]);
-    expect(hasCompleteProviderWorkspaceSnapshot(partial, "/workspace/project-a")).toBe(false);
-    expect(hasCompleteProviderWorkspaceSnapshot(provider, "/workspace/project-a")).toBe(true);
-    expect(hasCompleteProviderWorkspaceSnapshot(provider, "/workspace/project-b")).toBe(false);
-    expect(hasCompleteProviderWorkspaceSnapshot(undefined, "/workspace/project-a")).toBe(false);
-    expect(hasCompleteProviderWorkspaceSnapshot(provider, null)).toBe(false);
+    expect(resolveProvidersForCwd(providers, "/workspace/project-a")[0]).toBe(provider);
+    expect(resolveProvidersForCwd(providers, "/workspace/project-b")).toBe(providers);
+  });
+});
+
+describe("provider workspace snapshot refresh atom", () => {
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it("asks for a rescan once the workspace snapshot outlives its TTL", () => {
-    const scannedAt = Date.parse("2026-01-01T00:01:00.000Z");
-    const cwd = "/workspace/project-a";
-    expect(hasCurrentProviderWorkspaceSnapshot(provider, cwd, scannedAt)).toBe(true);
-    expect(
-      hasCurrentProviderWorkspaceSnapshot(
-        provider,
-        cwd,
-        scannedAt + PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS - 1,
+  const cwd = "/workspace/project-a";
+  const environmentId = EnvironmentId.make("env");
+  const withSnapshot = (
+    checkedAt: string,
+    slashCommandsPending?: boolean,
+    fallbackCwd?: string,
+  ): ReadonlyArray<ServerProvider> => [
+    {
+      ...provider,
+      workspaceSnapshots: [
+        {
+          ...provider.workspaceSnapshots[0]!,
+          ...(fallbackCwd === undefined ? {} : { fallbackCwd }),
+          checkedAt,
+          ...(slashCommandsPending ? { slashCommandsPending } : {}),
+        },
+      ],
+    },
+  ];
+  const noSnapshot: ReadonlyArray<ServerProvider> = [{ ...provider, workspaceSnapshots: [] }];
+
+  type Response = () =>
+    | ReadonlyArray<ServerProvider>
+    | null
+    | Promise<ReadonlyArray<ServerProvider> | null>;
+
+  function setup(
+    initialProviders: ReadonlyArray<ServerProvider>,
+    initialResponses?: Response[],
+    // The client drops a reply whose provider changed while it was in flight.
+    options?: { readonly droppedReplies?: number },
+  ) {
+    let droppedReplies = options?.droppedReplies ?? 0;
+    const providersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>(initialProviders);
+    const responses: Response[] = [...(initialResponses ?? [])];
+    const run = vi.fn(() =>
+      Effect.promise(async () => (responses.shift() ?? (() => null))()).pipe(
+        Effect.flatMap((providers) => {
+          if (providers === null) return Effect.fail("offline");
+          if (droppedReplies > 0) droppedReplies -= 1;
+          else registry.set(providersAtom, providers);
+          return Effect.succeed({ providers });
+        }),
       ),
-    ).toBe(true);
-    expect(
-      hasCurrentProviderWorkspaceSnapshot(
-        provider,
-        cwd,
-        scannedAt + PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
-      ),
-    ).toBe(false);
-    expect(hasCurrentProviderWorkspaceSnapshot(provider, "/workspace/project-b", scannedAt)).toBe(
-      false,
     );
+    const family = createProviderWorkspaceSnapshotRefreshAtomFamily({
+      providers: () => providersAtom,
+      refreshProviders: { label: "refresh", run },
+    });
+    const registry = AtomRegistry.make();
+    const atom = family({ environmentId, instanceId: provider.instanceId, cwd });
+    const unmount = registry.mount(atom);
+    return { registry, atom, family, providersAtom, responses, run, unmount };
+  }
+
+  it("scans a missing snapshot once and skips a repeat inside the TTL", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const { registry, atom, family, responses, run, unmount } = setup(noSnapshot);
+    // A second composer on the same target shares the scan.
+    registry.mount(family({ environmentId, instanceId: provider.instanceId, cwd }))();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(expect.anything(), {
+      environmentId,
+      input: { instanceId: provider.instanceId, cwd },
+    });
+    responses.push(() => withSnapshot("2026-01-01T00:00:00.000Z"));
+    await vi.advanceTimersByTimeAsync(0);
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("does not rescan a current snapshot, and rescans once it ages past the TTL", () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:01:00.000Z") });
+    const { registry, atom, run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z"));
+    expect(run).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.parse("2026-01-01T00:05:00.000Z"));
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("asks again for a fallback snapshot on a later check, inside the TTL", async () => {
+    const start = "2026-01-01T00:00:00.000Z";
+    vi.useFakeTimers({ now: Date.parse(start) });
+    const fallback = withSnapshot(start, false, "/workspace");
+    const { registry, atom, run, unmount } = setup(fallback, [
+      () => fallback,
+      () => withSnapshot("2026-01-01T00:00:10.000Z"),
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    // Time alone asks nothing: only a check does.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    registry.refresh(atom);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(2);
+
+    // The folder's own snapshot is held for the TTL again.
+    await vi.advanceTimersByTimeAsync(10_000);
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it("cools down a failed scan, then retries on its own while the scan stays pending", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const { registry, atom, run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z", true));
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(2);
+    unmount();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stops retrying after three failed scans until the TTL lapses", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const { registry, atom, run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z", true));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(3);
+    registry.refresh(atom);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.setSystemTime(Date.parse("2026-01-01T00:10:00.000Z"));
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(4);
+    unmount();
+  });
+
+  it("reports skills loading while a missing snapshot is scanned, until it arrives", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const scanned = withSnapshot("2026-01-01T00:00:00.000Z");
+    const { registry, atom, providersAtom, unmount } = setup(noSnapshot, [() => scanned]);
+    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(true);
+    registry.set(providersAtom, scanned);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
+    unmount();
   });
 });

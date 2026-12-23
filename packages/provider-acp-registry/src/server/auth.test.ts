@@ -1,4 +1,6 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, type ProviderAuthState } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
@@ -51,6 +53,8 @@ const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
   resolve: () => Effect.succeed(resolved),
   search: () => Effect.die("unused"),
   prepare: () => Effect.die("unused"),
+  refreshIndex: () => Effect.succeed(false),
+  invalidateIndex: () => Effect.void,
   uninstallManagedBinary: () => Effect.die("unused"),
 };
 
@@ -59,6 +63,7 @@ const makeHarness = (
   failVerification = false,
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
+  authenticateError?: AcpRequestError,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -73,7 +78,7 @@ const makeHarness = (
     let exit: ((event: PtyAdapter.PtyExitEvent) => void) | undefined;
     let killed = false;
     let closedBeforeTerminal = false;
-    const written: string[] = [];
+    const written: Array<string | Buffer> = [];
     const sizes: number[][] = [];
     const controller = yield* makeAcpRegistryAuth({
       instanceId: providerInstanceId,
@@ -109,6 +114,9 @@ const makeHarness = (
             authenticate: (methodId) =>
               Effect.gen(function* () {
                 authenticated.push(methodId);
+                if (authenticateError !== undefined) {
+                  return yield* authenticateError;
+                }
                 if (elicitation)
                   yield* elicitation(
                     {
@@ -230,7 +238,7 @@ it.effect("keeps local credentials separate from a matching registry agent ID", 
       owner: "provider",
       key: "acp:local:test-agent",
     });
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect(
@@ -264,7 +272,7 @@ it.effect(
       assert.deepEqual(h.closed, [1, 2]);
       yield* h.controller.logout(Effect.void);
       assert.deepEqual(h.changed, [true, false]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect(
@@ -298,7 +306,13 @@ it.effect(
         interactionId: "terminal",
         response: { type: "terminal", data: "123\r", size: { cols: 100, rows: 30 } },
       });
-      assert.deepEqual(h.written, ["123\r"]);
+      yield* h.controller.respond!("owner", {
+        instanceId,
+        flowId: flow.flowId!,
+        interactionId: "terminal",
+        response: { type: "terminal", data: "\x1b[M \x80(", binary: true },
+      });
+      assert.deepEqual(h.written, ["123\r", Buffer.from([0x1b, 0x5b, 0x4d, 0x20, 0x80, 0x28])]);
       assert.deepEqual(h.sizes, [[100, 30]]);
       h.exit(0);
       yield* h.phase("verifying");
@@ -308,7 +322,7 @@ it.effect(
       yield* h.phase("succeeded");
       assert.deepEqual(h.started, [3]);
       assert.deepEqual(h.changed, [true]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("cancels the login PTY and rejects further terminal input", () =>
@@ -329,7 +343,7 @@ it.effect("cancels the login PTY and rejects further terminal input", () =>
       }).pipe(Effect.result))._tag,
       "Failure",
     );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("does not report authentication when post-login verification fails", () =>
@@ -340,25 +354,100 @@ it.effect("does not report authentication when post-login verification fails", (
     h.exit(0);
     yield* h.phase("verifying");
     yield* Deferred.succeed(h.verify, undefined);
-    yield* h.phase("failed");
+    const failed = yield* h.phase("failed");
     assert.deepEqual(h.changed, []);
     assert.isTrue(h.killed());
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    assert.strictEqual(
+      failed.message,
+      "The provider could not create a session after terminal sign-in. Authentication required",
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("refreshes advertised methods after a registry version change without logging in", () =>
+it.effect("surfaces what the login command printed when it exits non-zero", () =>
   Effect.gen(function* () {
-    const h = yield* makeHarness(browserMethod);
-    const count = h.runtimes();
-    yield* h.controller.refreshMethods!;
-    assert.strictEqual(h.runtimes(), count);
-    h.setVersion("2.0.0");
-    yield* h.controller.refreshMethods!;
-    const state = yield* h.state((value) => value.methods?.[0]?.name === "Browser 2.0.0");
-    assert.strictEqual(state.phase, "idle");
-    assert.strictEqual(h.runtimes(), count + 1);
-    assert.deepEqual(h.authenticated, []);
-    assert.deepEqual(h.started, []);
-    assert.deepEqual(h.closed, [1, 2]);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    const h = yield* makeHarness(terminalMethod);
+    yield* h.controller.start("owner", Effect.void, "terminal");
+    yield* h.phase("waiting");
+    h.data("Connect to the VPN, then sign in again.\r\n");
+    h.exit(1);
+    const failed = yield* h.phase("failed");
+    assert.strictEqual(
+      failed.message,
+      "The provider login command did not finish successfully. Connect to the VPN, then sign in again.",
+    );
+    assert.deepEqual(h.changed, []);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("surfaces the agent error message when authenticate fails with AcpRequestError", () =>
+  Effect.gen(function* () {
+    const error = new AcpRequestError({
+      method: "authenticate",
+      code: -32000,
+      errorMessage: "Connect to the VPN, then sign in again.",
+    });
+    const h = yield* makeHarness(
+      browserMethod,
+      false,
+      decodeSettings({ agentId: "test-agent" }),
+      instanceId,
+      error,
+    );
+    yield* h.controller.start("owner", Effect.void, "browser");
+    const failed = yield* h.phase("failed");
+    assert.strictEqual(
+      failed.message,
+      "The ACP agent could not complete sign-in. Connect to the VPN, then sign in again.",
+    );
+    assert.deepEqual(h.changed, []);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("surfaces error.data.details when authenticate fails with a generic message", () =>
+  Effect.gen(function* () {
+    const details =
+      "Missing API key for openai auth. Provide an API key via settings (security.auth.apiKey), or set the environment variable 'OPENAI_API_KEY'.";
+    const error = new AcpRequestError({
+      method: "authenticate",
+      code: -32603,
+      errorMessage: "Internal error",
+      data: { details },
+    });
+    const h = yield* makeHarness(
+      browserMethod,
+      false,
+      decodeSettings({ agentId: "test-agent" }),
+      instanceId,
+      error,
+    );
+    yield* h.controller.start("owner", Effect.void, "browser");
+    const failed = yield* h.phase("failed");
+    assert.include(failed.message, details);
+    assert.deepEqual(h.changed, []);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "surfaces the agent error message when post-sign-in verification fails for agent auth",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness(browserMethod, true);
+      const flow = yield* h.controller.start("owner", Effect.void, "browser");
+      yield* h.phase("waiting");
+      yield* h.controller.respond!("owner", {
+        instanceId,
+        flowId: flow.flowId!,
+        interactionId: "consent",
+        response: { type: "browser", action: "accept" },
+      });
+      yield* h.phase("verifying");
+      yield* Deferred.succeed(h.verify, undefined);
+      const failed = yield* h.phase("failed");
+      assert.strictEqual(
+        failed.message,
+        "The provider could not create a session after sign-in. Authentication required",
+      );
+      assert.deepEqual(h.changed, []);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

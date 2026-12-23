@@ -1,64 +1,47 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
+import { describe, expect, it } from "vite-plus/test";
 import {
-  createDelayedStatus,
-  STATUS_MIN_VISIBLE_MS,
-  STATUS_SHOW_DELAY_MS,
-  type ShownStatus,
+  delayedStatusDeadline,
+  shownDelayedStatus,
+  stepDelayedStatus,
+  type DelayedStatusState,
 } from "./delayedStatus.ts";
 
-function track() {
-  const changes: Array<ShownStatus<string> | null> = [];
-  const status = createDelayedStatus<string>((shown) => changes.push(shown));
-  return { changes, status };
+function step(
+  state: DelayedStatusState<string> | null,
+  value: string | null,
+  now: number,
+  key = "thread-1",
+) {
+  const deadline = state === null ? null : delayedStatusDeadline(state);
+  return stepDelayedStatus(
+    state,
+    { key, value, deadlinePassed: deadline !== null && now >= deadline },
+    () => now,
+  );
 }
 
-describe("createDelayedStatus", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("never shows a status that clears before the show delay", () => {
-    const { changes, status } = track();
-    status.update("a", "syncing");
-    vi.advanceTimersByTime(STATUS_SHOW_DELAY_MS - 1);
-    status.update("a", null);
-    vi.runAllTimers();
-
-    expect(changes).toEqual([]);
-  });
-
-  it("holds each shown status for the minimum time, then hides it at once", () => {
-    const { changes, status } = track();
-    status.update("a", "loading");
-    vi.advanceTimersByTime(STATUS_SHOW_DELAY_MS);
-    expect(changes).toEqual([{ key: "a", value: "loading" }]);
-
-    vi.advanceTimersByTime(1);
-    status.update("a", "syncing");
-    status.update("a", null);
-    vi.advanceTimersByTime(STATUS_MIN_VISIBLE_MS - 1);
-    expect(changes.at(-1)).toEqual({ key: "a", value: "syncing" });
-    vi.advanceTimersByTime(1);
-    expect(changes.at(-1)).toBeNull();
-
-    status.update("a", "syncing");
-    vi.advanceTimersByTime(STATUS_SHOW_DELAY_MS + STATUS_MIN_VISIBLE_MS);
-    status.update("a", null);
-    expect(changes.at(-1)).toBeNull();
+describe("stepDelayedStatus", () => {
+  it("shows a status only after it stays set for the show delay", () => {
+    const pending = step(null, "syncing", 0);
+    expect(delayedStatusDeadline(pending)).toBe(400);
+    expect(step(pending, "syncing", 399)).toBe(pending);
+    const shown = step(pending, "syncing", 400);
+    expect(shownDelayedStatus(shown, "thread-1")).toBe("syncing");
+    const slow = stepDelayedStatus(
+      null,
+      { key: "thread-1", value: "failed", deadlinePassed: false, showDelayMs: 5_000 },
+      () => 0,
+    );
+    expect(delayedStatusDeadline(slow)).toBe(5_000);
+    expect(shownDelayedStatus(step(slow, "failed", 4_999), "thread-1")).toBeNull();
+    expect(shownDelayedStatus(step(slow, "failed", 5_000), "thread-1")).toBe("failed");
+    expect(step(slow, null, 200).phase).toBe("idle");
   });
 
-  it("drops the shown status at once when the key changes", () => {
-    const { changes, status } = track();
-    status.update("a", "syncing");
-    vi.advanceTimersByTime(STATUS_SHOW_DELAY_MS);
-    status.update("b", "syncing");
-    expect(changes.at(-1)).toBeNull();
-
-    vi.advanceTimersByTime(STATUS_SHOW_DELAY_MS);
-    expect(changes.at(-1)).toEqual({ key: "b", value: "syncing" });
+  it("holds a shown status for the minimum visible time after it clears", () => {
+    const shown = step(step(null, "syncing", 0), "syncing", 400);
+    expect(delayedStatusDeadline(shown)).toBe(800);
+    expect(step(shown, null, 500)).toBe(shown);
+    expect(step(shown, null, 800).phase).toBe("idle");
   });
 });

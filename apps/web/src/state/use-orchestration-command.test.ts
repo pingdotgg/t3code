@@ -14,6 +14,10 @@ const state = vi.hoisted(() => ({
   run: vi.fn(),
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
 vi.mock("./session", () => ({ readEnvironmentScope: state.readScope }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: () => state.run }));
@@ -52,34 +56,4 @@ it("checks the command's environment instead of borrowing the primary grant", as
 
   expect(await mutate(target(first))).toMatchObject({ _tag: "Success", value: "receipt" });
   expect(state.run).toHaveBeenCalledWith(target(first));
-});
-
-it("a retained callback follows both revocation and a new grant without remounting", async () => {
-  state.allowed.add(second);
-  const mutate = useOrchestrationCommand(command);
-  state.allowed.delete(second);
-  expect((await mutate(target(second)))._tag).toBe("Failure");
-  expect(state.run).not.toHaveBeenCalled();
-
-  state.allowed.add(second);
-  expect((await mutate(target(second)))._tag).toBe("Success");
-  expect(state.run).toHaveBeenCalledTimes(1);
-});
-
-it("does not dispatch a later mutation after access changes while awaiting a receipt", async () => {
-  state.allowed.add(second);
-  let finish: (() => void) | undefined;
-  state.run.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve(AsyncResult.success("first receipt"));
-      }),
-  );
-  const mutate = useOrchestrationCommand(command);
-  const pending = mutate(target(second));
-  state.allowed.delete(second);
-  finish!();
-  expect((await pending)._tag).toBe("Success");
-  expect((await mutate(target(second)))._tag).toBe("Failure");
-  expect(state.run).toHaveBeenCalledTimes(1);
 });

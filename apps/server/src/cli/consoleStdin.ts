@@ -1,77 +1,111 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs before the Effect runtime starts, on raw file descriptors.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs before the Effect runtime starts, on raw file descriptors.
 import * as NodeFS from "node:fs";
 import * as NodeTty from "node:tty";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 /**
- * Whether this process is the desktop app's `t3.cmd` running the CLI in a
- * terminal with no stdin. The launcher runs the app's executable with
- * `ELECTRON_RUN_AS_NODE`, and Electron's Windows executable is a GUI program:
- * on start it points stdout and stderr at the parent's console but leaves
- * stdin unset, so prompts see no terminal and children such as the agent
- * `t3 triage` starts inherit nothing to read from. Input the user piped or
- * redirected is a valid descriptor and is left alone, as is any run whose
- * output is not a console (the desktop backend, scripts).
+ * Electron's Windows launcher has no stdin; Node substitutes a non-console NUL device.
+ * Preserve pipes, files, console input, and runs without console output.
+ * Explicit `< NUL` is indistinguishable from missing launcher stdin and also reattaches.
  */
-export function needsConsoleStdin(input: {
+function needsConsoleStdin(input: {
   readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;
-  readonly stdinOpen: boolean;
+  readonly stdinMissing: boolean;
   readonly stdoutIsConsole: boolean;
 }): boolean {
   return (
     input.platform === "win32" &&
     // Set only by the launcher (DesktopCliShim), never for the desktop backend.
     input.env.T3CODE_DESKTOP_CLI_LAUNCHER === "1" &&
-    !input.stdinOpen &&
+    input.stdinMissing &&
     input.stdoutIsConsole
   );
 }
 
-const isOpen = (fd: number) => {
+interface ConsoleStdinStream {
+  readonly isTTY?: boolean;
+  on(event: "pause", listener: () => void): unknown;
+}
+
+interface ConsoleStdinIo {
+  readonly platform: NodeJS.Platform;
+  readonly env: NodeJS.ProcessEnv;
+  readonly fstatSync: (fd: number) => { isCharacterDevice(): boolean };
+  readonly openSync: (path: string, flags: string) => number;
+  readonly closeSync: (fd: number) => void;
+  readonly isatty: (fd: number) => boolean;
+  readonly createReadStream: (fd: number) => ConsoleStdinStream;
+  readonly setStdin: (stdin: ConsoleStdinStream) => void;
+}
+
+const isMissingInput = (fd: number, io: Pick<ConsoleStdinIo, "fstatSync" | "isatty">): boolean => {
   try {
-    NodeFS.fstatSync(fd);
-    return true;
+    return io.fstatSync(fd).isCharacterDevice() && !io.isatty(fd);
   } catch {
-    return false;
+    return true;
   }
 };
 
-/**
- * Reopens the console's input as `process.stdin` when {@link needsConsoleStdin}
- * holds, and returns its descriptor so interactive children can be given the
- * same console. Returns undefined, changing nothing, everywhere else.
- * Call before anything reads `process.stdin`.
- */
-export function attachConsoleStdin(): number | undefined {
+/** Call before reading process.stdin. Returns the reopened fd for children, or undefined without changing stdin. */
+export function attachConsoleStdin(overrides?: Partial<ConsoleStdinIo>): number | undefined {
+  consoleStdinFd = undefined;
+  const io: ConsoleStdinIo = {
+    platform: overrides?.platform ?? HostProcess.Platform.defaultValue(),
+    env: overrides?.env ?? process.env,
+    fstatSync: overrides?.fstatSync ?? NodeFS.fstatSync,
+    openSync: overrides?.openSync ?? NodeFS.openSync,
+    closeSync: overrides?.closeSync ?? NodeFS.closeSync,
+    isatty: overrides?.isatty ?? NodeTty.isatty,
+    createReadStream: overrides?.createReadStream ?? ((fd) => new NodeTty.ReadStream(fd)),
+    setStdin:
+      overrides?.setStdin ??
+      ((stdin) => {
+        Object.defineProperty(process, "stdin", {
+          value: stdin,
+          configurable: true,
+          enumerable: true,
+        });
+      }),
+  };
   const needed = needsConsoleStdin({
-    platform: HostProcess.Platform.defaultValue(),
-    env: process.env,
-    stdinOpen: isOpen(0),
-    stdoutIsConsole: NodeTty.isatty(1),
+    platform: io.platform,
+    env: io.env,
+    stdinMissing: isMissingInput(0, io),
+    stdoutIsConsole: io.isatty(1),
   });
-  // The marker describes this process's own start; a server started here
-  // must not pass it on to the shells and `t3` runs it spawns.
-  delete process.env.T3CODE_DESKTOP_CLI_LAUNCHER;
+  // The launcher marker must not propagate to child shells or t3 processes.
+  delete io.env.T3CODE_DESKTOP_CLI_LAUNCHER;
   if (!needed) return undefined;
   let fd: number;
   try {
-    fd = NodeFS.openSync("\\\\.\\CONIN$", "r+");
+    fd = io.openSync("\\\\.\\CONIN$", "r+");
   } catch {
     return undefined;
   }
-  if (!NodeTty.isatty(fd)) {
-    NodeFS.closeSync(fd);
+  if (!io.isatty(fd)) {
+    io.closeSync(fd);
     return undefined;
   }
-  const stdin = new NodeTty.ReadStream(fd);
-  Object.defineProperty(process, "stdin", { value: stdin, configurable: true, enumerable: true });
+  const stdin = io.createReadStream(fd);
+  // Like Node's built-in stdin, release pending console reads before a child takes over.
+  stdin.on("pause", () => {
+    const internal = stdin as unknown as {
+      _handle?: { reading: boolean; readStop(): void };
+      _readableState: { reading: boolean };
+    };
+    const handle = internal._handle;
+    if (!handle) return;
+    internal._readableState.reading = false;
+    handle.reading = false;
+    handle.readStop();
+  });
+  io.setStdin(stdin);
   consoleStdinFd = fd;
   return fd;
 }
 
 let consoleStdinFd: number | undefined;
 
-/** The stdin to hand an interactive child: the reopened console, or the inherited one. */
 export const interactiveStdin = (): number | "inherit" => consoleStdinFd ?? "inherit";

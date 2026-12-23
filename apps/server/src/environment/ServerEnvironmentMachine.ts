@@ -1,7 +1,9 @@
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import { EnvironmentMachineKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 
 import * as ProcessRunner from "../processRunner.ts";
 
@@ -36,11 +38,7 @@ const DMI_CHASSIS_KINDS: Readonly<Record<string, EnvironmentMachineKind>> = {
   "35": "desktop",
 };
 
-// Hypervisors and cloud providers write themselves into the DMI vendor or
-// product strings; any hit means the box is a VM, and a VM reads as "cloud"
-// regardless of the chassis type the hypervisor fakes. Hyper-V is matched on
-// its "Virtual Machine" product, not the "Microsoft Corporation" vendor that
-// physical Surface devices share.
+// VMs read as cloud regardless of chassis. Match Hyper-V's product, since Surface shares its vendor.
 const VIRTUALIZATION_MARKERS = [
   "qemu",
   "kvm",
@@ -67,7 +65,7 @@ function normalize(value: string | null | undefined): string | null {
   return trimmed && trimmed.length > 0 ? trimmed : null;
 }
 
-export function machineKindFromAppleProductName(name: string): EnvironmentMachineKind | null {
+function machineKindFromAppleProductName(name: string): EnvironmentMachineKind | null {
   const normalized = name.trim().toLowerCase().replaceAll(/\s+/g, "");
   if (normalized.startsWith("macmini")) return "mac-mini";
   if (normalized.startsWith("macstudio")) return "mac-studio";
@@ -76,14 +74,18 @@ export function machineKindFromAppleProductName(name: string): EnvironmentMachin
   return null;
 }
 
-export function machineKindFromDmi(input: {
+function namesVirtualMachine(sysVendor: string | null, productName: string | null): boolean {
+  const vendorAndProduct = `${sysVendor ?? ""} ${productName ?? ""}`.toLowerCase();
+  return VIRTUALIZATION_MARKERS.some((marker) => vendorAndProduct.includes(marker));
+}
+
+function machineKindFromDmi(input: {
   readonly chassisType: string | null;
   readonly sysVendor: string | null;
   readonly productName: string | null;
 }): EnvironmentMachineKind | null {
   const productName = input.productName ?? "";
-  const vendorAndProduct = `${input.sysVendor ?? ""} ${productName}`.toLowerCase();
-  if (VIRTUALIZATION_MARKERS.some((marker) => vendorAndProduct.includes(marker))) {
+  if (namesVirtualMachine(input.sysVendor, input.productName)) {
     return "cloud";
   }
   const appleKind = machineKindFromAppleProductName(productName);
@@ -119,9 +121,7 @@ const runProbe = Effect.fn("runMachineProbe")(function* (input: {
     );
 });
 
-// IOKit's `product` node carries the marketing name ("Mac mini (2024)") on
-// Apple silicon; Intel Macs lack it, so `hw.model` ("Macmini8,1") is the
-// fallback.
+// Apple silicon exposes IOKit's marketing name; Intel needs the hw.model fallback.
 const detectDarwinMachineKind = Effect.fn("detectDarwinMachineKind")(function* () {
   const ioreg = yield* runProbe({ command: "ioreg", args: ["-rd1", "-n", "product"] });
   const productName = ioreg?.match(/"product-name"\s*=\s*<"([^"]+)">/)?.[1] ?? null;
@@ -141,16 +141,48 @@ const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () 
     readOptionalFile(`${DMI_ROOT}/sys_vendor`),
     readOptionalFile(`${DMI_ROOT}/product_name`),
   ]);
-  // WSL exposes Microsoft in its kernel release on both WSL 1 and WSL 2.
-  // Check it before DMI because WSL 2 presents as a Hyper-V VM.
+  // Check WSL first; WSL 2 presents as a Hyper-V VM in DMI.
   if (kernelRelease?.toLowerCase().includes("microsoft")) {
     return "linux";
   }
   return machineKindFromDmi({ chassisType, sysVendor, productName });
 });
 
+/**
+ * Whether this is a Linux virtual machine. Unlike the machine kind, no setting overrides it, because
+ * it decides what the server exposes. The CPU flag catches x86 hosts whose DMI names no known vendor.
+ */
+export const isLinuxVirtualMachine = Effect.fn("isLinuxVirtualMachine")(function* () {
+  const [kernelRelease, sysVendor, productName, cpuInfo] = yield* Effect.all([
+    readOptionalFile(KERNEL_RELEASE_PATH),
+    readOptionalFile(`${DMI_ROOT}/sys_vendor`),
+    readOptionalFile(`${DMI_ROOT}/product_name`),
+    readOptionalFile("/proc/cpuinfo"),
+  ]);
+  // WSL runs on the user's own Windows machine.
+  if (kernelRelease?.toLowerCase().includes("microsoft")) return false;
+  // Every Linux host can read its CPU info, so a failed read must not open the LAN.
+  return (
+    cpuInfo === null ||
+    namesVirtualMachine(sysVendor, productName) ||
+    /^flags\s*:.*\bhypervisor\b/m.test(cpuInfo)
+  );
+});
+
+// Overrides detection, e.g. for staged demos on a VM that should read as a laptop.
+const machineKindOverride = Config.schema(
+  EnvironmentMachineKind,
+  "T3CODE_ENVIRONMENT_MACHINE_KIND",
+).pipe(Config.option);
+
 export const detectServerEnvironmentMachineKind = Effect.fn("detectServerEnvironmentMachineKind")(
   function* () {
+    const override = yield* machineKindOverride.pipe(
+      Effect.orElseSucceed(() => Option.none<EnvironmentMachineKind>()),
+    );
+    if (Option.isSome(override)) {
+      return override.value;
+    }
     const platform = yield* HostProcess.Platform;
     switch (platform) {
       case "darwin":

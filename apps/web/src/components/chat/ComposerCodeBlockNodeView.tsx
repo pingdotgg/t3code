@@ -1,9 +1,14 @@
-import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
+import {
+  NodeViewContent,
+  NodeViewWrapper,
+  useEditorState,
+  type NodeViewProps,
+} from "@tiptap/react";
 
 import { languageOfInfoString, withInfoStringLanguage } from "~/composer-code-languages";
 
-import { useTheme } from "../../hooks/useTheme";
-import { MarkdownCodeBlockFrame } from "../ChatMarkdown";
+import { useRenderedAppearance } from "../../hooks/useTheme";
+import { MarkdownCodeBlockFrame } from "./MarkdownCodeBlock";
 import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
 
 export function ComposerCodeBlockNodeView({
@@ -12,11 +17,16 @@ export function ComposerCodeBlockNodeView({
   getPos,
   updateAttributes,
 }: NodeViewProps) {
-  const { resolvedTheme } = useTheme();
+  const resolvedTheme = useRenderedAppearance();
+  const isEditable = useEditorState({
+    editor,
+    selector: ({ editor: current }) => current.isEditable,
+  });
   const info = typeof node.attrs.language === "string" ? node.attrs.language : "";
   const language = languageOfInfoString(info);
 
   const changeLanguage = (next: string) => {
+    if (!editor.isEditable) return;
     updateAttributes({ language: withInfoStringLanguage(info, next) });
     const position = getPos();
     if (typeof position === "number") {
@@ -38,14 +48,13 @@ export function ComposerCodeBlockNodeView({
         <ComposerCodeBlockLanguagePicker
           language={language}
           theme={resolvedTheme}
-          disabled={!editor.isEditable}
+          disabled={!isEditable}
           onChange={changeLanguage}
         />
       }
     >
       <div className="chat-markdown-shiki">
         <pre className="max-w-full overflow-x-auto px-3 pt-1 pb-2">
-          {/* A caret needs a line to sit on even before any code is typed. */}
           <NodeViewContent<"code">
             as="code"
             className="block min-h-[1lh] font-mono whitespace-pre-wrap text-inherit [overflow-wrap:anywhere]"

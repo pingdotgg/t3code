@@ -30,6 +30,33 @@ function model(input: {
   };
 }
 
+function agentDescriptor(input: {
+  options: ReadonlyArray<{ id: string; isDefault?: true }>;
+  currentValue: string;
+}) {
+  const caps = getProviderModelCapabilities(
+    [
+      model({
+        slug: "synthetic-model",
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "agent",
+              label: "Agent",
+              type: "select",
+              options: input.options.map((option) => ({ ...option, label: option.id })),
+              currentValue: input.currentValue,
+            },
+          ],
+        },
+      }),
+    ],
+    "synthetic-model",
+    PROVIDER,
+  );
+  return caps.optionDescriptors?.find((descriptor) => descriptor.id === "agent");
+}
+
 describe("getProviderModelCapabilities", () => {
   it("resolves model-declared aliases", () => {
     const aliasCapabilities = capabilities("aliased-option");
@@ -46,32 +73,22 @@ describe("getProviderModelCapabilities", () => {
     );
   });
 
-  it("prefers an exact custom slug over a built-in model alias", () => {
-    const customCapabilities = capabilities("custom-option");
-    const models = [
-      model({
-        slug: "synthetic-model",
-        aliases: ["custom-model"],
-        capabilities: capabilities("built-in-option"),
-      }),
-      model({ slug: "custom-model", capabilities: customCapabilities, isCustom: true }),
-    ];
+  it("does not substitute another agent for a hidden plan agent", () => {
+    const descriptor = agentDescriptor({
+      options: [{ id: "plan", isDefault: true }, { id: "reviewer" }, { id: "writer" }],
+      currentValue: "plan",
+    });
 
-    expect(getProviderModelCapabilities(models, " custom-model ", PROVIDER)).toEqual(
-      customCapabilities,
-    );
+    expect(descriptor).toMatchObject({ options: [{ id: "reviewer" }, { id: "writer" }] });
+    expect(descriptor).not.toHaveProperty("currentValue");
   });
 
-  it("returns empty capabilities for an unknown slug", () => {
-    const models = [
-      model({
-        slug: "default-model",
-        capabilities: capabilities("default-option"),
-      }),
-    ];
-
-    expect(getProviderModelCapabilities(models, "unknown-model", PROVIDER)).toEqual({
-      optionDescriptors: [],
+  it("falls back to the declared default agent when plan is hidden", () => {
+    const descriptor = agentDescriptor({
+      options: [{ id: "plan" }, { id: "reviewer" }, { id: "writer", isDefault: true }],
+      currentValue: "plan",
     });
+
+    expect(descriptor?.currentValue).toBe("writer");
   });
 });

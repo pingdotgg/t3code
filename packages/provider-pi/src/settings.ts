@@ -1,12 +1,8 @@
-/**
- * Shared by the server driver and the client settings form, so it holds only
- * browser-safe schema code.
- */
+// Shared with the client settings form; keep schema code browser-safe.
 import {
   CustomModelSetting,
   makeBinaryPathSetting,
   makeProviderSettingsSchema,
-  TrimmedString,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -24,7 +20,7 @@ export const PiSettings = makeProviderSettingsSchema(
         providerSettingsForm: { placeholder: "pi", clearWhenEmpty: "omit" },
       }),
     ),
-    launchArgs: TrimmedString.pipe(
+    launchArgs: Schema.String.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Launch arguments",

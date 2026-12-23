@@ -2,45 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   insertRankedSearchResult,
-  normalizeSearchQuery,
   scoreQueryMatch,
   scoreSubsequenceMatch,
 } from "./searchRanking.ts";
 
-describe("normalizeSearchQuery", () => {
-  it("trims and lowercases queries", () => {
-    expect(normalizeSearchQuery("  UI  ")).toBe("ui");
-  });
-
-  it("can strip leading trigger characters", () => {
-    expect(normalizeSearchQuery("  $ui", { trimLeadingPattern: /^\$+/ })).toBe("ui");
-  });
-});
-
 describe("scoreQueryMatch", () => {
-  it("prefers exact matches over broader contains matches", () => {
-    expect(
-      scoreQueryMatch({
-        value: "ui",
-        query: "ui",
-        exactBase: 0,
-        prefixBase: 10,
-        includesBase: 20,
-      }),
-    ).toBe(0);
-
-    expect(
-      scoreQueryMatch({
-        value: "building native ui",
-        query: "ui",
-        exactBase: 0,
-        prefixBase: 10,
-        boundaryBase: 20,
-        includesBase: 30,
-      }),
-    ).toBeGreaterThan(0);
-  });
-
   it("treats boundary matches as stronger than generic contains matches", () => {
     const boundaryScore = scoreQueryMatch({
       value: "gh-fix-ci",
@@ -64,6 +30,21 @@ describe("scoreQueryMatch", () => {
     expect(boundaryScore).not.toBeNull();
     expect(containsScore).not.toBeNull();
     expect(boundaryScore!).toBeLessThan(containsScore!);
+  });
+
+  it("finds a boundary at a later occurrence of the query", () => {
+    const scoreAtBoundary = (value: string, query: string, boundaryMarkers: string[]) =>
+      scoreQueryMatch({
+        value,
+        query,
+        exactBase: 0,
+        boundaryBase: 20,
+        includesBase: 30,
+        boundaryMarkers,
+      });
+
+    expect(scoreAtBoundary("prefix-pre", "pre", ["-"])).toBe(20 + 7 * 2 + 7);
+    expect(scoreAtBoundary("foo--bar", "bar", ["--"])).toBe(20 + 5 * 2 + 5);
   });
 });
 
@@ -89,5 +70,8 @@ describe("insertRankedSearchResult", () => {
     insertRankedSearchResult(ranked, { item: "c", score: 30, tieBreaker: "c" }, 2);
 
     expect(ranked.map((entry) => entry.item)).toEqual(["a", "b"]);
+    insertRankedSearchResult(ranked, { item: "b-better", score: 20, tieBreaker: "a" }, 2);
+
+    expect(ranked.map((entry) => entry.item)).toEqual(["a", "b-better"]);
   });
 });

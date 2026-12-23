@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -39,51 +40,28 @@ export const ProviderSessionRuntime = Schema.Struct({
 });
 export type ProviderSessionRuntime = typeof ProviderSessionRuntime.Type;
 
-export const GetProviderSessionRuntimeInput = Schema.Struct({ threadId: ThreadId });
-export type GetProviderSessionRuntimeInput = typeof GetProviderSessionRuntimeInput.Type;
-
-export const DeleteProviderSessionRuntimeInput = Schema.Struct({ threadId: ThreadId });
-export type DeleteProviderSessionRuntimeInput = typeof DeleteProviderSessionRuntimeInput.Type;
-
 export const RecordImportedTranscriptInput = Schema.Struct({
   threadId: ThreadId,
   source: AgentSessionImportSource,
 });
 export type RecordImportedTranscriptInput = typeof RecordImportedTranscriptInput.Type;
 
-export interface ProviderSessionRuntimeUpsertOptions {
-  readonly onConflict?: "update" | "ignore";
-}
-
 export class ProviderSessionRuntimeRepository extends Context.Service<
   ProviderSessionRuntimeRepository,
   {
+    /** Keeps the row a thread already has. */
     readonly upsert: (
       runtime: ProviderSessionRuntime,
-      options?: ProviderSessionRuntimeUpsertOptions,
     ) => Effect.Effect<void, ProviderSessionRuntimeRepositoryError>;
 
     readonly recordImportedTranscript: (
       input: RecordImportedTranscriptInput,
     ) => Effect.Effect<void, ProviderSessionRuntimeRepositoryError>;
 
-    readonly getByThreadId: (
-      input: GetProviderSessionRuntimeInput,
-    ) => Effect.Effect<
-      Option.Option<ProviderSessionRuntime>,
-      ProviderSessionRuntimeRepositoryError
-    >;
-
-    readonly list: (options?: {
-      readonly excludeStopped?: boolean;
-    }) => Effect.Effect<
+    readonly list: () => Effect.Effect<
       ReadonlyArray<ProviderSessionRuntime>,
       ProviderSessionRuntimeRepositoryError
     >;
-
-    readonly deleteByThreadId: (
-      input: DeleteProviderSessionRuntimeInput,
-    ) => Effect.Effect<void, ProviderSessionRuntimeRepositoryError>;
   }
 >()("t3/persistence/ProviderSessionRuntime/ProviderSessionRuntimeRepository") {}
 
@@ -108,12 +86,6 @@ const ProviderSessionRuntimeRawDbRowSchema = Schema.Struct({
 
 const decodeRuntimeRow = Schema.decodeUnknownEffect(ProviderSessionRuntimeDbRowSchema);
 
-const GetRuntimeRequestSchema = Schema.Struct({
-  threadId: ThreadId,
-});
-
-const DeleteRuntimeRequestSchema = GetRuntimeRequestSchema;
-
 const RecordImportedTranscriptRequestSchema = RecordImportedTranscriptInput.mapFields(
   Struct.assign({ source: Schema.fromJsonString(AgentSessionImportSource) }),
 );
@@ -133,74 +105,11 @@ function toPersistenceSqlOrDecodeError(
         });
 }
 
-/** @public Service construction is part of the canonical Effect module API. */
+/** @public */
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // Runtime writes can carry stale payloads. Only recordImportedTranscript may
-  // change source records, so restore that field from the row being updated.
-  const upsertRuntimeRow = SqlSchema.void({
-    Request: ProviderSessionRuntimeDbRowSchema,
-    execute: (runtime) =>
-      sql`
-        INSERT INTO provider_session_runtime (
-          thread_id,
-          provider_name,
-          provider_instance_id,
-          adapter_key,
-          runtime_mode,
-          status,
-          last_seen_at,
-          resume_cursor_json,
-          runtime_payload_json
-        )
-        VALUES (
-          ${runtime.threadId},
-          ${runtime.providerName},
-          ${runtime.providerInstanceId},
-          ${runtime.adapterKey},
-          ${runtime.runtimeMode},
-          ${runtime.status},
-          ${runtime.lastSeenAt},
-          ${runtime.resumeCursor},
-          CASE
-            WHEN json_type(${runtime.runtimePayload}) = 'object'
-            THEN json_remove(${runtime.runtimePayload}, '$.importedTranscripts')
-            ELSE ${runtime.runtimePayload}
-          END
-        )
-        ON CONFLICT (thread_id)
-        DO UPDATE SET
-          provider_name = excluded.provider_name,
-          provider_instance_id = excluded.provider_instance_id,
-          adapter_key = excluded.adapter_key,
-          runtime_mode = excluded.runtime_mode,
-          status = excluded.status,
-          last_seen_at = excluded.last_seen_at,
-          resume_cursor_json = excluded.resume_cursor_json,
-          runtime_payload_json = CASE
-            WHEN json_type(
-              CASE
-                WHEN json_valid(provider_session_runtime.runtime_payload_json)
-                THEN provider_session_runtime.runtime_payload_json
-                ELSE '{}'
-              END,
-              '$.importedTranscripts'
-            ) IS NOT NULL
-            THEN json_set(
-              CASE
-                WHEN json_type(excluded.runtime_payload_json) = 'object'
-                THEN excluded.runtime_payload_json
-                ELSE '{}'
-              END,
-              '$.importedTranscripts',
-              json_extract(provider_session_runtime.runtime_payload_json, '$.importedTranscripts')
-            )
-            ELSE excluded.runtime_payload_json
-          END
-      `,
-  });
-
+  // Runtime payloads may be stale; only recordImportedTranscript can change source records.
   const insertRuntimeRow = SqlSchema.void({
     Request: ProviderSessionRuntimeDbRowSchema,
     execute: (runtime) =>
@@ -282,30 +191,10 @@ export const make = Effect.gen(function* () {
       `,
   });
 
-  const getRuntimeRowByThreadId = SqlSchema.findOneOption({
-    Request: GetRuntimeRequestSchema,
-    Result: ProviderSessionRuntimeRawDbRowSchema,
-    execute: ({ threadId }) =>
-      sql`
-        SELECT
-          thread_id AS "threadId",
-          provider_name AS "providerName",
-          provider_instance_id AS "providerInstanceId",
-          adapter_key AS "adapterKey",
-          runtime_mode AS "runtimeMode",
-          status,
-          last_seen_at AS "lastSeenAt",
-          resume_cursor_json AS "resumeCursor",
-          runtime_payload_json AS "runtimePayload"
-        FROM provider_session_runtime
-        WHERE thread_id = ${threadId}
-      `,
-  });
-
   const listRuntimeRows = SqlSchema.findAll({
-    Request: Schema.Struct({ excludeStopped: Schema.Boolean }),
+    Request: Schema.Void,
     Result: ProviderSessionRuntimeRawDbRowSchema,
-    execute: ({ excludeStopped }) =>
+    execute: () =>
       sql`
         SELECT
           thread_id AS "threadId",
@@ -318,22 +207,12 @@ export const make = Effect.gen(function* () {
           resume_cursor_json AS "resumeCursor",
           runtime_payload_json AS "runtimePayload"
         FROM provider_session_runtime
-        ${excludeStopped ? sql`WHERE status != 'stopped'` : sql``}
         ORDER BY last_seen_at ASC, thread_id ASC
       `,
   });
 
-  const deleteRuntimeByThreadId = SqlSchema.void({
-    Request: DeleteRuntimeRequestSchema,
-    execute: ({ threadId }) =>
-      sql`
-        DELETE FROM provider_session_runtime
-        WHERE thread_id = ${threadId}
-      `,
-  });
-
-  const upsert: ProviderSessionRuntimeRepository["Service"]["upsert"] = (runtime, options) =>
-    (options?.onConflict === "ignore" ? insertRuntimeRow(runtime) : upsertRuntimeRow(runtime)).pipe(
+  const upsert: ProviderSessionRuntimeRepository["Service"]["upsert"] = (runtime) =>
+    insertRuntimeRow(runtime).pipe(
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "ProviderSessionRuntimeRepository.upsert:query",
@@ -355,35 +234,9 @@ export const make = Effect.gen(function* () {
         ),
       );
 
-  const getByThreadId: ProviderSessionRuntimeRepository["Service"]["getByThreadId"] = (input) =>
-    getRuntimeRowByThreadId(input).pipe(
-      Effect.mapError(
-        toPersistenceSqlOrDecodeError(
-          "ProviderSessionRuntimeRepository.getByThreadId:query",
-          "ProviderSessionRuntimeRepository.getByThreadId:decodeRow",
-          { threadId: input.threadId },
-        ),
-      ),
-      Effect.flatMap((runtimeRowOption) =>
-        Option.match(runtimeRowOption, {
-          onNone: () => Effect.succeedNone,
-          onSome: (row) =>
-            decodeRuntimeRow(row).pipe(
-              Effect.mapError((cause) =>
-                PersistenceDecodeError.fromSchemaError(
-                  "ProviderSessionRuntimeRepository.getByThreadId:decodeRow",
-                  cause,
-                  { threadId: input.threadId },
-                ),
-              ),
-              Effect.asSome,
-            ),
-        }),
-      ),
-    );
-
-  const list: ProviderSessionRuntimeRepository["Service"]["list"] = (options) =>
-    listRuntimeRows({ excludeStopped: options?.excludeStopped === true }).pipe(
+  const list: ProviderSessionRuntimeRepository["Service"]["list"] = () =>
+    listRuntimeRows(undefined).pipe(
+      NodeSqliteClient.readOnly,
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "ProviderSessionRuntimeRepository.list:query",
@@ -414,26 +267,10 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const deleteByThreadId: ProviderSessionRuntimeRepository["Service"]["deleteByThreadId"] = (
-    input,
-  ) =>
-    deleteRuntimeByThreadId(input).pipe(
-      Effect.mapError(
-        (cause) =>
-          new PersistenceSqlError({
-            operation: "ProviderSessionRuntimeRepository.deleteByThreadId:query",
-            correlation: { threadId: input.threadId },
-            cause,
-          }),
-      ),
-    );
-
   return {
     upsert,
     recordImportedTranscript,
-    getByThreadId,
     list,
-    deleteByThreadId,
   } satisfies ProviderSessionRuntimeRepository["Service"];
 });
 

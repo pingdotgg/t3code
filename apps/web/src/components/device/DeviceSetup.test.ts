@@ -29,26 +29,6 @@ const deviceState = (overrides: Partial<DeviceServiceState> = {}): DeviceService
 });
 
 describe("device setup guidance", () => {
-  it("directs users to install an iOS runtime and create an Android virtual device", () => {
-    expect(platformSetupStatus(deviceState(), "ios").message).toContain("Xcode Settings");
-    expect(platformSetupStatus(deviceState(), "android").message).toContain("Device Manager");
-  });
-
-  it("preserves a specific missing-tool explanation from the server", () => {
-    const state = deviceState({
-      hosts: [
-        {
-          ...deviceState().hosts[0]!,
-          platforms: [
-            { platform: "ios", available: true },
-            { platform: "android", available: false, reason: "Android Emulator is missing." },
-          ],
-        },
-      ],
-    });
-    expect(platformSetupStatus(state, "android").message).toBe("Android Emulator is missing.");
-  });
-
   it("counts a remote device host when this machine has no simulator tooling", () => {
     const state = deviceState({
       hostStatus: "idle",

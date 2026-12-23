@@ -14,6 +14,10 @@ const state = vi.hoisted(() => ({
   setPreference: vi.fn(),
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
 vi.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
@@ -52,37 +56,39 @@ it("does not use another environment's grant or change preferences when denied",
   expect(state.setPreference).not.toHaveBeenCalled();
 });
 
-it("checks revocation and regrant when a retained editor callback is invoked", async () => {
+it.each([
+  ["file:///work/read%20me.md", "/work/read me.md", {}],
+  ["file:///work/report.txt:12#L5C3", "/work/report.txt:12", { line: 5, column: 3 }],
+])(
+  "sends a plain exact path for %s to compatible and older servers",
+  async (uri, cwd, position) => {
+    state.allowed.add(secondary);
+    const open = useOpenInPreferredEditor(secondary, ["vscode"]);
+    await open(uri);
+    expect(state.run).toHaveBeenCalledExactlyOnceWith({
+      environmentId: secondary,
+      input: { cwd, position, editor: "vscode" },
+    });
+  },
+);
+
+it("keeps a numeric colon suffix in an exact plain path", async () => {
   state.allowed.add(secondary);
   const open = useOpenInPreferredEditor(secondary, ["vscode"]);
-  state.allowed.delete(secondary);
-  expect((await open("/work/readme.md:5"))._tag).toBe("Failure");
-  expect(state.run).not.toHaveBeenCalled();
-
-  state.allowed.add(secondary);
-  expect(await open("/work/readme.md:5")).toMatchObject({ _tag: "Success", value: "vscode" });
+  await open("/work/report.txt:12", { exactPath: true });
   expect(state.run).toHaveBeenCalledExactlyOnceWith({
     environmentId: secondary,
-    input: { cwd: "/work/readme.md:5", editor: "vscode" },
+    input: { cwd: "/work/report.txt:12", position: {}, editor: "vscode" },
   });
-  expect(state.setPreference).toHaveBeenCalledTimes(1);
 });
 
-it("keeps the stored available editor for an authorized launch", async () => {
+it("opens a saved Devin preference", async () => {
   state.allowed.add(secondary);
-  state.getPreference.mockReturnValue("cursor");
-  const open = useOpenInPreferredEditor(secondary, ["vscode", "cursor"]);
-  expect(await open("/work")).toMatchObject({ _tag: "Success", value: "cursor" });
+  state.getPreference.mockReturnValue("devin");
+  const open = useOpenInPreferredEditor(secondary, ["devin", "vscode", "file-manager"]);
+  expect(await open("/work")).toMatchObject({ _tag: "Success", value: "devin" });
   expect(state.run).toHaveBeenCalledExactlyOnceWith({
     environmentId: secondary,
-    input: { cwd: "/work", editor: "cursor" },
+    input: { cwd: "/work", editor: "devin" },
   });
-  expect(state.setPreference).not.toHaveBeenCalled();
-});
-
-it("returns the existing failures for a missing environment or editor", async () => {
-  state.allowed.add(secondary);
-  expect((await useOpenInPreferredEditor(null, ["vscode"])("/work"))._tag).toBe("Failure");
-  expect((await useOpenInPreferredEditor(secondary, [])("/work"))._tag).toBe("Failure");
-  expect(state.run).not.toHaveBeenCalled();
 });

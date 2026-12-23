@@ -1,33 +1,34 @@
-import type { ThreadShell } from "./types";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 
-function normalizeWorktreePath(path: string | null): string | null {
-  const trimmed = path?.trim();
-  if (!trimmed) {
-    return null;
-  }
-  return trimmed;
-}
+import type { Project, ThreadShell } from "./types";
 
 export function getOrphanedWorktreePathForThread(
   threads: ReadonlyArray<Pick<ThreadShell, "id" | "worktreePath">>,
   threadId: ThreadShell["id"],
+  projects: ReadonlyArray<Pick<Project, "workspaceRoot">> = [],
 ): string | null {
   const targetThread = threads.find((thread) => thread.id === threadId);
   if (!targetThread) {
     return null;
   }
 
-  const targetWorktreePath = normalizeWorktreePath(targetThread.worktreePath);
+  const targetWorktreePath = targetThread.worktreePath?.trim();
   if (!targetWorktreePath) {
     return null;
   }
 
-  const isShared = threads.some((thread) => {
-    if (thread.id === threadId) {
-      return false;
-    }
-    return normalizeWorktreePath(thread.worktreePath) === targetWorktreePath;
-  });
+  // Confirming deletion force-removes the folder, including any project or
+  // other thread's checkout inside it.
+  const isShared =
+    threads.some(
+      (thread) =>
+        thread.id !== threadId &&
+        thread.worktreePath !== null &&
+        isSameOrInsideProjectPath(targetWorktreePath, thread.worktreePath),
+    ) ||
+    projects.some((project) =>
+      isSameOrInsideProjectPath(targetWorktreePath, project.workspaceRoot),
+    );
 
   return isShared ? null : targetWorktreePath;
 }

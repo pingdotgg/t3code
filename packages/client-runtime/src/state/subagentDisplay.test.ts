@@ -1,157 +1,10 @@
-import { ProjectId, ProviderDriverKind } from "@t3tools/contracts";
-import type { OrchestrationV2TurnItemStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+
 import {
-  subagentGroupSummary,
-  resolveSubagentMetadata,
+  subagentCardDetail,
+  subagentCardPreview,
   subagentDetailPreview,
 } from "./subagentDisplay.js";
-
-describe("subagentGroupSummary", () => {
-  it.each(["pending", "running", "waiting"] as const)(
-    "keeps a mixed group live while a member is %s",
-    (status) => {
-      expect(subagentGroupSummary([{ status: "completed" }, { status }])).toEqual({
-        label: "Kicked off 2 subagents",
-        active: true,
-        failed: false,
-      });
-    },
-  );
-
-  it("settles the label without disguising a failed member as success", () => {
-    const statuses: OrchestrationV2TurnItemStatus[] = [
-      "completed",
-      "failed",
-      "cancelled",
-      "interrupted",
-    ];
-    expect(subagentGroupSummary(statuses.map((status) => ({ status })))).toEqual({
-      label: "Ran 4 subagents",
-      active: false,
-      failed: true,
-    });
-  });
-
-  it("uses a singular label for one idle member", () => {
-    expect(subagentGroupSummary([{ status: "idle" }])).toEqual({
-      label: "Ran 1 subagent",
-      active: false,
-      failed: false,
-    });
-  });
-});
-
-describe("resolveSubagentMetadata", () => {
-  it("resolves provider aliases to catalog names, including custom models", () => {
-    expect(
-      resolveSubagentMetadata({
-        model: "claude-haiku-4-5-20251001",
-        provider: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          models: [
-            {
-              slug: "claude-haiku-4-5",
-              name: "Claude Haiku 4.5",
-              shortName: "Haiku 4.5",
-              aliases: ["claude-haiku-4-5-20251001"],
-              isCustom: false,
-              capabilities: null,
-            },
-          ],
-        },
-      }).modelLabel,
-    ).toBe("Haiku 4.5");
-    expect(
-      resolveSubagentMetadata({
-        model: "my-model",
-        provider: {
-          driver: ProviderDriverKind.make("acpRegistry"),
-          models: [
-            {
-              slug: "my-model",
-              name: "Cloud+ / My custom model",
-              subProvider: "Cloud+",
-              isCustom: true,
-              capabilities: null,
-            },
-          ],
-        },
-      }).modelLabel,
-    ).toBe("My custom model");
-  });
-
-  it("keeps unknown model identities and does not invent an unreported model", () => {
-    expect(resolveSubagentMetadata({ model: " custom/model " }).modelLabel).toBe("custom/model");
-    expect(
-      resolveSubagentMetadata({
-        model: null,
-        provider: { driver: ProviderDriverKind.make("codex"), models: [] },
-      }).modelLabel,
-    ).toBe("Not reported");
-    expect(resolveSubagentMetadata({ model: " " }).modelLabel).toBe("Not reported");
-  });
-
-  const parentThread = { projectId: ProjectId.make("parent"), worktreePath: null };
-  const parentProject = { workspaceRoot: "/repo" };
-
-  it("shows another project and its branch when the child has a different workspace", () => {
-    expect(
-      resolveSubagentMetadata({
-        model: null,
-        parentThread,
-        parentProject,
-        childThread: { branch: "fix/agents", worktreePath: "/worktrees/agents" },
-        childProject: {
-          id: ProjectId.make("child"),
-          title: "Other project",
-          workspaceRoot: "/other",
-        },
-      }).workspace,
-    ).toEqual([
-      { label: "Project", value: "Other project" },
-      { label: "Branch", value: "fix/agents" },
-    ]);
-  });
-
-  it("labels a detached worktree or another project workspace without a branch", () => {
-    expect(
-      resolveSubagentMetadata({
-        model: null,
-        parentThread,
-        parentProject,
-        childThread: { branch: null, worktreePath: "/worktrees/agents" },
-      }).workspace,
-    ).toEqual([{ label: "Worktree", value: "agents" }]);
-    expect(
-      resolveSubagentMetadata({
-        model: null,
-        parentThread,
-        parentProject,
-        childProject: {
-          id: parentThread.projectId,
-          title: "Same project",
-          workspaceRoot: "/other",
-        },
-      }).workspace,
-    ).toEqual([{ label: "Workspace", value: "other" }]);
-  });
-
-  it("hides redundant workspace metadata and tolerates unavailable child shells", () => {
-    expect(
-      resolveSubagentMetadata({
-        model: null,
-        parentThread,
-        parentProject,
-        childThread: { branch: "main", worktreePath: "/repo" },
-        childProject: { id: parentThread.projectId, title: "Same project", workspaceRoot: "/repo" },
-      }).workspace,
-    ).toEqual([]);
-    expect(resolveSubagentMetadata({ model: null, parentThread, parentProject }).workspace).toEqual(
-      [],
-    );
-  });
-});
 
 describe("subagentDetailPreview", () => {
   it("prefers progress for live work and results for settled work", () => {
@@ -162,5 +15,50 @@ describe("subagentDetailPreview", () => {
       subagentDetailPreview({ status: "failed", progress: "Last progress", result: " " }),
     ).toBe("Last progress");
     expect(subagentDetailPreview({ status: "pending" })).toBeNull();
+  });
+
+  it("cuts long previews without splitting a grapheme", () => {
+    const preview = (prefix: string, grapheme: string) =>
+      subagentDetailPreview({
+        status: "running",
+        progress: `${prefix}${grapheme}${"x".repeat(9)}`,
+      });
+    expect(preview("a".repeat(278), "🇺🇸")).toBe(`${"a".repeat(278)}…`);
+    expect(preview("a".repeat(276), "👩‍💻")).toBe(`${"a".repeat(276)}…`);
+    expect(preview("a".repeat(279), "e\u0301")).toBe(`${"a".repeat(279)}…`);
+  });
+});
+
+describe("subagent card text", () => {
+  it("drops Markdown syntax and keeps the words", () => {
+    const result =
+      "Summary.\n\n## Follow-up\n**Result:** fixed *all* of `snake_case`\n- see [docs](https://a.dev)";
+    const text = "Summary. Follow-up Result: fixed all of snake_case see docs";
+    expect(subagentCardDetail(result)).toBe(text);
+    expect(subagentCardPreview({ status: "completed", result })).toBe(text);
+    expect(subagentCardPreview({ status: "running", progress: "_Reading_ files" })).toBe(
+      "Reading files",
+    );
+  });
+
+  it("keeps characters that are not Markdown syntax", () => {
+    for (const literal of [
+      "The parser treats # as a comment marker.",
+      "Issue #12: 2 * 3 * 4 = 24 and a*b*c",
+      "Matched src/**/*.ts and test/**/*.ts, then *.ts,*.js",
+      "Renamed my_var_name in __init__.py and _private_ones",
+    ]) {
+      expect(subagentCardDetail(literal)).toBe(literal);
+      expect(subagentCardPreview({ status: "completed", result: literal })).toBe(literal);
+    }
+    expect(subagentCardDetail("**Added** `__init__.py` under `src/**/*.ts`")).toBe(
+      "Added __init__.py under src/**/*.ts",
+    );
+  });
+
+  it("hides the placeholder a child task ends with", () => {
+    const result = "Child task ended with status completed";
+    expect(subagentCardDetail(result)).toBeNull();
+    expect(subagentCardPreview({ status: "completed", result })).toBeNull();
   });
 });

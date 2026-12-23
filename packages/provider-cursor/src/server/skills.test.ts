@@ -8,6 +8,7 @@ import type * as Scope from "effect/Scope";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
+  cursorSlashSkillNames,
   discoverCursorSkills,
   hasCursorSkillMention,
   probeCursorSkills,
@@ -19,7 +20,7 @@ const runNode = <A, E>(
 ) => effect.pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);
 
 describe("Cursor skills", () => {
-  it("discovers recursive project skills with project precedence", async () =>
+  it("discovers project skills up to the Git root, then user and built-in skills by precedence", async () =>
     await runNode(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -30,12 +31,14 @@ describe("Cursor skills", () => {
             prefix: "cursor-skills-home-",
           })
           .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
-        const workspace = yield* fileSystem
+        const outside = yield* fileSystem
           .makeTempDirectoryScoped({
             directory: NodeOS.tmpdir(),
             prefix: "cursor-skills-workspace-",
           })
           .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+        const repoRoot = path.join(outside, "repo");
+        const workspace = path.join(repoRoot, "packages", "app");
         const writeSkill = Effect.fn("writeCursorSkill")(function* (
           root: string,
           name: string,
@@ -52,6 +55,29 @@ describe("Cursor skills", () => {
           "---\ndescription: user review\n---\n",
         );
         yield* writeSkill(
+          path.join(userHome, ".cursor", "skills"),
+          "release",
+          "---\ndescription: user release\n---\n",
+        );
+        yield* writeSkill(path.join(outside, ".agents", "skills"), "outside-repo", "Outside");
+        yield* writeSkill(
+          path.join(repoRoot, ".cursor", "skills"),
+          "review",
+          "---\ndescription: repo review\n---\n",
+        );
+        yield* writeSkill(
+          path.join(repoRoot, ".agents", "skills"),
+          "release",
+          "---\ndescription: repo release\n---\n",
+        );
+        yield* writeSkill(
+          path.join(repoRoot, "packages", ".agents", "skills"),
+          "packages",
+          "Between",
+        );
+        // Linked worktrees and submodules have a `.git` file instead of a directory.
+        yield* fileSystem.writeFileString(path.join(repoRoot, ".git"), "gitdir: elsewhere\n");
+        yield* writeSkill(
           path.join(workspace, ".agents", "skills", "nested"),
           "review",
           "---\nname: Review changes\ndescription: project review\n---\n",
@@ -66,6 +92,10 @@ describe("Cursor skills", () => {
           "oversized",
           "x".repeat(1_000_001),
         );
+        const builtinRoot = path.join(userHome, ".cursor", "skills-cursor");
+        yield* writeSkill(builtinRoot, "loop", "---\ndescription: builtin loop\n---\n");
+        yield* writeSkill(builtinRoot, "review", "---\ndescription: builtin review\n---\n");
+        yield* writeSkill(builtinRoot, "ide-only", "---\nmetadata:\n  surfaces:\n    - ide\n---\n");
         yield* fileSystem.makeDirectory(path.join(userHome, ".codex"), { recursive: true });
         yield* fileSystem.writeFileString(
           path.join(userHome, ".codex", "skills"),
@@ -82,8 +112,28 @@ describe("Cursor skills", () => {
             userInvocable: false,
           },
           {
+            name: "loop",
+            description: "builtin loop",
+            path: path.join(builtinRoot, "loop", "SKILL.md"),
+            scope: "system",
+            enabled: true,
+          },
+          {
             name: "oversized",
             path: path.join(workspace, ".cursor", "skills", "oversized", "SKILL.md"),
+            scope: "project",
+            enabled: true,
+          },
+          {
+            name: "packages",
+            path: path.join(repoRoot, "packages", ".agents", "skills", "packages", "SKILL.md"),
+            scope: "project",
+            enabled: true,
+          },
+          {
+            name: "release",
+            description: "repo release",
+            path: path.join(repoRoot, ".agents", "skills", "release", "SKILL.md"),
             scope: "project",
             enabled: true,
           },
@@ -102,171 +152,8 @@ describe("Cursor skills", () => {
       }),
     ));
 
-  it("skips a skill tree deeper than the limit instead of failing discovery", async () =>
-    await runNode(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDirectory = (prefix: string) =>
-          fileSystem
-            .makeTempDirectoryScoped({ directory: NodeOS.tmpdir(), prefix })
-            .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
-        const userHome = yield* tempDirectory("cursor-skills-home-");
-        const workspace = yield* tempDirectory("cursor-skills-workspace-");
-        const writeSkill = Effect.fn("writeCursorSkill")(function* (directory: string) {
-          yield* fileSystem.makeDirectory(directory, { recursive: true });
-          yield* fileSystem.writeFileString(path.join(directory, "SKILL.md"), "---\n---\n");
-        });
-        const userRoot = path.join(userHome, ".claude", "skills");
-        const atLimit = path.join(
-          userRoot,
-          "deep",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "7",
-          "8",
-          "9",
-          "deep-skill",
-        );
-
-        yield* writeSkill(path.join(workspace, ".agents", "skills", "review"));
-        yield* writeSkill(atLimit);
-        yield* writeSkill(path.join(atLimit, "below"));
-        yield* writeSkill(path.join(userRoot, "later"));
-
-        const expected = [
-          {
-            name: "deep-skill",
-            path: path.join(atLimit, "SKILL.md"),
-            scope: "user",
-            enabled: true,
-          },
-          {
-            name: "later",
-            path: path.join(userRoot, "later", "SKILL.md"),
-            scope: "user",
-            enabled: true,
-          },
-          {
-            name: "review",
-            path: path.join(workspace, ".agents", "skills", "review", "SKILL.md"),
-            scope: "project",
-            enabled: true,
-          },
-        ];
-        expect(yield* discoverCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
-        expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
-      }),
-    ));
-
-  it("discovers skills across roots without scanning installed node_modules", async () =>
-    await runNode(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const userHome = yield* fileSystem
-          .makeTempDirectoryScoped({
-            directory: NodeOS.tmpdir(),
-            prefix: "cursor-skills-home-",
-          })
-          .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
-        const root = path.join(userHome, ".agents", "skills");
-        const dependencies = path.join(root, "review", "tests", "node_modules");
-        yield* fileSystem.makeDirectory(dependencies, { recursive: true });
-        yield* Effect.forEach(
-          Array.from({ length: 10_001 }, (_, index) => path.join(dependencies, `entry-${index}`)),
-          (file) => fileSystem.writeFileString(file, ""),
-          { concurrency: 64, discard: true },
-        );
-        const skillDirectories = [
-          path.join(root, "review"),
-          path.join(root, "sibling"),
-          path.join(userHome, ".claude", "skills", "later"),
-        ];
-        for (const directory of skillDirectories) {
-          yield* fileSystem.makeDirectory(directory, { recursive: true });
-          yield* fileSystem.writeFileString(path.join(directory, "SKILL.md"), "---\n---\n");
-        }
-
-        const result = yield* probeCursorSkills(undefined, { HOME: userHome }).pipe(Effect.result);
-        expect(result._tag).toBe("Success");
-        if (result._tag !== "Success") return;
-        expect(result.success).toEqual(
-          skillDirectories
-            .map((directory) => ({
-              name: path.basename(directory),
-              path: path.join(directory, "SKILL.md"),
-              scope: "user",
-              enabled: true,
-            }))
-            .sort((left, right) => left.name.localeCompare(right.name)),
-        );
-      }),
-    ));
-
-  it("still fails discovery when a root holds more entries than the scan allows", async () =>
-    await runNode(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const userHome = yield* fileSystem.makeTempDirectoryScoped({
-          directory: NodeOS.tmpdir(),
-          prefix: "cursor-skills-home-",
-        });
-        const root = path.join(userHome, ".cursor", "skills");
-        yield* fileSystem.makeDirectory(root, { recursive: true });
-        yield* Effect.forEach(
-          Array.from({ length: 10_001 }, (_, index) => path.join(root, `entry-${index}`)),
-          (file) => fileSystem.writeFileString(file, ""),
-          { concurrency: 64, discard: true },
-        );
-
-        const error = yield* Effect.flip(probeCursorSkills(undefined, { HOME: userHome }));
-        expect(error.message).toContain("scan-budget-exhausted");
-      }),
-    ));
-
   it.skipIf(!symlinksSupported)(
-    "scans a skills root linked to another root only once",
-    async () =>
-      await runNode(
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const userHome = yield* fileSystem.makeTempDirectoryScoped({
-            directory: NodeOS.tmpdir(),
-            prefix: "cursor-skills-home-",
-          });
-          // More than half the entry budget, so a second walk of the same tree runs out.
-          const claudeRoot = path.join(userHome, ".claude", "skills");
-          yield* fileSystem.makeDirectory(path.join(claudeRoot, "review"), { recursive: true });
-          yield* fileSystem.writeFileString(
-            path.join(claudeRoot, "review", "SKILL.md"),
-            "---\n---\n",
-          );
-          yield* Effect.forEach(
-            Array.from({ length: 6_000 }, (_, index) => path.join(claudeRoot, `entry-${index}`)),
-            (file) => fileSystem.writeFileString(file, ""),
-            { concurrency: 64, discard: true },
-          );
-          yield* fileSystem.makeDirectory(path.join(userHome, ".agents"), { recursive: true });
-          yield* fileSystem.symlink(claudeRoot, path.join(userHome, ".agents", "skills"));
-
-          const result = yield* probeCursorSkills(undefined, { HOME: userHome }).pipe(
-            Effect.result,
-          );
-          expect(result._tag).toBe("Success");
-          const skills = yield* discoverCursorSkills(undefined, { HOME: userHome });
-          expect(skills.map((skill) => `${skill.scope}:${skill.name}`)).toEqual(["user:review"]);
-        }),
-      ),
-  );
-
-  it.skipIf(!symlinksSupported)(
-    "treats a symlinked skill outside the root as a package boundary",
+    "follows the first in-root alias and treats outside skills as package boundaries",
     async () =>
       await runNode(
         Effect.gen(function* () {
@@ -297,11 +184,20 @@ describe("Cursor skills", () => {
           yield* writeSkill(path.join(library, "shared-review"), "---\ndescription: shared\n---\n");
           yield* writeSkill(path.join(library, "shared-review", "hidden"), "---\n---\n");
           const root = path.join(workspace, ".cursor", "skills");
-          yield* fileSystem.makeDirectory(root, { recursive: true });
+          const collection = path.join(root, "collection");
+          yield* writeSkill(path.join(collection, "nested"), "Nested skill");
+          yield* fileSystem.symlink(collection, path.join(root, "alias"));
+          yield* fileSystem.symlink(path.join(collection, "nested"), path.join(root, "copy"));
           yield* fileSystem.symlink(path.join(library, "shared-review"), path.join(root, "review"));
 
           const skills = yield* discoverCursorSkills(workspace, { HOME: userHome });
           expect(skills).toEqual([
+            {
+              name: "nested",
+              path: path.join(root, "alias", "nested", "SKILL.md"),
+              scope: "project",
+              enabled: true,
+            },
             {
               name: "review",
               description: "shared",
@@ -322,25 +218,12 @@ describe("Cursor skills", () => {
     expect(hasCursorSkillMention("please $review this")).toBe(true);
     expect(
       rewriteCursorSkillMentions("use $review, keep $HOME and 5$review", new Set(["review"])),
-    ).toBe("use $review, keep $HOME and 5$review");
+    ).toBe("use /review, keep $HOME and 5$review");
     expect(rewriteCursorSkillMentions("please $review this", new Set(["review"]))).toBe(
       "please /review this",
     );
-  });
-  it("detects and invokes digit-leading Cursor skills without rewriting money", () => {
-    const names = new Set(["2spec", "20k", "100M", "1e6"]);
-    expect(hasCursorSkillMention("use $2spec here")).toBe(true);
-    expect(hasCursorSkillMention("use $2spec here")).toBe(true);
-    expect(rewriteCursorSkillMentions("use $2spec here", names)).toBe("use /2spec here");
-    expect(rewriteCursorSkillMentions("use $2spec here", new Set())).toBe("use $2spec here");
-    for (const text of [
-      "pay $20 tomorrow",
-      "budget $20k here",
-      "cost $100M total",
-      "limit $1e6 here",
-    ]) {
-      expect(hasCursorSkillMention(text)).toBe(false);
-      expect(rewriteCursorSkillMentions(text, names)).toBe(text);
-    }
+    const rewritten = rewriteCursorSkillMentions("请用，$review。", new Set(["review"]));
+    expect(rewritten).toBe("请用，/review。");
+    expect(cursorSlashSkillNames(rewritten)).toEqual(new Set(["review"]));
   });
 });

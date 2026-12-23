@@ -1,5 +1,9 @@
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/state/deviceHubAccess";
+import * as Schema from "effect/Schema";
+import { getMessages, msg } from "gt-react";
+
+import { translatableError } from "@t3tools/client-runtime/errors";
 
 export type AndroidFoldPosture = "closed" | "opened";
 
@@ -9,21 +13,17 @@ export interface AndroidFoldState {
   readonly hingeAngle: number | null;
 }
 
-export class AndroidFoldError extends Error {
-  readonly status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
-}
+export class AndroidFoldError extends Schema.TaggedError<AndroidFoldError>()("AndroidFoldError", {
+  message: Schema.String,
+  status: Schema.Number,
+}) {}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const parseFold = (payload: unknown): AndroidFoldState => {
   if (!isRecord(payload) || payload.ok !== true || !isRecord(payload.fold)) {
-    throw new Error("Unexpected Android fold response.");
+    throw translatableError(msg("Unexpected Android fold response."));
   }
   const { supported, posture, hingeAngle } = payload.fold;
   if (
@@ -36,7 +36,7 @@ const parseFold = (payload: unknown): AndroidFoldState => {
       posture !== "tent") ||
     (hingeAngle !== null && (typeof hingeAngle !== "number" || !Number.isFinite(hingeAngle)))
   ) {
-    throw new Error("Unexpected Android fold response.");
+    throw translatableError(msg("Unexpected Android fold response."));
   }
   return { supported, posture, hingeAngle };
 };
@@ -63,10 +63,13 @@ const foldRequest = async (
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     const error = isRecord(payload) ? payload.error : null;
-    throw new AndroidFoldError(
-      typeof error === "string" ? error : `Fold command failed (${response.status}).`,
-      response.status,
-    );
+    throw new AndroidFoldError({
+      message:
+        typeof error === "string"
+          ? error
+          : (await getMessages())(msg`Fold command failed (${{ status: response.status }}).`),
+      status: response.status,
+    });
   }
   return parseFold(await response.json());
 };

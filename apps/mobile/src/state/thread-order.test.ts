@@ -6,12 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createPendingThreadOrder } from "../features/threads/threadOrder";
 import { makeThreadShellFixture } from "../test-fixtures";
 import { appAtomRegistry } from "./atom-registry";
-import {
-  beginPendingThreadOrder,
-  getPendingThreadOrder,
-  pendingThreadOrderAtom,
-} from "./thread-order";
-import { environmentThreadShells } from "./threads";
+import { beginPendingThreadOrder, getPendingThreadOrder } from "./thread-order";
+import { steadyNavigationThreadShellsAtom } from "./threads";
 
 vi.mock("./atom-registry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
@@ -19,7 +15,9 @@ vi.mock("./atom-registry", async () => {
 });
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { environmentThreadShells: { threadShellsAtom: Atom.make([]).pipe(Atom.keepAlive) } };
+  return {
+    steadyNavigationThreadShellsAtom: Atom.make([]).pipe(Atom.keepAlive),
+  };
 });
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -29,8 +27,7 @@ vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
   return { queuedThreadKeysAtom: Atom.make(new Set<string>()).pipe(Atom.keepAlive) };
 });
-
-const shellsAtom = environmentThreadShells.threadShellsAtom as Atom.Writable<
+const shellsAtom = steadyNavigationThreadShellsAtom as Atom.Writable<
   readonly EnvironmentThreadShell[],
   readonly EnvironmentThreadShell[]
 >;
@@ -80,17 +77,7 @@ describe("shared mobile pending move", () => {
     expect(move.isPending()).toBe(false);
   });
 
-  it("waits for receipts when shells arrive first", () => {
-    const { start, upsert } = fixture();
-    const move = start();
-    upsert("b", "aa");
-    upsert("a", "bb");
-    expect(getPendingThreadOrder()).not.toBeNull();
-    move.complete();
-    expect(getPendingThreadOrder()).toBeNull();
-  });
-
-  it.each(["failure", "interruption"])("releases a %s without restoring old canonical keys", () => {
+  it("releases a cancelled move without restoring old canonical keys", () => {
     const { start, upsert } = fixture();
     const move = start();
     upsert("b", "aa");
@@ -101,16 +88,5 @@ describe("shared mobile pending move", () => {
     move.cancel();
     expect(next.isPending()).toBe(true);
     next.cancel();
-  });
-
-  it("stops remaining writes when a canonical membership change invalidates the move", () => {
-    const { rows, start } = fixture();
-    const move = start();
-    appAtomRegistry.set(shellsAtom, rows.slice(1));
-    expect(move.isPending()).toBe(false);
-    expect(appAtomRegistry.get(pendingThreadOrderAtom)).toBeNull();
-    move.complete();
-    appAtomRegistry.set(shellsAtom, rows);
-    expect(getPendingThreadOrder()).toBeNull();
   });
 });

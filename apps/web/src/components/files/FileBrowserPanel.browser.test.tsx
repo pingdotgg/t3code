@@ -1,186 +1,284 @@
 import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
-import { act, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
+import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
+import { isMacPlatform } from "~/lib/utils";
+import { render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
 
-const files = vi.hoisted(() => ({
-  directoryEntries: [] as ProjectEntry[],
-  searchEntries: [] as ProjectEntry[],
-  searchPending: false,
-  searchError: null as string | null,
-  loadingDirectories: new Set<string>() as ReadonlySet<string>,
-  load: vi.fn(async () => {}),
-  refresh: vi.fn(),
-}));
+const entries: readonly ProjectEntry[] = [
+  { path: "src", kind: "directory" },
+  { path: "README.md", kind: "file" },
+];
+const loadingDirectories: ReadonlySet<string> = new Set();
+const directory: {
+  entries: readonly ProjectEntry[];
+  load: () => Promise<void>;
+  refresh: () => void;
+  revalidate: (directoryPath: string) => void;
+  ready: boolean;
+  error: null;
+  isPending: boolean;
+  loadingDirectories: ReadonlySet<string>;
+} = {
+  entries,
+  load: () => Promise.resolve(),
+  refresh: () => {},
+  revalidate: () => {},
+  ready: true,
+  error: null,
+  isPending: false,
+  loadingDirectories,
+};
+const pathSearch = {
+  entries: [],
+  isPending: false,
+  error: null,
+  truncated: false,
+  refresh: () => {},
+};
 
-vi.mock("./useDirectoryEntries", () => ({
-  useDirectoryEntries: () => ({
-    entries: files.directoryEntries,
-    loadingDirectories: files.loadingDirectories,
-    load: files.load,
-    refresh: files.refresh,
-    ready: true,
-    error: null,
-    isPending: false,
-  }),
+vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
+vi.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
+vi.mock("~/fileContextMenu", () => ({
+  useFileContextMenu: () => ({ buildItems: () => [], activate: () => Promise.resolve() }),
 }));
-vi.mock("~/state/queries", () => ({
-  useProjectPathSearch: () => ({
-    entries: files.searchEntries,
-    isPending: files.searchPending,
-    error: files.searchError,
-    truncated: false,
-    refresh: files.refresh,
-  }),
-}));
-vi.mock("~/hooks/useTheme", () => ({ useTheme: () => ({ resolvedTheme: "dark" }) }));
-vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: vi.fn() }));
-vi.mock("~/composerHandleContext", () => ({ useComposerHandleContext: () => null }));
-vi.mock("~/fileContextMenu", () => ({ useFileContextMenu: () => ({}) }));
-vi.mock("~/localApi", () => ({ readLocalApi: () => undefined }));
-vi.mock("~/components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
-vi.mock("~/components/MorphIcon", () => ({ MorphIcon: () => null }));
-vi.mock("~/components/ui/tooltip", () => ({
-  Tooltip: ({ children }: { children: ReactNode }) => children,
-  TooltipTrigger: ({ render }: { render: ReactNode }) => render,
-  TooltipPopup: () => null,
-}));
-
-describe("Files panel search", () => {
-  let root: Root | undefined;
-  let container: HTMLDivElement | undefined;
-  const props = {
-    environmentId: EnvironmentId.make("test-environment"),
-    cwd: "/workspace",
-    projectName: "Test project",
-    selectedPath: null,
-    selectedPathRevealId: 0,
-    onOpenFile: vi.fn(),
-    workspaceMutationId: null,
+const downloadFile = vi.fn();
+vi.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
+const contextMenuChoice = vi.hoisted(() => ({ value: null as string | null }));
+vi.mock("~/localApi", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/localApi")>();
+  return {
+    ...actual,
+    readLocalApi: () =>
+      contextMenuChoice.value === null
+        ? actual.readLocalApi()
+        : ({ contextMenu: { show: async () => contextMenuChoice.value } } as never),
   };
+});
+vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
 
-  async function render() {
-    if (!container) {
-      container = document.body.appendChild(document.createElement("div"));
-      // The tree virtualizes its rows, so it needs a real viewport to render any.
-      container.style.cssText =
-        "display: flex; flex-direction: column; width: 320px; height: 480px;";
-      root = createRoot(container);
-    }
-    await act(async () => root!.render(<FileBrowserPanel {...props} />));
+function findTreeRow(path: string): HTMLElement | null {
+  for (const host of document.querySelectorAll("*")) {
+    const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`);
+    if (row) return row;
   }
+  return null;
+}
 
-  function searchInput() {
-    const input = container!.querySelector<HTMLInputElement>('input[type="search"]');
-    expect(input).not.toBeNull();
-    return input!;
-  }
+function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
+  directory.entries = listing;
+  return {
+    [Symbol.dispose]: () => {
+      directory.entries = entries;
+      directory.ready = true;
+    },
+  };
+}
 
-  async function search(value: string) {
-    const input = searchInput();
-    // React tracks the last value it saw on the element, so set it through the native setter.
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-    await act(async () => {
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+function chooseContextMenuItem(id: string): Disposable {
+  contextMenuChoice.value = id;
+  return { [Symbol.dispose]: () => (contextMenuChoice.value = null) };
+}
+
+function openContextMenu(row: HTMLElement) {
+  row.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX: 10,
+      clientY: 10,
+    }),
+  );
+}
+
+describe("FileBrowserPanel", () => {
+  it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
+    const onOpenFile = vi.fn();
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={onOpenFile}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    const row = findTreeRow("README.md")!;
+
+    const dataTransfer = new DataTransfer();
+    row.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
+    );
+    // The tree selects the row the drag picked up; mid-drag that must not open it.
+    row.click();
+    await vi.waitFor(() => expect(row.getAttribute("aria-selected")).toBe("true"));
+
+    expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toContain("README.md");
+    expect(onOpenFile).not.toHaveBeenCalled();
+
+    row.dispatchEvent(new DragEvent("dragend", { bubbles: true, composed: true, dataTransfer }));
+    await vi.waitFor(() => expect(row.getAttribute("aria-selected")).not.toBe("true"));
+
+    row.click();
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(1));
+
+    // The selection stays put, so reopening the selected file must not depend on a selection change.
+    row.click();
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
+  });
+
+  it("opens a file under a folder literally named ~ as a workspace-relative path", async () => {
+    using _listing = withDirectoryListing([
+      { path: "~", kind: "directory" },
+      { path: "~/notes.txt", kind: "file" },
+    ]);
+    const onOpenFile = vi.fn();
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-tilde")}
+        cwd="/repo-tilde"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={onOpenFile}
+        workspaceMutationId={null}
+      />,
+    );
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.type(search, "notes");
+    await vi.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
+    findTreeRow("~/notes.txt")!.click();
+
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"));
+  });
+
+  it("Cmd/Ctrl+F focuses the file search on a non-Latin keyboard layout", async () => {
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-find-shortcut-layout"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const refresh = page.getByRole("button", { name: "Refresh workspace files" });
+    await expect.element(refresh).toBeVisible();
+    refresh.element().focus();
+
+    const isMac = isMacPlatform(navigator.platform);
+    // A Russian layout's physical F key reports "а".
+    refresh.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "а",
+        code: "KeyF",
+        metaKey: isMac,
+        ctrlKey: !isMac,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    await expect.element(page.getByRole("searchbox", { name: "Search repo files" })).toHaveFocus();
+  });
+
+  it("downloads a file under a folder literally named ~ as a workspace-relative path", async () => {
+    using _listing = withDirectoryListing([
+      { path: "~", kind: "directory" },
+      { path: "~/notes.txt", kind: "file" },
+      { path: "README.md", kind: "file" },
+    ]);
+    using _choice = chooseContextMenuItem("download");
+    downloadFile.mockClear();
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-tilde-download")}
+        cwd="/repo-tilde"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.type(search, "notes");
+    await vi.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
+    openContextMenu(findTreeRow("~/notes.txt")!);
+    await vi.waitFor(() =>
+      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "./~/notes.txt"),
+    );
+
+    await userEvent.fill(search, "README");
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    openContextMenu(findTreeRow("README.md")!);
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "README.md"));
+  });
+
+  it("search keeps typed spaces and casing while filtering", async () => {
+    using _listing = withDirectoryListing([...entries, { path: "my notes.md", kind: "file" }]);
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-search-spaces"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.type(search, "My notes");
+
+    await expect.element(search).toHaveValue("My notes");
+    await vi.waitFor(() => {
+      expect(findTreeRow("my notes.md")).not.toBeNull();
+      expect(findTreeRow("README.md")).toBeNull();
     });
-  }
+  });
 
-  function visiblePaths() {
-    const tree = container!.querySelector("file-tree-container");
-    if (!tree) return [];
-    return [...tree.shadowRoot!.querySelectorAll("[data-item-path]")].map((row) =>
-      row.getAttribute("data-item-path"),
+  it("keeps an open search accurate when a very large folder listing arrives", async () => {
+    const renderPanel = () => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-large-folder-3"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />
     );
-  }
+    using _listing = withDirectoryListing([
+      ...entries,
+      { path: "lib", kind: "directory" },
+      { path: "lib/generated-existing.ts", kind: "file" },
+    ]);
+    await using screen = await render(renderPanel());
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.fill(search, "generated-");
+    await vi.waitFor(() => expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull());
 
-  function hasMessage(message: string) {
-    return [...container!.querySelectorAll("div")].some(
-      (node) => node.childNodes.length === 1 && node.textContent === message,
-    );
-  }
-
-  beforeEach(() => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    files.directoryEntries = [
-      { path: "src", kind: "directory" },
-      { path: "src/app.ts", kind: "file" },
-      { path: "package.json", kind: "file" },
+    directory.entries = [
+      ...directory.entries,
+      ...Array.from({ length: 2_000 }, (_, index): ProjectEntry => {
+        const name = String((index * 7_919) % 2_000).padStart(4, "0");
+        return { path: `src/generated-${name}.ts`, kind: "file" };
+      }),
     ];
-    files.searchEntries = [];
-    files.searchPending = false;
-    files.searchError = null;
-  });
+    await screen.rerender(renderPanel());
 
-  afterEach(async () => {
-    await act(async () => root?.unmount());
-    container?.remove();
-    root = undefined;
-    container = undefined;
-    vi.unstubAllGlobals();
-  });
-
-  it("shows no matching files instead of the full tree when a filename is absent", async () => {
-    await render();
-    expect(visiblePaths()).toEqual(["src/", "package.json"]);
-
-    await search(".env.local");
-    expect(visiblePaths()).toEqual([]);
-    expect(hasMessage("No matching files.")).toBe(true);
-
-    await search("package");
-    expect(visiblePaths()).toEqual(["package.json"]);
-    expect(hasMessage("No matching files.")).toBe(false);
-
-    await search("");
-    expect(visiblePaths()).toEqual(["src/", "package.json"]);
-  });
-
-  it("still finds ignored files already loaded from a directory", async () => {
-    files.directoryEntries.push({ path: ".env.local", kind: "file", ignored: true });
-    await render();
-    await search(".env.local");
-    expect(visiblePaths()).toEqual([".env.local"]);
-    expect(hasMessage("No matching files.")).toBe(false);
-  });
-
-  it("waits for remote matches without showing unrelated files or a premature empty result", async () => {
-    await render();
-    files.searchPending = true;
-    await search("settings.ts");
-    expect(visiblePaths()).toEqual([]);
-    expect(hasMessage("Loading files…")).toBe(true);
-    expect(hasMessage("No matching files.")).toBe(false);
-
-    files.searchEntries = [{ path: "config/settings.ts", kind: "file" }];
-    files.searchPending = false;
-    await render();
-    expect(visiblePaths()).toEqual(["config/", "config/settings.ts"]);
-    expect(hasMessage("No matching files.")).toBe(false);
-  });
-
-  it("restores the tree on Escape after an unsuccessful search", async () => {
-    await render();
-    await search("missing-file");
-    expect(visiblePaths()).toEqual([]);
-
-    const input = searchInput();
-    input.focus();
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    expect(document.activeElement).not.toBe(input);
-    expect(visiblePaths()).toEqual(["src/", "package.json"]);
-    expect(hasMessage("No matching files.")).toBe(false);
-  });
-
-  it("does not report an empty result when the search failed", async () => {
-    await render();
-    files.searchError = "Workspace search failed.";
-    await search("missing-file");
-    expect(visiblePaths()).toEqual([]);
-    expect(hasMessage("No matching files.")).toBe(false);
-    expect(container!.textContent).toContain("Workspace search failed.");
+    await vi.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
+    expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
+    await expect.element(search).toHaveValue("generated-");
   });
 });

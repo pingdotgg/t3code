@@ -1,22 +1,46 @@
 import type { ProviderDriverKind } from "@t3tools/contracts";
+import type * as Effect from "effect/Effect";
 
 export interface ProviderMaintenanceCapabilities {
   readonly provider: ProviderDriverKind;
   readonly packageName: string | null;
   readonly update: ProviderMaintenanceCommandAction | null;
-  /**
-   * `undefined` means the installer has no channel of its own and the npm
-   * registry entry for `packageName` is authoritative; `null` means the
-   * installer was asked and did not know.
-   */
+  /** undefined defers to npm; null means the installer could not determine the latest version. */
   readonly latestVersion?: string | null;
-  readonly compareVersions?: (current: string, latest: string) => number;
   /**
-   * The executable T3 Code runs, symlinks followed, when no update command is
-   * proven for it. The version advisory names it so the user knows which
-   * install to update.
+   * Deferred until update checks are enabled; `null` falls back to
+   * `latestVersion`, then npm.
    */
+  readonly lookupLatestVersion?: Effect.Effect<string | null>;
+  /**
+   * Fetches the installer metadata `lookupLatestVersion` reads. It writes to the host, so only an
+   * explicit update check runs it, once per `key` for lookups that share an installation.
+   */
+  readonly refreshLatestVersionSource?: {
+    readonly key: string;
+    readonly run: Effect.Effect<void>;
+  };
+  /** Separates installer release channels that share an update command. */
+  readonly latestVersionCacheKey?: string;
+  /** Fail closed when the live version lookup cannot verify what an unpinned updater would install. */
+  readonly requireVerifiedLatestVersion?: boolean;
+  readonly compareVersions?: (current: string, latest: string) => number;
+  /** Resolved executable path for advisories when no update command is proven. */
   readonly installPath?: string;
+  /** Names the installation the launched command runs, alike across T3 servers and versions. */
+  readonly commandPath?: string;
+  /** Displayed for manual updates; never executed by T3 Code. */
+  readonly manualCommand?: string;
+  /** Updates a runtime T3 Code installed itself, used when there is no `update` command. */
+  readonly managedUpdate?: ProviderMaintenanceManagedAction;
+}
+
+export interface ProviderMaintenanceManagedAction {
+  readonly lockKey: string;
+  /** Completes once the new runtime is installed. `onProgress` takes each step's status line. */
+  readonly run: (
+    onProgress: (message: string) => Effect.Effect<void>,
+  ) => Effect.Effect<void, Error>;
 }
 
 export interface ProviderMaintenanceCommandAction {
@@ -24,10 +48,6 @@ export interface ProviderMaintenanceCommandAction {
   readonly executable: string;
   readonly args: ReadonlyArray<string>;
   readonly lockKey: string;
-  /**
-   * A native updater finds its install through the same variables the
-   * provider runs with (e.g. `CODEX_HOME`), so an instance with a custom home
-   * must update that home and not the default one.
-   */
+  /** The provider's environment, including its PATH and custom home. */
   readonly env?: NodeJS.ProcessEnv;
 }

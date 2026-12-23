@@ -1,10 +1,14 @@
+import {
+  trimOptionalString,
+  normalizeRefName,
+} from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 export interface NormalizedAzureDevOpsPullRequestRecord {
@@ -13,6 +17,7 @@ export interface NormalizedAzureDevOpsPullRequestRecord {
   readonly url: string;
   readonly baseRefName: string;
   readonly headRefName: string;
+  readonly headSha?: string;
   readonly state: "open" | "closed" | "merged";
   readonly isDraft?: boolean;
   readonly isCrossRepository: boolean;
@@ -36,8 +41,12 @@ const AzureDevOpsPullRequestSchema = Schema.Struct({
       ),
     }),
   ),
-  sourceRefName: TrimmedNonEmptyString,
-  targetRefName: TrimmedNonEmptyString,
+  sourceRefName: GitRefName,
+  targetRefName: GitRefName,
+  /** The source branch's tip as of Azure's last merge evaluation: the pull request's head. */
+  lastMergeSourceCommit: Schema.optional(
+    Schema.NullOr(Schema.Struct({ commitId: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
   status: Schema.String,
   isDraft: Schema.optional(Schema.Boolean),
   /** `az` prints `null` for a pull request from the same repo. */
@@ -54,15 +63,6 @@ const AzureDevOpsPullRequestSchema = Schema.Struct({
     }),
   ),
 });
-
-function trimOptionalString(value: string | null | undefined): string | null {
-  const trimmed = value?.trim() ?? "";
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function normalizeRefName(refName: string): string {
-  return refName.trim().replace(/^refs\/heads\//, "");
-}
 
 function normalizeAzureDevOpsPullRequestState(status: string): "open" | "closed" | "merged" {
   switch (status.trim().toLowerCase()) {
@@ -141,9 +141,7 @@ export function azureDevOpsPullRequestWebUrl(input: {
   return trimOptionalString(input.restApiUrl) ?? "";
 }
 
-function normalizeAzureDevOpsPullRequestUrl(
-  raw: Schema.Schema.Type<typeof AzureDevOpsPullRequestSchema>,
-): string {
+function normalizeAzureDevOpsPullRequestUrl(raw: typeof AzureDevOpsPullRequestSchema.Type): string {
   return azureDevOpsPullRequestWebUrl({
     pullRequestId: raw.pullRequestId,
     webLink: raw._links?.web?.href,
@@ -155,9 +153,10 @@ function normalizeAzureDevOpsPullRequestUrl(
 }
 
 function normalizeAzureDevOpsPullRequestRecord(
-  raw: Schema.Schema.Type<typeof AzureDevOpsPullRequestSchema>,
+  raw: typeof AzureDevOpsPullRequestSchema.Type,
 ): NormalizedAzureDevOpsPullRequestRecord {
   const state = normalizeAzureDevOpsPullRequestState(raw.status);
+  const headSha = trimOptionalString(raw.lastMergeSourceCommit?.commitId);
   const terminalAt = Option.match(raw.closedDate ?? Option.none(), {
     onNone: () => null,
     onSome: DateTime.formatIso,
@@ -168,6 +167,7 @@ function normalizeAzureDevOpsPullRequestRecord(
     url: normalizeAzureDevOpsPullRequestUrl(raw),
     baseRefName: normalizeRefName(raw.targetRefName),
     headRefName: normalizeRefName(raw.sourceRefName),
+    ...(headSha ? { headSha } : {}),
     state,
     ...(raw.isDraft === true ? { isDraft: true } : {}),
     isCrossRepository: raw.forkSource != null,

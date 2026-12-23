@@ -1,16 +1,15 @@
 import {
   NodeId,
   CommandId,
+  isOrchestrationV2WorkActive,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
-  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type ModelSelection,
-  type RuntimeMode,
-  type ProviderInteractionMode,
+  OrchestrationV2ProviderTurn,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -18,26 +17,37 @@ import {
   RawEventId,
   RunAttemptId,
   RunId,
+  type RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
-import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
-import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
-import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  ProviderTurnAnalytics,
+  type ProviderTurnAnalyticsContext,
+} from "../telemetry/ProviderUsageAnalytics.ts";
+import { TOOL_COUNT_FIELDS, type ToolCountField } from "../telemetry/eventProjection.ts";
+import { countToolNames, toolNameKey } from "../telemetry/toolNames.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { isLaunchNoticeItem } from "./NotificationMailbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { capToolItemForStorage } from "./toolItemStorage.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -45,12 +55,13 @@ export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEven
   {
     providerSessionId: ProviderSessionId,
     threadId: ThreadId,
-    providerEvent: ProviderAdapter.ProviderAdapterV2Event,
+    // The rejected payload cannot be validated again while reporting its normalization failure.
+    eventType: Schema.String,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
-    return `Failed to normalize provider event ${this.providerEvent.type} for thread ${this.threadId}.`;
+    return `Failed to normalize provider event ${this.eventType} for thread ${this.threadId}.`;
   }
 }
 
@@ -67,76 +78,19 @@ export class ProviderEventPublishError extends Schema.TaggedError<ProviderEventP
   }
 }
 
+// A write that outlasts busy_timeout at BEGIN IMMEDIATE fails before anything
+// commits, and the sink publishes only after a commit, so repeating the whole
+// write is safe. Failing it would fail the run over a brief lock.
+const isLockTimeout = (error: EventSink.EventSinkV2Error) =>
+  SqlError.isSqlError(error.cause) && error.cause.reason._tag === "LockTimeoutError";
+const retryLockTimeout = <A, R>(write: Effect.Effect<A, EventSink.EventSinkV2Error, R>) =>
+  Effect.retry(write, { while: isLockTimeout, times: 2 });
+
 export const ProviderEventIngestorV2Error = Schema.Union([
   ProviderEventNormalizeError,
   ProviderEventPublishError,
 ]);
 export type ProviderEventIngestorV2Error = typeof ProviderEventIngestorV2Error.Type;
-
-export interface ProviderTurnAnalyticsContext {
-  readonly modelSelection: ModelSelection;
-  readonly runtimeMode?: RuntimeMode;
-  readonly interactionMode?: ProviderInteractionMode;
-}
-
-export class ProviderTurnAnalytics extends Context.Reference<{
-  readonly record: (properties: Readonly<Record<string, unknown>>) => Effect.Effect<void>;
-}>("t3/orchestration-v2/ProviderTurnAnalytics", {
-  defaultValue: () => ({ record: () => Effect.void }),
-}) {}
-
-export const layerAnalytics = Layer.effect(
-  ProviderTurnAnalytics,
-  Effect.gen(function* () {
-    const analytics = yield* AnalyticsService.AnalyticsService;
-    return {
-      record: (properties: Readonly<Record<string, unknown>>) =>
-        analytics.record("provider.turn.completed", properties),
-    };
-  }),
-);
-
-function providerTurnAnalyticsProperties(input: {
-  readonly driver: ProviderAdapter.ProviderAdapterV2Event["driver"];
-  readonly providerTurn: OrchestrationV2ProviderTurn;
-  readonly context?: ProviderTurnAnalyticsContext;
-}): Readonly<Record<string, unknown>> {
-  const usage = input.providerTurn.turnTokenUsage;
-  const modelSelection = input.context?.modelSelection;
-  const effort = modelSelection
-    ? (getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
-      getModelSelectionStringOptionValue(modelSelection, "effort"))
-    : undefined;
-  return {
-    provider: input.driver,
-    terminalStatus: input.providerTurn.status,
-    usageStatus: usage?.usageStatus ?? "unavailable",
-    usageScope: usage?.usageScope ?? "main_agent",
-    ...(usage ? { hasSubagents: usage.hasSubagents } : {}),
-    ...(usage?.inputTokens === undefined ? {} : { inputTokens: usage.inputTokens }),
-    ...(usage?.cachedInputTokens === undefined
-      ? {}
-      : { cachedInputTokens: usage.cachedInputTokens }),
-    ...(usage?.cacheCreationTokens === undefined
-      ? {}
-      : { cacheCreationTokens: usage.cacheCreationTokens }),
-    ...(usage?.outputTokens === undefined ? {} : { outputTokens: usage.outputTokens }),
-    ...(usage?.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens }),
-    ...(modelSelection ? { model: modelSelection.model, mixedModels: false } : {}),
-    ...(effort ? { effort } : {}),
-    ...(input.context?.runtimeMode ? { runtimeMode: input.context.runtimeMode } : {}),
-    ...(input.context?.interactionMode ? { interactionMode: input.context.interactionMode } : {}),
-    ...(input.providerTurn.startedAt && input.providerTurn.completedAt
-      ? {
-          durationMs: Math.max(
-            0,
-            DateTime.toEpochMillis(input.providerTurn.completedAt) -
-              DateTime.toEpochMillis(input.providerTurn.startedAt),
-          ),
-        }
-      : {}),
-  };
-}
 
 type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 
@@ -215,12 +169,29 @@ function runsOffNativeBranch(input: {
   readonly reportingRunId: RunId | undefined;
 }): ReadonlyArray<OrchestrationV2Run> {
   const { attempts, providerTurns, runs } = input.projection;
+  const attemptById = new Map<string, (typeof attempts)[number]>();
+  for (const attempt of attempts) {
+    if (!attemptById.has(attempt.id)) attemptById.set(attempt.id, attempt);
+  }
+  const turnIndexById = new Map<string, number>();
+  const turnIndexByAttemptId = new Map<string, number>();
+  providerTurns.forEach((turn, index) => {
+    if (!turnIndexById.has(turn.id)) turnIndexById.set(turn.id, index);
+    if (turn.runAttemptId !== null && !turnIndexByAttemptId.has(turn.runAttemptId)) {
+      turnIndexByAttemptId.set(turn.runAttemptId, index);
+    }
+  });
   const nativeTurnId = (run: OrchestrationV2Run) => {
-    const attempt = attempts.find((candidate) => candidate.id === run.activeAttemptId);
+    if (run.activeAttemptId === null) return null;
+    const attempt = attemptById.get(run.activeAttemptId);
     if (attempt === undefined) return null;
-    const ref = providerTurns.find(
-      (turn) => turn.id === attempt.providerTurnId || turn.runAttemptId === attempt.id,
-    )?.nativeTurnRef;
+    // Earliest turn matching either key, as a single list scan would pick.
+    const index = Math.min(
+      (attempt.providerTurnId === null ? undefined : turnIndexById.get(attempt.providerTurnId)) ??
+        Infinity,
+      turnIndexByAttemptId.get(attempt.id) ?? Infinity,
+    );
+    const ref = providerTurns[index]?.nativeTurnRef;
     return ref?.strength === "strong" ? ref.nativeId : null;
   };
   const settled = runs.flatMap((run) =>
@@ -254,7 +225,7 @@ export interface ProviderEventIngestInput {
   readonly runId?: RunId;
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
-  readonly event: ProviderAdapter.ProviderAdapterV2Event;
+  readonly event: ProviderAdapter.ProviderAdapterEvent;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
@@ -289,6 +260,26 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
+const sameProviderTurn = Schema.toEquivalence(OrchestrationV2ProviderTurn);
+
+const isEndedProviderTurn = (status: OrchestrationV2ProviderTurn["status"]) =>
+  status === "completed" ||
+  status === "interrupted" ||
+  status === "failed" ||
+  status === "cancelled";
+
+/**
+ * A live question a running turn starts to wait on. Session-scoped requests (no turn) arrive
+ * under the session's request permit and never block a steer, so they stay unlocked.
+ */
+const opensLiveTurnQuestion = (
+  event: ProviderAdapter.ProviderAdapterEvent,
+): event is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "runtime_request.updated" }> =>
+  event.type === "runtime_request.updated" &&
+  event.runtimeRequest.status === "pending" &&
+  event.runtimeRequest.kind === "user_input" &&
+  event.runtimeRequest.responseCapability.type === "live" &&
+  event.runtimeRequest.providerTurnId !== null;
 
 export const layer: Layer.Layer<
   ProviderEventIngestorV2,
@@ -298,6 +289,7 @@ export const layer: Layer.Layer<
   | IdAllocator.IdAllocatorV2
   | ProjectionStore.ProjectionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | ProviderInstanceRegistry.ProviderInstanceRegistry
 > = Layer.effect(
   ProviderEventIngestorV2,
   Effect.gen(function* () {
@@ -308,27 +300,43 @@ export const layer: Layer.Layer<
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const analytics = yield* ProviderTurnAnalytics;
     const agentScope = yield* AgentScope;
+    const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const usageLimitResets = yield* UsageLimitResetFallback;
+    const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
+    // Events built here pass the domain schema; events assembled elsewhere (rewind retirements) do not.
+    const decodedEvents = new WeakSet<OrchestrationV2DomainEvent>();
+    // When each open provider turn first produced reasoning, a plan or text, for `ttftMs`.
+    const firstOutputAt = new Map<string, number>();
+    // The tool call items each open provider turn made, by item id, for the Full tool counts.
+    // A generic tool call also keeps the key its name is counted under.
+    interface CountedTool {
+      readonly field: ToolCountField;
+      readonly name?: string;
+    }
+    const toolItems = new Map<string, Map<string, CountedTool>>();
+    const MAX_COUNTED_TOOL_ITEMS = 10_000;
 
-    const makeDomainEvent = (
-      input: ProviderEventIngestInput,
-      payloadInput: {
-        readonly type: OrchestrationV2DomainEvent["type"];
-        readonly payload: OrchestrationV2DomainEvent["payload"];
-        readonly threadId?: ThreadId;
-        readonly runId?: RunId | null;
-        readonly nodeId?: NodeId | null;
-        readonly occurredAt?: DateTime.Utc;
-      },
-    ) =>
-      Effect.gen(function* () {
+    const makeDomainEvent =
+      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
+      Effect.fnUntraced(function* (
+        input: ProviderEventIngestInput,
+        payloadInput: {
+          readonly type: OrchestrationV2DomainEvent["type"];
+          readonly payload: OrchestrationV2DomainEvent["payload"];
+          readonly threadId?: ThreadId;
+          readonly runId?: RunId | null;
+          readonly nodeId?: NodeId | null;
+          readonly occurredAt?: DateTime.Utc;
+        },
+      ) {
         const threadId = payloadInput.threadId ?? input.threadId;
         const eventId = yield* idAllocator.allocate.event({
           threadId,
           providerSessionId: input.providerSessionId,
         });
         const occurredAt = payloadInput.occurredAt ?? (yield* DateTime.now);
-        return yield* decodeDomainEvent(
+        const event = yield* decodeDomainEvent(
           compactUndefined({
             id: eventId,
             type: payloadInput.type,
@@ -342,59 +350,115 @@ export const layer: Layer.Layer<
             payload: payloadInput.payload,
           }),
         );
+        decodedEvents.add(event);
+        return event;
       });
 
-    const dismissNativeUserInputs = Effect.fn("ProviderEventIngestor.dismissNativeUserInputs")(
+    const dismissNativeRequests = Effect.fn("ProviderEventIngestor.dismissNativeRequests")(
       function* (
         input: ProviderEventIngestInput,
         providerTurnId: ProviderTurnId,
         threadId = input.threadId,
+        retained: ReadonlyArray<RuntimeRequestId> = [],
       ) {
-        const pending = yield* projections.getPendingNativeUserInputs(threadId, providerTurnId);
+        const pending = yield* projections.getPendingNativeRequests(
+          threadId,
+          providerTurnId,
+          retained,
+        );
+        if (pending.runtimeRequests.length === 0) return [];
         const now = yield* DateTime.now;
-        const events: Array<OrchestrationV2DomainEvent> = [];
-        for (const request of pending.runtimeRequests) {
-          events.push(
-            yield* makeDomainEvent(input, {
-              type: "runtime-request.updated",
-              threadId,
-              nodeId: request.nodeId,
-              payload: { ...request, status: "cancelled", resolvedAt: now },
-            }),
-          );
-        }
-        for (const node of pending.nodes) {
-          events.push(
-            yield* makeDomainEvent(input, {
-              type: "node.updated",
-              threadId,
-              nodeId: node.id,
-              runId: node.runId,
-              payload: { ...node, status: "cancelled", completedAt: now },
-            }),
-          );
-        }
-        for (const item of pending.turnItems) {
-          events.push(
-            yield* makeDomainEvent(input, {
-              type: "turn-item.updated",
-              threadId,
-              nodeId: item.nodeId,
-              runId: item.runId,
-              payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
-            }),
-          );
-        }
-        return events;
+        const requests = yield* Effect.forEach(pending.runtimeRequests, (request) =>
+          makeDomainEvent(input, {
+            type: "runtime-request.updated",
+            threadId,
+            nodeId: request.nodeId,
+            payload: { ...request, status: "cancelled", resolvedAt: now },
+          }),
+        );
+        const nodes = yield* Effect.forEach(pending.nodes, (node) =>
+          makeDomainEvent(input, {
+            type: "node.updated",
+            threadId,
+            nodeId: node.id,
+            runId: node.runId,
+            payload: { ...node, status: "cancelled", completedAt: now },
+          }),
+        );
+        const items = yield* Effect.forEach(pending.turnItems, (item) =>
+          makeDomainEvent(input, {
+            type: "turn-item.updated",
+            threadId,
+            nodeId: item.nodeId,
+            runId: item.runId,
+            payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
+          }),
+        );
+        return [...requests, ...nodes, ...items];
       },
     );
 
+    const storedProviderTurn = (threadId: ThreadId, providerTurnId: ProviderTurnId) =>
+      projections
+        .getThreadRecords(threadId, ["providerTurns"], { providerTurnIds: [providerTurnId] })
+        .pipe(
+          Effect.map(({ providerTurns }) => providerTurns[0]),
+          Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }),
+        );
+
+    /** The root turn's `turn.terminal` ends its stored provider turn; adapters need not repeat it. */
+    const endRootProviderTurn = Effect.fn("ProviderEventIngestor.endRootProviderTurn")(function* (
+      input: ProviderEventIngestInput,
+      terminal: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>,
+    ) {
+      const stored = yield* storedProviderTurn(input.threadId, terminal.providerTurnId);
+      const promptDropped = terminal.promptDropped === true || stored?.promptDropped === true;
+      if (
+        stored === undefined ||
+        (stored.status === terminal.status &&
+          stored.completedAt !== null &&
+          promptDropped === (stored.promptDropped === true))
+      ) {
+        return [];
+      }
+      return [
+        yield* makeDomainEvent(input, {
+          type: "provider-turn.updated",
+          nodeId: stored.nodeId,
+          payload: {
+            ...stored,
+            status: terminal.status,
+            completedAt: stored.completedAt ?? (yield* DateTime.now),
+            ...(promptDropped ? { promptDropped: true } : {}),
+          },
+        }),
+      ];
+    });
+
     /**
-     * A native subagent's thread starts on the parent's model when the provider
-     * names the real one later (a Claude agent file's model arrives with the
-     * subagent's first reply). Thread commands rewrite the whole thread row
-     * under the thread's lock, so this read and write take it too.
+     * A root turn's terminal `provider_turn.updated` that repeats what its `turn.terminal`
+     * already stored. Only `completedAt` may differ, since the ingestor stamped it.
      */
+    const repeatsEndedRootTurn = Effect.fn("ProviderEventIngestor.repeatsEndedRootTurn")(function* (
+      input: ProviderEventIngestInput,
+      event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "provider_turn.updated" }>,
+    ) {
+      const incoming = event.providerTurn;
+      // Child turns have no turn.terminal; their provider_turn.updated is their only end.
+      if (incoming.runAttemptId === null || !isEndedProviderTurn(incoming.status)) return false;
+      const stored = yield* storedProviderTurn(event.threadId ?? input.threadId, incoming.id);
+      if (stored === undefined || stored.status !== incoming.status) return false;
+      return sameProviderTurn(stored, {
+        ...incoming,
+        completedAt: stored.completedAt,
+        // The projection keeps stored usage when an update omits it.
+        ...(incoming.tokenUsage === undefined && stored.tokenUsage !== undefined
+          ? { tokenUsage: stored.tokenUsage }
+          : {}),
+      });
+    });
+
+    /** Providers may reveal native subagent models late; lock full-row updates against concurrent thread commands. */
     const syncSubagentThreadModel = Effect.fn("ProviderEventIngestor.syncSubagentThreadModel")(
       function* (input: ProviderEventIngestInput, subagent: OrchestrationV2Subagent) {
         const { childThreadId, model } = subagent;
@@ -433,18 +497,61 @@ export const layer: Layer.Layer<
               },
               occurredAt: now,
             });
-            return yield* eventSink.write({ events: [event] });
+            return yield* eventSink.write({ events: [event] }).pipe(retryLockTimeout);
           }),
         );
       },
     );
 
-    /**
-     * Retire the runs that fell off its active branch with the same run,
-     * root-node, and checkpoint updates CheckpointRollbackService writes for a
-     * T3 revert. The run reporting the rewind performed it and stays, so it
-     * keeps lastRunOrdinal.
-     */
+    /** A native child has no runs, so the run-start unsettle never reaches it when its parent resumes the task. */
+    const unsettleResumedSubagentThread = Effect.fn(
+      "ProviderEventIngestor.unsettleResumedSubagentThread",
+    )(function* (input: ProviderEventIngestInput, subagent: OrchestrationV2Subagent) {
+      const { childThreadId, startedAt } = subagent;
+      if (
+        subagent.origin !== "provider_native" ||
+        childThreadId === null ||
+        startedAt === null ||
+        !isOrchestrationV2WorkActive(subagent.status)
+      ) {
+        return [];
+      }
+      // Settled after the work started means the user settled it mid-task; keep that.
+      const settledThread = projections.getThread(childThreadId).pipe(
+        Effect.map((thread) =>
+          thread.settledOverride === "settled" &&
+          thread.settledAt !== null &&
+          DateTime.isLessThanOrEqualTo(thread.settledAt, startedAt)
+            ? thread
+            : null,
+        ),
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+      );
+      if ((yield* settledThread) === null) return [];
+      return yield* threadCommands.withLock(
+        childThreadId,
+        Effect.gen(function* () {
+          const thread = yield* settledThread;
+          if (thread === null) return [];
+          const now = yield* DateTime.now;
+          const event = yield* makeDomainEvent(input, {
+            type: "thread.unsettled",
+            threadId: thread.id,
+            payload: {
+              ...thread,
+              settledOverride: null,
+              settledAt: null,
+              unsettledAt: now,
+              updatedAt: now,
+            },
+            occurredAt: now,
+          });
+          return yield* eventSink.write({ events: [event] }).pipe(retryLockTimeout);
+        }),
+      );
+    });
+
+    /** Retire rewound runs like CheckpointRollbackService; retain the reporting run and its lastRunOrdinal. */
     const rollBackRewoundRuns = Effect.fn("ProviderEventIngestor.rollBackRewoundRuns")(function* (
       input: ProviderEventIngestInput,
       rewind: {
@@ -517,339 +624,574 @@ export const layer: Layer.Layer<
       return events;
     });
 
-    const normalize: ProviderEventIngestorV2Shape["normalize"] = (input) =>
-      Effect.gen(function* () {
-        switch (input.event.type) {
-          case "app_thread.created": {
-            const offered = input.event.appThread;
-            const existing = yield* projections.getThread(offered.id).pipe(
-              Effect.catchTags({
-                ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-              }),
-            );
-            if (
-              existing !== null &&
-              existing.title === offered.title &&
-              modelSelectionsEqual(existing.modelSelection, offered.modelSelection)
-            )
-              return [];
-            const now = yield* DateTime.now;
-            return [
-              yield* makeDomainEvent(input, {
-                type: existing === null ? "thread.created" : "thread.metadata-updated",
-                threadId: offered.id,
-                payload:
-                  existing === null
-                    ? offered
-                    : {
-                        ...existing,
-                        title: offered.title,
-                        modelSelection: offered.modelSelection,
-                        updatedAt: now,
-                      },
-                occurredAt: now,
-              }),
-            ];
-          }
-          case "provider_session.updated":
-            return [
-              yield* makeDomainEvent(input, {
-                type: "provider-session.updated",
-                payload: input.event.providerSession,
-              }),
-            ];
-          case "provider_thread.updated": {
-            const threadId = input.event.providerThread.appThreadId ?? input.threadId;
-            const updated = yield* makeDomainEvent(input, {
-              type: "provider-thread.updated",
-              threadId,
-              payload: input.event.providerThread,
-            });
-            return input.event.retainedNativeTurnIds === undefined
-              ? [updated]
-              : [
-                  updated,
-                  ...(yield* rollBackRewoundRuns(input, {
-                    threadId,
-                    providerThreadId: input.event.providerThread.id,
-                    retainedNativeTurnIds: new Set(input.event.retainedNativeTurnIds),
-                  })),
-                ];
-          }
-          case "provider_turn.updated":
-            return [
-              ...(["completed", "interrupted", "failed", "cancelled"].includes(
-                input.event.providerTurn.status,
+    const normalize: (
+      input: ProviderEventIngestInput,
+      compareAtCommit?: boolean,
+    ) => ReturnType<ProviderEventIngestorV2Shape["normalize"]> =
+      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
+      Effect.fnUntraced(
+        function* (input, compareAtCommit = false) {
+          switch (input.event.type) {
+            case "app_thread.created": {
+              const offered = input.event.appThread;
+              const existing = yield* projections.findThread(offered.id);
+              if (
+                existing !== null &&
+                (input.event.createOnly === true ||
+                  (existing.title === offered.title &&
+                    modelSelectionsEqual(existing.modelSelection, offered.modelSelection)))
               )
-                ? yield* dismissNativeUserInputs(
-                    input,
-                    input.event.providerTurn.id,
-                    input.event.threadId,
-                  )
-                : []),
-              yield* makeDomainEvent(input, {
-                type: "provider-turn.updated",
-                ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                payload: input.event.providerTurn,
-                nodeId: input.event.providerTurn.nodeId,
-              }),
-            ];
-          case "node.updated":
-            // Adapters send an unchanged node again with each text delta. Compare with the
-            // stored node, not the last one sent, because the server also writes nodes.
-            if (yield* projections.isNodeStored(input.event.node)) return [];
-            return [
-              yield* makeDomainEvent(input, {
-                type: "node.updated",
-                threadId: input.event.node.threadId,
-                payload: input.event.node,
-                runId: input.event.node.runId,
-                nodeId: input.event.node.id,
-              }),
-            ];
-          case "subagent.updated":
-            return [
-              yield* makeDomainEvent(input, {
-                type: "subagent.updated",
-                threadId: input.event.subagent.threadId,
-                payload: input.event.subagent,
-                runId: input.event.subagent.runId,
-                nodeId: input.event.subagent.id,
-              }),
-            ];
-          case "message.updated":
-            return [
-              yield* makeDomainEvent(input, {
-                type: "message.updated",
-                threadId: input.event.message.threadId,
-                payload: input.event.message,
-                runId: input.event.message.runId,
-                nodeId: input.event.message.nodeId,
-              }),
-            ];
-          case "turn_item.updated":
-            return [
-              yield* makeDomainEvent(input, {
-                type: "turn-item.updated",
-                threadId: input.event.turnItem.threadId,
-                payload: boundFileChangeForStorage(
-                  stripUnservedToolOutputImageBytes(input.event.turnItem),
-                ),
-                runId: input.event.turnItem.runId,
-                nodeId: input.event.turnItem.nodeId,
-              }),
-            ];
-          case "runtime_request.updated":
-            return [
-              yield* makeDomainEvent(input, {
-                type: "runtime-request.updated",
-                ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                payload: input.event.runtimeRequest,
-                nodeId: input.event.runtimeRequest.nodeId,
-              }),
-            ];
-          case "plan.updated": {
-            const occurredAt = yield* DateTime.now;
-            const plan = input.event.plan;
-            const previous =
-              plan.kind === "todo_list"
-                ? yield* projections.getPlan(plan.threadId, plan.id)
-                : undefined;
-            const payload =
-              plan.kind === "todo_list"
-                ? withPlanStepDurations(
-                    plan,
-                    previous?.kind === "todo_list" ? previous : undefined,
-                    occurredAt,
-                  )
-                : plan;
-            return [
-              yield* makeDomainEvent(input, {
-                type: "plan.updated",
-                threadId: plan.threadId,
-                payload,
-                runId: plan.runId,
-                nodeId: plan.nodeId,
-                occurredAt,
-              }),
-            ];
-          }
-          case "command_output.delta":
-            // Live output is routed to the command output hub before ingestion.
-            return [];
-          case "turn.terminal":
-            const dismissed = yield* dismissNativeUserInputs(input, input.event.providerTurnId);
-            if (input.event.status !== "failed") {
-              return dismissed;
+                return [];
+              const now = yield* DateTime.now;
+              return [
+                yield* makeDomainEvent(input, {
+                  type: existing === null ? "thread.created" : "thread.metadata-updated",
+                  threadId: offered.id,
+                  payload:
+                    existing === null
+                      ? offered
+                      : {
+                          ...existing,
+                          title: offered.title,
+                          modelSelection: offered.modelSelection,
+                          updatedAt: now,
+                        },
+                  occurredAt: now,
+                }),
+              ];
             }
-            const occurredAt = yield* DateTime.now;
-            const failure = (yield* agentScope.oomKilled(input.threadId))
-              ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
-              : input.event.failure;
-            return [
-              ...dismissed,
-              yield* makeDomainEvent(input, {
-                type: "turn-item.updated",
-                payload: makeProviderFailureTurnItem({
-                  driver: input.event.driver,
-                  threadId: input.threadId,
-                  runId: input.runId ?? null,
-                  nodeId: input.nodeId ?? null,
-                  providerThreadId: input.event.providerThreadId,
-                  providerTurnId: input.event.providerTurnId,
-                  itemOrdinal: input.event.failureItemOrdinal,
-                  failure,
-                  ...(input.event.retry === undefined ? {} : { retry: input.event.retry }),
-                  ...(input.event.retryStartedAt === undefined
-                    ? {}
-                    : { retryStartedAt: input.event.retryStartedAt }),
+            case "thread_model_selection.updated": {
+              const { instanceId, modelChange, changes } = input.event;
+              const thread = yield* projections.getThread(input.event.threadId).pipe(
+                Effect.catchTags({
+                  ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                }),
+              );
+              const current = thread?.modelSelection;
+              if (thread === null || current?.instanceId !== instanceId) return [];
+              const model = modelChange?.from === current.model ? modelChange.to : current.model;
+              let changed = model !== current.model;
+              const options = current.options?.map((option) => {
+                const change = changes.find(
+                  (candidate) => candidate.id === option.id && candidate.from === option.value,
+                );
+                if (change === undefined) return option;
+                changed = true;
+                return { ...option, value: change.to };
+              });
+              if (!changed) return [];
+              const now = yield* DateTime.now;
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "thread.model-selection-updated",
+                  threadId: thread.id,
+                  payload: {
+                    ...thread,
+                    modelSelection: { ...current, model, ...(options ? { options } : {}) },
+                    updatedAt: now,
+                  },
+                  occurredAt: now,
+                }),
+              ];
+            }
+            case "provider_session.updated":
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "provider-session.updated",
+                  payload: input.event.providerSession,
+                }),
+              ];
+            case "provider_thread.updated": {
+              const threadId = input.event.providerThread.appThreadId ?? input.threadId;
+              const updated = yield* makeDomainEvent(input, {
+                type: "provider-thread.updated",
+                threadId,
+                payload: input.event.providerThread,
+              });
+              return input.event.retainedNativeTurnIds === undefined
+                ? [updated]
+                : [
+                    updated,
+                    ...(yield* rollBackRewoundRuns(input, {
+                      threadId,
+                      providerThreadId: input.event.providerThread.id,
+                      retainedNativeTurnIds: new Set(input.event.retainedNativeTurnIds),
+                    })),
+                  ];
+            }
+            case "provider_turn.updated":
+              if (yield* repeatsEndedRootTurn(input, input.event)) return [];
+              return [
+                ...(isEndedProviderTurn(input.event.providerTurn.status)
+                  ? yield* dismissNativeRequests(
+                      input,
+                      input.event.providerTurn.id,
+                      input.event.threadId,
+                      input.event.retainedRuntimeRequestIds,
+                    )
+                  : []),
+                yield* makeDomainEvent(input, {
+                  type: "provider-turn.updated",
+                  ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
+                  payload: input.event.providerTurn,
+                  nodeId: input.event.providerTurn.nodeId,
+                }),
+              ];
+            case "node.updated":
+              // Adapters send an unchanged node again with each text delta. Compare with the
+              // stored node, not the last one sent, because the server also writes nodes.
+              if (!compareAtCommit && (yield* projections.isNodeStored(input.event.node)))
+                return [];
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "node.updated",
+                  threadId: input.event.node.threadId,
+                  payload: input.event.node,
+                  runId: input.event.node.runId,
+                  nodeId: input.event.node.id,
+                }),
+              ];
+            case "subagent.updated":
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "subagent.updated",
+                  threadId: input.event.subagent.threadId,
+                  payload: input.event.subagent,
+                  runId: input.event.subagent.runId,
+                  nodeId: input.event.subagent.id,
+                }),
+              ];
+            case "message.updated":
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "message.updated",
+                  threadId: input.event.message.threadId,
+                  payload: input.event.message,
+                  runId: input.event.message.runId,
+                  nodeId: input.event.message.nodeId,
+                }),
+              ];
+            case "turn_item.updated": {
+              const { type, providerTurnId } = input.event.turnItem;
+              const outputKey = `${input.providerInstanceId}:${providerTurnId}`;
+              // A late update of a turn already reported must not start its entries again.
+              const open = providerTurnId != null && !completedTurnAnalytics.has(outputKey);
+              if (
+                open &&
+                (type === "assistant_message" ||
+                  type === "reasoning" ||
+                  type === "proposed_plan") &&
+                !firstOutputAt.has(outputKey)
+              ) {
+                firstOutputAt.set(outputKey, yield* Clock.currentTimeMillis);
+                if (firstOutputAt.size > 4096) {
+                  firstOutputAt.delete(firstOutputAt.keys().next().value!);
+                }
+              }
+              if (open && Object.hasOwn(TOOL_COUNT_FIELDS, type)) {
+                const items = toolItems.get(outputKey) ?? new Map<string, CountedTool>();
+                const { turnItem } = input.event;
+                // Each update of an item arrives here, so the count is by item id, up to a cap.
+                if (items.size < MAX_COUNTED_TOOL_ITEMS || items.has(turnItem.id)) {
+                  items.set(turnItem.id, {
+                    field: TOOL_COUNT_FIELDS[type as keyof typeof TOOL_COUNT_FIELDS],
+                    ...(turnItem.type === "dynamic_tool"
+                      ? { name: toolNameKey(turnItem.toolName) }
+                      : {}),
+                  });
+                }
+                toolItems.set(outputKey, items);
+                if (toolItems.size > 4096) toolItems.delete(toolItems.keys().next().value!);
+              }
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "turn-item.updated",
+                  threadId: input.event.turnItem.threadId,
+                  payload: capToolItemForStorage(
+                    boundFileChangeForStorage(
+                      stripUnservedToolOutputImageBytes(input.event.turnItem),
+                    ),
+                  ),
+                  runId: input.event.turnItem.runId,
+                  nodeId: input.event.turnItem.nodeId,
+                }),
+              ];
+            }
+            case "runtime_request.updated":
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "runtime-request.updated",
+                  ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
+                  payload: input.event.runtimeRequest,
+                  nodeId: input.event.runtimeRequest.nodeId,
+                }),
+              ];
+            case "plan.updated": {
+              const occurredAt = yield* DateTime.now;
+              const plan = input.event.plan;
+              const previous =
+                plan.kind === "todo_list"
+                  ? yield* projections.getPlan(plan.threadId, plan.id)
+                  : undefined;
+              const payload =
+                plan.kind === "todo_list"
+                  ? {
+                      ...withPlanStepDurations(
+                        plan,
+                        previous?.kind === "todo_list" ? previous : undefined,
+                        occurredAt,
+                      ),
+                      ...(input.runId === undefined ? {} : { reportedByRunId: input.runId }),
+                    }
+                  : plan;
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "plan.updated",
+                  threadId: plan.threadId,
+                  payload,
+                  runId: plan.runId,
+                  nodeId: plan.nodeId,
                   occurredAt,
                 }),
-              }),
-            ];
-        }
-      }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderEventNormalizeError({
-              providerSessionId: input.providerSessionId,
-              threadId: input.threadId,
-              providerEvent: input.event,
-              cause,
-            }),
-        ),
+              ];
+            }
+            case "steer.updated": {
+              const item = yield* projections.getTurnItem({
+                threadId: input.event.threadId,
+                itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
+              });
+              // A steered delegated completion or notification is shown as a notification item.
+              if (
+                (item?.type !== "user_message" && item?.type !== "notification") ||
+                item.runId !== input.event.runId ||
+                item.status === input.event.status ||
+                (item.status !== "pending" && item.status !== "completed") ||
+                // A launch notice the provider dropped unread stays pending so it is requeued.
+                (input.event.status === "cancelled" && isLaunchNoticeItem(item))
+              ) {
+                return [];
+              }
+              const occurredAt = yield* DateTime.now;
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "turn-item.updated",
+                  threadId: item.threadId,
+                  payload: {
+                    ...item,
+                    status: input.event.status,
+                    completedAt: input.event.status === "pending" ? null : occurredAt,
+                    updatedAt: occurredAt,
+                  },
+                  runId: item.runId,
+                  nodeId: item.nodeId,
+                  occurredAt,
+                }),
+              ];
+            }
+            case "background_work.updated":
+              return [];
+            case "background_work.lost":
+            case "command_output.delta":
+            case "prompt_suggestion.updated":
+              // The session manager handles these before ingestion.
+              return [];
+            case "turn.terminal":
+              const ended = [
+                ...(yield* dismissNativeRequests(
+                  input,
+                  input.event.providerTurnId,
+                  undefined,
+                  input.event.retainedRuntimeRequestIds,
+                )),
+                ...(yield* endRootProviderTurn(input, input.event)),
+              ];
+              if (input.event.status !== "failed") {
+                return ended;
+              }
+              const occurredAt = yield* DateTime.now;
+              const reported = (yield* agentScope.oomKilled(input.threadId))
+                ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
+                : input.event.failure;
+              // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
+              const endpoint =
+                reported.class === "usage_limit" && reported.resetAt == null
+                  ? (yield* Effect.flatMap(
+                      instances.getInstance(input.providerInstanceId),
+                      (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
+                    ))?.auth.endpoint
+                  : undefined;
+              const hubResetAt =
+                endpoint === undefined
+                  ? null
+                  : yield* Effect.gen(function* () {
+                      // The failing run's model, which may differ from a selection changed mid-turn.
+                      const { runs } =
+                        input.runId === undefined
+                          ? { runs: [] }
+                          : yield* projections.getThreadRecords(input.threadId, ["runs"], {
+                              runIds: [input.runId],
+                            });
+                      return (
+                        runs[0]?.modelSelection ??
+                        (yield* projections.getThread(input.threadId)).modelSelection
+                      ).model;
+                    }).pipe(
+                      Effect.orElseSucceed(() => null),
+                      Effect.flatMap((model) =>
+                        usageLimitResets.resetAt(input.event.driver, endpoint, model),
+                      ),
+                    );
+              const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+              return [
+                ...ended,
+                yield* makeDomainEvent(input, {
+                  type: "turn-item.updated",
+                  payload: makeProviderFailureTurnItem({
+                    ...(input.event.failureItemId === undefined
+                      ? {}
+                      : { id: input.event.failureItemId }),
+                    driver: input.event.driver,
+                    threadId: input.threadId,
+                    runId: input.runId ?? null,
+                    nodeId: input.nodeId ?? null,
+                    providerThreadId: input.event.providerThreadId,
+                    providerTurnId: input.event.providerTurnId,
+                    itemOrdinal: input.event.failureItemOrdinal,
+                    failure,
+                    ...(input.event.retry === undefined ? {} : { retry: input.event.retry }),
+                    ...(input.event.retryStartedAt === undefined
+                      ? {}
+                      : { retryStartedAt: input.event.retryStartedAt }),
+                    occurredAt,
+                  }),
+                }),
+              ];
+          }
+        },
+        (effect, input) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderEventNormalizeError({
+                  providerSessionId: input.providerSessionId,
+                  threadId: input.threadId,
+                  eventType: input.event.type,
+                  cause,
+                }),
+            ),
+          ),
       );
 
     return ProviderEventIngestorV2.of({
       normalize,
-      ingestNormalized: (input) =>
-        Effect.gen(function* () {
-          const events = yield* normalize(input);
-          if (events.length === 0) {
-            return [];
-          }
-          const mapWriteError = (cause: unknown) =>
-            new ProviderEventPublishError({
-              providerSessionId: input.providerSessionId,
-              eventCount: events.length,
-              cause,
-            });
-          if (input.writeIfProviderThreadOwner !== undefined) {
-            const ownerResult = yield* eventSink
-              .writeIfProviderThreadOwner({
-                guardPendingUserInputCancellations: true,
-                ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                ...input.writeIfProviderThreadOwner,
-                events,
-              })
-              .pipe(Effect.mapError(mapWriteError));
-            return ownerResult.storedEvents;
-          }
-          if (input.writeIfRunCurrent === undefined) {
-            return yield* eventSink
-              .write({
-                guardPendingUserInputCancellations: true,
-                ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                events,
-              })
-              .pipe(Effect.mapError(mapWriteError));
-          }
-          const result = yield* eventSink
-            .writeIfRunCurrent({
-              guardPendingUserInputCancellations: true,
-              ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-              threadId: input.threadId,
-              ...input.writeIfRunCurrent,
-              events,
-            })
-            .pipe(Effect.mapError(mapWriteError));
-          return result.storedEvents;
-        }).pipe(
-          Effect.flatMap((storedEvents) =>
-            Effect.gen(function* () {
-              if (input.event.type !== "app_thread.created") return storedEvents;
-              const created = storedEvents.find((stored) => stored.event.type === "thread.created");
-              if (created?.event.type !== "thread.created") return storedEvents;
-              const child = created.event.payload;
-              if (
-                child.worktreePath === null ||
-                child.branch === null ||
-                !isTemporaryWorktreeBranch(child.branch)
-              )
-                return storedEvents;
-              // Git renames before scanning committed threads. If that scan missed this
-              // creation, HEAD already has the new name, even if the parent moved away.
-              const branch = yield* git.resolveBranchName(child.worktreePath, "HEAD");
-              if (branch === null || branch === child.branch) return storedEvents;
-              const now = yield* DateTime.now;
-              const event = yield* makeDomainEvent(input, {
-                type: "thread.metadata-updated",
-                threadId: child.id,
-                payload: { ...child, branch, updatedAt: now },
-                occurredAt: now,
+      ingestNormalized:
+        /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
+        Effect.fnUntraced(
+          function* (input) {
+            const compareAtCommit =
+              input.event.type === "node.updated" &&
+              input.event.node.kind === "tool_call" &&
+              input.commandId === undefined &&
+              input.writeIfRunCurrent === undefined &&
+              input.writeIfProviderThreadOwner === undefined;
+            const events = yield* normalize(input, compareAtCommit);
+            if (events.length === 0) {
+              return [];
+            }
+            const guardPendingRequestCancellations =
+              input.event.type === "turn.terminal" ||
+              input.event.type === "provider_turn.updated" ||
+              (input.event.type === "runtime_request.updated" &&
+                input.event.runtimeRequest.kind === "user_input");
+            const mapWriteError = (cause: unknown) =>
+              new ProviderEventPublishError({
+                providerSessionId: input.providerSessionId,
+                eventCount: events.length,
+                cause,
               });
-              const synced = yield* eventSink.write({ events: [event] });
-              return [...storedEvents, ...synced];
-            }).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Native thread worktree branch recheck failed", {
-                  threadId:
-                    input.event.type === "app_thread.created"
-                      ? input.event.appThread.id
-                      : input.threadId,
-                  cause,
-                }).pipe(Effect.as(storedEvents)),
+            if (input.writeIfProviderThreadOwner !== undefined) {
+              const ownerResult = yield* eventSink
+                .writeIfProviderThreadOwner({
+                  guardPendingRequestCancellations,
+                  ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                  ...input.writeIfProviderThreadOwner,
+                  events,
+                })
+                .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+              return ownerResult.storedEvents;
+            }
+            if (input.writeIfRunCurrent === undefined) {
+              const update = events[0];
+              return yield* eventSink
+                .write({
+                  ...(compareAtCommit && { skipUnchangedNode: true }),
+                  ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
+                  guardPendingRequestCancellations,
+                  ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                  ...(input.event.type === "steer.updated" &&
+                  input.event.status === "completed" &&
+                  input.event.atPromptStart &&
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
+                    ? { moveTurnItemToEnd: update.payload.id }
+                    : {}),
+                  events,
+                })
+                .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+            }
+            const result = yield* eventSink
+              .writeIfRunCurrent({
+                guardPendingRequestCancellations,
+                ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                threadId: input.threadId,
+                ...input.writeIfRunCurrent,
+                events,
+              })
+              .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+            return result.storedEvents;
+          },
+          (effect, input) =>
+            effect.pipe(
+              Effect.tap((storedEvents) =>
+                Effect.gen(function* () {
+                  if (storedEvents.length === 0) return;
+                  // Native children report their final failure without a root terminal.
+                  const { event } = input;
+                  const terminal =
+                    event.type === "turn_item.updated" &&
+                    event.retryModel &&
+                    event.turnItem.type === "error"
+                      ? event.turnItem
+                      : event.type === "turn.terminal"
+                        ? event
+                        : undefined;
+                  if (terminal?.status !== "failed" || terminal.failure.class !== "usage_limit")
+                    return;
+                  const instance = yield* instances.getInstance(input.providerInstanceId);
+                  if (!instance?.snapshot.refreshUsage) return;
+                  yield* instance.snapshot
+                    .refreshUsage()
+                    .pipe(
+                      Effect.ignoreCause({ log: true }),
+                      Effect.forkIn(scope, { startImmediately: true }),
+                    );
+                }),
               ),
-            ),
-          ),
-          Effect.flatMap((storedEvents) =>
-            storedEvents.length === 0 || input.event.type !== "subagent.updated"
-              ? Effect.succeed(storedEvents)
-              : syncSubagentThreadModel(input, input.event.subagent).pipe(
-                  Effect.map((synced) => [...storedEvents, ...synced]),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderEventPublishError({
-                        providerSessionId: input.providerSessionId,
-                        eventCount: 1,
-                        cause,
-                      }),
+              Effect.flatMap((storedEvents) =>
+                Effect.gen(function* () {
+                  if (input.event.type !== "app_thread.created") return storedEvents;
+                  const created = storedEvents.find(
+                    (stored) => stored.event.type === "thread.created",
+                  );
+                  if (created?.event.type !== "thread.created") return storedEvents;
+                  const child = created.event.payload;
+                  if (child.worktreePath === null || child.branch === null) return storedEvents;
+                  // Git renames before scanning committed threads. If that scan missed this
+                  // creation, HEAD already has the new name, even if the parent moved away.
+                  const branch = yield* git.resolveBranchName(child.worktreePath, "HEAD");
+                  if (branch === null || branch === child.branch) return storedEvents;
+                  const now = yield* DateTime.now;
+                  const event = yield* makeDomainEvent(input, {
+                    type: "thread.metadata-updated",
+                    threadId: child.id,
+                    payload: { ...child, branch, updatedAt: now },
+                    occurredAt: now,
+                  });
+                  const synced = yield* eventSink.write({ events: [event] });
+                  return [...storedEvents, ...synced];
+                }).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Native thread worktree branch recheck failed", {
+                      threadId:
+                        input.event.type === "app_thread.created"
+                          ? input.event.appThread.id
+                          : input.threadId,
+                      cause,
+                    }).pipe(Effect.as(storedEvents)),
                   ),
                 ),
-          ),
-          Effect.tap((storedEvents) =>
-            Effect.gen(function* () {
-              if (storedEvents.length === 0 || input.event.type !== "provider_turn.updated") return;
-              const providerTurn = input.event.providerTurn;
-              if (
-                providerTurn.status !== "completed" &&
-                providerTurn.status !== "failed" &&
-                providerTurn.status !== "interrupted" &&
-                providerTurn.status !== "cancelled"
-              )
-                return;
-              const key = `${input.providerInstanceId}:${providerTurn.id}`;
-              if (completedTurnAnalytics.has(key)) return;
-              completedTurnAnalytics.add(key);
-              if (completedTurnAnalytics.size > 4096) {
-                const oldest = completedTurnAnalytics.values().next().value;
-                if (oldest !== undefined) completedTurnAnalytics.delete(oldest);
-              }
-              yield* analytics.record(
-                providerTurnAnalyticsProperties({
-                  driver: input.event.driver,
-                  providerTurn,
-                  ...(input.analyticsContext === undefined
-                    ? {}
-                    : { context: input.analyticsContext }),
+              ),
+              // oxlint-disable-next-line effecttsgo/flat-map-conditional-to-filter-or-fail -- The predicate narrows the captured event for the subagent update.
+              Effect.flatMap((storedEvents) =>
+                storedEvents.length === 0 || input.event.type !== "subagent.updated"
+                  ? Effect.succeed(storedEvents)
+                  : Effect.all([
+                      syncSubagentThreadModel(input, input.event.subagent),
+                      unsettleResumedSubagentThread(input, input.event.subagent),
+                    ]).pipe(
+                      Effect.map((written) => [...storedEvents, ...written.flat()]),
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderEventPublishError({
+                            providerSessionId: input.providerSessionId,
+                            eventCount: 1,
+                            cause,
+                          }),
+                      ),
+                    ),
+              ),
+              Effect.tap((storedEvents) =>
+                Effect.gen(function* () {
+                  if (
+                    input.event.type !== "provider_turn.updated" &&
+                    input.event.type !== "turn.terminal"
+                  )
+                    return;
+                  let providerTurn: OrchestrationV2ProviderTurn | undefined;
+                  for (const { event } of storedEvents) {
+                    if (
+                      event.type === "provider-turn.updated" &&
+                      isEndedProviderTurn(event.payload.status)
+                    )
+                      providerTurn = event.payload;
+                  }
+                  if (providerTurn === undefined) return;
+                  const key = `${input.providerInstanceId}:${providerTurn.id}`;
+                  if (completedTurnAnalytics.has(key)) return;
+                  completedTurnAnalytics.add(key);
+                  if (completedTurnAnalytics.size > 4096) {
+                    const oldest = completedTurnAnalytics.values().next().value;
+                    if (oldest !== undefined) completedTurnAnalytics.delete(oldest);
+                  }
+                  const outputAt = firstOutputAt.get(key);
+                  firstOutputAt.delete(key);
+                  const counted = [...(toolItems.get(key)?.values() ?? [])];
+                  const toolCounts: Partial<Record<ToolCountField, number>> = {};
+                  for (const { field } of counted) {
+                    toolCounts[field] = (toolCounts[field] ?? 0) + 1;
+                  }
+                  toolItems.delete(key);
+                  yield* analytics.turnCompleted({
+                    driver: input.event.driver,
+                    providerTurn,
+                    toolCounts,
+                    toolNameCounts: countToolNames(
+                      counted.flatMap(({ name }) => (name === undefined ? [] : [name])),
+                    ),
+                    ...(outputAt === undefined || providerTurn.startedAt === null
+                      ? {}
+                      : {
+                          ttftMs: Math.max(
+                            0,
+                            outputAt - DateTime.toEpochMillis(providerTurn.startedAt),
+                          ),
+                        }),
+                    ...(input.analyticsContext === undefined
+                      ? {}
+                      : { context: input.analyticsContext }),
+                  });
                 }),
-              );
-            }),
-          ),
-          (effect) =>
-            input.event.type === "app_thread.created"
-              ? threadCommands.withLock(input.event.appThread.id, effect)
-              : effect,
+              ),
+              (effect) =>
+                input.event.type === "app_thread.created"
+                  ? threadCommands.withLock(input.event.appThread.id, effect)
+                  : input.event.type === "thread_model_selection.updated"
+                    ? threadCommands.withLock(input.event.threadId, effect)
+                    : opensLiveTurnQuestion(input.event)
+                      ? // An agent's steer checks for this question under the same lock.
+                        threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
+                      : effect,
+            ),
         ),
     });
   }),

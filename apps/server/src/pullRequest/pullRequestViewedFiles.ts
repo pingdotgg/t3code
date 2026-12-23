@@ -19,18 +19,18 @@ import type { PullRequestError, SupportedProject } from "./PullRequestService.ts
 
 const FILE_REVISIONS_CACHE_TTL = Duration.seconds(60);
 const FILE_REVISIONS_STALE_WINDOW = Duration.minutes(10);
-export const FILE_REVISIONS_CACHE_CAPACITY = 64;
+const FILE_REVISIONS_CACHE_CAPACITY = 64;
 
 /**
  * Bounds a single scope, not how many scopes are held: a reader ticking one file after
  * another renews the same scope and grows it without limit otherwise.
  */
-export const MAX_FILE_REVISION_PATHS = 1_000;
+const MAX_FILE_REVISION_PATHS = 1_000;
 
 interface FileRevisionsDependencies {
   readonly runFork: (effect: Effect.Effect<void>) => unknown;
   readonly refEpoch: (ref: PullRequestRef) => number;
-  readonly fileRevisionsEpoch: () => number;
+  readonly fileRevisionsEpoch: (ref: PullRequestRef) => string;
   readonly toPullRequestError: (
     operation: string,
   ) => (error: PullRequestProviderError) => PullRequestError;
@@ -39,21 +39,17 @@ interface FileRevisionsDependencies {
 const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
   const { runFork, refEpoch, fileRevisionsEpoch, toPullRequestError } = dependencies;
   interface HeldFileRevisions {
-    readonly at: number;
-    readonly asked: ReadonlySet<string>;
+    readonly asked: ReadonlyMap<string, number>;
     readonly revisions: ReadonlyMap<string, string>;
   }
   const heldFileRevisions = new Map<string, HeldFileRevisions>();
   const refreshingFileRevisions = new Set<string>();
 
-  /**
-   * Spelled from the project rather than the reference, since a reference arrives however
-   * the client spelled it while the epoch is bumped against the remote's own spelling.
-   */
+  // Epochs use remote spelling; canonicalize client refs before keying.
   const fileRevisionsKey = (project: SupportedProject, ref: PullRequestRef) =>
     [
       refEpoch({ ...ref, host: project.host, repository: project.repository }),
-      fileRevisionsEpoch(),
+      fileRevisionsEpoch({ ...ref, host: project.host, repository: project.repository }),
       ref.projectId,
       project.repository.trim().toLowerCase(),
       ref.number,
@@ -63,26 +59,42 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
     key: string,
     paths: ReadonlyArray<string>,
     answer: ProviderFileRevisions,
+    freshness: "held" | "fresh",
   ) =>
     Effect.map(Clock.currentTimeMillis, (at) => {
+      const staleMs = Duration.toMillis(FILE_REVISIONS_STALE_WINDOW);
       const held = heldFileRevisions.get(key);
-      const carried =
-        held !== undefined && at - held.at <= Duration.toMillis(FILE_REVISIONS_STALE_WINDOW)
-          ? held
-          : null;
-      const revisions = new Map(carried?.revisions ?? []);
-      const asked = new Set(carried?.asked ?? []);
+      const revisions = new Map<string, string>();
+      const asked = new Map<string, number>();
+      if (held !== undefined) {
+        for (const [path, pathAt] of held.asked) {
+          if (at - pathAt > staleMs) continue;
+          asked.set(path, pathAt);
+          const revision = held.revisions.get(path);
+          if (revision !== undefined) revisions.set(path, revision);
+        }
+      }
       const learned = answer.complete === true ? [...answer.revisions.keys(), ...paths] : paths;
       for (const path of learned) {
+        const previousAt = asked.get(path);
         asked.delete(path);
-        asked.add(path);
         const revision = answer.revisions.get(path);
         if (revision !== undefined) {
           revisions.delete(path);
           revisions.set(path, revision);
+          asked.set(path, at);
+        } else if (freshness === "fresh") {
+          // A press cannot use a carried revision as the baseline for an unanswered path.
+          revisions.delete(path);
+          asked.set(path, at);
+        } else if (revisions.has(path)) {
+          // Retain the carried timestamp so unanswered revisions cannot outlive their freshness.
+          asked.set(path, previousAt ?? at);
+        } else {
+          asked.set(path, at);
         }
       }
-      for (const path of asked) {
+      for (const path of asked.keys()) {
         if (asked.size <= MAX_FILE_REVISION_PATHS) break;
         asked.delete(path);
         revisions.delete(path);
@@ -92,12 +104,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
         const oldest = heldFileRevisions.keys().next().value;
         if (oldest !== undefined) heldFileRevisions.delete(oldest);
       }
-      // The entry is only as fresh as its oldest revision: stamping it with `now` on a partial
-      // answer would let an old revision ride past the point it should have been re-read.
-      const stamped = [...revisions.keys()].every((path) => answer.revisions.has(path))
-        ? at
-        : (carried?.at ?? at);
-      heldFileRevisions.set(key, { at: stamped, asked, revisions });
+      heldFileRevisions.set(key, { asked, revisions });
       return revisions;
     });
 
@@ -106,15 +113,17 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
     if (held === undefined) return null;
     heldFileRevisions.delete(key);
     heldFileRevisions.set(key, held);
-    if (now - held.at > Duration.toMillis(FILE_REVISIONS_STALE_WINDOW)) return null;
-    return paths.every((path) => held.asked.has(path)) ? held : null;
+    const staleMs = Duration.toMillis(FILE_REVISIONS_STALE_WINDOW);
+    let oldestAt = paths.length === 0 ? now : Number.POSITIVE_INFINITY;
+    for (const path of paths) {
+      const pathAt = held.asked.get(path);
+      if (pathAt === undefined || now - pathAt > staleMs) return null;
+      if (pathAt < oldestAt) oldestAt = pathAt;
+    }
+    return { at: oldestAt, revisions: held.revisions };
   };
 
-  /**
-   * `held` answers from a stale value and refetches off the critical path, since a badge a
-   * moment behind beats a page that won't paint until the host answers; `fresh` is for the
-   * press itself, which must not store a revision the head already moved off.
-   */
+  // Held reads refresh off the critical path; presses need fresh revisions to avoid saving obsolete heads.
   const fileRevisionsOf = (
     project: SupportedProject,
     ref: PullRequestRef,
@@ -124,8 +133,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
   ): Effect.Effect<ReadonlyMap<string, string> | null, PullRequestError> => {
     const read = project.api.getFileRevisions;
     if (read === undefined) return Effect.succeed(null);
-    // Suspended, so a held answer costs the host nothing: a provider is free to do its work as
-    // the request is built rather than as the effect is run.
+    // Suspend request construction too; providers may start work while building requests.
     const fetch = Effect.suspend(() => {
       const key = fileRevisionsKey(project, ref);
       return read({
@@ -136,7 +144,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
         paths,
       }).pipe(
         Effect.mapError(toPullRequestError(operation)),
-        Effect.flatMap((answer) => recordFileRevisions(key, paths, answer)),
+        Effect.flatMap((answer) => recordFileRevisions(key, paths, answer, freshness)),
       );
     });
     return Effect.flatMap(Clock.currentTimeMillis, (now) => {
@@ -147,8 +155,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
         return Effect.succeed(held.revisions);
       if (freshness === "fresh") return fetch;
       if (refreshingFileRevisions.has(key)) return Effect.succeed(held.revisions);
-      // Its own fiber rather than a child: the caller has been answered and is gone before this
-      // lands.
+      // Refresh independently; it outlives the answered caller.
       return Effect.sync(() => {
         refreshingFileRevisions.add(key);
         runFork(
@@ -174,10 +181,7 @@ export interface Dependencies extends FileRevisionsDependencies {
   ) => Effect.Effect<string | null, PullRequestError>;
 }
 
-// A plain factory rather than a `Context.Service` (against the preference in
-// `.repos/effect-smol/LLMS.md`): the held revisions, refresh set, and write gates are only correct
-// at one instance per service, and a layer provided at two points would give two of each behind
-// one epoch counter.
+// Use one factory instance per service; multiple layers would duplicate revision state and gates behind one epoch.
 export const make = (dependencies: Dependencies) => {
   const { filesViewedStore, requireProject, requiredViewerOf, toPullRequestError } = dependencies;
   const { fileRevisionsOf } = makeFileRevisions(dependencies);
@@ -196,11 +200,11 @@ export const make = (dependencies: Dependencies) => {
       cause,
     });
 
-  const environmentFilesViewed = (
-    project: SupportedProject,
-    ref: PullRequestRef,
-  ): Effect.Effect<PullRequestFilesViewedResult, PullRequestError> =>
-    Effect.gen(function* () {
+  const environmentFilesViewed = Effect.fn("pullRequestViewedFiles.environmentFilesViewed")(
+    function* (
+      project: SupportedProject,
+      ref: PullRequestRef,
+    ): Effect.fn.Return<PullRequestFilesViewedResult, PullRequestError> {
       const viewer = yield* requiredViewerOf(project, "filesViewed");
       const held = yield* filesViewedStore
         .list(filesViewedScope(project, ref.number, viewer))
@@ -234,12 +238,10 @@ export const make = (dependencies: Dependencies) => {
         }),
         truncated: held.truncated,
       };
-    });
+    },
+  );
 
-  /**
-   * A tick's host round trip is slower than an untick's, so unordered presses could finish
-   * out of order and leave a stale tick standing over a later untick.
-   */
+  // Serialize presses so slower tick lookups cannot overwrite later unticks.
   const filesViewedGates = new Map<
     string,
     { readonly gate: Semaphore.Semaphore; pending: number }
@@ -250,9 +252,7 @@ export const make = (dependencies: Dependencies) => {
     number: number,
     write: Effect.Effect<void, PullRequestError>,
   ) =>
-    // Suspended rather than generated, so finding the gate, putting it in and taking a place in
-    // its queue are one step: yielding for `Semaphore.make` between the lookup and the insert
-    // lets two presses each make a gate of their own and neither wait on the other.
+    // Atomically find, register and queue on gates; yielding during creation lets concurrent presses use separate gates.
     Effect.suspend(() => {
       const key = `${project.project.id} ${project.remote} ${number}`;
       const held = filesViewedGates.get(key);
@@ -271,13 +271,15 @@ export const make = (dependencies: Dependencies) => {
         );
     });
 
-  const environmentSetFilesViewed = (
-    project: SupportedProject,
-    input: PullRequestSetFilesViewedInput,
-  ): Effect.Effect<void, PullRequestError> =>
-    Effect.gen(function* () {
+  const environmentSetFilesViewed = Effect.fn("pullRequestViewedFiles.environmentSetFilesViewed")(
+    function* (
+      project: SupportedProject,
+      input: PullRequestSetFilesViewedInput,
+    ): Effect.fn.Return<void, PullRequestError> {
       const viewer = yield* requiredViewerOf(project, "setFilesViewed");
-      const cleared = input.files.filter((file) => file.viewed).map((file) => file.path);
+      const cleared = input.files
+        .filter((file) => file.viewed && file.revision === undefined)
+        .map((file) => file.path);
       const revisions =
         cleared.length === 0
           ? null
@@ -293,18 +295,17 @@ export const make = (dependencies: Dependencies) => {
       yield* filesViewedStore
         .set({
           ...filesViewedScope(project, input.number, viewer),
-          // A path left out of the answer stores with no baseline, not the empty revision, since
-          // the empty revision is itself an answer and would misreport the file once it turns
-          // out to have a version after all.
+          // Shown revisions win over the head; missing paths have null baselines; empty means deleted.
           files: input.files.map((file) => ({
             path: file.path,
-            revision: revisions?.get(file.path) ?? null,
+            revision: file.revision ?? revisions?.get(file.path) ?? null,
             viewed: file.viewed,
           })),
           viewedAt,
         })
         .pipe(Effect.mapError(toFilesViewedStoreError("setFilesViewed")));
-    });
+    },
+  );
 
   const filesViewed = (input: PullRequestRef) =>
     requireProject(input).pipe(

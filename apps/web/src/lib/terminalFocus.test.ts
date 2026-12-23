@@ -1,81 +1,126 @@
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { getTerminalFocusOwner, isTerminalFocused } from "./terminalFocus";
+import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import {
+  focusPanelTerminalAfterClose,
+  focusTerminal,
+  registerTerminalFocusTarget,
+  restoreFocusOnThreadEnter,
+} from "./terminalFocus";
 
-class MockHTMLElement {
-  isConnected = false;
-  className = "";
-  terminalOwner: string | null = null;
-  readonly dataset: { terminalOwner?: string } = {};
+const threadRef = (threadId: string) =>
+  scopeThreadRef(EnvironmentId.make("env"), ThreadId.make(threadId));
 
-  readonly classList = {
-    contains: (value: string) => this.className.split(/\s+/).includes(value),
-  };
-
-  closest(selector: string): MockHTMLElement | null {
-    if (!this.isConnected) {
-      return null;
-    }
-    if (selector === "[data-terminal-owner]" && this.terminalOwner !== null) {
-      return this;
-    }
-    return null;
-  }
-}
-
-const originalDocument = globalThis.document;
-const originalHTMLElement = globalThis.HTMLElement;
-
-afterEach(() => {
-  if (originalDocument === undefined) {
-    delete (globalThis as { document?: Document }).document;
-  } else {
-    globalThis.document = originalDocument;
-  }
-
-  if (originalHTMLElement === undefined) {
-    delete (globalThis as { HTMLElement?: typeof HTMLElement }).HTMLElement;
-  } else {
-    globalThis.HTMLElement = originalHTMLElement;
-  }
-});
-
-describe("isTerminalFocused", () => {
-  it("returns false for detached xterm helper textareas", () => {
-    const detached = new MockHTMLElement();
-    detached.className = "xterm-helper-textarea";
-
-    globalThis.HTMLElement = MockHTMLElement as unknown as typeof HTMLElement;
-    globalThis.document = { activeElement: detached } as unknown as Document;
-
-    expect(isTerminalFocused()).toBe(false);
+// Node has no DOM; entry only listens on the root's document for focus changes.
+const enterThread = (ref: ReturnType<typeof threadRef>) =>
+  restoreFocusOnThreadEnter(ref, {
+    root: {
+      ownerDocument: Object.assign(new EventTarget(), { activeElement: null }),
+    } as unknown as HTMLElement,
+    focusComposer: () => {},
   });
 
-  it("returns the drawer owner for connected xterm helper textareas", () => {
-    const attached = new MockHTMLElement();
-    attached.className = "xterm-helper-textarea";
-    attached.isConnected = true;
-    attached.terminalOwner = "drawer";
-    attached.dataset.terminalOwner = "drawer";
+describe("focusTerminal", () => {
+  it("waits for the requested terminal to mount, then consumes the request", () => {
+    const ref = threadRef("pending");
+    focusTerminal(ref, "b");
 
-    globalThis.HTMLElement = MockHTMLElement as unknown as typeof HTMLElement;
-    globalThis.document = { activeElement: attached } as unknown as Document;
+    const other = vi.fn(() => true);
+    const unregisterOther = registerTerminalFocusTarget({
+      threadRef: ref,
+      terminalId: "a",
+      focus: other,
+    });
+    const target = vi.fn(() => true);
+    const unregisterTarget = registerTerminalFocusTarget({
+      threadRef: ref,
+      terminalId: "b",
+      focus: target,
+    });
+    unregisterTarget();
+    const remount = vi.fn(() => true);
+    const unregisterRemount = registerTerminalFocusTarget({
+      threadRef: ref,
+      terminalId: "b",
+      focus: remount,
+    });
 
-    expect(getTerminalFocusOwner()).toBe("drawer");
-    expect(isTerminalFocused()).toBe(true);
+    expect(other).not.toHaveBeenCalled();
+    expect(target).toHaveBeenCalledTimes(1);
+    expect(remount).not.toHaveBeenCalled();
+    unregisterOther();
+    unregisterRemount();
   });
 
-  it("returns the right panel owner for focus inside its terminal UI", () => {
-    const sidebarButton = new MockHTMLElement();
-    sidebarButton.className = "terminal-sidebar-button";
-    sidebarButton.isConnected = true;
-    sidebarButton.terminalOwner = "right-panel";
-    sidebarButton.dataset.terminalOwner = "right-panel";
+  it("keeps only the newest request for a thread", () => {
+    const ref = threadRef("newest");
+    focusTerminal(ref, "a");
+    focusTerminal(ref, "b");
 
-    globalThis.HTMLElement = MockHTMLElement as unknown as typeof HTMLElement;
-    globalThis.document = { activeElement: sidebarButton } as unknown as Document;
+    const first = vi.fn(() => true);
+    const unregisterFirst = registerTerminalFocusTarget({
+      threadRef: ref,
+      terminalId: "a",
+      focus: first,
+    });
+    const second = vi.fn(() => true);
+    const unregisterSecond = registerTerminalFocusTarget({
+      threadRef: ref,
+      terminalId: "b",
+      focus: second,
+    });
 
-    expect(getTerminalFocusOwner()).toBe("right-panel");
-    expect(isTerminalFocused()).toBe(true);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+    unregisterFirst();
+    unregisterSecond();
+  });
+
+  it("entering a thread with its drawer open focuses the active drawer terminal", () => {
+    const ref = threadRef("entered");
+    useTerminalUiStateStore.getState().ensureTerminal(ref, "a", { open: true, active: true });
+    const focus = vi.fn(() => true);
+    const unregister = registerTerminalFocusTarget({ threadRef: ref, terminalId: "a", focus });
+
+    const leave = enterThread(ref);
+
+    expect(focus).toHaveBeenCalledTimes(1);
+    leave();
+    unregister();
+  });
+
+  it("refocuses the panel terminal only when closing changed the active surface", () => {
+    const ref = threadRef("panel-after-close");
+    const panel = useRightPanelStore.getState();
+    panel.openTerminal(ref, "a");
+    const terminalSurfaceId = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      ref,
+    ).activeSurfaceId!;
+    panel.open(ref, "diff");
+    const diffSurfaceId = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      ref,
+    ).activeSurfaceId!;
+    const focus = vi.fn(() => true);
+    const unregister = registerTerminalFocusTarget({ threadRef: ref, terminalId: "a", focus });
+
+    panel.activateSurface(ref, terminalSurfaceId);
+    panel.closeSurface(ref, diffSurfaceId);
+    focusPanelTerminalAfterClose(ref, terminalSurfaceId);
+    expect(focus).not.toHaveBeenCalled();
+
+    panel.open(ref, "diff");
+    const reopenedDiffId = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      ref,
+    ).activeSurfaceId!;
+    panel.closeSurface(ref, reopenedDiffId);
+    focusPanelTerminalAfterClose(ref, reopenedDiffId);
+    expect(focus).toHaveBeenCalledTimes(1);
+    unregister();
   });
 });

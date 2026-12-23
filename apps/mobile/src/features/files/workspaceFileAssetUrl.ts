@@ -1,7 +1,7 @@
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useMemo } from "react";
 
-import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import {
   isAbsolutePath,
   isAudioPreviewFile,
@@ -16,13 +16,10 @@ export function useWorkspaceFileAssetUrlState(props: {
   readonly threadId: ThreadId | null;
   readonly draftCwd?: string | null;
 }) {
-  const absolutePath = useMemo(
-    () =>
-      props.cwd !== null && props.relativePath !== null
-        ? resolveWorkspaceFilePath(props.cwd, props.relativePath)
-        : null,
-    [props.cwd, props.relativePath],
-  );
+  const absolutePath =
+    props.cwd !== null && props.relativePath !== null
+      ? resolveWorkspaceFilePath(props.cwd, props.relativePath)
+      : null;
 
   const relativePath = props.relativePath;
   const draftCwd = props.draftCwd ?? null;
@@ -43,7 +40,8 @@ export function useWorkspaceFileAssetUrlState(props: {
     if (draftCwd === null) return null;
     return { _tag: "draft-workspace-file", cwd: draftCwd, path: relativePath };
   }, [absolutePath, relativePath, props.threadId, draftCwd]);
-  const state = useAssetUrlState(props.environmentId, resource);
+  // An open file stays on screen through a dropped connection.
+  const state = useImageAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
   return { ...state, resource, refresh };
 }

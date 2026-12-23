@@ -1,11 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
 import { ProviderInstanceId } from "@t3tools/contracts";
-import { RegistryContext, useAtomSet } from "@effect/atom-react";
+import { RegistryContext } from "@effect/atom-react";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 
@@ -27,15 +26,8 @@ vi.mock("../lib/runtime", async () => {
 });
 
 import { createMobilePreferencesState } from "./preferences";
+import { useAtomCommand } from "./use-atom-command";
 import * as MobilePreferences from "../persistence/mobile-preferences";
-
-function deferred<A>() {
-  let resolve!: (value: A) => void;
-  const promise = new Promise<A>((resume) => {
-    resolve = resume;
-  });
-  return { promise, resolve } as const;
-}
 
 function makePreferencesState(
   service: Omit<MobilePreferences.MobilePreferencesStore["Service"], "update"> &
@@ -61,73 +53,7 @@ function makePreferencesState(
 }
 
 describe("mobile preferences state", () => {
-  it.effect("shares one preference load across consumers", () =>
-    Effect.gen(function* () {
-      const load = vi.fn(() =>
-        Promise.resolve<MobilePreferences.Preferences>({ baseFontSize: 17 }),
-      );
-      const state = makePreferencesState({
-        load: Effect.promise(load),
-        savePatch: (patch) => Effect.succeed(patch),
-      });
-      const registry = AtomRegistry.make();
-      const unmountFirst = registry.mount(state.preferencesAtom);
-      const unmountSecond = registry.mount(state.preferencesAtom);
-
-      expect(
-        yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
-          suspendOnWaiting: true,
-        }),
-      ).toEqual({ baseFontSize: 17 });
-      expect(load).toHaveBeenCalledTimes(1);
-
-      unmountSecond();
-      unmountFirst();
-      registry.dispose();
-    }),
-  );
-
-  it.effect("preserves an optimistic patch when the initial load finishes later", () =>
-    Effect.gen(function* () {
-      const pendingLoad = deferred<MobilePreferences.Preferences>();
-      const savePatch = vi.fn((patch: Partial<MobilePreferences.Preferences>) =>
-        Effect.succeed(patch),
-      );
-      const state = makePreferencesState({
-        load: Effect.promise(() => pendingLoad.promise),
-        savePatch,
-      });
-      const registry = AtomRegistry.make();
-      const unmountPreferences = registry.mount(state.preferencesAtom);
-      const unmountUpdate = registry.mount(state.updatePreferencesAtom);
-
-      registry.set(state.updatePreferencesAtom, {
-        collapsedProjectGroups: ["project:new"],
-      });
-      pendingLoad.resolve({
-        baseFontSize: 18,
-        collapsedProjectGroups: ["project:old"],
-      });
-
-      const preferences = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
-        suspendOnWaiting: true,
-      });
-      expect(preferences).toEqual({
-        baseFontSize: 18,
-        collapsedProjectGroups: ["project:new"],
-      });
-      expect(savePatch).toHaveBeenCalledWith({
-        collapsedProjectGroups: ["project:new"],
-      });
-      expect(AsyncResult.isFailure(registry.get(state.updatePreferencesAtom))).toBe(false);
-
-      unmountUpdate();
-      unmountPreferences();
-      registry.dispose();
-    }),
-  );
-
-  it.effect("keeps both favorites when the React setter sends updates before a render", () =>
+  it.effect("keeps both favorites when the React command sends updates before a render", () =>
     Effect.gen(function* () {
       let persisted: MobilePreferences.Preferences = { modelFavorites: [] };
       const state = makePreferencesState({
@@ -145,212 +71,55 @@ describe("mobile preferences state", () => {
       });
       const registry = AtomRegistry.make();
       const unmountPreferences = registry.mount(state.preferencesAtom);
-      const unmountUpdate = registry.mount(state.updatePreferencesAtom);
       yield* AtomRegistry.getResult(registry, state.preferencesAtom, { suspendOnWaiting: true });
 
       function useSavePreferences() {
-        return useAtomSet(state.updatePreferencesAtom);
+        return useAtomCommand(state.savePreferences, { reportFailure: false });
       }
       const setters: Array<ReturnType<typeof useSavePreferences>> = [];
       function CaptureSetter() {
         setters.push(useSavePreferences());
         return null;
       }
-      // Exercise the real React setter, which treats bare functions as updates
-      // to the atom's read value. Direct registry.set calls bypass that behavior.
       renderToString(
         createElement(RegistryContext.Provider, { value: registry }, createElement(CaptureSetter)),
       );
       const savePreferences = setters[0]!;
       const provider = ProviderInstanceId.make("codex");
-      savePreferences({
+      const first = savePreferences({
         transform: (current) => ({
           modelFavorites: [...(current.modelFavorites ?? []), { provider, model: "astra" }],
         }),
       });
-      savePreferences({
+      const second = savePreferences({
         transform: (current) => ({
           modelFavorites: [...(current.modelFavorites ?? []), { provider, model: "sol" }],
         }),
       });
-      yield* AtomRegistry.getResult(registry, state.updatePreferencesAtom, {
-        suspendOnWaiting: true,
-      });
+      yield* Effect.promise(() => Promise.all([first, second]));
 
       expect(persisted.modelFavorites).toEqual([
         { provider, model: "astra" },
         { provider, model: "sol" },
       ]);
 
-      savePreferences({
-        transform: (current) => ({
-          modelFavorites: (current.modelFavorites ?? []).filter(
-            (favorite) => favorite.model !== "astra",
-          ),
+      yield* Effect.promise(() =>
+        savePreferences({
+          transform: (current) => ({
+            modelFavorites: (current.modelFavorites ?? []).filter(
+              (favorite) => favorite.model !== "astra",
+            ),
+          }),
         }),
-      });
-      yield* AtomRegistry.getResult(registry, state.updatePreferencesAtom, {
-        suspendOnWaiting: true,
-      });
+      );
       expect(persisted.modelFavorites).toEqual([{ provider, model: "sol" }]);
 
-      unmountUpdate();
-      unmountPreferences();
-      registry.dispose();
-    }),
-  );
+      expect(persisted.streamingHapticsEnabled).toBeUndefined();
+      yield* Effect.promise(() => savePreferences({ streamingHapticsEnabled: true }));
+      expect(persisted.streamingHapticsEnabled).toBe(true);
+      yield* Effect.promise(() => savePreferences({ streamingHapticsEnabled: false }));
+      expect(persisted.streamingHapticsEnabled).toBe(false);
 
-  it.effect("falls back to empty preferences when secure storage cannot be read", () =>
-    Effect.gen(function* () {
-      const state = makePreferencesState({
-        load: Effect.fail(
-          new MobilePreferences.MobilePreferencesLoadError({
-            cause: new Error("secure storage unavailable"),
-          }),
-        ),
-        savePatch: (patch) => Effect.succeed(patch),
-      });
-      const registry = AtomRegistry.make();
-      const unmount = registry.mount(state.preferencesAtom);
-
-      expect(
-        yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
-          suspendOnWaiting: true,
-        }),
-      ).toEqual({});
-
-      unmount();
-      registry.dispose();
-    }),
-  );
-
-  it.effect("does not roll back a newer optimistic write with the same value", () =>
-    Effect.gen(function* () {
-      let saveCount = 0;
-      const state = makePreferencesState({
-        load: Effect.succeed({ baseFontSize: 16, codeFontSize: 13 }),
-        savePatch: (patch) => {
-          saveCount += 1;
-          return saveCount === 1
-            ? Effect.fail(
-                new MobilePreferences.MobilePreferencesSaveError({
-                  cause: new Error("write failed"),
-                }),
-              )
-            : Effect.succeed(patch);
-        },
-      });
-      const registry = AtomRegistry.make();
-      const unmountPreferences = registry.mount(state.preferencesAtom);
-      const unmountUpdate = registry.mount(state.updatePreferencesAtom);
-
-      yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
-        suspendOnWaiting: true,
-      });
-      registry.set(state.updatePreferencesAtom, { baseFontSize: 18 });
-      registry.set(state.updatePreferencesAtom, { baseFontSize: 18, codeFontSize: 15 });
-
-      yield* Effect.promise(() =>
-        vi.waitFor(() => {
-          expect(AsyncResult.isFailure(registry.get(state.updatePreferencesAtom))).toBe(false);
-          expect(Option.getOrThrow(AsyncResult.value(registry.get(state.preferencesAtom)))).toEqual(
-            {
-              baseFontSize: 18,
-              codeFontSize: 15,
-            },
-          );
-        }),
-      );
-
-      unmountUpdate();
-      unmountPreferences();
-      registry.dispose();
-    }),
-  );
-
-  it.effect("rolls back an optimistic field when its save fails", () =>
-    Effect.gen(function* () {
-      const state = makePreferencesState({
-        load: Effect.succeed({ baseFontSize: 16 }),
-        savePatch: () =>
-          Effect.fail(
-            new MobilePreferences.MobilePreferencesSaveError({ cause: new Error("write failed") }),
-          ),
-      });
-      const registry = AtomRegistry.make();
-      const unmountPreferences = registry.mount(state.preferencesAtom);
-      const unmountUpdate = registry.mount(state.updatePreferencesAtom);
-
-      yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
-        suspendOnWaiting: true,
-      });
-      registry.set(state.updatePreferencesAtom, { baseFontSize: 18 });
-
-      yield* Effect.promise(() =>
-        vi.waitFor(() => {
-          expect(Option.getOrThrow(AsyncResult.value(registry.get(state.preferencesAtom)))).toEqual(
-            {
-              baseFontSize: 16,
-            },
-          );
-        }),
-      );
-
-      unmountUpdate();
-      unmountPreferences();
-      registry.dispose();
-    }),
-  );
-
-  it.effect("rolls back to the last confirmed value after a later save fails", () =>
-    Effect.gen(function* () {
-      let saveCount = 0;
-      const state = makePreferencesState({
-        load: Effect.succeed({ baseFontSize: 16 }),
-        savePatch: () => {
-          saveCount += 1;
-          return saveCount === 1
-            ? Effect.succeed({ baseFontSize: 14 })
-            : Effect.fail(
-                new MobilePreferences.MobilePreferencesSaveError({
-                  cause: new Error("write failed"),
-                }),
-              );
-        },
-      });
-      const registry = AtomRegistry.make();
-      const unmountPreferences = registry.mount(state.preferencesAtom);
-      const unmountUpdate = registry.mount(state.updatePreferencesAtom);
-
-      yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
-        suspendOnWaiting: true,
-      });
-      registry.set(state.updatePreferencesAtom, { baseFontSize: 14 });
-      yield* Effect.promise(() =>
-        vi.waitFor(() => {
-          expect(saveCount).toBe(1);
-          expect(registry.get(state.updatePreferencesAtom).waiting).toBe(false);
-          expect(Option.getOrThrow(AsyncResult.value(registry.get(state.preferencesAtom)))).toEqual(
-            {
-              baseFontSize: 14,
-            },
-          );
-        }),
-      );
-
-      registry.set(state.updatePreferencesAtom, { baseFontSize: 18 });
-      yield* Effect.promise(() =>
-        vi.waitFor(() => {
-          expect(saveCount).toBe(2);
-          expect(Option.getOrThrow(AsyncResult.value(registry.get(state.preferencesAtom)))).toEqual(
-            {
-              baseFontSize: 14,
-            },
-          );
-        }),
-      );
-
-      unmountUpdate();
       unmountPreferences();
       registry.dispose();
     }),

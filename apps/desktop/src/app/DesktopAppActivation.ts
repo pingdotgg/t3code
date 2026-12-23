@@ -1,17 +1,22 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local socket ownership checks need lstat, an atomic rename, and a directory watch at the Node adapter boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Local socket ownership checks need lstat, an atomic rename, and a directory watch at the Node adapter boundary.
+import { pipe } from "effect/Function";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
 } from "@t3tools/contracts";
-import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
+import {
+  MACOS_SOCKET_RECLAIM_INTERVAL_MS,
+  resolveDesktopAppControlAddress,
+} from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -105,6 +110,7 @@ function closeServer(server: NodeNet.Server): Promise<void> {
 }
 
 export async function startDesktopAppControlServer(input: {
+  readonly platform: NodeJS.Platform;
   readonly address: string;
   readonly directory: string | null;
   readonly userId: number | undefined;
@@ -151,8 +157,10 @@ export async function startDesktopAppControlServer(input: {
       }
 
       if (!isDesktopAppActivationRequest(parsed)) {
-        finish(
-          invalidResponse(requestIdFromUnknown(parsed), "The desktop app request is invalid."),
+        pipe(
+          requestIdFromUnknown(parsed),
+          (requestId) => invalidResponse(requestId, "The desktop app request is invalid."),
+          finish,
         );
         return;
       }
@@ -186,10 +194,7 @@ export async function startDesktopAppControlServer(input: {
       server.listen(address);
     });
 
-  // Closing a Unix socket server unlinks the path it was bound to, even when
-  // another app's socket lives there now. Bind a staging path and move it onto
-  // the address instead, so a later close only unlinks the staging path, which
-  // is already gone.
+  // Closing unlinks the original bind path, even if another app replaced it. Bind a staging path first.
 
   const bindUnix = async (directory: string, mode: "take-over" | "claim-free") => {
     const staging = NodePath.join(directory, `${NodeCrypto.randomBytes(6).toString("hex")}.tmp`);
@@ -213,19 +218,20 @@ export async function startDesktopAppControlServer(input: {
   let server: NodeNet.Server;
   let inode: number | null = null;
   if (input.directory === null) {
-    // Named pipes close with the app that owns them, so no other app can remove this one.
     server = await listen(input.address);
   } else {
     await prepareUnixDirectory({ directory: input.directory, userId: input.userId });
     ({ server, inode } = await bindUnix(input.directory, "take-over"));
   }
 
-  let closed = false;
+  const controller = new AbortController();
+  const { signal } = controller;
   const reclaimOnce = async () => {
-    // Never replace a socket that exists, so two apps cannot trade the path back and forth.
-    if (closed || input.directory === null || (await inodeAt(input.address)) !== null) return;
+    // Replacing an existing socket would let two apps trade the path indefinitely.
+    if (signal.aborted || input.directory === null || (await inodeAt(input.address)) !== null)
+      return;
     if (await prepareUnixDirectory({ directory: input.directory, userId: input.userId })) {
-      // A watch follows the directory's inode, so a recreated directory needs a new one.
+      // Directory watches follow inodes, so recreate the watch after directory replacement.
       watchDirectory(input.directory);
     }
     const next = await bindUnix(input.directory, "claim-free").catch(
@@ -247,6 +253,8 @@ export async function startDesktopAppControlServer(input: {
   };
   let watcher: NodeFS.FSWatcher | null = null;
   const watchDirectory = (directory: string) => {
+    // Closing a directory watch can block Electron's main thread on the macOS FSEvents daemon.
+    if (input.platform === "darwin") return;
     watcher?.close();
     watcher = null;
     try {
@@ -258,18 +266,30 @@ export async function startDesktopAppControlServer(input: {
       input.onReclaimError(error);
     }
   };
+  const checkSocket = async () => {
+    while (!signal.aborted) {
+      await reclaim().catch(input.onReclaimError);
+      if (input.platform !== "darwin") return;
+      await NodeTimersPromises.setTimeout(MACOS_SOCKET_RECLAIM_INTERVAL_MS, undefined, {
+        signal,
+        ref: false,
+      });
+    }
+  };
   if (input.directory !== null) {
     watchDirectory(input.directory);
     // Catch a removal that happened before the watcher started.
-    reclaim().catch(input.onReclaimError);
+    void checkSocket().catch((error) => {
+      if (!signal.aborted) input.onReclaimError(error);
+    });
   }
 
   return {
     reclaim,
     close: async () => {
-      if (closed) return;
-      closed = true;
-      // A running reclaim can replace the watcher, so close the watcher after it.
+      if (signal.aborted) return;
+      controller.abort();
+      // Reclaim can replace the watcher; close it afterward.
       await pendingReclaim;
       watcher?.close();
       for (const socket of sockets) socket.destroy();
@@ -337,6 +357,7 @@ export const make = Effect.gen(function* () {
         try: () =>
           startDesktopAppControlServer({
             ...address,
+            platform: desktopEnvironment.platform,
             userId,
             handle: (request) => broker.request(request),
             cancel: (requestId) => broker.cancel(requestId),
@@ -375,9 +396,11 @@ export const make = Effect.gen(function* () {
           if (event.isMainFrame && !event.isSameDocument) clearRegisteredRenderer();
         };
         webContents.on("did-start-navigation", onNavigation);
+        webContents.on("render-process-gone", onUnavailable);
         webContents.once("destroyed", onUnavailable);
         detachRendererListeners = () => {
           webContents.removeListener("did-start-navigation", onNavigation);
+          webContents.removeListener("render-process-gone", onUnavailable);
           webContents.removeListener("destroyed", onUnavailable);
         };
       }
@@ -386,7 +409,10 @@ export const make = Effect.gen(function* () {
         webContents.send(DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL, request);
       });
     }),
-    complete: (response) => Effect.sync(() => broker.complete(response)),
+    // The IPC handler owns the activation-completion span.
+    complete: Effect.fnUntraced(function* (response) {
+      return yield* Effect.sync(() => broker.complete(response));
+    }),
   });
 });
 

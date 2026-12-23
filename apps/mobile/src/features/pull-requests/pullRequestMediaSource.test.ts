@@ -1,37 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
-import { filePreviewGallery } from "../../lib/filePreviewGallery";
-import { mediaVideoPreviewUri, mediaVideoThumbnailKey } from "../../lib/videoPreviewSource";
-import { pullRequestImageSource, pullRequestMediaSource } from "./pullRequestMediaSource";
-
-const location = { environmentId: EnvironmentId.make("test"), cwd: "/repo" };
-const url = "https://github.com/user-attachments/assets/abc-123";
+import { pullRequestMediaUri } from "./pullRequestMediaSource";
 
 describe("PR media previews", () => {
-  it("keeps a video resource pending until resolved and accepts refreshed capabilities", () => {
-    const source = {
-      type: "media" as const,
-      name: "Video",
-      mimeType: "video/mp4",
-      ...pullRequestMediaSource(url, location),
-    };
-    expect(mediaVideoPreviewUri(source, null)).toBeNull();
-    expect(mediaVideoPreviewUri(source, "https://signed/first")).toBe("https://signed/first");
-    expect(mediaVideoPreviewUri(source, "https://signed/renewed")).toBe("https://signed/renewed");
-    expect(mediaVideoThumbnailKey(source)).toContain("github-media");
-  });
-
-  it("keeps every gallery image resolvable and the tapped image appears only once", () => {
-    const first = pullRequestImageSource(url, location);
-    const second = pullRequestImageSource(`${url}-second`, location);
-    const selected = { ...second, sourceIdentifier: "tapped" };
-    const gallery = filePreviewGallery(selected, [first, second]);
-    expect(gallery).toEqual([first, selected]);
-    expect(gallery.every((item) => "resource" in item)).toBe(true);
-  });
-
-  it("leaves custom-domain media as direct URLs", () => {
-    const external = "https://drop.example/file.mp4";
-    expect(pullRequestMediaSource(external, location)).toEqual({ uri: external });
+  it("loads media directly when the connected server will not proxy its host", () => {
+    const source = "https://source.tanstack.com/acme/app/assets/shot.png";
+    expect(pullRequestMediaUri(source, true, { _tag: "Failure", reason: "failed" })).toEqual({
+      uri: source,
+      proxied: false,
+      unavailable: false,
+    });
+    expect(pullRequestMediaUri(source, true, { _tag: "Failure", reason: "disconnected" })).toEqual({
+      uri: null,
+      proxied: true,
+      unavailable: true,
+    });
+    expect(pullRequestMediaUri(source, true, { _tag: "Loading" })).toEqual({
+      uri: null,
+      proxied: true,
+      unavailable: false,
+    });
   });
 });

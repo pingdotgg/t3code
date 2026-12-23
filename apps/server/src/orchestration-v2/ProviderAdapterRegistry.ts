@@ -2,22 +2,18 @@ import {
   ProviderInstanceId,
   ProviderSetupError,
   type OrchestrationV2ProviderCapabilities,
-  type ProviderDriverKind,
-  type ProviderInstanceConfig,
-  type ProviderInstanceConfigMap,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import { brokenRuntimeError } from "../provider/providerCompatibility.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import {
-  ProviderAdapterDriverCreateError,
-  type AnyProviderAdapterDriver,
-} from "@t3tools/provider-core/server/adapterDriver";
+import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const isProviderSetupError = Schema.is(ProviderSetupError);
@@ -29,6 +25,9 @@ export class ProviderAdapterRegistryLookupError extends Schema.TaggedError<Provi
   },
 ) {
   override get message(): string {
+    if (this.instanceId === "grok") {
+      return "The legacy Grok Build ACP integration was retired. Choose another provider to continue.";
+    }
     return `No orchestration provider adapter is registered for ${this.instanceId}.`;
   }
 }
@@ -48,11 +47,11 @@ export type ProviderAdapterRegistryV2Error = typeof ProviderAdapterRegistryV2Err
 export interface ProviderAdapterRegistryV2Shape {
   readonly get: (
     instanceId: ProviderInstanceId,
-  ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2["Service"], ProviderAdapterRegistryV2Error>;
+  ) => Effect.Effect<ProviderAdapter.ProviderAdapter["Service"], ProviderAdapterRegistryV2Error>;
   readonly list: () => Effect.Effect<ReadonlyArray<ProviderInstanceId>>;
   readonly getMetadata?: (instanceId: ProviderInstanceId) => Effect.Effect<
     {
-      readonly driver: ProviderAdapter.ProviderAdapterV2["Service"]["driver"];
+      readonly driver: ProviderAdapter.ProviderAdapter["Service"]["driver"];
       readonly continuationKey: string;
       readonly enabled: boolean;
       readonly capabilities: OrchestrationV2ProviderCapabilities;
@@ -69,24 +68,45 @@ export class ProviderAdapterRegistryV2 extends Context.Service<
 export const layerFromProviderInstanceRegistry: Layer.Layer<
   ProviderAdapterRegistryV2,
   never,
-  ProviderInstanceRegistry.ProviderInstanceRegistry
+  ProviderInstanceRegistry.ProviderInstanceRegistry | ModelManifest.ModelManifest
 > = Layer.effect(
   ProviderAdapterRegistryV2,
   Effect.gen(function* () {
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const manifest = yield* ModelManifest.ModelManifest;
     return ProviderAdapterRegistryV2.of({
-      get: (instanceId) =>
-        instances.getInstance(instanceId).pipe(
+      get: Effect.fn("ProviderAdapterRegistryV2.get")(function (instanceId) {
+        return instances.getInstance(instanceId).pipe(
           Effect.flatMap((instance) => {
             if (instance === undefined)
               return new ProviderAdapterRegistryLookupError({ instanceId });
             const adapter = instance.orchestrationAdapter;
             const auth = instance.auth;
-            if (!auth) return Effect.succeed(adapter);
+            const refuseBroken = Effect.fnUntraced(function* (snapshot: ServerProvider) {
+              return snapshot.version
+                ? brokenRuntimeError({
+                    instanceId,
+                    name: snapshot.displayName ?? instance.displayName ?? adapter.driver,
+                    version: snapshot.version,
+                    advisory: ModelManifest.providerCompatibility(
+                      yield* manifest.current,
+                      adapter.driver,
+                      snapshot.version,
+                    ),
+                  })
+                : undefined;
+            });
             return Effect.succeed({
               ...adapter,
               openSession: (input) => {
                 const open = Effect.gen(function* () {
+                  if (!adapter.checksVersionAtHandshake) {
+                    let refused = yield* refuseBroken(yield* instance.snapshot.getSnapshot);
+                    // The last probe may predate an update, so look again before refusing.
+                    if (refused) refused = yield* refuseBroken(yield* instance.snapshot.refresh);
+                    if (refused) return yield* refused;
+                  }
+                  if (!auth) return yield* adapter.openSession(input);
                   const binding = auth.credentialBinding;
                   const related = binding
                     ? (yield* instances.listInstances).filter(
@@ -107,8 +127,8 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                       });
                   }
                   let admitted: Effect.Effect<
-                    ProviderAdapter.ProviderAdapterV2SessionRuntime,
-                    ProviderAdapter.ProviderAdapterV2Error | ProviderSetupError,
+                    ProviderAdapter.ProviderAdapterSessionRuntime,
+                    ProviderAdapter.ProviderAdapterError | ProviderSetupError,
                     Scope.Scope
                   > = adapter.openSession(input);
                   // Shared credential changes must interrupt a peer's startup too.
@@ -129,68 +149,88 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                   ),
                 );
               },
-            } satisfies ProviderAdapter.ProviderAdapterV2["Service"]);
+            } satisfies ProviderAdapter.ProviderAdapter["Service"]);
           }),
-        ),
-      list: () =>
-        instances.listInstances.pipe(
+        );
+      }),
+      list: Effect.fn("ProviderAdapterRegistryV2.list")(function () {
+        return instances.listInstances.pipe(
           Effect.map((available) => available.map((instance) => instance.instanceId)),
-        ),
-      getMetadata: (instanceId) =>
-        Effect.gen(function* () {
-          const instance = yield* instances.getInstance(instanceId);
-          if (instance === undefined) {
-            return yield* new ProviderAdapterRegistryLookupError({ instanceId });
-          }
-          const capabilities = yield* instance.orchestrationAdapter
-            .getCapabilities()
-            .pipe(
-              Effect.mapError(
-                (cause) => new ProviderAdapterRegistryMetadataError({ instanceId, cause }),
-              ),
-            );
-          return {
-            driver: instance.driverKind,
-            continuationKey: instance.continuationIdentity.continuationKey,
-            enabled: instance.enabled,
-            capabilities,
-          };
-        }),
+        );
+      }),
+      getMetadata: Effect.fn("ProviderAdapterRegistry.getMetadata")(function* (instanceId) {
+        const instance = yield* instances.getInstance(instanceId);
+        if (instance === undefined) {
+          return yield* new ProviderAdapterRegistryLookupError({ instanceId });
+        }
+        const capabilities = yield* instance.orchestrationAdapter
+          .getCapabilities()
+          .pipe(
+            Effect.mapError(
+              (cause) => new ProviderAdapterRegistryMetadataError({ instanceId, cause }),
+            ),
+          );
+        return {
+          driver: instance.driverKind,
+          continuationKey: instance.continuationIdentity.continuationKey,
+          enabled: instance.enabled,
+          capabilities,
+        };
+      }),
     });
   }),
 );
 
-export const ProviderAdapterRegistryBuildError = Schema.Union([ProviderAdapterDriverCreateError]);
-export type ProviderAdapterRegistryBuildError = typeof ProviderAdapterRegistryBuildError.Type;
-
 function makeRegistry(
-  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>,
+  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>,
+  continuationKeys?: Readonly<Record<string, string>>,
 ): ProviderAdapterRegistryV2Shape {
+  const get = Effect.fn("ProviderAdapterRegistry.get")(function* (instanceId: ProviderInstanceId) {
+    const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
+    if (!adapter) {
+      return yield* new ProviderAdapterRegistryLookupError({ instanceId });
+    }
+    return adapter;
+  });
   return {
-    get: (instanceId) =>
-      Effect.gen(function* () {
-        const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
-        if (!adapter) {
-          return yield* new ProviderAdapterRegistryLookupError({ instanceId });
-        }
-        return adapter;
-      }),
+    get,
     list: () => Effect.succeed(adapters.map((adapter) => adapter.instanceId)),
+    ...(continuationKeys === undefined
+      ? {}
+      : {
+          getMetadata: Effect.fn("ProviderAdapterRegistry.getMetadata")(function* (instanceId) {
+            const adapter = yield* get(instanceId);
+            const capabilities = yield* adapter
+              .getCapabilities()
+              .pipe(
+                Effect.mapError(
+                  (cause) => new ProviderAdapterRegistryMetadataError({ instanceId, cause }),
+                ),
+              );
+            return {
+              driver: adapter.driver,
+              continuationKey: continuationKeys[instanceId] ?? `${adapter.driver}:${instanceId}`,
+              enabled: true,
+              capabilities,
+            };
+          }),
+        }),
   };
 }
 
 export function layerFromAdapters(
-  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>,
+  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>,
+  options?: { readonly continuationKeys?: Readonly<Record<string, string>> },
 ): Layer.Layer<ProviderAdapterRegistryV2> {
   return Layer.succeed(
     ProviderAdapterRegistryV2,
-    ProviderAdapterRegistryV2.of(makeRegistry(adapters)),
+    ProviderAdapterRegistryV2.of(makeRegistry(adapters, options?.continuationKeys)),
   );
 }
 
 export function layerFromAdaptersEffect<R, E>(
-  adapters: Effect.Effect<ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>, E, R>,
-): Layer.Layer<ProviderAdapterRegistryV2, E, R> {
+  adapters: Effect.Effect<ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>, E, R>,
+): Layer.Layer<ProviderAdapterRegistryV2, E, Exclude<R, Scope.Scope>> {
   return Layer.effect(
     ProviderAdapterRegistryV2,
     adapters.pipe(Effect.map((entries) => ProviderAdapterRegistryV2.of(makeRegistry(entries)))),
@@ -198,167 +238,7 @@ export function layerFromAdaptersEffect<R, E>(
 }
 
 export function layerSingle(
-  adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+  adapter: ProviderAdapter.ProviderAdapter["Service"],
 ): Layer.Layer<ProviderAdapterRegistryV2> {
   return layerFromAdapters([adapter]);
 }
-
-const decodedConfigEnabled = (config: unknown): boolean | undefined => {
-  if (!config || typeof config !== "object" || globalThis.Array.isArray(config)) {
-    return undefined;
-  }
-  const enabled = (config as { readonly enabled?: unknown }).enabled;
-  return typeof enabled === "boolean" ? enabled : undefined;
-};
-
-interface LiveAdapterEntry {
-  readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
-  readonly scope: Scope.Closeable;
-  readonly entry: ProviderInstanceConfig;
-}
-
-function makeDriversById<R>(
-  drivers: ReadonlyArray<AnyProviderAdapterDriver<R>>,
-): ReadonlyMap<ProviderDriverKind, AnyProviderAdapterDriver<R>> {
-  return new Map<ProviderDriverKind, AnyProviderAdapterDriver<R>>(
-    drivers.map((driver) => [driver.driverKind, driver]),
-  );
-}
-
-const createAdapterEntryFromConfigEntry = Effect.fn(
-  "ProviderAdapterRegistry.createAdapterEntryFromConfigEntry",
-)(function* <R>(input: {
-  readonly driversById: ReadonlyMap<ProviderDriverKind, AnyProviderAdapterDriver<R>>;
-  readonly parentScope: Scope.Scope;
-  readonly instanceId: ProviderInstanceId;
-  readonly entry: ProviderInstanceConfig;
-}): Effect.fn.Return<LiveAdapterEntry, ProviderAdapterDriverCreateError, R> {
-  const driver = input.driversById.get(input.entry.driver);
-  if (driver === undefined) {
-    return yield* new ProviderAdapterDriverCreateError({
-      driver: input.entry.driver,
-      instanceId: input.instanceId,
-      detail: "Unknown provider driver.",
-    });
-  }
-
-  const decodeConfig = Schema.decodeUnknownEffect(driver.configSchema);
-  const typedConfig = yield* decodeConfig(input.entry.config ?? driver.defaultConfig()).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProviderAdapterDriverCreateError({
-          driver: input.entry.driver,
-          instanceId: input.instanceId,
-          detail: "Invalid provider instance config.",
-          cause,
-        }),
-    ),
-  );
-
-  const childScope = yield* Scope.make();
-  yield* Scope.addFinalizer(
-    input.parentScope,
-    Scope.close(childScope, Exit.void).pipe(Effect.ignore),
-  );
-
-  const adapter = yield* driver
-    .create({
-      instanceId: input.instanceId,
-      displayName: input.entry.displayName,
-      accentColor: input.entry.accentColor,
-      environment: input.entry.environment ?? [],
-      enabled: input.entry.enabled ?? decodedConfigEnabled(typedConfig) ?? true,
-      config: typedConfig,
-    })
-    .pipe(
-      Effect.provideService(Scope.Scope, childScope),
-      Effect.onError((cause) => Scope.close(childScope, Exit.failCause(cause))),
-    );
-
-  return {
-    adapter,
-    scope: childScope,
-    entry: input.entry,
-  };
-});
-
-const buildAdaptersFromConfigMap = Effect.fn("ProviderAdapterRegistry.buildAdaptersFromConfigMap")(
-  function* <R>(input: {
-    readonly drivers: ReadonlyArray<AnyProviderAdapterDriver<R>>;
-    readonly configMap: ProviderInstanceConfigMap;
-    readonly parentScope: Scope.Scope;
-  }): Effect.fn.Return<
-    ReadonlyMap<ProviderInstanceId, LiveAdapterEntry>,
-    ProviderAdapterRegistryBuildError,
-    R
-  > {
-    const driversById = makeDriversById(input.drivers);
-    const adapters = new Map<ProviderInstanceId, LiveAdapterEntry>();
-
-    for (const [rawInstanceId, entry] of Object.entries(input.configMap)) {
-      const instanceId = ProviderInstanceId.make(rawInstanceId);
-      if (!driversById.has(entry.driver)) {
-        yield* Effect.logWarning("Skipping orchestration-v2 provider adapter with unknown driver", {
-          instanceId,
-          driver: entry.driver,
-        });
-        continue;
-      }
-
-      const adapter = yield* createAdapterEntryFromConfigEntry({
-        driversById,
-        parentScope: input.parentScope,
-        instanceId,
-        entry,
-      });
-      adapters.set(instanceId, adapter);
-    }
-
-    return adapters;
-  },
-);
-
-export function makeRegistryFromConfigMap<R>(input: {
-  readonly drivers: ReadonlyArray<AnyProviderAdapterDriver<R>>;
-  readonly configMap: ProviderInstanceConfigMap;
-}): Effect.Effect<
-  ProviderAdapterRegistryV2Shape,
-  ProviderAdapterRegistryBuildError,
-  R | Scope.Scope
-> {
-  return Effect.gen(function* () {
-    const parentScope = yield* Effect.scope;
-    const entries = yield* buildAdaptersFromConfigMap({ ...input, parentScope });
-    return makeRegistry(Array.from(entries.values()).map((entry) => entry.adapter));
-  });
-}
-
-export function layerFromDrivers<R>(input: {
-  readonly drivers: ReadonlyArray<AnyProviderAdapterDriver<R>>;
-  readonly configMap: ProviderInstanceConfigMap;
-}): Layer.Layer<ProviderAdapterRegistryV2, ProviderAdapterRegistryBuildError, R> {
-  return Layer.effect(
-    ProviderAdapterRegistryV2,
-    makeRegistryFromConfigMap(input).pipe(
-      Effect.map((registry) => ProviderAdapterRegistryV2.of(registry)),
-    ),
-  ) as Layer.Layer<ProviderAdapterRegistryV2, ProviderAdapterRegistryBuildError, R>;
-}
-
-const layerFromProviderAdapter: Layer.Layer<
-  ProviderAdapterRegistryV2,
-  never,
-  ProviderAdapter.ProviderAdapterV2
-> = Layer.effect(
-  ProviderAdapterRegistryV2,
-  Effect.gen(function* () {
-    const adapter = yield* ProviderAdapter.ProviderAdapterV2;
-    return ProviderAdapterRegistryV2.of({
-      get: (instanceId) =>
-        adapter.instanceId === instanceId
-          ? Effect.succeed(adapter)
-          : Effect.fail(new ProviderAdapterRegistryLookupError({ instanceId })),
-      list: () => Effect.succeed([adapter.instanceId]),
-    } satisfies ProviderAdapterRegistryV2Shape);
-  }),
-);

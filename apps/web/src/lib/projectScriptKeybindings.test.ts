@@ -1,92 +1,25 @@
-import { MAX_KEYBINDING_VALUE_LENGTH, type KeybindingCommand } from "@t3tools/contracts";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { commandForProjectScript } from "../projectScripts";
-import {
-  decodeProjectScriptKeybindingRule,
-  keybindingValueForCommand,
-  PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE,
-} from "./projectScriptKeybindings";
+import { keybindingValueForCommand } from "./projectScriptKeybindings";
 
-describe("projectScriptKeybindings", () => {
-  it("decodes and trims valid keybinding rules", () => {
-    const rule = decodeProjectScriptKeybindingRule({
-      keybinding: "  mod+k  ",
-      command: commandForProjectScript("lint"),
-    });
-
-    expect(rule).toEqual({
-      key: "mod+k",
-      command: "script.lint.run",
-    });
-  });
-
-  it("returns null when keybinding is empty", () => {
-    expect(
-      decodeProjectScriptKeybindingRule({
-        keybinding: "   ",
-        command: commandForProjectScript("lint"),
-      }),
-    ).toBeNull();
-  });
-
-  it("rejects invalid keybinding values", () => {
-    expect(() =>
-      decodeProjectScriptKeybindingRule({
-        keybinding: "k".repeat(MAX_KEYBINDING_VALUE_LENGTH + 1),
-        command: commandForProjectScript("lint"),
-      }),
-    ).toThrowError(PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE);
-  });
-
-  it("rejects invalid commands", () => {
-    expect(() =>
-      decodeProjectScriptKeybindingRule({
-        keybinding: "mod+k",
-        command: "script.BAD.run" as KeybindingCommand,
-      }),
-    ).toThrowError(PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE);
-  });
-
-  it("can edit or delete a legacy script without a shortcut", () => {
-    const command = commandForProjectScript("install-javascript-dependencies");
-    expect(keybindingValueForCommand([], command)).toBeNull();
-    expect(decodeProjectScriptKeybindingRule({ keybinding: null, command })).toBeNull();
-    expect(() => decodeProjectScriptKeybindingRule({ keybinding: "mod+k", command })).toThrowError(
-      PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE,
-    );
-  });
-
-  it("reads latest matching keybinding value for a command", () => {
+describe("keybindingValueForCommand", () => {
+  it("ignores conditional rules the script editors cannot edit or remove", () => {
     const command = "script.test.run" as const;
-    const value = keybindingValueForCommand(
-      [
-        {
-          command,
-          shortcut: {
-            key: "escape",
-            metaKey: false,
-            ctrlKey: false,
-            shiftKey: false,
-            altKey: false,
-            modKey: true,
-          },
-        },
-        {
-          command,
-          shortcut: {
-            key: "k",
-            metaKey: false,
-            ctrlKey: false,
-            shiftKey: true,
-            altKey: false,
-            modKey: true,
-          },
-        },
-      ],
-      command,
-    );
-
-    expect(value).toBe("mod+shift+k");
+    expect(
+      keybindingValueForCommand(
+        compileResolvedKeybindingsConfig([
+          { key: "mod+1", command },
+          { key: "mod+2", command, when: "terminalFocus" },
+        ]),
+        command,
+      ),
+    ).toBe("mod+1");
+    expect(
+      keybindingValueForCommand(
+        compileResolvedKeybindingsConfig([{ key: "mod+2", command, when: "false" }]),
+        command,
+      ),
+    ).toBeNull();
   });
 });

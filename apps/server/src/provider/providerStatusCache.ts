@@ -20,9 +20,7 @@ const mergeProviderModels = (
   cachedModels: ReadonlyArray<ServerProvider["models"][number]>,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
   const fallbackSlugs = new Set(fallbackModels.map((model) => model.slug));
-  // The fallback snapshot is built from current settings and already carries
-  // every custom model, so cached custom rows that are not in it were removed
-  // while the cache was stale and must not come back.
+  // Settings already supply current custom models; cached rows could resurrect removed ones.
   return [
     ...fallbackModels,
     ...cachedModels.filter((model) => !model.isCustom && !fallbackSlugs.has(model.slug)),
@@ -33,9 +31,10 @@ const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
   "codex",
   "claudeAgent",
   "cursor",
-  "grok",
   "opencode",
   "antigravity",
+  "fx",
+  "kiro",
 ];
 
 const driverRank = (driver: string): number => {
@@ -71,15 +70,22 @@ export const hydrateCachedProvider = (input: {
 
   if (
     !input.fallbackProvider.enabled ||
-    input.cachedProvider.enabled !== input.fallbackProvider.enabled
+    input.cachedProvider.enabled !== input.fallbackProvider.enabled ||
+    input.cachedProvider.auth.subscriptionSharing !==
+      input.fallbackProvider.auth.subscriptionSharing
   ) {
     return input.fallbackProvider;
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
+  const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
-    models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+    models: input.fallbackProvider.auth.subscriptionSharing
+      ? models.map((model) =>
+          model.supportsAudioInput ? { ...model, supportsAudioInput: false } : model,
+        )
+      : models,
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,
@@ -87,6 +93,9 @@ export const hydrateCachedProvider = (input: {
     checkedAt: input.cachedProvider.checkedAt,
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
+    // Not from a probe of this run. An older build can have saved it without an endpoint marker,
+    // so analytics does not trust its model names. The first probe replaces it.
+    modelsIncomplete: true,
   };
 
   return input.cachedProvider.message
@@ -94,10 +103,7 @@ export const hydrateCachedProvider = (input: {
     : hydratedProvider;
 };
 
-/**
- * Cache contents must still carry matching `instanceId` + `driver` identity
- * before hydration. The filename alone is not trusted as a routing key.
- */
+/** Require matching instanceId and driver before hydration; filenames alone cannot authorize routing. */
 export const resolveProviderStatusCachePath = Effect.fn("resolveProviderStatusCachePath")(
   function* (input: {
     readonly cacheDir: string;
@@ -108,8 +114,8 @@ export const resolveProviderStatusCachePath = Effect.fn("resolveProviderStatusCa
   },
 );
 
-export const readProviderStatusCache = (filePath: string) =>
-  Effect.gen(function* () {
+export const readProviderStatusCache = Effect.fn("providerStatusCache.readProviderStatusCache")(
+  function* (filePath: string) {
     const fs = yield* FileSystem.FileSystem;
     const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
     if (!exists) {
@@ -132,7 +138,8 @@ export const readProviderStatusCache = (filePath: string) =>
         onSuccess: Effect.succeed,
       }),
     );
-  });
+  },
+);
 
 export const writeProviderStatusCache = (input: {
   readonly filePath: string;

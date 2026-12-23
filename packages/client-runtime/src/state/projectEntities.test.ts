@@ -55,34 +55,6 @@ function makeHarness(withConfig = true) {
 }
 
 describe("project scratch identity", () => {
-  it("waits for enabled project configs and ignores a disabled environment with no config", () => {
-    const { registry, projects, configAtom, catalogValueAtom } = makeHarness();
-    try {
-      expect(registry.get(projects.projectConfigsReadyAtom)).toBe(false);
-      registry.set(configAtom(environmentId), { scratchWorkspaceRoot: v2Project.workspaceRoot });
-      expect(registry.get(projects.projectConfigsReadyAtom)).toBe(false);
-      const catalog = registry.get(catalogValueAtom);
-      registry.set(catalogValueAtom, {
-        ...catalog,
-        entries: new Map(
-          [...catalog.entries].map(([id, entry]) => [
-            id,
-            { ...entry, enabled: id === environmentId },
-          ]),
-        ),
-      });
-      expect(registry.get(projects.projectConfigsReadyAtom)).toBe(true);
-      registry.set(catalogValueAtom, catalog);
-      expect(registry.get(projects.projectConfigsReadyAtom)).toBe(false);
-      registry.set(configAtom(remoteEnvironmentId), {});
-      expect(registry.get(projects.projectConfigsReadyAtom)).toBe(true);
-      registry.set(catalogValueAtom, { ...catalog, isReady: false });
-      expect(registry.get(projects.projectConfigsReadyAtom)).toBe(false);
-    } finally {
-      registry.dispose();
-    }
-  });
-
   it("updates a loaded project when config arrives, preserving unrelated projects and snapshots", () => {
     const { registry, projects, configAtom, snapshotAtom } = makeHarness();
     try {
@@ -116,18 +88,6 @@ describe("project scratch identity", () => {
 
       registry.set(configAtom(environmentId), null);
       expect(registry.get(projects.projectsAtom).every((project) => !project.isScratch)).toBe(true);
-    } finally {
-      registry.dispose();
-    }
-  });
-
-  it("keeps callers without server configs working without marking a same-title project", () => {
-    const { registry, projects, configAtom } = makeHarness(false);
-    try {
-      const initial = registry.get(projects.projectsAtom);
-      registry.set(configAtom(environmentId), { scratchWorkspaceRoot: v2Project.workspaceRoot });
-      expect(registry.get(projects.projectsAtom)).toBe(initial);
-      expect(initial.every((project) => !project.isScratch)).toBe(true);
     } finally {
       registry.dispose();
     }

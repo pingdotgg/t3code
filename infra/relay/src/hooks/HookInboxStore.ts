@@ -13,10 +13,7 @@ const HOOK_INBOX_TTL_MS = 24 * 60 * 60 * 1000;
 const HOOK_INBOX_MAX_REQUESTS = 1_000;
 
 export const HOOK_INBOX_MAX_BYTES = 50 * 1_048_576;
-/**
- * The relay cannot check tokens, so this keeps junk sent to one hook id from
- * crowding out the others.
- */
+// The relay cannot check tokens; isolate each hook's junk with its own cap.
 export const HOOK_INBOX_MAX_PER_HOOK = 100;
 
 const DELIVERIES_PER_RUN = 20;
@@ -28,13 +25,8 @@ const MAX_RETRY_DELAY = Duration.minutes(10);
 
 const MAX_COUNTED_FAILURES = 25;
 
-/**
- * A wake means its tunnel just connected, but Cloudflare can take a few
- * minutes to route the hostname to it, so the first 3 minutes retry every
- * 10 s. After that the environment is likely gone again: 30 s, 1 min, 2 min,
- * ... up to 10 min.
- */
-export const retrySchedule = Schedule.spaced("10 seconds").pipe(
+/** Cloudflare can take minutes to route a new tunnel; retry every 10 s for three minutes before backing off. */
+const retrySchedule = Schedule.spaced("10 seconds").pipe(
   Schedule.upTo({ times: 18 }),
   Schedule.concat(
     Schedule.exponential("30 seconds").pipe(
@@ -62,7 +54,7 @@ export interface HeldHook {
 
 export type DeliveryOutcome = "delivered" | "busy" | "unreachable";
 
-export const retryDelayMs = Effect.fn("HookInboxStore.retryDelayMs")(function* (failures: number) {
+const retryDelayMs = Effect.fn("HookInboxStore.retryDelayMs")(function* (failures: number) {
   const step = yield* Schedule.toStep(retrySchedule);
   let delay = MAX_RETRY_DELAY;
   for (
@@ -122,6 +114,30 @@ export const migrate = Effect.gen(function* () {
     )
   `;
   yield* sql`CREATE INDEX IF NOT EXISTS held_hooks_hook ON held_hooks (hook_key)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS held_hooks_received ON held_hooks (received_at)`;
+
+  // Running totals so the caps don't rescan every held row; triggers cover every delete path.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS held_hooks_totals (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      count INTEGER NOT NULL,
+      bytes INTEGER NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS held_hooks_totals_insert AFTER INSERT ON held_hooks BEGIN
+      UPDATE held_hooks_totals SET count = count + 1, bytes = bytes + length(NEW.body);
+    END
+  `;
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS held_hooks_totals_delete AFTER DELETE ON held_hooks BEGIN
+      UPDATE held_hooks_totals SET count = count - 1, bytes = bytes - length(OLD.body);
+    END
+  `;
+  yield* sql`
+    INSERT OR IGNORE INTO held_hooks_totals (id, count, bytes)
+    SELECT 1, count(*), coalesce(sum(length(body)), 0) FROM held_hooks
+  `;
 
   yield* sql`
     CREATE TABLE IF NOT EXISTS held_hooks_target (
@@ -132,19 +148,21 @@ export const migrate = Effect.gen(function* () {
   `;
 });
 
-const setTarget = (baseUrl: string, options: { readonly resetFailures: boolean }) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* options.resetFailures
-      ? sql`
+const setTarget = Effect.fn("HookInboxStore.setTarget")(function* (
+  baseUrl: string,
+  options: { readonly resetFailures: boolean },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* options.resetFailures
+    ? sql`
           INSERT INTO held_hooks_target (id, base_url) VALUES (1, ${baseUrl})
           ON CONFLICT (id) DO UPDATE SET base_url = excluded.base_url, failures = 0
         `
-      : sql`
+    : sql`
           INSERT INTO held_hooks_target (id, base_url) VALUES (1, ${baseUrl})
           ON CONFLICT (id) DO UPDATE SET base_url = excluded.base_url
         `;
-  });
+});
 
 const readTarget = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -157,10 +175,7 @@ const resetFailures = Effect.gen(function* () {
   yield* sql`UPDATE held_hooks_target SET failures = 0 WHERE id = 1`;
 });
 
-/**
- * Incremented in place, so a wake that reset the count while this run's request
- * was in flight is not overwritten.
- */
+// Increment in place to preserve wake resets made during an in-flight request.
 const countFailure = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly failures: number }>`
@@ -176,22 +191,19 @@ const hasPending = Effect.gen(function* () {
   return rows.length > 0;
 });
 
-/**
- * Returns the time the first attempt is due, or null when the inbox is full and
- * nothing was stored.
- */
+/** First attempt's due time, or null if the full inbox stored nothing. */
 export const hold = Effect.fn("HookInboxStore.hold")(function* (hook: HeldHook, baseUrl: string) {
   const sql = yield* SqlClient.SqlClient;
-  // One statement, so the caps hold however many requests arrive at once.
+  // One statement enforces caps across concurrent requests.
   const inserted = yield* sql<{ readonly id: string }>`
     INSERT INTO held_hooks
       (id, received_at, method, raw_hook_id, raw_token, hook_key, query, headers, body)
     SELECT ${hook.id}, ${hook.receivedAt}, ${hook.method}, ${hook.rawHookId}, ${hook.rawToken},
       ${hook.hookKey}, ${hook.query}, ${encodeHeaders(hook.headers)}, ${hook.body}
-    WHERE (SELECT count(*) FROM held_hooks) < ${HOOK_INBOX_MAX_REQUESTS}
+    WHERE (SELECT count FROM held_hooks_totals) < ${HOOK_INBOX_MAX_REQUESTS}
       AND (SELECT count(*) FROM held_hooks WHERE hook_key = ${hook.hookKey})
         < ${HOOK_INBOX_MAX_PER_HOOK}
-      AND (SELECT coalesce(sum(length(body)), 0) FROM held_hooks) + ${hook.body.byteLength}
+      AND (SELECT bytes FROM held_hooks_totals) + ${hook.body.byteLength}
         <= ${HOOK_INBOX_MAX_BYTES}
     ON CONFLICT (id) DO NOTHING
     RETURNING id
@@ -213,23 +225,22 @@ export const hold = Effect.fn("HookInboxStore.hold")(function* (hook: HeldHook, 
 const backlogSize = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly count: number; readonly bytes: number }>`
-    SELECT count(*) AS count, coalesce(sum(length(body)), 0) AS bytes FROM held_hooks
+    SELECT count, bytes FROM held_hooks_totals WHERE id = 1
   `;
   return rows[0] ?? { count: 0, bytes: 0 };
 });
 
-const refusalReason = (hook: HeldHook) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const existing = yield* sql<{ readonly id: string }>`
+const refusalReason = Effect.fn("HookInboxStore.refusalReason")(function* (hook: HeldHook) {
+  const sql = yield* SqlClient.SqlClient;
+  const existing = yield* sql<{ readonly id: string }>`
       SELECT id FROM held_hooks WHERE id = ${hook.id}
     `;
-    if (existing.length > 0) return "already_held";
-    const backlog = yield* backlogSize;
-    if (backlog.count >= HOOK_INBOX_MAX_REQUESTS) return "max_requests";
-    if (backlog.bytes + hook.body.byteLength > HOOK_INBOX_MAX_BYTES) return "max_bytes";
-    return "max_per_hook";
-  });
+  if (existing.length > 0) return "already_held";
+  const backlog = yield* backlogSize;
+  if (backlog.count >= HOOK_INBOX_MAX_REQUESTS) return "max_requests";
+  if (backlog.bytes + hook.body.byteLength > HOOK_INBOX_MAX_BYTES) return "max_bytes";
+  return "max_per_hook";
+});
 
 export const wake = Effect.fn("HookInboxStore.wake")(function* (baseUrl: string) {
   if (!(yield* hasPending)) return false;
@@ -277,28 +288,27 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
   let longestWaitMs = 0;
   const busyHooks = new Set<string>();
 
-  const annotateRun = (result: string) =>
-    Effect.gen(function* () {
-      const backlog = yield* backlogSize;
-      yield* Effect.annotateCurrentSpan({
-        "relay.inbox.run_result": result,
-        "relay.inbox.sent": sent,
-        "relay.inbox.delivered": delivered,
-        "relay.inbox.busy_hooks": busyHooks.size,
-        "relay.inbox.expired": expired.length,
-        "relay.inbox.unreadable": unreadable,
-        "relay.inbox.consecutive_failures": failures,
-        "relay.inbox.longest_wait_ms": longestWaitMs,
-        "relay.inbox.held_count": backlog.count,
-        "relay.inbox.held_bytes": backlog.bytes,
-      });
+  // Delivery results and counts belong to the enclosing deliverDue span.
+  const annotateRun = Effect.fnUntraced(function* (result: string) {
+    const backlog = yield* backlogSize;
+    yield* Effect.annotateCurrentSpan({
+      "relay.inbox.run_result": result,
+      "relay.inbox.sent": sent,
+      "relay.inbox.delivered": delivered,
+      "relay.inbox.busy_hooks": busyHooks.size,
+      "relay.inbox.expired": expired.length,
+      "relay.inbox.unreadable": unreadable,
+      "relay.inbox.consecutive_failures": failures,
+      "relay.inbox.longest_wait_ms": longestWaitMs,
+      "relay.inbox.held_count": backlog.count,
+      "relay.inbox.held_bytes": backlog.bytes,
     });
+  });
   const stillHeld = (seq: number) =>
     sql<{ readonly seq: number }>`SELECT seq FROM held_hooks WHERE seq = ${seq}`.pipe(
       Effect.map((rows) => rows.length > 0),
     );
-  // Pages run out only once every non-busy request has been tried, so a
-  // backlog behind busy hooks never hides another hook's requests.
+  // Exhaust non-busy requests before stopping so busy hooks cannot hide others' backlog.
   pages: while (batch.length > 0) {
     for (const row of batch) {
       if (sent === DELIVERIES_PER_RUN) break pages;
@@ -311,7 +321,6 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
       }
       const headers = decodeHeaders(row.headers);
       if (Option.isNone(headers)) {
-        // Unreadable: it can never be delivered, and must not block the rest.
         yield* sql`DELETE FROM held_hooks WHERE id = ${row.id}`;
         unreadable += 1;
         continue;

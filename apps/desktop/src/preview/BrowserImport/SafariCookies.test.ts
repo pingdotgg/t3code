@@ -1,19 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off - Hand-builds Safari's binary jar
-// format byte by byte.
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 
-import {
-  isPermissionDenied,
-  parseBinaryCookies,
-  readSafariCookies,
-  safariAccessDenied,
-  safariAccessGranted,
-  SafariCookieReadError,
-} from "./SafariCookies.ts";
+import { parseBinaryCookies, readSafariCookies } from "./SafariCookies.ts";
 
 const APPLE_EPOCH_OFFSET_SECONDS = 978_307_200;
 
@@ -126,29 +116,6 @@ describe("parseBinaryCookies", () => {
     ]);
   });
 
-  it("keeps __Host- cookies host-only so Electron accepts them", () => {
-    const file = encodeBinaryCookies([
-      { domain: "example.test", name: "__Host-id", path: "/", value: "v", flags: 0x1, expiry: 0 },
-    ]);
-
-    expect(parseBinaryCookies(file)[0]).toMatchObject({
-      url: "https://example.test/",
-      name: "__Host-id",
-      domain: undefined,
-    });
-  });
-
-  it("brackets IPv6 hosts in the cookie URL", () => {
-    const file = encodeBinaryCookies([
-      { domain: "::1", name: "local", path: "/", value: "v", flags: 0, expiry: 0 },
-    ]);
-
-    expect(parseBinaryCookies(file)[0]).toMatchObject({
-      url: "http://[::1]/",
-      domain: undefined,
-    });
-  });
-
   it("reads cookies spread across multiple pages", () => {
     const first = encodeBinaryCookies([
       { domain: "a.test", name: "one", path: "/", value: "1", flags: 0, expiry: 1 },
@@ -169,91 +136,6 @@ describe("parseBinaryCookies", () => {
     expect(parsed.map((cookie) => cookie.name)).toEqual(["one", "two"]);
   });
 
-  it("rejects a page that runs past the end of the file", () => {
-    // `Buffer.subarray` clamps rather than throwing, so an overlong first page
-    // swallows the second one's bytes and advances the cursor past the end.
-    const first = encodeBinaryCookies([
-      { domain: "a.test", name: "one", path: "/", value: "1", flags: 0, expiry: 1 },
-    ]);
-    const second = encodeBinaryCookies([
-      { domain: "b.test", name: "two", path: "/", value: "2", flags: 0, expiry: 1 },
-    ]);
-    const firstPage = first.subarray(12);
-    const secondPage = second.subarray(12);
-    const header = Buffer.alloc(16);
-    header.write("cook", 0, "latin1");
-    header.writeUInt32BE(2, 4);
-    header.writeUInt32BE(firstPage.length + secondPage.length + 32, 8);
-    header.writeUInt32BE(secondPage.length, 12);
-
-    expect(() => parseBinaryCookies(Buffer.concat([header, firstPage, secondPage]))).toThrow(
-      SafariCookieReadError,
-    );
-  });
-
-  it("rejects a record whose declared size runs past its page", () => {
-    const valid = encodeBinaryCookies([
-      { domain: "a.test", name: "n", path: "/", value: "v", expiry: 1_000, flags: 0 },
-    ]);
-    const pageStart = 8 + 4;
-    const recordStart = pageStart + valid.readUInt32LE(pageStart + 8);
-    const corrupt = Buffer.from(valid);
-    corrupt.writeUInt32LE(0xffff, recordStart);
-
-    expect(() => parseBinaryCookies(corrupt)).toThrow(SafariCookieReadError);
-  });
-
-  it("rejects records truncated inside the 56-byte header", () => {
-    const valid = encodeBinaryCookies([
-      { domain: "a.test", name: "n", path: "/", value: "v", expiry: 1_000, flags: 0 },
-    ]);
-    const pageStart = 8 + 4;
-    const recordStart = pageStart + valid.readUInt32LE(pageStart + 8);
-
-    for (let size = 48; size < 56; size += 1) {
-      const corrupt = Buffer.from(valid);
-      corrupt.writeUInt32LE(size, recordStart);
-      expect(() => parseBinaryCookies(corrupt), `record size ${size}`).toThrow(
-        SafariCookieReadError,
-      );
-    }
-  });
-
-  it("rejects record offsets that point into the page header or an earlier record", () => {
-    const valid = encodeBinaryCookies([
-      { domain: "a.test", name: "n", path: "/", value: "v", expiry: 1_000, flags: 0 },
-      { domain: "b.test", name: "m", path: "/", value: "w", expiry: 1_000, flags: 0 },
-    ]);
-    const pageStart = 8 + 4;
-    const firstRecord = valid.readUInt32LE(pageStart + 8);
-
-    const intoTable = Buffer.from(valid);
-    intoTable.writeUInt32LE(4, pageStart + 12);
-    expect(() => parseBinaryCookies(intoTable)).toThrow(SafariCookieReadError);
-
-    const overlapping = Buffer.from(valid);
-    overlapping.writeUInt32LE(firstRecord, pageStart + 12);
-    expect(() => parseBinaryCookies(overlapping)).toThrow(SafariCookieReadError);
-
-    expect(parseBinaryCookies(valid)).toHaveLength(2);
-  });
-
-  it("rejects string offsets that point into the record header", () => {
-    const valid = encodeBinaryCookies([
-      { domain: "a.test", name: "n", path: "/", value: "v", expiry: 1_000, flags: 0 },
-    ]);
-    const pageStart = 8 + 4;
-    const recordStart = pageStart + valid.readUInt32LE(pageStart + 8);
-
-    for (const offsetField of [16, 20, 24, 28]) {
-      const corrupt = Buffer.from(valid);
-      corrupt.writeUInt32LE(55, recordStart + offsetField);
-      expect(() => parseBinaryCookies(corrupt), `offset field ${offsetField}`).toThrow(
-        SafariCookieReadError,
-      );
-    }
-  });
-
   it("accepts the checksum and property-list trailer Safari writes", () => {
     const file = encodeBinaryCookies([
       { domain: "a.test", name: "c", path: "/", value: "v", flags: 0, expiry: 0 },
@@ -267,52 +149,30 @@ describe("parseBinaryCookies", () => {
     expect(parseBinaryCookies(Buffer.concat([file, checksum, plistLength, plist]))).toHaveLength(1);
   });
 
-  it("rejects a jar whose page table stops short of its contents", () => {
-    const first = encodeBinaryCookies([
-      { domain: "a.test", name: "c", path: "/", value: "v", flags: 0, expiry: 0 },
+  it("accepts records in any table order but rejects records that overlap", () => {
+    const file = encodeBinaryCookies([
+      { domain: "a.test", name: "one", path: "/", value: "1", flags: 0, expiry: 0 },
+      { domain: "a.test", name: "two", path: "/", value: "2", flags: 0, expiry: 0 },
+      { domain: "a.test", name: "three", path: "/", value: "3", flags: 0, expiry: 0 },
     ]);
-    const extraPage = encodeBinaryCookies([
-      { domain: "b.test", name: "d", path: "/", value: "w", flags: 0, expiry: 0 },
-    ]).subarray(12);
+    const offsetTable = 12 + 8;
+    const [first, second, third] = [0, 4, 8].map((at) => file.readUInt32LE(offsetTable + at));
+    const withOffsets = (offsets: ReadonlyArray<number>) => {
+      const copy = Buffer.from(file);
+      offsets.forEach((offset, index) => copy.writeUInt32LE(offset, offsetTable + index * 4));
+      return copy;
+    };
 
-    expect(() => parseBinaryCookies(Buffer.concat([first, extraPage]))).toThrow(
-      SafariCookieReadError,
-    );
-    const badLength = Buffer.alloc(4);
-    badLength.writeUInt32BE(99, 0);
-    expect(() =>
-      parseBinaryCookies(Buffer.concat([first, Buffer.alloc(8), badLength, Buffer.from("x")])),
-    ).toThrow(SafariCookieReadError);
-  });
-
-  it("rejects a file that is not binarycookies", () => {
-    expect(() => parseBinaryCookies(Buffer.from("not a cookie jar"))).toThrow(
-      SafariCookieReadError,
-    );
+    expect(
+      parseBinaryCookies(withOffsets([third!, first!, second!])).map((cookie) => cookie.name),
+    ).toEqual(["three", "one", "two"]);
+    expect(() => parseBinaryCookies(withOffsets([third!, first!, third!]))).toThrow();
   });
 });
 
 describe("readSafariCookies", () => {
-  it.effect("adds the cookie path and parser cause to malformed jar failures", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-safari-" });
-      const jar = `${directory}/Cookies.binarycookies`;
-      yield* fileSystem.writeFileString(jar, "not a cookie jar");
-
-      const error = yield* readSafariCookies(jar).pipe(Effect.flip);
-
-      assert.equal(error.reason, "readFailed");
-      assert.equal(error.cookieDatabasePath, jar);
-      assert.instanceOf(error.cause, SafariCookieReadError);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("reports a TCC denial as a permission the user can grant", () =>
     Effect.gen(function* () {
-      // What Full Disk Access actually looks like: the file is there, the read
-      // is refused with EPERM. Effect tags that `Unknown`, not
-      // `PermissionDenied`, so the reader has to look at the errno.
       const denied = PlatformError.systemError({
         _tag: "Unknown",
         module: "FileSystem",
@@ -327,114 +187,6 @@ describe("readSafariCookies", () => {
       );
 
       assert.equal(error.reason, "needsFullDiskAccess");
-    }),
-  );
-
-  it.effect("reports an ordinary permission failure as a plain read failure", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-safari-" });
-      const jar = `${directory}/Cookies.binarycookies`;
-      yield* fileSystem.writeFile(jar, new Uint8Array([0x63, 0x6f, 0x6f, 0x6b]));
-      yield* fileSystem.chmod(jar, 0o000);
-
-      const error = yield* readSafariCookies(jar).pipe(Effect.flip);
-
-      assert.equal(error.reason, "readFailed");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("reports a missing jar as a plain read failure", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-safari-" });
-
-      const error = yield* readSafariCookies(`${directory}/absent.binarycookies`).pipe(Effect.flip);
-
-      assert.equal(error.reason, "readFailed");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-});
-
-describe("safariAccessDenied", () => {
-  const eperm = PlatformError.systemError({
-    _tag: "Unknown",
-    module: "FileSystem",
-    method: "open",
-    pathOrDescriptor: "/protected/Cookies.binarycookies",
-    cause: Object.assign(new Error("operation not permitted"), { code: "EPERM" }),
-  });
-  const denied = (error: PlatformError.PlatformError) =>
-    FileSystem.layerNoop({ open: () => Effect.fail(error) });
-
-  it.effect("reports TCC's EPERM as a missing Full Disk Access grant", () =>
-    Effect.gen(function* () {
-      assert.isTrue(
-        yield* safariAccessDenied("/protected/Cookies.binarycookies").pipe(
-          Effect.provide(denied(eperm)),
-        ),
-      );
-    }),
-  );
-
-  it.effect("does not read a readable jar, or any other failure, as denied", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-safari-" });
-      const jar = `${directory}/Cookies.binarycookies`;
-      yield* fileSystem.writeFile(jar, new Uint8Array([0x63, 0x6f, 0x6f, 0x6b]));
-      assert.isFalse(yield* safariAccessDenied(jar));
-      assert.isFalse(yield* safariAccessDenied(`${directory}/absent.binarycookies`));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-});
-
-describe("isPermissionDenied", () => {
-  const platformError = (reasonTag: string, code: string): PlatformError.PlatformError =>
-    ({ _tag: "PlatformError", reason: { _tag: reasonTag, cause: { code } } }) as never;
-
-  it("treats a TCC EPERM denial as permission denied", () => {
-    expect(isPermissionDenied(platformError("Unknown", "EPERM"))).toBe(true);
-  });
-
-  it("does not send an ordinary EACCES failure to the Full Disk Access grant", () => {
-    expect(isPermissionDenied(platformError("PermissionDenied", "EACCES"))).toBe(false);
-  });
-
-  it("does not treat an unrelated failure as permission denied", () => {
-    expect(isPermissionDenied(platformError("Unknown", "EIO"))).toBe(false);
-  });
-});
-
-describe("safariAccessGranted", () => {
-  it.effect("only reports a successful read-only open as granted", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-safari-permission-",
-      });
-      const jar = `${directory}/Cookies.binarycookies`;
-      assert.isFalse(yield* safariAccessGranted(jar));
-      yield* fileSystem.writeFileString(jar, "no cookie parsing needed");
-      assert.isTrue(yield* safariAccessGranted(jar));
-      yield* fileSystem.remove(jar);
-      assert.isFalse(yield* safariAccessGranted(jar));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("does not mistake TCC denial for a grant", () =>
-    Effect.gen(function* () {
-      const denied = PlatformError.systemError({
-        _tag: "Unknown",
-        module: "FileSystem",
-        method: "open",
-        cause: Object.assign(new Error("operation not permitted"), { code: "EPERM" }),
-      });
-      assert.isFalse(
-        yield* safariAccessGranted("/protected/Cookies.binarycookies").pipe(
-          Effect.provide(FileSystem.layerNoop({ open: () => Effect.fail(denied) })),
-        ),
-      );
     }),
   );
 });

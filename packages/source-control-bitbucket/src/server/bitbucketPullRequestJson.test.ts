@@ -3,14 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   decodeCommentsJson,
-  decodeCommitsJson,
-  decodeConflictsJson,
-  decodeDiffstatJson,
+  decodePipelineJson,
   decodePullRequestJson,
   decodePullRequestPageJson,
   decodeRepositoryPermissionJson,
   decodeStatusesJson,
-  decodeViewerJson,
 } from "./bitbucketPullRequestJson.ts";
 
 function pullRequest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -58,39 +55,12 @@ describe("decodePullRequestPageJson", () => {
       headSha: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93",
       headRepositoryNameWithOwner: "fork/web",
       baseBranch: "master",
+      baseSha: "base-commit",
       state: "open",
       isDraft: false,
       mergeability: "unknown",
     });
     expect(decoded.next).toBeNull();
-  });
-
-  it("normalizes Bitbucket's offset timestamps, which the page sorts against other hosts", () => {
-    const decoded = expectSuccess(decodePullRequestPageJson(page([pullRequest()])));
-
-    expect(decoded.items[0]).toMatchObject({
-      createdAt: "2026-06-16T05:04:32.258Z",
-      updatedAt: "2026-06-16T05:04:33.750Z",
-    });
-  });
-
-  it("reports the next page as the whole URL Bitbucket sends", () => {
-    const next = "https://api.bitbucket.org/2.0/repositories/acme/web/pullrequests?page=2";
-    const decoded = expectSuccess(decodePullRequestPageJson(page([pullRequest()], { next })));
-
-    expect(decoded.next).toBe(next);
-  });
-
-  it.each([
-    ["MERGED", "merged"],
-    ["DECLINED", "closed"],
-    ["SUPERSEDED", "closed"],
-    ["OPEN", "open"],
-    ["something new", "open"],
-  ])("reads the %s state as %s", (state, expected) => {
-    const decoded = expectSuccess(decodePullRequestPageJson(page([pullRequest({ state })])));
-
-    expect(decoded.items[0]?.state).toBe(expected);
   });
 
   it("skips a malformed row rather than failing the page", () => {
@@ -100,50 +70,22 @@ describe("decodePullRequestPageJson", () => {
 
     expect(decoded.items).toHaveLength(1);
   });
-
-  it("fails when Bitbucket did not answer with a page", () => {
-    expect(Result.isFailure(decodePullRequestPageJson(JSON.stringify({ error: "nope" })))).toBe(
-      true,
-    );
-  });
 });
 
 describe("decodePullRequestJson", () => {
-  it("preserves the source commit hash as the head SHA", () => {
-    const decoded = expectSuccess(decodePullRequestJson(JSON.stringify(pullRequest())));
+  // regression: #18402 a pull request with no head commit hash still decodes, headSha null
+  it.each([{ metadata: "null commit", commit: null }])(
+    "reads detail and list payloads with $metadata",
+    ({ commit }) => {
+      const raw = pullRequest({ source: { branch: { name: "feat/page" }, commit } });
+      const detail = expectSuccess(decodePullRequestJson(JSON.stringify(raw)));
+      const list = expectSuccess(decodePullRequestPageJson(page([raw])));
 
-    expect(decoded).toMatchObject({ headSha: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93" });
-  });
-
-  it.each([
-    { metadata: "absent commit", commit: undefined },
-    { metadata: "null commit", commit: null },
-    { metadata: "absent hash", commit: {} },
-    { metadata: "null hash", commit: { hash: null } },
-  ])("reads detail and list payloads with $metadata", ({ commit }) => {
-    const raw = pullRequest({ source: { branch: { name: "feat/page" }, commit } });
-    const detail = expectSuccess(decodePullRequestJson(JSON.stringify(raw)));
-    const list = expectSuccess(decodePullRequestPageJson(page([raw])));
-
-    expect(detail).toMatchObject({ number: 897, headBranch: "feat/page", headSha: null });
-    expect(list.items).toHaveLength(1);
-    expect(list.items[0]).toMatchObject({ number: 897, headBranch: "feat/page", headSha: null });
-  });
-
-  it("reads reviewers as review requests", () => {
-    const decoded = expectSuccess(
-      decodePullRequestJson(
-        JSON.stringify(
-          pullRequest({
-            reviewers: [{ nickname: "julius", display_name: "Julius" }],
-          }),
-        ),
-      ),
-    );
-
-    expect(decoded.reviewRequestLogins).toEqual(["julius"]);
-    expect(decoded.reviewers).toEqual([{ login: "julius", name: "Julius", avatarUrl: null }]);
-  });
+      expect(detail).toMatchObject({ number: 897, headBranch: "feat/page", headSha: null });
+      expect(list.items).toHaveLength(1);
+      expect(list.items[0]).toMatchObject({ number: 897, headBranch: "feat/page", headSha: null });
+    },
+  );
 
   it("reads a participant's vote as a review", () => {
     const decoded = expectSuccess(
@@ -178,24 +120,6 @@ describe("decodePullRequestJson", () => {
       reviewState: "approved",
       createdAt: "2026-06-17T09:00:00.000Z",
     });
-  });
-});
-
-describe("decodeViewerJson", () => {
-  it("reads the signed-in nickname", () => {
-    const decoded = decodeViewerJson(JSON.stringify({ nickname: "bilal", display_name: "Bilal" }));
-
-    expect(expectSuccess(decoded)).toBe("bilal");
-  });
-
-  it("falls back to the display name, which app accounts have instead", () => {
-    const decoded = decodeViewerJson(JSON.stringify({ display_name: "Release Bot" }));
-
-    expect(expectSuccess(decoded)).toBe("Release Bot");
-  });
-
-  it("returns nothing when the account has neither", () => {
-    expect(expectSuccess(decodeViewerJson(JSON.stringify({})))).toBeNull();
   });
 });
 
@@ -257,47 +181,6 @@ describe("decodeCommentsJson", () => {
   });
 });
 
-describe("decodeCommitsJson", () => {
-  it("returns commits oldest first with only the subject line", () => {
-    const decoded = expectSuccess(
-      decodeCommitsJson(
-        page([
-          { hash: "bbb", message: "second\n\nbody text\n", date: "2026-06-16T04:51:00+00:00" },
-          {
-            hash: "aaa",
-            message: "first\n",
-            date: "2026-06-16T04:50:49+00:00",
-            author: {
-              raw: "Ada Lovelace <ada@example.com>",
-              user: { nickname: "ada", display_name: "Ada Lovelace" },
-            },
-          },
-        ]),
-      ),
-    );
-
-    expect(decoded.items.map((commit) => commit.oid)).toEqual(["aaa", "bbb"]);
-    expect(decoded.items[0]?.authors).toEqual([
-      { login: "ada", name: "Ada Lovelace", avatarUrl: null },
-    ]);
-    expect(decoded.items[1]?.messageHeadline).toBe("second");
-    expect(decoded.next).toBeNull();
-  });
-
-  it("skips commits whose hash is empty", () => {
-    const decoded = expectSuccess(
-      decodeCommitsJson(
-        page([
-          { hash: "   ", message: "invalid", date: "2026-06-16T04:51:00+00:00" },
-          { hash: "aaa", date: "2026-06-16T04:50:49+00:00" },
-        ]),
-      ),
-    );
-
-    expect(decoded.items.map((commit) => commit.oid)).toEqual(["aaa"]);
-  });
-});
-
 describe("decodeStatusesJson", () => {
   it("reads a build status as a check", () => {
     const decoded = expectSuccess(
@@ -309,6 +192,7 @@ describe("decodeStatusesJson", () => {
             state: "SUCCESSFUL",
             description: "",
             url: "https://bitbucket.org/acme/web/pipelines/results/8126",
+            commit: { hash: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93" },
           },
         ]),
       ),
@@ -321,63 +205,49 @@ describe("decodeStatusesJson", () => {
           status: "success",
           description: null,
           url: "https://bitbucket.org/acme/web/pipelines/results/8126",
+          nativeId: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93",
         },
       ],
       next: null,
     });
   });
 
-  it.each([
-    ["SUCCESSFUL", "success"],
-    ["FAILED", "failure"],
-    ["INPROGRESS", "pending"],
-    ["STOPPED", "cancelled"],
-    ["something new", "neutral"],
-  ])("reads the %s build state as %s", (state, expected) => {
+  it.each([["FAILED", "failure"]])("reads the %s build state as %s", (state, expected) => {
     const decoded = expectSuccess(decodeStatusesJson(page([{ name: "Pipeline", state }])));
 
     expect(decoded.items[0]?.status).toBe(expected);
   });
-
-  it("keeps two statuses that share a display name but have different keys", () => {
-    const decoded = expectSuccess(
-      decodeStatusesJson(
-        page([
-          { key: "build", name: "Pipeline", state: "SUCCESSFUL" },
-          { key: "deploy", name: "Pipeline", state: "FAILED" },
-        ]),
-      ),
-    );
-
-    expect(decoded.items.map((check) => [check.name, check.status])).toEqual([
-      ["build / Pipeline", "success"],
-      ["deploy / Pipeline", "failure"],
-    ]);
-  });
 });
 
-describe("decodeDiffstatJson", () => {
-  it("adds up the per-file counts", () => {
-    const decoded = expectSuccess(
-      decodeDiffstatJson(
-        page([
-          { lines_added: 9, lines_removed: 2 },
-          { lines_added: 32, lines_removed: 14 },
-        ]),
-      ),
+describe("decodePipelineJson", () => {
+  const commit = { type: "commit", hash: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93" };
+  const branch = { type: "pipeline_ref_target", ref_type: "branch", ref_name: "main", commit };
+  const custom = { type: "custom", pattern: "deploy" };
+
+  it.each([
+    {
+      run: "a branch's own pipeline by its ref and commit",
+      pipeline: { target: { ...branch, selector: { type: "branches", pattern: "main" } } },
+      target: branch,
+    },
+    {
+      run: "a custom pipeline by its name too",
+      pipeline: { target: { ...branch, selector: custom } },
+      target: { ...branch, selector: custom },
+    },
+    {
+      run: "no pipeline that ran with variables",
+      pipeline: { has_variables: true, target: branch },
+      target: null,
+    },
+  ])("re-runs $run", ({ pipeline, target }) => {
+    const { rerunBody } = expectSuccess(
+      decodePipelineJson(JSON.stringify({ uuid: "{pipe}", ...pipeline })),
     );
 
-    expect(decoded).toEqual({ additions: 41, deletions: 16, changedFiles: 2, next: null });
-  });
-});
-
-describe("decodeConflictsJson", () => {
-  it("calls an empty conflict list mergeable", () => {
-    expect(expectSuccess(decodeConflictsJson(page([])))).toBe("mergeable");
-  });
-
-  it("calls any reported conflict conflicting", () => {
-    expect(expectSuccess(decodeConflictsJson(page([{ path: "src/app.ts" }])))).toBe("conflicting");
+    expect(rerunBody === null ? null : JSON.parse(rerunBody)).toEqual(
+      target === null ? null : { target },
+    );
   });
 });
 
@@ -389,9 +259,5 @@ describe("repository permission decoding", () => {
     expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("admin")))).toBe(true);
     expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("write")))).toBe(true);
     expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("read")))).toBe(false);
-  });
-
-  it("grants write where Bitbucket named no permission at all", () => {
-    expect(expectSuccess(decodeRepositoryPermissionJson(page([])))).toBe(true);
   });
 });

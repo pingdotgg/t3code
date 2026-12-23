@@ -1,0 +1,311 @@
+diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
+index 8a3462b185b078a260483635e6d774e2ece6e269..8d493b8f676ee4acb025d875cb67bbd633c9458b 100644
+--- a/out/targets/nsis/NsisTarget.js
++++ b/out/targets/nsis/NsisTarget.js
+@@ -366,7 +366,9 @@ class NsisTarget extends core_1.Target {
+         await this.executeMakensis(defines, commands, sharedHeader + (await this.computeFinalScript(script, false, archs)));
+         // http://forums.winamp.com/showthread.php?p=3078545
+         // TODO: remove workaround when wine is fully upgraded to 11
+-        if ((0, macosVersion_1.isMacOsCatalina)()) {
++        // T3 Code builds Windows installers on Linux without wine; read the
++        // uninstaller out of the stub the way macOS hosts already do.
++        if ((0, macosVersion_1.isMacOsCatalina)() || process.platform === "linux") {
+             try {
+                 await nsisUtil_1.UninstallerReader.exec(installerPath, uninstallerPath);
+             }
+@@ -587,6 +589,7 @@ class NsisTarget extends core_1.Target {
+         const scriptGenerator = new nsisScriptGenerator_1.NsisScriptGenerator();
+         const langConfigurator = new nsisLang_1.LangConfigurator(options);
+         scriptGenerator.include(path.join(nsisUtil_1.nsisTemplatesDir, "include", "StdUtils.nsh"));
++        scriptGenerator.include(path.join(nsisUtil_1.nsisTemplatesDir, "include", "commandLineParameter.nsh"));
+         const includeDir = path.join(nsisUtil_1.nsisTemplatesDir, "include");
+         scriptGenerator.addIncludeDir(includeDir);
+         scriptGenerator.flags(["updated", "force-run", "keep-shortcuts", "no-desktop-shortcut", "delete-app-data", "allusers", "currentuser"]);
+diff --git a/out/targets/nsis/nsisScriptGenerator.js b/out/targets/nsis/nsisScriptGenerator.js
+index f6913614a0fda2edb9a5ffc068d79ade82cb0e43..be861ec918a4d788b53d5cd77d11ab4b213342c5 100644
+--- a/out/targets/nsis/nsisScriptGenerator.js
++++ b/out/targets/nsis/nsisScriptGenerator.js
+@@ -30,7 +30,7 @@ class NsisScriptGenerator {
+         for (const flagName of flags) {
+             const variableName = getVarNameForFlag(flagName).replace(/[-]+(\w|$)/g, (m, p1) => p1.toUpperCase());
+             this.lines.push(`!macro _${variableName} _a _b _t _f
+-  $\{StdUtils.TestParameter} $R9 "${flagName}"
++  !insertmacro TestCommandLineParameter $R9 "${flagName}"
+   StrCmp "$R9" "true" \`$\{_t}\` \`$\{_f}\`
+ !macroend
+ !define ${variableName} \`"" ${variableName} ""\`
+diff --git a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh b/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
+index 7d08e55f5ddf70e51ebd965803d001561bca6d71..b2c978cf090eb55ebc1fc383a943598d3f001ea7 100644
+--- a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
++++ b/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
+@@ -2,6 +2,9 @@
+     !include "nsProcess.nsh"
+ !endif
+ 
++# Every PowerShell call is bounded: a hung one would hold the single-instance mutex forever.
++!define /ifndef POWERSHELL_TIMEOUT_MS 30000
++
+ !ifmacrondef customCheckAppRunning
+   !include "getProcessInfo.nsh"
+   Var pid
+@@ -34,6 +37,12 @@
+   Var /GLOBAL PowerShellPath
+   StrCpy $CmdPath "$SYSDIR\cmd.exe"
+   StrCpy $PowerShellPath "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
++  # NSIS binaries are x86, so on ARM64 $SYSDIR is SysWOW64. Its emulated PowerShell
++  # can spin forever in Get-CimInstance; run the native one instead.
++  ${if} ${IsNativeARM64}
++  ${andIf} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
++    StrCpy $PowerShellPath "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
++  ${endIf}
+   !ifmacrodef customCheckAppRunning
+     !insertmacro customCheckAppRunning
+   !else
+@@ -45,12 +54,12 @@
+ !macro IS_POWERSHELL_AVAILABLE
+   Var /GLOBAL IsPowerShellAvailable ; 0 = available, 1 = not available
+   # Try running PowerShell with a simple command to check if it's available
+-  nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"`
++  nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"`
+   Pop $0  # Return code (0 = success, other = error)
+ 
+   ${if} $0 == 0
+     # PowerShell is available, check if it's not blocked by policies
+-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 1 } else { exit 0 }"`
++    nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 1 } else { exit 0 }"`
+     Pop $0
+   ${endIf}
+ 
+@@ -63,9 +72,15 @@
+ 
+ !macro FIND_PROCESS _FILE _RETURN
+   ${if} $IsPowerShellAvailable == 0
+-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')}).Count -gt 0) { exit 0 } else { exit 1 }"`
++    # @() makes a single match countable: Windows PowerShell 5.1 gives one CimInstance no usable .Count.
++    # The trailing \ keeps sibling folders such as t3code-tools from matching $INSTDIR.
++    nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "if (@(Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase')}).Count -gt 0) { exit 0 } else { exit 1 }"`
+     Pop ${_RETURN}
+-  ${else}
++    ${if} ${_RETURN} == "timeout"
++      StrCpy $IsPowerShellAvailable 1
++    ${endIf}
++  ${endIf}
++  ${if} $IsPowerShellAvailable != 0
+     !ifdef INSTALL_MODE_PER_ALL_USERS
+       # exact match via findstr anchored to the start of each CSV line
+       nsExec::Exec `"$CmdPath" /C tasklist /FI "IMAGENAME eq ${_FILE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${_FILE}\""`
+@@ -91,7 +106,7 @@
+   ${endIf}
+ 
+   ${if} $IsPowerShellAvailable == 0
+-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId $0 }"`
++    nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId $0 }"`
+   ${else}
+     !ifdef INSTALL_MODE_PER_ALL_USERS
+       nsExec::Exec `taskkill /IM "${_FILE}" /FI "PID ne $pid"`
+@@ -103,6 +118,9 @@
+ !macroend 
+ 
+ !macro _CHECK_APP_RUNNING
++  Var /GLOBAL appRunningMessage
++  Var /GLOBAL appClosingMessage
++  Var /GLOBAL appCannotBeClosedMessage
+   ${GetProcessInfo} 0 $pid $1 $2 $3 $4
+   ${if} $3 != "${APP_EXECUTABLE_FILENAME}"
+     ${if} ${isUpdated}
+@@ -112,17 +130,23 @@
+ 
+     !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+     ${if} $R0 == 0
++      StrCpy $appRunningMessage "$(appRunning)"
++      StrCpy $appClosingMessage "$(appClosing)"
++      StrCpy $appCannotBeClosedMessage "$(appCannotBeClosed)"
++      !ifmacrodef customAppRunningMessages
++        !insertmacro customAppRunningMessages
++      !endif
+       ${if} ${isUpdated}
+         # allow app to exit without explicit kill
+         Sleep 1000
+         Goto doStopProcess
+       ${endIf}
+-      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK doStopProcess
++      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$appRunningMessage" /SD IDOK IDOK doStopProcess
+       Quit
+ 
+       doStopProcess:
+ 
+-      DetailPrint "$(appClosing)"
++      DetailPrint "$appClosingMessage"
+ 
+       !insertmacro KILL_PROCESS "${APP_EXECUTABLE_FILENAME}" 0
+       # to ensure that files are not "in-use"
+@@ -153,7 +177,7 @@
+         # App likely running with elevated permissions.
+         # Ask user to close it manually
+         ${if} $R1 > 1
+-          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY loop
++          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$appCannotBeClosedMessage" /SD IDCANCEL IDRETRY loop
+           Quit
+         ${else}
+           Goto loop
+diff --git a/templates/nsis/include/commandLineParameter.nsh b/templates/nsis/include/commandLineParameter.nsh
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d51fdded70c9cfd6a855b06bd8176b210f0ce09
+--- /dev/null
++++ b/templates/nsis/include/commandLineParameter.nsh
+@@ -0,0 +1,95 @@
++# Command-line options with the semantics of StdUtils.GetParameter/TestParameter: /name or --name,
++# optionally =value, matching the whole name case-insensitively. StdUtils 1.14 frees msvcrt's argv
++# when it unloads, which kills the process with 0xC0000374 when the heap terminates on corruption.
++
++!define /ifndef _CMD_PARAM_ID 0
++
++!macro GetCommandLineParameter OUT NAME DEFAULT
++  !insertmacro _FindCommandLineParameter "${NAME}"
++  StrCmp $_cmdParamFound "true" 0 +3
++    StrCpy ${OUT} $_cmdParamValue
++    Goto +2
++  StrCpy ${OUT} `${DEFAULT}`
++!macroend
++
++!macro TestCommandLineParameter OUT NAME
++  !insertmacro _FindCommandLineParameter "${NAME}"
++  StrCpy ${OUT} $_cmdParamFound
++!macroend
++
++!macro _FindCommandLineParameter NAME
++  !ifndef _CMD_PARAM_VARS
++    !define _CMD_PARAM_VARS
++    Var /GLOBAL _cmdParamFound
++    Var /GLOBAL _cmdParamValue
++  !endif
++  !define /ReDef /math _CMD_PARAM_ID ${_CMD_PARAM_ID} + 1
++  !define /ReDef _CMD_PARAM_L _cmdParam${_CMD_PARAM_ID}
++
++  StrCpy $_cmdParamFound "false"
++  StrCpy $_cmdParamValue ""
++  Push $0
++  Push $1
++  Push $2
++  Push $3
++  Push $4
++  Push $5
++
++  StrCpy $1 0
++  System::Call 'kernel32::GetCommandLineW() p .r0'
++  System::Call 'shell32::CommandLineToArgvW(p r0, *i .r1) p .r0'
++  StrCpy $2 0
++  ${_CMD_PARAM_L}_next:
++    IntOp $2 $2 + 1
++    IntCmp $2 $1 ${_CMD_PARAM_L}_done 0 ${_CMD_PARAM_L}_done
++    IntPtrOp $3 $2 * ${NSIS_PTR_SIZE}
++    IntPtrOp $3 $0 + $3
++    System::Call '*$3(p .r3)'
++    System::Call 'kernel32::lstrcpynW(w .r3, p r3, i ${NSIS_MAX_STRLEN})'
++
++    StrCpy $4 $3 1
++    StrCmp $4 "/" 0 +3
++      StrCpy $3 $3 "" 1
++      Goto ${_CMD_PARAM_L}_name
++    StrCpy $4 $3 2
++    StrCmp $4 "--" 0 ${_CMD_PARAM_L}_next
++      StrCpy $3 $3 "" 2
++
++  ${_CMD_PARAM_L}_name:
++    StrLen $4 "${NAME}"
++    StrCpy $5 $3 $4
++    StrCmp $5 "${NAME}" 0 ${_CMD_PARAM_L}_next
++    StrCpy $5 $3 1 $4
++    StrCmp $5 "" ${_CMD_PARAM_L}_found
++    StrCmp $5 "=" 0 ${_CMD_PARAM_L}_next
++    IntOp $4 $4 + 1
++    StrCpy $_cmdParamValue $3 "" $4
++
++  # StdUtils trims option values; keep doing so for values like `--package-file=" C:\x.7z"`.
++  ${_CMD_PARAM_L}_ltrim:
++    StrCpy $5 $_cmdParamValue 1
++    StrCmp $5 " " +2
++    StrCmp $5 "$\t" 0 ${_CMD_PARAM_L}_rtrim
++    StrCpy $_cmdParamValue $_cmdParamValue "" 1
++    Goto ${_CMD_PARAM_L}_ltrim
++  ${_CMD_PARAM_L}_rtrim:
++    StrCpy $5 $_cmdParamValue 1 -1
++    StrCmp $5 " " +2
++    StrCmp $5 "$\t" 0 ${_CMD_PARAM_L}_found
++    StrCpy $_cmdParamValue $_cmdParamValue -1
++    Goto ${_CMD_PARAM_L}_rtrim
++
++  ${_CMD_PARAM_L}_found:
++    StrCpy $_cmdParamFound "true"
++
++  ${_CMD_PARAM_L}_done:
++  System::Call 'kernel32::LocalFree(p r0)'
++
++  Pop $5
++  Pop $4
++  Pop $3
++  Pop $2
++  Pop $1
++  Pop $0
++  !undef _CMD_PARAM_L
++!macroend
+diff --git a/templates/nsis/include/installUtil.nsh b/templates/nsis/include/installUtil.nsh
+index 47367741632726ba0886ac516461dbe98b7aea58..4b556c1d6666e63c8fca57b25df98ae527776030 100644
+--- a/templates/nsis/include/installUtil.nsh
++++ b/templates/nsis/include/installUtil.nsh
+@@ -234,6 +234,14 @@ Function uninstallOldVersion
+       ${if} $R0 == 0
+         Return
+       ${endIf}
++      # Uninstallers built with StdUtils 1.14 argument parsing can finish, then die at exit with
++      # 0xC0000374. A missing app exe means the uninstall itself completed.
++      ${if} $R0 == -1073740940
++      ${andIfNot} ${FileExists} "$installationDir\${APP_EXECUTABLE_FILENAME}"
++        DetailPrint `Old uninstaller crashed at exit after removing the app: $R0.`
++        StrCpy $R0 0
++        Return
++      ${endIf}
+ 
+     Sleep 1000
+     Goto UninstallLoop
+diff --git a/templates/nsis/include/installer.nsh b/templates/nsis/include/installer.nsh
+index 300ef3dd699d0f5a081b1934fcc22dbe12025bdb..a84e560871afa7559c9ae13bc57d3b2e002e886d 100644
+--- a/templates/nsis/include/installer.nsh
++++ b/templates/nsis/include/installer.nsh
+@@ -14,7 +14,7 @@
+       Var /GLOBAL packageFile
+       Var /GLOBAL isPackageFileExplicitlySpecified
+ 
+-      ${StdUtils.GetParameter} $packageFile "package-file" ""
++      !insertmacro GetCommandLineParameter $packageFile "package-file" ""
+       ${if} $packageFile == ""
+         !ifdef APP_64_NAME
+           !ifdef APP_32_NAME
+diff --git a/templates/nsis/installSection.nsh b/templates/nsis/installSection.nsh
+index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..3f603a3719be36ed3a9fb96bb2f3aacea54352ff 100644
+--- a/templates/nsis/installSection.nsh
++++ b/templates/nsis/installSection.nsh
+@@ -49,6 +49,12 @@ ${if} $isTryToKeepShortcuts == "true"
+   ${endIf}
+ ${endif}
+ 
++# An installed uninstaller from before the ARM64 fix runs emulated PowerShell, which can hang in
++# Get-CimInstance. A Restricted process policy sends its app-running check to the tasklist fallback.
++${if} ${IsNativeARM64}
++  System::Call 'kernel32::SetEnvironmentVariable(t "PSExecutionPolicyPreference", t "Restricted")'
++${endIf}
++
+ !insertmacro uninstallOldVersion SHELL_CONTEXT
+ !insertmacro handleUninstallResult SHELL_CONTEXT
+ 
+@@ -57,6 +63,10 @@ ${if} $installMode == "all"
+   !insertmacro handleUninstallResult HKEY_CURRENT_USER
+ ${endIf}
+ 
++${if} ${IsNativeARM64}
++  System::Call 'kernel32::SetEnvironmentVariable(t "PSExecutionPolicyPreference", p 0)'
++${endIf}
++
+ SetOutPath $INSTDIR
+ 
+ !ifdef UNINSTALLER_ICON

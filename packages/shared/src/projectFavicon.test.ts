@@ -6,47 +6,26 @@ import {
   PROJECT_FAVICON_FALLBACK_MARKER,
 } from "./projectFavicon.ts";
 
-describe("project favicon", () => {
-  it("uses the project and versioned filename as the cache identity", () => {
-    const firstUrl = "https://environment.example/api/assets/first-signed-token/v1-20-favicon.svg";
-    const refreshedUrl =
-      "https://environment.example/api/assets/refreshed-signed-token/v1-20-favicon.svg";
-
-    expect(getProjectFaviconCacheKey("environment-1", "/workspace", firstUrl)).toBe(
-      getProjectFaviconCacheKey("environment-1", "/workspace", refreshedUrl),
-    );
-    expect(getProjectFaviconCacheKey("environment-1", "/workspace", firstUrl)).not.toBe(
-      getProjectFaviconCacheKey(
-        "environment-1",
-        "/workspace",
-        "https://environment.example/api/assets/refreshed-signed-token/v2-20-favicon.svg",
-      ),
-    );
-    expect(getProjectFaviconCacheKey("environment-1", "/workspace", firstUrl)).not.toBe(
-      getProjectFaviconCacheKey("environment-2", "/workspace", firstUrl),
-    );
+describe("isProjectFaviconFallbackUrl", () => {
+  it.each([
+    [`https://host:3773/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}?token=abc`, true],
+    [`/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}#x`, true],
+    [`https://host/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}-old.svg`, false],
+    ["https://host/api/assets/favicons/favicon.svg?next=/project-favicon-missing", false],
+    ["data:image/svg+xml;base64,PHN2Zy8+", false],
+    [null, false],
+  ])("%s -> %s", (url, expected) => {
+    expect(isProjectFaviconFallbackUrl(url)).toBe(expected);
   });
+});
 
-  it("identifies fallback asset URLs by their dedicated filename", () => {
-    expect(
-      isProjectFaviconFallbackUrl(
-        `https://environment.example/api/assets/signed-token/${PROJECT_FAVICON_FALLBACK_MARKER}`,
-      ),
-    ).toBe(true);
-    expect(
-      isProjectFaviconFallbackUrl(`/api/assets/signed-token/${PROJECT_FAVICON_FALLBACK_MARKER}`),
-    ).toBe(true);
-  });
-
-  it("does not mistake real favicons or query parameters for fallbacks", () => {
-    expect(
-      isProjectFaviconFallbackUrl("https://environment.example/api/assets/token/favicon.svg"),
-    ).toBe(false);
-    expect(
-      isProjectFaviconFallbackUrl(
-        `https://environment.example/api/assets/token/favicon.svg?name=${PROJECT_FAVICON_FALLBACK_MARKER}`,
-      ),
-    ).toBe(false);
-    expect(isProjectFaviconFallbackUrl(null)).toBe(false);
+describe("getProjectFaviconCacheKey", () => {
+  it.each([
+    ["https://host:3773/api/assets/favicons/abc123.png?token=xyz", "abc123.png"],
+    ["/api/assets/favicons/abc123.png#frag", "abc123.png"],
+  ])("keys %s by its file name", (url, revision) => {
+    expect(getProjectFaviconCacheKey("env", "/repo", url)).toBe(
+      JSON.stringify(["env", "/repo", revision]),
+    );
   });
 });

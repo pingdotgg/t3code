@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
+import {
+  deriveWorkflowGroups,
+  projectedSubagentsToRuntime,
+} from "@t3tools/client-runtime/state/subagentRuntime";
+import { type OrchestrationV2SubagentWorkflow } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import { resolveSubagentRowPresentation, workflowRail } from "./threadAgentsPresentation";
 
 const base = {
   title: null,
@@ -11,18 +17,6 @@ const base = {
 };
 
 describe("resolveSubagentRowPresentation", () => {
-  it("leads with progress while the agent is working", () => {
-    const row = resolveSubagentRowPresentation({
-      ...base,
-      progress: "Reading files",
-      result: "stale result",
-    });
-
-    expect(row.detail).toBe("Reading files");
-    expect(row.tone).toBe("working");
-    expect(row.live).toBe(true);
-  });
-
   it("leads with the result once the agent has settled", () => {
     const row = resolveSubagentRowPresentation({
       ...base,
@@ -35,44 +29,66 @@ describe("resolveSubagentRowPresentation", () => {
     expect(row.tone).toBe("completed");
     expect(row.statusLabel).toBe("Completed");
   });
+});
 
-  it("shows a failure's text, since that is where the error lands", () => {
-    const row = resolveSubagentRowPresentation({ ...base, status: "failed", result: "Timed out" });
+type WorkflowAgent = OrchestrationV2SubagentWorkflow["agents"][number];
 
-    expect(row.detail).toBe("Timed out");
-    expect(row.tone).toBe("failed");
-  });
+const workflowRailOf = (
+  agents: ReadonlyArray<WorkflowAgent>,
+  status: "running" | "completed" = "running",
+) =>
+  workflowRail(
+    deriveWorkflowGroups(
+      projectedSubagentsToRuntime([
+        {
+          id: "workflow",
+          title: "Mobile Stop review",
+          prompt: "",
+          model: null,
+          status,
+          result: null,
+          startedAt: DateTime.makeUnsafe("2026-08-01T10:00:00.000Z"),
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe("2026-08-01T10:00:05.000Z"),
+          workflow: {
+            phases: [
+              { index: 0, title: "Inspect" },
+              { index: 1, title: "Verify" },
+              { index: 2, title: "Report" },
+            ],
+            agents,
+          },
+        },
+      ]),
+    )[0]!,
+  );
 
-  it("falls back to a trimmed prompt when the agent has no title", () => {
-    const long = resolveSubagentRowPresentation({ ...base, prompt: "x".repeat(200) });
-    const titled = resolveSubagentRowPresentation({ ...base, title: "Subagent: /root/my_worker" });
+const agent = (
+  index: number,
+  phaseIndex: number | undefined,
+  state: WorkflowAgent["state"],
+  overrides: Partial<WorkflowAgent> = {},
+): WorkflowAgent => ({
+  index,
+  label: `agent ${index}`,
+  state,
+  ...(phaseIndex === undefined ? {} : { phaseIndex }),
+  ...overrides,
+});
 
-    expect(long.title).toHaveLength(80);
-    expect(long.title.endsWith("...")).toBe(true);
-    expect(titled.title).toBe("My Worker");
-  });
+describe("workflowRail", () => {
+  it("keeps declared phases without agents and gives unphased agents a stop", () => {
+    const rail = workflowRailOf([
+      agent(1, 0, "completed"),
+      agent(2, 1, "running"),
+      agent(3, undefined, "queued"),
+    ]);
 
-  it("only offers a thread to open when the agent has one", () => {
-    expect(resolveSubagentRowPresentation(base).canOpenThread).toBe(true);
-    expect(resolveSubagentRowPresentation({ ...base, childThreadId: null }).canOpenThread).toBe(
-      false,
-    );
-  });
-
-  it("uses the status label when there is nothing to report yet", () => {
-    const row = resolveSubagentRowPresentation({ ...base, status: "pending" });
-
-    expect(row.detail).toBeNull();
-    expect(row.statusLabel).toBe("Working");
-  });
-
-  it("bounds long result previews without dropping the agent's status", () => {
-    const row = resolveSubagentRowPresentation({
-      ...base,
-      status: "failed",
-      result: "x".repeat(400),
-    });
-    expect(row.detail).toBe(`${"x".repeat(280)}…`);
-    expect(row.statusLabel).toBe("Failed");
+    expect(rail.map((item) => [item.title, item.tone, item.members.length])).toEqual([
+      ["Inspect", "completed", 1],
+      ["Verify", "working", 1],
+      ["Report", "queued", 0],
+      ["Other", "queued", 1],
+    ]);
   });
 });

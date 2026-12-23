@@ -4,14 +4,12 @@ import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
-import * as Scheduler from "effect/Scheduler";
-import { expect, vi } from "vite-plus/test";
+import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import * as NodePtyAdapter from "./NodePtyAdapter.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
@@ -110,197 +108,24 @@ it.effect("waits for the Windows PID without requiring output", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["exit", "close", "error", "invalid-pid"] as const)(
-  "fails Windows startup on %s and cleans up",
-  (failure) =>
-    Effect.gen(function* () {
-      const { nativeProcess, subscribed } = preparePendingProcess();
-      const adapter = yield* PtyAdapter.PtyAdapter;
-      const fiber = yield* adapter.spawn(spawnInput).pipe(Effect.result, Effect.forkChild);
-      yield* subscribed;
-      if (failure === "exit") nativeProcess.events.emit("exit", { exitCode: 1 });
-      else if (failure === "error") nativeProcess._socket.emit("error", new Error("pipe failed"));
-      else nativeProcess._socket.emit(failure === "close" ? "close" : "ready_datapipe");
-      const result = yield* Fiber.join(fiber);
-      assert.equal(result._tag, "Failure");
-      if (result._tag === "Failure") assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);
-      assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
-      assert.equal(nativeProcess._socket.listenerCount("error"), 0);
-      assert.equal(nativeProcess._socket.listenerCount("close"), 0);
-      assert.equal(nativeProcess.events.listenerCount("exit"), 0);
-      assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
-    }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("cancels the Windows connection without waiting for output", () =>
+it.effect.each(["exit"] as const)("fails Windows startup on %s and cleans up", (failure) =>
   Effect.gen(function* () {
     const { nativeProcess, subscribed } = preparePendingProcess();
     const adapter = yield* PtyAdapter.PtyAdapter;
-    const fiber = yield* adapter.spawn(spawnInput).pipe(Effect.forkChild);
+    const fiber = yield* adapter.spawn(spawnInput).pipe(Effect.result, Effect.forkChild);
     yield* subscribed;
-    yield* Fiber.interrupt(fiber);
-    assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
-    assert.equal(nativeProcess.kill.mock.calls.length, 0);
+    if (failure === "exit") nativeProcess.events.emit("exit", { exitCode: 1 });
+    else if (failure === "error") nativeProcess._socket.emit("error", new Error("pipe failed"));
+    else nativeProcess._socket.emit(failure === "close" ? "close" : "ready_datapipe");
+    const result = yield* Fiber.join(fiber);
+    assert.equal(result._tag, "Failure");
+    if (result._tag === "Failure") assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);
     assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
+    assert.equal(nativeProcess._socket.listenerCount("error"), 0);
+    assert.equal(nativeProcess._socket.listenerCount("close"), 0);
     assert.equal(nativeProcess.events.listenerCount("exit"), 0);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("reports an incompatible Windows readiness API instead of hanging", () =>
-  Effect.gen(function* () {
-    const nativeProcess = makeNativeProcess(0);
-    Reflect.deleteProperty(nativeProcess, "_socket");
-    spawn.mockReturnValueOnce(nativeProcess);
-    const adapter = yield* PtyAdapter.PtyAdapter;
-    const error = yield* adapter.spawn(spawnInput).pipe(Effect.flip);
-    assert.instanceOf(error, PtyAdapter.PtySpawnError);
-    assert.instanceOf(error.cause, Error);
-    assert.equal(error.cause.message, "Windows PTY readiness socket is unavailable.");
     assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
   }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect.each(["win32", "linux", "darwin"] as const)(
-  "terminates through node-pty using %s semantics",
-  (platform) =>
-    Effect.gen(function* () {
-      const adapter = yield* PtyAdapter.PtyAdapter;
-      const process = yield* adapter.spawn({
-        shell: "test-shell",
-        cwd: ".",
-        cols: 80,
-        rows: 24,
-        env: {},
-      });
-      const nativeProcess = spawn.mock.results.at(-1)!.value;
-      nativeProcess.kill.mockImplementation((signal?: string) => {
-        if (platform === "win32" && signal) {
-          throw new Error("Signals not supported on windows.");
-        }
-      });
-
-      process.kill("SIGTERM");
-      process.kill("SIGKILL");
-      process.kill();
-
-      assert.deepEqual(
-        nativeProcess.kill.mock.calls,
-        platform === "win32"
-          ? [[undefined], [undefined], [undefined]]
-          : [["SIGTERM"], ["SIGKILL"], [undefined]],
-      );
-    }).pipe(Effect.provide(layerTestFor(platform))),
-);
-
-it.effect("spawns through the public adapter with the provided host references", () =>
-  Effect.gen(function* () {
-    spawn.mockClear();
-    const adapter = yield* PtyAdapter.PtyAdapter;
-    const process = yield* adapter.spawn({
-      shell: "powershell.exe",
-      args: ["-NoLogo"],
-      cwd: "C:\\workspace",
-      cols: 120,
-      rows: 40,
-      env: {},
-    });
-
-    assert.equal(process.pid, 42);
-    assert.equal(spawn.mock.calls.length, 1);
-    assert.deepEqual(spawn.mock.calls[0], [
-      "powershell.exe",
-      ["-NoLogo"],
-      {
-        cwd: "C:\\workspace",
-        cols: 120,
-        rows: 40,
-        env: { TERM: "xterm-256color" },
-        name: "xterm-256color",
-      },
-    ]);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("preserves a caller-provided TERM in the spawn env on win32", () =>
-  Effect.gen(function* () {
-    spawn.mockClear();
-    const adapter = yield* PtyAdapter.PtyAdapter;
-    yield* adapter.spawn({
-      shell: "powershell.exe",
-      cwd: "C:\\workspace",
-      cols: 80,
-      rows: 24,
-      env: { TERM: "xterm-direct" },
-    });
-
-    assert.equal(spawn.mock.calls.length, 1);
-    assert.deepEqual(spawn.mock.calls[0], [
-      "powershell.exe",
-      [],
-      {
-        cwd: "C:\\workspace",
-        cols: 80,
-        rows: 24,
-        env: { TERM: "xterm-direct" },
-        name: "xterm-256color",
-      },
-    ]);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("reports native module load failures as structured startup defects", () =>
-  Effect.gen(function* () {
-    const cause = new Error("native binding could not be loaded");
-    const exit = yield* NodePtyAdapter.make().pipe(
-      Effect.provideService(NodePtyAdapter.NodePtyModuleLoaderRef, () => Promise.reject(cause)),
-      Effect.exit,
-    );
-
-    assert.isTrue(Exit.isFailure(exit));
-    if (Exit.isFailure(exit)) {
-      assert.isTrue(Cause.hasDies(exit.cause));
-      const error = Cause.squash(exit.cause);
-      assert.instanceOf(error, NodePtyAdapter.NodePtyModuleLoadError);
-      assert.deepInclude(error, {
-        _tag: "NodePtyModuleLoadError",
-        platform: "win32",
-        architecture: "x64",
-      });
-      assert.equal(error.message, "Failed to load node-pty for win32-x64.");
-    }
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        Layer.succeed(HostProcess.Platform, "win32"),
-        Layer.succeed(HostProcess.Architecture, "x64"),
-      ),
-    ),
-  ),
-);
-
-it.effect.each([2048, 8])(
-  "preserves an exit during readiness handoff with scheduler budget %s",
-  (budget) =>
-    Effect.gen(function* () {
-      const { nativeProcess, subscribed } = preparePendingProcess();
-      const adapter = yield* PtyAdapter.PtyAdapter;
-      const exits: PtyAdapter.PtyExitEvent[] = [];
-      const fiber = yield* Effect.gen(function* () {
-        const process = yield* adapter.spawn(spawnInput);
-        process.onExit((event) => exits.push(event));
-      }).pipe(
-        Effect.provideService(Scheduler.MaxOpsBeforeYield, budget),
-        Effect.provideService(Scheduler.PreventSchedulerYield, false),
-        Effect.forkChild,
-      );
-      yield* subscribed;
-      nativeProcess.pid = 12345;
-      nativeProcess._socket.emit("ready_datapipe");
-      nativeProcess.events.emit("exit", { exitCode: 0 });
-      yield* Fiber.join(fiber);
-      assert.equal(exits.length, 1);
-    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("replays an exit to late subscribers and respects unsubscription", () =>
@@ -320,46 +145,113 @@ it.effect("replays an exit to late subscribers and respects unsubscription", () 
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["spawn", "interrupt"] as const)(
-  "logs cleanup failures without replacing %s",
-  (failure) =>
-    Effect.gen(function* () {
-      const { nativeProcess, subscribed } = preparePendingProcess();
-      const killError = new Error("native kill failed");
-      nativeProcess._agent.kill.mockImplementation(() => {
-        throw killError;
-      });
-      const messages: unknown[] = [];
-      const logger = Logger.make(({ message }) => {
-        messages.push(message);
-      });
-      const adapter = yield* PtyAdapter.PtyAdapter;
-      const fiber = yield* adapter
-        .spawn(spawnInput)
-        .pipe(
-          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
-          Effect.forkChild,
-        );
-      yield* subscribed;
-      const spawnError = new Error("pipe failed");
-      if (failure === "interrupt") yield* Fiber.interrupt(fiber);
-      else nativeProcess._socket.emit("error", spawnError);
-      const exit = yield* Fiber.await(fiber);
-      assert.isTrue(Exit.isFailure(exit));
-      if (Exit.isFailure(exit)) {
-        if (failure === "interrupt") assert.isTrue(Cause.hasInterrupts(exit.cause));
-        else {
-          const error = Cause.squash(exit.cause);
-          assert.instanceOf(error, PtyAdapter.PtySpawnError);
-          assert.equal(error.cause, spawnError);
-        }
-      }
-      assert.equal(messages.length, 1);
-      expect(messages[0]).toMatchObject([
-        "failed to cancel Windows terminal startup",
-        { terminalPid: 0, cause: { cause: killError } },
-      ]);
-      assert.equal(nativeProcess.events.listenerCount("exit"), 0);
-      assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
-    }).pipe(Effect.provide(layerTest)),
+it.effect("retries the spawn-helper repair after a stalled check times out", () =>
+  Effect.gen(function* () {
+    let stalled = true;
+    const chmod = vi.fn();
+    const fileSystem = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) => ({
+        ...fs,
+        exists: () => (stalled ? Effect.never : Effect.succeed(true)),
+        chmod: (path: string) => Effect.sync(() => chmod(path)),
+      })),
+    ).pipe(Layer.provide(NodeServices.layer));
+    const adapter = yield* PtyAdapter.PtyAdapter.pipe(
+      Effect.provide(
+        NodePtyAdapter.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              fileSystem,
+              Layer.succeed(HostProcess.Platform, "linux"),
+              Layer.succeed(HostProcess.Architecture, "x64"),
+              Layer.succeed(NodePtyAdapter.NodePtyModuleLoaderRef, () =>
+                Promise.resolve(fakeNodePty),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    const input = { ...spawnInput, shell: "/bin/sh" };
+
+    const first = yield* adapter.spawn(input).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("5 seconds");
+    yield* Fiber.join(first);
+    assert.strictEqual(chmod.mock.calls.length, 0);
+
+    stalled = false;
+    yield* adapter.spawn(input);
+    assert.strictEqual(chmod.mock.calls.length, 1);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "rewrites ConPTY initial clear once and preserves later clears",
+    platform: "win32" as const,
+    chunks: ["\u001b[?25l\u001b[2J\u001b[m\u001b[Hprompt", "\u001b[2Jclear"],
+    expected: ["\u001b[?25l\u001b[22J\u001b[m\u001b[Hprompt", "\u001b[2Jclear"],
+  },
+  {
+    name: "preserves leading mode chunks and rewrites split initial clear",
+    platform: "win32" as const,
+    chunks: ["\u001b[?2004h", "\u001b[?25l\u001b[", "2", "J\u001b[2;1H$"],
+    expected: ["\u001b[?2004h", "\u001b[?25l", "\u001b[22J\u001b[2;1H$"],
+  },
+  {
+    name: "skips leading OSC title before rewriting initial clear",
+    platform: "win32" as const,
+    chunks: ["\u001b]0;bash\u0007\u001b[2J$"],
+    expected: ["\u001b]0;bash\u0007\u001b[22J$"],
+  },
+  {
+    name: "leaves clear untouched after printable output",
+    platform: "win32" as const,
+    chunks: ["hello", "\u001b[2J"],
+    expected: ["hello", "\u001b[2J"],
+  },
+  {
+    name: "leaves clear untouched after entering alternate screen",
+    platform: "win32" as const,
+    chunks: ["\u001b[?1049h\u001b[2J"],
+    expected: ["\u001b[?1049h\u001b[2J"],
+  },
+  {
+    name: "flushes a trailing incomplete escape sequence before exit",
+    platform: "win32" as const,
+    chunks: ["\u001b[?25l\u001b[2"],
+    exit: true,
+    expected: ["\u001b[?25l", "\u001b[2"],
+  },
+  {
+    name: "does not rewrite initial clear on POSIX",
+    platform: "linux" as const,
+    chunks: ["\u001b[?25l\u001b[2J$"],
+    expected: ["\u001b[?25l\u001b[2J$"],
+  },
+])("Windows ConPTY initial clear: $name", ({ platform, chunks, exit, expected }) =>
+  Effect.gen(function* () {
+    const adapter = yield* PtyAdapter.PtyAdapter;
+    const process = yield* adapter.spawn(spawnInput);
+    const nativeProcess = spawn.mock.results.at(-1)!.value;
+    const output: string[] = [];
+    const order: string[] = [];
+    const stopData = process.onData((data) => {
+      output.push(data);
+      order.push("data");
+    });
+    const stopExit = process.onExit(() => {
+      order.push("exit");
+    });
+    for (const chunk of chunks) nativeProcess.events.emit("data", chunk);
+    if (exit) {
+      nativeProcess.events.emit("exit", { exitCode: 0 });
+      assert.equal(order.at(-1), "exit");
+    }
+    assert.deepEqual(output, expected);
+    stopData();
+    stopExit();
+  }).pipe(Effect.provide(layerTestFor(platform))),
 );

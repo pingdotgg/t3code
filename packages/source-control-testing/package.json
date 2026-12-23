@@ -3,15 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./TestSourceControlHost": {
-      "types": "./src/TestSourceControlHost.ts",
-      "import": "./src/TestSourceControlHost.ts"
-    }
-  },
-  "scripts": {
-    "typecheck": "tsc-rs --noEmit"
+    "./fakeSourceControlDriver": "./src/fakeSourceControlDriver.ts",
+    "./TestSourceControlHost": "./src/TestSourceControlHost.ts"
   },
   "dependencies": {
+    "@effect/platform-node": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@t3tools/source-control-core": "workspace:*",

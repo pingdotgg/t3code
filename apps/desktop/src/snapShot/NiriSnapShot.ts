@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Niri exposes its compositor API through a local Unix socket.
-// @effect-diagnostics globalTimers:off -- Bound native socket operations outside Effect fibers.
+// oxlint-disable effecttsgo/node-builtin-import -- Niri exposes its compositor API through a local Unix socket.
+// oxlint-disable effecttsgo/global-timers -- Bound native socket operations outside Effect fibers.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";

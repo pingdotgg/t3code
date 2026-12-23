@@ -1,3 +1,4 @@
+import { pipe } from "effect/Function";
 import { p256 } from "@noble/curves/nist";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -11,7 +12,11 @@ import { stableStringify } from "./relaySigning.ts";
 
 const DPOP_TYP = "dpop+jwt";
 const DPOP_ALG = "ES256";
-const DEFAULT_MAX_AGE_SECONDS = 300;
+/**
+ * How far a proof's `iat` may sit from the verifier's clock, in either direction.
+ * Proofs carry the client's clock, so this also bounds tolerated clock skew.
+ */
+export const DPOP_MAX_CLOCK_SKEW_SECONDS = 300;
 
 export const DpopPublicJwk = DpopPublicJwkSchema;
 export type DpopPublicJwk = DpopPublicJwkType;
@@ -90,16 +95,29 @@ function dpopThumbprintInput(jwk: DpopPublicJwkType): string {
 }
 
 export function computeDpopJwkThumbprint(jwk: DpopPublicJwkType): string {
-  return Base64Url.encode(sha256(new TextEncoder().encode(dpopThumbprintInput(jwk))));
+  return pipe(
+    dpopThumbprintInput(jwk),
+    (input) => new TextEncoder().encode(input),
+    sha256,
+    Base64Url.encode,
+  );
 }
 
 export function computeDpopAccessTokenHash(accessToken: string): string {
   return Base64Url.encode(sha256(new TextEncoder().encode(accessToken)));
 }
 
+function canonicalBase64UrlToBytes(value: string): Uint8Array {
+  const bytes = base64UrlToBytes(value);
+  if (Base64Url.encode(bytes) !== value) {
+    throw new Error("Non-canonical base64url encoding.");
+  }
+  return bytes;
+}
+
 function publicKeyBytesFromJwk(jwk: DpopPublicJwkType): Uint8Array {
-  const x = base64UrlToBytes(jwk.x);
-  const y = base64UrlToBytes(jwk.y);
+  const x = canonicalBase64UrlToBytes(jwk.x);
+  const y = canonicalBase64UrlToBytes(jwk.y);
   if (x.length !== 32 || y.length !== 32) {
     throw new Error("Invalid P-256 public key coordinate length.");
   }
@@ -160,7 +178,7 @@ export function verifyDpopProof(input: {
       }
     }
 
-    const signature = base64UrlToBytes(parts[2]);
+    const signature = canonicalBase64UrlToBytes(parts[2]);
     const signatureInputHash = sha256(new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
     const verified = p256.verify(
       signature,
@@ -175,11 +193,8 @@ export function verifyDpopProof(input: {
       return { ok: false, code: "invalid_signature", reason: "Invalid DPoP signature." };
     }
 
-    const maxAgeSeconds = input.maxAgeSeconds ?? DEFAULT_MAX_AGE_SECONDS;
-    if (
-      payload.value.iat > input.nowEpochSeconds + 5 ||
-      input.nowEpochSeconds - payload.value.iat > maxAgeSeconds
-    ) {
+    const maxAgeSeconds = input.maxAgeSeconds ?? DPOP_MAX_CLOCK_SKEW_SECONDS;
+    if (Math.abs(input.nowEpochSeconds - payload.value.iat) > maxAgeSeconds) {
       return {
         ok: false,
         code: "time_window",

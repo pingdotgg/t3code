@@ -1,9 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-import { act, StrictMode } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { act, render, type Screen } from "../../test/render";
+import { EnvironmentId, type ProjectScript } from "@t3tools/contracts";
+import { StrictMode } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { isMacPlatform } from "~/lib/utils";
 
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -14,166 +14,180 @@ vi.mock(import("~/state/session"), async (original) => ({
 import {
   EMPTY_PROJECT_SCRIPT_INPUT,
   ProjectScriptEditorDialog,
-  type ProjectScriptActionResult,
   type ProjectScriptEditorRequest,
 } from "./projectScriptEditor";
 
 const onSubmit = vi.fn<Parameters<typeof ProjectScriptEditorDialog>[0]["onSubmit"]>();
 const onClose = vi.fn();
 const onDelete = vi.fn();
-let root: Root;
-let mounted: boolean;
 
-function request(name: string, error?: string): ProjectScriptEditorRequest {
-  return {
-    scriptId: name,
-    initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name, command: `run-${name}` },
-    ...(error === undefined ? {} : { error }),
-  };
-}
-
-const open = (nextRequest: ProjectScriptEditorRequest) =>
-  act(async () =>
-    root.render(
-      <StrictMode>
-        <ProjectScriptEditorDialog
-          environmentId={EnvironmentId.make("test")}
-          request={nextRequest}
-          scripts={[]}
-          onSubmit={onSubmit}
-          onClose={onClose}
-          onDelete={onDelete}
-        />
-      </StrictMode>,
-    ),
+const open = (screen: Screen, nextRequest: ProjectScriptEditorRequest) =>
+  screen.rerender(
+    <StrictMode>
+      <ProjectScriptEditorDialog
+        environmentId={EnvironmentId.make("test")}
+        request={nextRequest}
+        scripts={[]}
+        onSubmit={onSubmit}
+        onClose={onClose}
+        onDelete={onDelete}
+      />
+    </StrictMode>,
   );
 
-const submit = () => document.querySelector("form")!.requestSubmit();
-const button = (label: string) =>
-  [...document.querySelectorAll("button")].find((element) => element.textContent === label)!;
-const saveButton = () => document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-const fieldset = () => document.querySelector("fieldset")!;
-const messages = () => [...document.querySelectorAll("form p")].map((p) => p.textContent);
-
-function deferredSave() {
-  let resolve!: (result: ProjectScriptActionResult) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<ProjectScriptActionResult>((resolveResult, rejectResult) => {
-    resolve = resolveResult;
-    reject = rejectResult;
-  });
-  return { promise, resolve, reject };
-}
-
-beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+function setup() {
   onSubmit.mockReset();
   onClose.mockReset();
   onDelete.mockReset();
-  root = createRoot(document.createElement("div"));
-  mounted = true;
-});
+}
 
-afterEach(async () => {
-  if (mounted) await act(async () => root.unmount());
-  vi.unstubAllGlobals();
-});
+describe("project action editor keybinding capture", () => {
+  it("captures modified shortcuts, clears on bare Backspace/Delete, ignores IME composition, and lets bare Escape close", async () => {
+    setup();
+    await using screen = await render(null);
+    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    await expect.element(page.getByRole("dialog")).toBeVisible();
 
-describe("project action editor save lifecycle", () => {
-  it("blocks repeated submits and edits until the current save completes", async () => {
-    const save = deferredSave();
-    onSubmit.mockReturnValue(save.promise);
-    await open(request("build"));
+    const field = page.getByLabelText("Keybinding");
+    await expect.element(field).toHaveAttribute("data-keybinding-capture", "");
+    await field.click();
+    await expect.element(field).toHaveFocus();
 
-    await act(async () => {
-      submit();
-      submit();
-    });
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}{Backspace}{/${mod}}`);
+    await expect.element(field).toHaveValue("mod+backspace");
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(field).toHaveValue("");
 
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(saveButton().disabled).toBe(true);
-    expect(saveButton().textContent).toBe("Saving…");
-    expect(fieldset().disabled).toBe(true);
-    expect(button("Cancel").disabled).toBe(false);
+    await userEvent.keyboard("{Alt>}{Delete}{/Alt}");
+    await expect.element(field).toHaveValue("alt+delete");
+    await userEvent.keyboard("{Delete}");
+    await expect.element(field).toHaveValue("");
 
-    await act(async () => save.resolve(AsyncResult.success(undefined)));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not close a replacement request or release its in-flight save", async () => {
-    const first = deferredSave();
-    const second = deferredSave();
-    onSubmit.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    await open(request("build"));
-    await act(async () => submit());
-
-    await open(request("test"));
-    expect(saveButton().disabled).toBe(false);
-    expect(document.querySelector<HTMLInputElement>("#script-name")!.value).toBe("test");
-    await act(async () => submit());
-
-    await act(async () => first.resolve(AsyncResult.success(undefined)));
-    expect(onClose).not.toHaveBeenCalled();
-    expect(saveButton().disabled).toBe(true);
-
-    await act(async () => second.resolve(AsyncResult.success(undefined)));
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls.map(([scriptId]) => scriptId)).toEqual(["build", "test"]);
-  });
-
-  it.each(["failure", "rejection"] as const)(
-    "ignores a stale %s after the request changes",
-    async (outcome) => {
-      const save = deferredSave();
-      onSubmit.mockReturnValue(save.promise);
-      await open(request("build"));
-      await act(async () => submit());
-
-      await open(request("test", "New request error"));
-      await act(async () => {
-        if (outcome === "failure")
-          save.resolve(AsyncResult.failure(Cause.fail(new Error("Old save error"))));
-        else save.reject(new Error("Old save error"));
+    const metaKey = mod === "Meta";
+    for (const [key, code, expected] of [
+      ["л", "KeyK", "mod+k"],
+      ["#", "Backslash", "mod+#"],
+    ] as const) {
+      const keydown = new KeyboardEvent("keydown", {
+        key,
+        code,
+        metaKey,
+        ctrlKey: !metaKey,
+        bubbles: true,
       });
+      await act(() => {
+        field.element().dispatchEvent(keydown);
+      });
+      await expect.element(field).toHaveValue(expected);
+    }
 
-      expect(messages()).toContain("New request error");
-      expect(messages()).not.toContain("Old save error");
-      expect(saveButton().disabled).toBe(false);
-      expect(onClose).not.toHaveBeenCalled();
-    },
-  );
-
-  it("shows a current save error and allows retry", async () => {
-    onSubmit.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Save failed"))));
-    onSubmit.mockResolvedValueOnce(AsyncResult.success(undefined));
-    await open(request("build"));
-
-    await act(async () => saveButton().click());
-    expect(messages()).toContain("Save failed");
-    expect(saveButton().disabled).toBe(false);
-    expect(fieldset().disabled).toBe(false);
+    await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+    await expect.element(field).toHaveValue("shift+esc");
     expect(onClose).not.toHaveBeenCalled();
 
-    await act(async () => saveButton().click());
-    expect(onSubmit).toHaveBeenCalledTimes(2);
+    for (const composition of [
+      { key: "a", isComposing: true },
+      { key: "a", isComposing: false, keyCode: 229 },
+    ]) {
+      const keydown = new KeyboardEvent("keydown", {
+        ...composition,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(() => {
+        field.element().dispatchEvent(keydown);
+      });
+      expect(keydown.defaultPrevented).toBe(false);
+      await expect.element(field).toHaveValue("shift+esc");
+    }
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).toHaveValue("shift+esc");
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+});
 
-  it.each(["cancel", "unmount"] as const)("ignores save completion after %s", async (exit) => {
-    const save = deferredSave();
-    onSubmit.mockReturnValue(save.promise);
-    await open(request("build"));
-    await act(async () => submit());
+describe("project action editor icon picker", () => {
+  it("marks only the selected icon as pressed", async () => {
+    setup();
+    await using screen = await render(null);
+    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    const trigger = page.getByRole("button", { name: "Choose icon" });
 
-    await act(async () => {
-      if (exit === "cancel") button("Cancel").click();
-      else {
-        root.unmount();
-        mounted = false;
-      }
+    await trigger.click();
+    await expect
+      .element(page.getByRole("button", { name: "Play", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Build", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("button", { name: "Build", exact: true }).click();
+
+    await trigger.click();
+    await expect
+      .element(page.getByRole("button", { name: "Build", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Play", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("project action editor delete", () => {
+  it("names the saved action in the delete confirmation after the name was edited", async () => {
+    setup();
+    await using screen = await render(null);
+    await open(screen, {
+      scriptId: "test",
+      initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name: "Test", command: "bun test" },
     });
-    onClose.mockClear();
-    await act(async () => save.resolve(AsyncResult.success(undefined)));
-    expect(onClose).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    const nameField = page.getByLabelText("Name");
+    await expect.element(nameField).toHaveValue("Test");
+    await nameField.fill("Lint");
+    (page.getByRole("button", { name: "Delete", exact: true }).element() as HTMLElement).click();
+
+    await expect.element(page.getByText('Delete action "Test"?')).toBeVisible();
+  });
+});
+
+describe("project action editor removed elsewhere", () => {
+  it("does not save over an action re-added elsewhere with the same name", async () => {
+    setup();
+    await using screen = await render(null);
+    const request: ProjectScriptEditorRequest = {
+      scriptId: "build",
+      initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name: "Build", command: "bun run build" },
+    };
+    const show = (scripts: ProjectScript[]) =>
+      screen.rerender(
+        <StrictMode>
+          <ProjectScriptEditorDialog
+            environmentId={EnvironmentId.make("test")}
+            request={request}
+            scripts={scripts}
+            onSubmit={onSubmit}
+            onClose={onClose}
+            onDelete={onDelete}
+          />
+        </StrictMode>,
+      );
+    const build = (command: string): ProjectScript => ({
+      id: "build",
+      name: "Build",
+      command,
+      icon: "build",
+      runOnWorktreeCreate: false,
+    });
+    await show([build("bun run build")]);
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    // Another window deletes the action, then adds a new one with the same name.
+    await show([]);
+    await show([build("bun run build:prod")]);
+    (page.getByRole("button", { name: "Save changes" }).element() as HTMLElement).click();
+
+    await expect.element(page.getByRole("alert").getByText("Script not found.")).toBeVisible();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

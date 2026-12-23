@@ -1,33 +1,64 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { needsConsoleStdin } from "./consoleStdin.ts";
+import { attachConsoleStdin, interactiveStdin } from "./consoleStdin.ts";
 
-const launcher = {
-  platform: "win32" as const,
-  env: { T3CODE_DESKTOP_CLI_LAUNCHER: "1" },
-  stdinOpen: false,
-  stdoutIsConsole: true,
-};
+function makeFixture(overrides?: Parameters<typeof attachConsoleStdin>[0]) {
+  const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_CLI_LAUNCHER: "1" };
+  let opened = 0;
+  let attachedStdin: { readonly isTTY?: boolean } | undefined;
+  const io: Parameters<typeof attachConsoleStdin>[0] = {
+    platform: "win32",
+    env,
+    fstatSync: () => ({ isCharacterDevice: () => true }),
+    openSync: () => {
+      opened += 1;
+      return 42;
+    },
+    closeSync: () => {},
+    isatty: (fd) => fd !== 0,
+    createReadStream: () => ({ isTTY: true, on: () => {} }),
+    setStdin: (stdin) => {
+      attachedStdin = stdin;
+    },
+    ...overrides,
+  };
+  return {
+    io,
+    env,
+    openedCount: () => opened,
+    attachedStdin: () => attachedStdin,
+  };
+}
 
-describe("needsConsoleStdin", () => {
-  it("reopens the console for the desktop launcher in a terminal without stdin", () => {
-    expect(needsConsoleStdin(launcher)).toBe(true);
+describe("attachConsoleStdin", () => {
+  it("reopens the console when Node replaces missing Windows stdin with NUL", () => {
+    const fixture = makeFixture();
+
+    expect(attachConsoleStdin(fixture.io)).toBe(42);
+    expect(fixture.attachedStdin()?.isTTY).toBe(true);
+    expect(interactiveStdin()).toBe(42);
+    expect(fixture.env.T3CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
   });
 
-  it("leaves every other way of running the CLI alone", () => {
-    for (const other of [
-      // Input the user piped or redirected.
-      { ...launcher, stdinOpen: true },
-      // Output to a pipe or file: the desktop backend, scripts, CI.
-      { ...launcher, stdoutIsConsole: false },
-      // The desktop backend runs the same executable but is not the launcher.
-      { ...launcher, env: { ELECTRON_RUN_AS_NODE: "1", T3CODE_CLI_PATH: "C:\\t3.cmd" } },
-      // npm, the install scripts, and plain Node runs.
-      { ...launcher, env: {} },
-      { ...launcher, platform: "linux" as const },
-      { ...launcher, platform: "darwin" as const },
-    ]) {
-      expect(needsConsoleStdin(other)).toBe(false);
-    }
+  it("preserves redirected pipe input", () => {
+    const fixture = makeFixture({
+      fstatSync: () => ({ isCharacterDevice: () => false }),
+    });
+
+    expect(attachConsoleStdin(fixture.io)).toBeUndefined();
+    expect(fixture.attachedStdin()).toBeUndefined();
+    expect(interactiveStdin()).toBe("inherit");
+    expect(fixture.openedCount()).toBe(0);
+  });
+
+  it.each(["console input", "non-Windows"] as const)("leaves %s alone", (scenario) => {
+    const fixture = makeFixture(
+      scenario === "console input" ? { isatty: () => true } : { platform: "darwin" },
+    );
+
+    expect(attachConsoleStdin(fixture.io)).toBeUndefined();
+    expect(interactiveStdin()).toBe("inherit");
+    expect(fixture.openedCount()).toBe(0);
+    expect(fixture.env.T3CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
   });
 });

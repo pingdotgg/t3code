@@ -1,5 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { beforeEach, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
@@ -80,40 +82,30 @@ vi.mock("expo-sqlite", () => ({
   openDatabaseAsync: vi.fn(() => Promise.resolve(mocks.database)),
 }));
 
-vi.mock("expo-crypto", () => ({
-  getRandomBytes: vi.fn(() => new Uint8Array(16)),
-}));
+import * as MobileDatabase from "../persistence/mobile-database";
+import * as MobilePreferences from "../persistence/mobile-preferences";
+import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 
-vi.mock("expo-constants", () => ({
-  default: { expoConfig: { extra: {} } },
-}));
+// Provided per test, so each test gets a fresh store over the rows it sets up.
+const PreferencesLayer = MobilePreferences.layer.pipe(
+  Layer.provide(Layer.merge(MobileDatabase.layer, MobileSecureStorage.layer)),
+);
+const Store = MobilePreferences.MobilePreferencesStore;
+const loadPreferences = Store.pipe(Effect.flatMap((store) => store.load));
+const savePreferencesPatch = (patch: Partial<MobilePreferences.Preferences>) =>
+  Store.pipe(Effect.flatMap((store) => store.savePatch(patch)));
+const setSecureItem = (key: string, value: string) =>
+  Effect.promise(() => mocks.setItemAsync(key, value));
 
-vi.mock("react-native", () => ({
-  Platform: {
-    OS: "ios",
-  },
-}));
-
-import {
-  loadPreferences,
-  loadSavedConnections,
-  saveConnection,
-  savePreferencesPatch,
-} from "../persistence/imperative";
-import { toStableSavedRemoteConnection } from "./connection";
-
-const managedConnection = {
-  environmentId: EnvironmentId.make("environment-1"),
-  environmentLabel: "Desktop",
-  pairingUrl: "https://desktop.example/",
-  displayUrl: "https://desktop.example/",
-  httpBaseUrl: "https://desktop.example/",
-  wsBaseUrl: "wss://desktop.example/",
-  bearerToken: null,
-  authenticationMethod: "dpop",
-  dpopAccessToken: "short-lived-token",
-  relayManaged: true,
-} as const;
+function preferenceIoCalls() {
+  const isPreferenceQuery = (sql: string) => sql.includes("client_preferences");
+  return {
+    selects: mocks.database.getFirstAsync.mock.calls.filter(([sql]) => isPreferenceQuery(sql))
+      .length,
+    upserts: mocks.database.runAsync.mock.calls.filter(([sql]) => isPreferenceQuery(sql)).length,
+    secureStore: mocks.getItemAsync.mock.calls.length + mocks.deleteItemAsync.mock.calls.length,
+  };
+}
 
 describe("mobile connection storage", () => {
   beforeEach(() => {
@@ -121,237 +113,158 @@ describe("mobile connection storage", () => {
     vi.clearAllMocks();
   });
 
-  it("persists relay-managed connections without their ephemeral access token", async () => {
-    await saveConnection(managedConnection);
+  it.effect(
+    "reads stored preferences once at launch and saves a settled toggle with one write",
+    () =>
+      Effect.gen(function* () {
+        mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 17 }), 10);
+        yield* setSecureItem("t3code.preferences", JSON.stringify({ baseFontSize: 19 }));
 
-    const savedValue = mocks.setItemAsync.mock.calls[0]?.[1];
-    expect(savedValue).toBeDefined();
-    expect(JSON.parse(savedValue ?? "")).toEqual({
-      connections: [toStableSavedRemoteConnection(managedConnection)],
-    });
-  });
+        const launch = yield* Effect.all(
+          Array.from({ length: 5 }, () => loadPreferences),
+          {
+            concurrency: "unbounded",
+          },
+        );
+        expect(launch).toEqual(Array.from({ length: 5 }, () => ({ baseFontSize: 17 })));
+        yield* savePreferencesPatch({ threadListSettledShelfExpanded: true });
 
-  it("loads relay-managed connection metadata without a cached access token", async () => {
-    await saveConnection(managedConnection);
+        expect(
+          preferenceIoCalls(),
+          "launch and a settled toggle redo preference reads or fallback deletes",
+        ).toEqual({ selects: 1, upserts: 1, secureStore: 1 });
+        const expected = { baseFontSize: 17, threadListSettledShelfExpanded: true };
+        expect(yield* loadPreferences).toEqual(expected);
+        expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(expected);
+      }).pipe(Effect.provide(PreferencesLayer)),
+  );
 
-    await expect(loadSavedConnections()).resolves.toEqual([
-      toStableSavedRemoteConnection(managedConnection),
-    ]);
-  });
+  it.effect("reads a fresh install's empty preferences once and saves its first toggle once", () =>
+    Effect.gen(function* () {
+      const launch = yield* Effect.all(
+        Array.from({ length: 5 }, () => loadPreferences),
+        { concurrency: "unbounded" },
+      );
+      expect(launch).toEqual(Array.from({ length: 5 }, () => ({})));
+      yield* savePreferencesPatch({ threadListSettledShelfExpanded: true });
 
-  it("preserves secure-storage read failures with operation and key context", async () => {
-    const cause = new Error("keychain unavailable");
-    mocks.getItemAsync.mockRejectedValueOnce(cause);
+      expect(
+        preferenceIoCalls(),
+        "a fresh launch and its first toggle redo empty preference reads or fallback deletes",
+      ).toEqual({ selects: 1, upserts: 1, secureStore: 2 });
+      expect(yield* loadPreferences).toEqual({ threadListSettledShelfExpanded: true });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
 
-    await expect(loadSavedConnections()).rejects.toMatchObject({
-      _tag: "MobileSecureStorageError",
-      operation: "read",
-      key: "t3code.connections",
-      cause,
-      message: "Mobile secure storage operation read failed for key t3code.connections.",
-    });
-  });
+  it.effect(
+    "recovers a save that fell back to secure storage instead of serving it from memory",
+    () =>
+      Effect.gen(function* () {
+        mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 17 }), 10);
+        yield* loadPreferences;
+        mocks.setDatabaseFailures(false, true);
+        yield* savePreferencesPatch({ baseFontSize: 19 });
+        mocks.setDatabaseFailures(false, false);
 
-  it("logs structured decode failures before using the empty fallback", async () => {
-    await mocks.setItemAsync("t3code.connections", "{");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        expect(yield* loadPreferences).toEqual({ baseFontSize: 19 });
+        expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19 });
+        expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+        yield* savePreferencesPatch({ codeWordBreak: true });
+        expect(yield* loadPreferences).toEqual({ baseFontSize: 19, codeWordBreak: true });
+      }).pipe(Effect.provide(PreferencesLayer)),
+  );
 
-    await expect(loadSavedConnections()).resolves.toEqual([]);
-    expect(warn).toHaveBeenCalledWith(
-      "[mobile-storage] ignored invalid JSON",
-      expect.objectContaining({
-        _tag: "MobileStorageDecodeError",
-        key: "t3code.connections",
-        cause: expect.any(SyntaxError),
-        message: "Failed to decode mobile storage value for key t3code.connections.",
-      }),
-    );
+  it.effect("persists tab order locally and retains it when another preference changes", () =>
+    Effect.gen(function* () {
+      const navigationTabOrder = ["usage", "threads", "pullRequests"];
+      const hiddenNavigationTabs = ["issues", "home"];
+      yield* savePreferencesPatch({ navigationTabOrder, hiddenNavigationTabs });
+      yield* savePreferencesPatch({ baseFontSize: 19 });
+      expect(yield* loadPreferences).toEqual({
+        navigationTabOrder,
+        hiddenNavigationTabs,
+        baseFontSize: 19,
+      });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
 
-    warn.mockRestore();
-  });
+  it.effect("falls back to secure storage when SQLite cannot save preferences", () =>
+    Effect.gen(function* () {
+      mocks.setDatabaseFailures(true, true);
+      expect(yield* savePreferencesPatch({ baseFontSize: 19 })).toEqual({ baseFontSize: 19 });
+      const fallback = JSON.parse(mocks.getStoredValue("t3code.preferences.fallback") ?? "") as {
+        readonly payload: string;
+        readonly updatedAt: number;
+      };
+      expect(JSON.parse(fallback.payload)).toEqual({ baseFontSize: 19 });
+      expect(fallback.updatedAt).toEqual(expect.any(Number));
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
 
-  it("loads legacy preferences when SQLite is unavailable", async () => {
-    mocks.setDatabaseFailures(true, true);
-    await mocks.setItemAsync("t3code.preferences", JSON.stringify({ baseFontSize: 17 }));
+  it.effect(
+    "discards malformed saved PR and issue views without discarding other preferences",
+    () =>
+      Effect.gen(function* () {
+        const validView = {
+          id: "reviewing",
+          name: "Review queue",
+          environmentId: null,
+          query: "bug",
+          controls: { state: "open", involvement: "reviewing", filters: {}, sort: "updated" },
+        } as const;
+        const validIssueView = {
+          id: "assigned",
+          name: "Assigned",
+          query: "",
+          state: "open",
+          involvement: "assigned",
+          sort: "updated",
+          labels: ["bug"],
+          assignee: { login: "octocat", name: null },
+        } as const;
+        const projectIssueView = {
+          ...validIssueView,
+          id: "project-assigned",
+          name: "Project assigned",
+          projectId: "proj-1",
+          projectEnvironmentId: "env-1",
+        } as const;
+        mocks.setPreferencesJson(
+          JSON.stringify({
+            baseFontSize: 17,
+            pullRequestSavedViews: [
+              validView,
+              {
+                ...validView,
+                id: "invalid",
+                name: "Broken",
+                controls: { ...validView.controls, sort: "unknown" },
+              },
+            ],
+            issueSavedViews: [
+              validIssueView,
+              projectIssueView,
+              { ...validIssueView, id: "invalid", involvement: "x" },
+              { ...validIssueView, id: "invalid-project", projectId: "" },
+            ],
+          }),
+          10,
+        );
+        expect(yield* loadPreferences).toEqual({
+          baseFontSize: 17,
+          pullRequestSavedViews: [validView],
+          issueSavedViews: [validIssueView, projectIssueView],
+        });
+      }).pipe(Effect.provide(PreferencesLayer)),
+  );
 
-    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 17 });
-  });
+  it.effect("keeps SQLite authoritative when stale legacy preferences remain", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
+      yield* setSecureItem("t3code.preferences", JSON.stringify({ baseFontSize: 19 }));
 
-  it("persists independent light and dark theme choices", async () => {
-    mocks.setPreferencesJson(
-      JSON.stringify({
-        themeId: "grove",
-        lightThemeId: "iris",
-        darkThemeId: "ocean",
-        themeMode: "system",
-      }),
-      10,
-    );
-
-    await expect(loadPreferences()).resolves.toEqual({
-      themeId: "grove",
-      lightThemeId: "iris",
-      darkThemeId: "ocean",
-      themeMode: "system",
-    });
-  });
-
-  it("persists Material You independently for each appearance", async () => {
-    const themes = { lightThemeId: "material-you", darkThemeId: "ocean" } as const;
-    await savePreferencesPatch(themes);
-    await expect(loadPreferences()).resolves.toEqual(themes);
-    await savePreferencesPatch({ lightThemeId: "t3-chat" });
-    await expect(loadPreferences()).resolves.toEqual({ ...themes, lightThemeId: "t3-chat" });
-  });
-
-  it.each([true, false])("drops the removed Android layout preference (%s)", async (enabled) => {
-    mocks.setPreferencesJson(
-      JSON.stringify({
-        materialYouStyleLayoutEnabled: enabled,
-        lightThemeId: "t3-chat",
-      }),
-      10,
-    );
-    await expect(loadPreferences()).resolves.toEqual({ lightThemeId: "t3-chat" });
-  });
-
-  it("drops the removed theme transition preference", async () => {
-    mocks.setPreferencesJson(JSON.stringify({ themeTransition: "circle-bottom-left" }), 10);
-
-    await expect(loadPreferences()).resolves.toEqual({});
-  });
-
-  it("falls back to secure storage when SQLite cannot save preferences", async () => {
-    mocks.setDatabaseFailures(true, true);
-    await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual({ baseFontSize: 19 });
-    const fallback = JSON.parse(mocks.getStoredValue("t3code.preferences.fallback") ?? "") as {
-      readonly payload: string;
-      readonly updatedAt: number;
-    };
-    expect(JSON.parse(fallback.payload)).toEqual({ baseFontSize: 19 });
-    expect(fallback.updatedAt).toEqual(expect.any(Number));
-  });
-
-  it("persists thread list shelf preferences", async () => {
-    await expect(
-      savePreferencesPatch({
-        threadListSettledShelfExpanded: false,
-        threadListSnoozedShelfExpanded: true,
-        threadListWorkingShelfExpanded: true,
-        workingShelfEnabled: true,
-      }),
-    ).resolves.toEqual({
-      threadListSettledShelfExpanded: false,
-      threadListSnoozedShelfExpanded: true,
-      threadListWorkingShelfExpanded: true,
-      workingShelfEnabled: true,
-    });
-
-    await expect(loadPreferences()).resolves.toEqual({
-      threadListSettledShelfExpanded: false,
-      threadListSnoozedShelfExpanded: true,
-      threadListWorkingShelfExpanded: true,
-      workingShelfEnabled: true,
-    });
-    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({
-      threadListSettledShelfExpanded: false,
-      threadListSnoozedShelfExpanded: true,
-      threadListWorkingShelfExpanded: true,
-      workingShelfEnabled: true,
-    });
-  });
-
-  it("drops legacy and invalid thread list shelf expansion preferences", async () => {
-    mocks.setPreferencesJson(
-      JSON.stringify({
-        baseFontSize: 17,
-        threadListV2SettledShelfExpanded: true,
-        threadListV2SnoozedShelfExpanded: true,
-        threadListSettledShelfExpanded: "false",
-        threadListSnoozedShelfExpanded: 1,
-      }),
-      10,
-    );
-
-    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 17 });
-  });
-
-  it("keeps valid list filters and drops malformed ones", async () => {
-    const threadListFilters = { environmentId: "environment-1", projectKey: null };
-    const pullRequestListFilters = {
-      environmentId: null,
-      controls: {
-        "": {
-          state: "all",
-          involvement: "reviewing",
-          filters: { labels: [["size:S"]] },
-          sort: "oldest",
-        },
-      },
-    };
-    mocks.setPreferencesJson(JSON.stringify({ threadListFilters, pullRequestListFilters }), 10);
-    await expect(loadPreferences()).resolves.toEqual({ threadListFilters, pullRequestListFilters });
-
-    mocks.setPreferencesJson(
-      JSON.stringify({
-        threadListFilters: { environmentId: 1, projectKey: null },
-        pullRequestListFilters: { environmentId: null, controls: { "": { sort: "newest" } } },
-      }),
-      11,
-    );
-    await expect(loadPreferences()).resolves.toEqual({});
-  });
-
-  it("reconciles fallback preferences after SQLite recovers", async () => {
-    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
-    await mocks.setItemAsync(
-      "t3code.preferences.fallback",
-      JSON.stringify({
-        payload: JSON.stringify({ baseFontSize: 19 }),
-        updatedAt: 20,
-      }),
-    );
-
-    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 19 });
-    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19 });
-    expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
-  });
-
-  it("ignores a stale fallback when its previous deletion failed", async () => {
-    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
-    await mocks.setItemAsync(
-      "t3code.preferences.fallback",
-      JSON.stringify({
-        payload: JSON.stringify({ baseFontSize: 19 }),
-        updatedAt: 20,
-      }),
-    );
-
-    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 21 });
-    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
-    expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
-  });
-
-  it("ignores an invalid fallback even when it has a newer timestamp", async () => {
-    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
-    await mocks.setItemAsync(
-      "t3code.preferences.fallback",
-      JSON.stringify({ payload: "{", updatedAt: 40 }),
-    );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 21 });
-    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
-    expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
-
-    warn.mockRestore();
-  });
-
-  it("keeps SQLite authoritative when stale legacy preferences remain", async () => {
-    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
-    await mocks.setItemAsync("t3code.preferences", JSON.stringify({ baseFontSize: 19 }));
-
-    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 21 });
-    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
-  });
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 21 });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
 });

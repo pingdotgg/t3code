@@ -1,69 +1,16 @@
+import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  claudeSkillInvocation,
   classifyToolActivity,
-  collectToolFilePaths,
-  deriveToolActivityPresentation,
-  dynamicToolTitle,
-  dynamicToolSurface,
-  formatReadToolLabel,
-  formatSearchToolLabel,
+  commandNotificationLabel,
+  fileChangeOperation,
   mergeToolActivityData,
+  truncatedCommandNotificationPrefix,
 } from "./toolActivity.ts";
 
 describe("toolActivity", () => {
-  it("normalizes command tools to a stable ran-command label", () => {
-    expect(
-      deriveToolActivityPresentation({
-        itemType: "command_execution",
-        title: "Terminal",
-        detail: "Terminal",
-        data: {
-          command: "bun run lint",
-        },
-        fallbackSummary: "Terminal",
-      }),
-    ).toEqual({
-      summary: "Ran command",
-      detail: "bun run lint",
-    });
-  });
-
-  it("uses structured file paths for read-file tools when available", () => {
-    expect(
-      deriveToolActivityPresentation({
-        itemType: "dynamic_tool_call",
-        title: "Read File",
-        detail: "Read File",
-        data: {
-          kind: "read",
-          locations: [{ path: "/tmp/app.ts" }],
-        },
-        fallbackSummary: "Read File",
-      }),
-    ).toEqual({
-      summary: "Read /tmp/app.ts",
-    });
-  });
-
-  it("drops duplicated generic read-file detail when no path is available", () => {
-    expect(
-      deriveToolActivityPresentation({
-        itemType: "dynamic_tool_call",
-        title: "Read File",
-        detail: "Read File",
-        data: {
-          kind: "read",
-          rawInput: {},
-        },
-        fallbackSummary: "Read File",
-      }),
-    ).toEqual({
-      summary: "Read file",
-    });
-  });
-
   it("classifies from kind and toolName without sniffing titles", () => {
     expect(classifyToolActivity({ data: { kind: "read" } })).toBe("read");
     expect(classifyToolActivity({ data: { toolName: "Grep" } })).toBe("search");
@@ -74,45 +21,7 @@ describe("toolActivity", () => {
     expect(classifyToolActivity({ title: "Find", data: {} })).toBe("other");
   });
 
-  it("classifies Claude search tools ahead of their broad file-read request kind", () => {
-    for (const toolName of ["Glob", "Grep", "LS"]) {
-      expect(classifyToolActivity({ requestKind: "file-read", data: { toolName } })).toBe("search");
-    }
-    expect(classifyToolActivity({ requestKind: "file-read", data: { toolName: "Read" } })).toBe(
-      "read",
-    );
-  });
-
-  it("formats read and search labels from structured input", () => {
-    expect(formatReadToolLabel("src/env.ts")).toBe("Read src/env.ts");
-    expect(formatReadToolLabel("src/env.ts", 2)).toBe("Read src/env.ts +2 more");
-    expect(formatReadToolLabel("")).toBe("Read file");
-    expect(
-      formatSearchToolLabel({
-        input: { pattern: "TODO", path: "apps/web" },
-      }),
-    ).toBe("Searched TODO in web");
-    expect(
-      formatSearchToolLabel({
-        input: { glob: "*.ts", path: "/tmp/t3chat-new" },
-      }),
-    ).toBe("Searched files *.ts in t3chat-new");
-    expect(
-      formatSearchToolLabel({ rawInput: {}, input: { pattern: "TODO", path: "apps/web" } }),
-    ).toBe("Searched TODO in web");
-    expect(formatSearchToolLabel({ input: { globPattern: "*.tsx", path: "apps/web" } })).toBe(
-      "Searched files *.tsx in web",
-    );
-    expect(
-      formatSearchToolLabel({ input: { pattern: "TODO", glob: "*.ts", path: "apps/web" } }),
-    ).toBe("Searched TODO in web");
-  });
-
-  it("keeps bare filenames from explicit path fields", () => {
-    expect(collectToolFilePaths({ input: { file_path: "README" } })).toEqual(["README"]);
-  });
-
-  it("keeps the first non-empty rawInput when a later update is empty", () => {
+  it("keeps the previous rawInput when a later update is empty and replaces it otherwise", () => {
     expect(
       mergeToolActivityData({ rawInput: { path: "src/a.ts" } }, { rawInput: {}, kind: "read" }),
     ).toEqual({
@@ -121,54 +30,100 @@ describe("toolActivity", () => {
     });
     expect(
       mergeToolActivityData({ rawInput: { path: "src/a.ts" } }, { rawInput: { startLine: 4 } }),
-    ).toEqual({ rawInput: { path: "src/a.ts", startLine: 4 } });
+    ).toEqual({ rawInput: { startLine: 4 } });
   });
 
-  it.each(["cua_repl.js", "node_repl.js", "js"])("uses the action title for %s", (toolName) => {
-    expect(dynamicToolTitle(toolName, { title: " Read the current T3 desktop window " })).toBe(
-      "Read the current T3 desktop window",
-    );
-    const fallback = toolName === "cua_repl.js" ? "Computer use" : "Run JavaScript";
-    expect(dynamicToolTitle(toolName, { title: " " })).toBe(fallback);
-    expect(dynamicToolTitle(toolName, { title: 123 })).toBe(fallback);
-    expect(dynamicToolTitle(toolName, {})).toBe(fallback);
-    expect(dynamicToolTitle(toolName, { code: "await sky.get_app_state(app);" })).toBe(
-      "Computer use",
-    );
-  });
+  it("parses only single-command notifications and rejects multi-command summaries", () => {
+    const command = (summary: string) => ({ source: { kind: "command" as const }, summary });
 
-  it("keeps a retained action title but replaces raw REPL names", () => {
-    expect(dynamicToolTitle("js", {}, "Read the window")).toBe("Read the window");
-    expect(dynamicToolTitle("js", { title: "Inspect the window" }, "Read the window")).toBe(
-      "Inspect the window",
-    );
-    expect(dynamicToolTitle("js", { code: "await sky.click(app);" }, "Js")).toBe("Computer use");
-    expect(dynamicToolTitle("node_repl.js", {}, "Node_repl.js")).toBe("Run JavaScript");
-  });
-
-  it("recognizes computer-use REPL calls before result metadata exists", () => {
-    expect(dynamicToolSurface("cua_repl.js", {})).toBe("computer");
-    for (const name of ["node_repl.js", "js"]) {
-      expect(dynamicToolSurface(name, { code: "await sky.get_app_state(app);" })).toBe("computer");
-      expect(dynamicToolSurface(name, { code: "const sky = await import('@oai/sky');" })).toBe(
-        "computer",
-      );
-      expect(dynamicToolSurface(name, { code: "await fs.readFile(path);" })).toBeUndefined();
+    for (const summary of [
+      'Command "npm test" and command "npm run lint" finished',
+      'Command "npm test" failed (exit 1) and command "npm run lint" finished',
+      'Command "a" failed (exit 1), command was stopped (exit -15) and command "c" finished',
+    ]) {
+      expect(commandNotificationLabel(command(summary))).toBeUndefined();
+      expect(truncatedCommandNotificationPrefix(command(summary))).toBeUndefined();
     }
-    expect(dynamicToolSurface("github.js", { code: "await sky.click(app);" })).toBeUndefined();
-  });
 
-  it("leaves ordinary tool titles in their arguments", () => {
-    expect(dynamicToolTitle("github.create_issue", { title: "Issue title" })).toBeUndefined();
-  });
-
-  it("titles Claude skill calls with the skill they load", () => {
-    expect(dynamicToolTitle("Skill", { skill: "full-send" })).toBe("Skill: full-send");
-    expect(claudeSkillInvocation("Skill", { skill: "claude-api", args: " pricing " })).toEqual({
-      name: "claude-api",
-      args: "pricing",
+    expect(commandNotificationLabel(command('Command "echo "a" and command" finished'))).toEqual({
+      label: 'Command "echo "a" and command',
+      command: 'echo "a" and command',
+      suffix: '" finished',
     });
-    expect(dynamicToolTitle("Skill", { skill: " " })).toBeUndefined();
-    expect(dynamicToolTitle("Read", { skill: "full-send" })).toBeUndefined();
+    expect(
+      truncatedCommandNotificationPrefix(command('Command "pnpm test --filter…" failed (exit -1)')),
+    ).toBe("pnpm test --filter");
+
+    const counted = (commandCount: number) => ({
+      source: { kind: "command" as const, commandCount },
+      summary: 'Command "alpha" and command "beta…" finished',
+    });
+    expect(commandNotificationLabel(counted(1))?.suffix).toBe('" finished');
+    expect(truncatedCommandNotificationPrefix(counted(1))).toBe('alpha" and command "beta');
+    expect(commandNotificationLabel(counted(2))).toBeUndefined();
+  });
+
+  it("maps OpenCode 2 single-file patch statuses and leaves multi-file changes undefined", () => {
+    const fileChange = (
+      extra: Pick<
+        Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+        "operation" | "changes"
+      >,
+    ): Extract<OrchestrationV2TurnItem, { type: "file_change" }> => ({
+      id: TurnItemId.make("patch-item"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: "patch",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
+      type: "file_change",
+      fileName: "sample.txt",
+      ...extra,
+    });
+
+    expect(
+      fileChangeOperation(
+        fileChange({ operation: "create", changes: [{ operation: "added", path: "sample.txt" }] }),
+      ),
+    ).toBe("create");
+    expect(
+      fileChangeOperation(
+        fileChange({ operation: "edit", changes: [{ operation: "modified", path: "sample.txt" }] }),
+      ),
+    ).toBe("edit");
+    expect(
+      fileChangeOperation(
+        fileChange({
+          operation: "delete",
+          changes: [{ operation: "deleted", path: "sample.txt" }],
+        }),
+      ),
+    ).toBe("delete");
+    expect(
+      fileChangeOperation(
+        fileChange({
+          changes: [{ operation: "modified", path: "new.txt", oldPath: "old.txt" }],
+        }),
+      ),
+    ).toBe("move");
+    expect(
+      fileChangeOperation(
+        fileChange({
+          operation: "edit",
+          changes: [
+            { operation: "modified", path: "a.ts" },
+            { operation: "added", path: "b.ts" },
+          ],
+        }),
+      ),
+    ).toBeUndefined();
   });
 });

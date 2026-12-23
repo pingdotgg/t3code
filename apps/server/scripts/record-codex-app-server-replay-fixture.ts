@@ -1,7 +1,10 @@
 import * as NodeOS from "node:os";
 
-import { CODEX_THREAD_CONFIG } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
-import { revertCodexThread } from "../src/provider/CodexThreadRevert.ts";
+import { CODEX_THREAD_CONFIG } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import {
+  revertCodexThread,
+  revertCodexThreadAfterTurn,
+} from "../src/provider/CodexThreadRevert.ts";
 import { buildCodexInitializeParams } from "../src/provider/CodexProvider.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -13,6 +16,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Config from "effect/Config";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -39,37 +44,20 @@ import {
   THREAD_ROLLBACK_AFTER_PROMPT,
   THREAD_ROLLBACK_FIRST_PROMPT,
   THREAD_ROLLBACK_SECOND_PROMPT,
-  THREAD_FORK_NATIVE_CONTINUE_FIRST_PROMPT,
-  THREAD_FORK_NATIVE_CONTINUE_SECOND_PROMPT,
-  THREAD_FORK_NATIVE_CONTINUE_SOURCE_PROMPT,
-  THREAD_FORK_NATIVE_SIBLINGS_FIRST_PROMPT,
-  THREAD_FORK_NATIVE_SIBLINGS_SECOND_PROMPT,
-  THREAD_FORK_NATIVE_SIBLINGS_SOURCE_PROMPT,
-  THREAD_MERGE_BACK_FORK_PROMPT,
-  THREAD_MERGE_BACK_HANDOFF_PROMPT,
-  THREAD_MERGE_BACK_RECALL_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT,
-  THREAD_MERGE_BACK_SOURCE_PROMPT,
   TODO_LIST_PROMPT,
   TOOL_CALL_WRITE_PROMPT,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
   COMMAND_OUTPUT_STREAMING_PROMPT,
   TURN_INTERRUPT_PROMPT,
   WEB_SEARCH_PROMPT,
-} from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+} from "../testkit/fixtures/shared.ts";
 import { codexReplayRecordingOutputRecords } from "./codexReplayRecordingRecords.ts";
 import { makeReplayRecorderDeferredRegistry } from "./replayRecorderDeferredRegistry.ts";
 
 const CODEX_REPLAY_PLAN_MODE_DEVELOPER_INSTRUCTIONS =
   process.env.T3_CODEX_REPLAY_PLAN_DEVELOPER_INSTRUCTIONS ??
   "You are in Plan mode. Prefer request_user_input for clarifying questions. When presenting a complete plan, wrap it in <proposed_plan> and </proposed_plan>.";
-// Match the V2 adapter's initialize, thread and turn frames so recordings replay
-// against it without hand edits.
+// Match adapter frames so recordings replay unchanged.
 const CODEX_CLIENT_CAPABILITIES = {
   experimentalApi: true,
   optOutNotificationMethods: ["turn/diff/updated"],
@@ -103,15 +91,11 @@ const SCENARIO_NAMES = [
   "thread_rollback",
   "thread_rollback_after_restart",
   "thread_rollback_to_stopped_turn",
-  "thread_fork_native_continue",
-  "thread_fork_native_siblings",
-  "thread_merge_back_continue",
-  "thread_merge_back_siblings",
 ] as const;
 
 type ScenarioName = (typeof SCENARIO_NAMES)[number];
 type TurnStartParams = CodexSchema.ClientRequestParamsByMethod["turn/start"] & {
-  readonly collaborationMode?: CodexSchema.V2TurnStartParams__CollaborationMode;
+  readonly collaborationMode?: CodexSchema.V2CollaborationMode;
 };
 type TurnStartInput = TurnStartParams["input"];
 type TurnStartResponse = CodexSchema.ClientRequestResponsesByMethod["turn/start"];
@@ -125,10 +109,7 @@ interface ReplayRun {
   readonly steps: ReadonlyArray<ReplayStep>;
   readonly turnDefaults?: Omit<TurnStartParams, "input" | "threadId">;
   readonly interactionMode?: "plan";
-  /**
-   * Recorder-only `thread/start` config merged over the adapter's. Its keys go in the
-   * transcript header as `recorderThreadConfigKeys`, which replay leaves out of matching.
-   */
+  /** Recorder overrides; replay ignores keys listed in the header's `recorderThreadConfigKeys`. */
   readonly threadConfig?: Readonly<Record<string, boolean | number | string>>;
 }
 
@@ -137,7 +118,6 @@ type ReplayStep =
       readonly type: "turn";
       readonly label: string;
       readonly prompt: string;
-      readonly thread?: string;
       readonly turnOverrides?: Omit<TurnStartParams, "input" | "threadId">;
     }
   | {
@@ -159,17 +139,8 @@ type ReplayStep =
       readonly type: "rollback";
       readonly label: string;
       readonly numTurns: number;
-    }
-  | {
-      readonly type: "fork";
-      readonly label: string;
-      readonly from?: string;
-      readonly as?: string;
     };
-type TurnReplayStep = Exclude<
-  ReplayStep,
-  { readonly type: "rollback" } | { readonly type: "fork" }
->;
+type TurnReplayStep = Exclude<ReplayStep, { readonly type: "rollback" }>;
 
 interface ReplayScenario {
   readonly name: ScenarioName;
@@ -200,10 +171,7 @@ function readArgValues(name: string): ReadonlyArray<string> {
 }
 
 function defaultTranscriptUrl(scenario: ReplayScenario): URL {
-  return new URL(
-    `../src/orchestration-v2/testkit/fixtures/${scenario.name}/codex_transcript.ndjson`,
-    import.meta.url,
-  );
+  return new URL(`../testkit/fixtures/${scenario.name}/codex_transcript.ndjson`, import.meta.url);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -344,7 +312,7 @@ function scenarioModel(scenario: ReplayScenario): string {
   return CODEX_REPLAY_MODEL_OVERRIDE ?? scenario.model ?? CODEX_REPLAY_DEFAULT_MODEL;
 }
 
-function planCollaborationMode(model: string): CodexSchema.V2TurnStartParams__CollaborationMode {
+function planCollaborationMode(model: string): CodexSchema.V2CollaborationMode {
   return {
     mode: "plan",
     settings: {
@@ -415,8 +383,7 @@ function scenarios(): ReadonlyArray<ReplayScenario> {
       fileName: "tool_call_restricted_granular.ndjson",
       description:
         "Write a small fixture file with restricted read access and granular approval flags enabled.",
-      // gpt-6 models write through the shell; gpt-5.6-terra uses apply_patch, which is what
-      // raises the file-change approval this scenario covers.
+      // gpt-5.6-terra uses apply_patch, which raises this approval; gpt-6 uses the shell.
       model: "gpt-5.6-terra",
       runs: [
         {
@@ -906,202 +873,6 @@ function scenarios(): ReadonlyArray<ReplayScenario> {
         },
       ],
     },
-    {
-      name: "thread_fork_native_continue",
-      fileName: "thread_fork_native_continue.ndjson",
-      description:
-        "One source marker turn, a native thread fork, a fork-local marker turn, and a recall turn that requires both contexts.",
-      runs: [
-        {
-          name: "continue-native-fork",
-          description:
-            "Proves the native fork inherits source context and retains its own first turn into a second fork-local turn.",
-          steps: [
-            {
-              type: "turn",
-              label: "source",
-              prompt: THREAD_FORK_NATIVE_CONTINUE_SOURCE_PROMPT,
-            },
-            {
-              type: "fork",
-              label: "fork-source",
-            },
-            {
-              type: "turn",
-              label: "fork-first-delta",
-              prompt: THREAD_FORK_NATIVE_CONTINUE_FIRST_PROMPT,
-            },
-            {
-              type: "turn",
-              label: "fork-second-delta",
-              prompt: THREAD_FORK_NATIVE_CONTINUE_SECOND_PROMPT,
-            },
-          ],
-        },
-      ],
-    },
-    {
-      name: "thread_fork_native_siblings",
-      fileName: "thread_fork_native_siblings.ndjson",
-      description:
-        "One source marker turn and two independent native forks that each recall the source plus only their own fork marker.",
-      // gpt-6-luna often answers the recall turn with an earlier acknowledgement instead of
-      // the markers; gpt-6-sol recalls them.
-      model: "gpt-6-sol",
-      runs: [
-        {
-          name: "native-sibling-forks",
-          description:
-            "Creates two native forks from the same source provider thread and proves their contexts remain isolated.",
-          steps: [
-            {
-              type: "turn",
-              label: "source",
-              prompt: THREAD_FORK_NATIVE_SIBLINGS_SOURCE_PROMPT,
-              thread: "source",
-            },
-            {
-              type: "fork",
-              label: "fork-first",
-              from: "source",
-              as: "first",
-            },
-            {
-              type: "turn",
-              label: "first-recall",
-              prompt: THREAD_FORK_NATIVE_SIBLINGS_FIRST_PROMPT,
-              thread: "first",
-            },
-            {
-              type: "fork",
-              label: "fork-second",
-              from: "source",
-              as: "second",
-            },
-            {
-              type: "turn",
-              label: "second-recall",
-              prompt: THREAD_FORK_NATIVE_SIBLINGS_SECOND_PROMPT,
-              thread: "second",
-            },
-          ],
-        },
-      ],
-    },
-    {
-      name: "thread_merge_back_continue",
-      fileName: "thread_merge_back_continue.ndjson",
-      description:
-        "A source thread consumes one fork-delta handoff and later recalls source and transferred context.",
-      // gpt-6-luna often answers the recall turn with an earlier acknowledgement instead of
-      // the markers; gpt-6-sol recalls them.
-      model: "gpt-6-sol",
-      runs: [
-        {
-          name: "merge-native-fork",
-          description:
-            "Proves a merge-back handoff becomes durable context on the original provider thread.",
-          steps: [
-            {
-              type: "turn",
-              label: "source",
-              prompt: THREAD_MERGE_BACK_SOURCE_PROMPT,
-              thread: "source",
-            },
-            {
-              type: "fork",
-              label: "fork",
-              from: "source",
-              as: "fork",
-            },
-            {
-              type: "turn",
-              label: "fork-delta",
-              prompt: THREAD_MERGE_BACK_FORK_PROMPT,
-              thread: "fork",
-            },
-            {
-              type: "turn",
-              label: "merge-back",
-              prompt: THREAD_MERGE_BACK_HANDOFF_PROMPT,
-              thread: "source",
-            },
-            {
-              type: "turn",
-              label: "source-recall",
-              prompt: THREAD_MERGE_BACK_RECALL_PROMPT,
-              thread: "source",
-            },
-          ],
-        },
-      ],
-    },
-    {
-      name: "thread_merge_back_siblings",
-      fileName: "thread_merge_back_siblings.ndjson",
-      description:
-        "Two sibling fork deltas are merged sequentially into one source provider thread and recalled together.",
-      // gpt-6-luna often answers the recall turn with an earlier acknowledgement instead of
-      // the markers; gpt-6-sol recalls them.
-      model: "gpt-6-sol",
-      runs: [
-        {
-          name: "merge-native-sibling-forks",
-          description:
-            "Proves repeated merge-back handoffs accumulate on the source while native sibling forks remain independent.",
-          steps: [
-            {
-              type: "turn",
-              label: "source",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT,
-              thread: "source",
-            },
-            {
-              type: "fork",
-              label: "fork-first",
-              from: "source",
-              as: "first",
-            },
-            {
-              type: "turn",
-              label: "first-fork-delta",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
-              thread: "first",
-            },
-            {
-              type: "fork",
-              label: "fork-second",
-              from: "source",
-              as: "second",
-            },
-            {
-              type: "turn",
-              label: "second-fork-delta",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
-              thread: "second",
-            },
-            {
-              type: "turn",
-              label: "merge-first",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
-              thread: "source",
-            },
-            {
-              type: "turn",
-              label: "merge-second",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT,
-              thread: "source",
-            },
-            {
-              type: "turn",
-              label: "source-recall",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT,
-              thread: "source",
-            },
-          ],
-        },
-      ],
-    },
   ];
 }
 
@@ -1110,7 +881,7 @@ function recorderThreadConfigMetadata(scenario: ReplayScenario) {
   return keys.length === 0 ? {} : { recorderThreadConfigKeys: keys };
 }
 
-function makeRecorder({
+const makeRecorder = Effect.fn("record-codex-app-server-replay-fixture.makeRecorder")(function* ({
   outPath,
   scenario,
   checkout,
@@ -1118,55 +889,53 @@ function makeRecorder({
   readonly outPath: string;
   readonly scenario: ReplayScenario;
   readonly checkout: string;
-}): Effect.Effect<Recorder, PlatformError.PlatformError, FileSystem.FileSystem> {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    let version = "unknown";
-    const records: Array<Record<string, unknown>> = [];
-    const setVersion = (nextVersion: string) =>
-      Effect.sync(() => {
-        version = nextVersion;
-      });
-    const writeRecord = (record: Record<string, unknown>) =>
-      Effect.sync(() => {
-        records.push(record);
-      });
-    const flush = () => {
-      const outputRecords = codexReplayRecordingOutputRecords(records, {
-        workspace: process.cwd(),
-        machine: {
-          home: NodeOS.homedir(),
-          hostname: NodeOS.hostname(),
-          checkout,
-        },
-      });
-      return fs.writeFileString(
-        outPath,
-        `${[
-          {
-            type: "transcript_start",
-            provider: "codex",
-            protocol: "codex.app-server",
-            version,
-            scenario: scenario.name,
-            metadata: {
-              source: "record-codex-app-server-replay-fixture",
-              fileName: scenario.fileName,
-              description: scenario.description,
-              model: scenarioModel(scenario),
-              ...recorderThreadConfigMetadata(scenario),
-            },
+}): Effect.fn.Return<Recorder, PlatformError.PlatformError, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem;
+  let version = "unknown";
+  const records: Array<Record<string, unknown>> = [];
+  const setVersion = (nextVersion: string) =>
+    Effect.sync(() => {
+      version = nextVersion;
+    });
+  const writeRecord = (record: Record<string, unknown>) =>
+    Effect.sync(() => {
+      records.push(record);
+    });
+  const flush = () => {
+    const outputRecords = codexReplayRecordingOutputRecords(records, {
+      workspace: process.cwd(),
+      machine: {
+        home: NodeOS.homedir(),
+        hostname: NodeOS.hostname(),
+        checkout,
+      },
+    });
+    return fs.writeFileString(
+      outPath,
+      `${[
+        {
+          type: "transcript_start",
+          provider: "codex",
+          protocol: "codex.app-server",
+          version,
+          scenario: scenario.name,
+          metadata: {
+            source: "record-codex-app-server-replay-fixture",
+            fileName: scenario.fileName,
+            description: scenario.description,
+            model: scenarioModel(scenario),
+            ...recorderThreadConfigMetadata(scenario),
           },
-          ...outputRecords,
-        ]
-          .map((record) => JSON.stringify(record))
-          .join("\n")}\n`,
-      );
-    };
+        },
+        ...outputRecords,
+      ]
+        .map((record) => JSON.stringify(record))
+        .join("\n")}\n`,
+    );
+  };
 
-    return { path: outPath, setVersion, writeRecord, flush };
-  });
-}
+  return { path: outPath, setVersion, writeRecord, flush };
+});
 
 function layerCodex({ recorder }: { readonly recorder: Recorder }) {
   const clientRequestMethodById = new Map<string, string>();
@@ -1174,7 +943,7 @@ function layerCodex({ recorder }: { readonly recorder: Recorder }) {
   const clientOptions: CodexClient.CodexAppServerClientOptions = {
     logIncoming: true,
     logOutgoing: true,
-    logger: (event) => {
+    logger: Effect.fn("logger")(function (event) {
       if (event.stage === "raw") {
         return Effect.void;
       }
@@ -1225,14 +994,13 @@ function layerCodex({ recorder }: { readonly recorder: Recorder }) {
         yield* updateVersion;
         yield* recorder.writeRecord(record);
       }).pipe(Effect.ignore);
-    },
+    }),
   };
 
   return Layer.effect(
     CodexClient.CodexAppServerClient,
     Effect.gen(function* () {
-      // The vp node shim marks its children with VP_TOOL_RECURSION, which makes every
-      // `node` the agent runs through a shell fail. Codex must not inherit it.
+      // Inheriting the vp shim's VP_TOOL_RECURSION makes Codex's shell `node` calls fail.
       const { VP_TOOL_RECURSION: _vpToolRecursion, ...environment } =
         yield* HostProcess.Environment;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1348,16 +1116,16 @@ function installReplayHandlers({
   );
 }
 
-function runReplaySession({
-  scenario,
-  run,
-  recorder,
-}: {
-  readonly scenario: ReplayScenario;
-  readonly run: ReplayRun;
-  readonly recorder: Recorder;
-}) {
-  return Effect.gen(function* () {
+const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runReplaySession")(
+  function* ({
+    scenario,
+    run,
+    recorder,
+  }: {
+    readonly scenario: ReplayScenario;
+    readonly run: ReplayRun;
+    readonly recorder: Recorder;
+  }) {
     const startedTurns = yield* makeReplayRecorderDeferredRegistry();
     const completedTurns = yield* makeReplayRecorderDeferredRegistry();
     const startedCommandExecutions = yield* makeReplayRecorderDeferredRegistry();
@@ -1372,7 +1140,7 @@ function runReplaySession({
       approvalGate ? Deferred.await(approvalGate) : Effect.void;
     const model = scenarioModel(scenario);
     const threadRuntimeParams = { cwd: process.cwd(), model, config: CODEX_THREAD_CONFIG };
-    const lastTurnIdByThread = new Map<string, string>();
+    let turnIds: ReadonlyArray<string> = [];
     const runningCommandProcessIds = new Map<string, Map<string, string>>();
 
     const initializeClient = Effect.gen(function* () {
@@ -1397,73 +1165,84 @@ function runReplaySession({
       return client;
     });
 
-    const runTurnStep = (
+    const runTurnStep = Effect.fn("record-codex-app-server-replay-fixture.runTurnStep")(function* (
       client: CodexClient.CodexAppServerClient["Service"],
       threadId: string,
       step: TurnReplayStep,
-    ) =>
-      Effect.gen(function* () {
-        const turnParams: TurnStartParams = {
-          approvalPolicy: "never",
-          sandboxPolicy: { type: "dangerFullAccess" },
-          cwd: process.cwd(),
-          model,
-          summary: "detailed",
-          approvalsReviewer: "user",
-          ...(run.interactionMode === "plan"
-            ? { collaborationMode: planCollaborationMode(model) }
-            : {}),
-          ...run.turnDefaults,
-          ...step.turnOverrides,
-          input: turnInput(step.prompt),
+    ) {
+      const turnParams: TurnStartParams = {
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "dangerFullAccess" },
+        cwd: process.cwd(),
+        model,
+        summary: "detailed",
+        approvalsReviewer: "user",
+        ...(run.interactionMode === "plan"
+          ? { collaborationMode: planCollaborationMode(model) }
+          : {}),
+        ...run.turnDefaults,
+        ...step.turnOverrides,
+        input: turnInput(step.prompt),
+        threadId,
+      };
+
+      if (step.type === "steeredTurn") {
+        approvalGate = yield* Deferred.make<void>();
+      }
+
+      const turn = yield* client.request("turn/start", turnParams);
+      const turnId = getTurnId(turn);
+      const started = yield* getStarted(turnId);
+      yield* getCompletion(turnId);
+
+      if (step.type === "steeredTurn") {
+        yield* Deferred.await(started);
+        yield* client.request("turn/steer", {
+          expectedTurnId: turnId,
+          input: turnInput(step.steer),
           threadId,
-        };
-
-        if (step.type === "steeredTurn") {
-          approvalGate = yield* Deferred.make<void>();
+        });
+        if (approvalGate) {
+          yield* Deferred.succeed(approvalGate, void 0);
+          approvalGate = undefined;
         }
+      }
 
-        const turn = yield* client.request("turn/start", turnParams);
-        const turnId = getTurnId(turn);
-        const started = yield* getStarted(turnId);
-        yield* getCompletion(turnId);
-
-        if (step.type === "steeredTurn") {
-          yield* Deferred.await(started);
-          yield* client.request("turn/steer", {
-            expectedTurnId: turnId,
-            input: turnInput(step.steer),
+      if (step.type === "interruptedTurn") {
+        if (step.interruptAfterCommandExecutionStarted === true) {
+          const commandExecutionStarted = yield* getCommandExecutionStarted(turnId);
+          yield* Deferred.await(commandExecutionStarted);
+        } else {
+          yield* Effect.sleep(`${step.interruptAfterMs ?? 1_500} millis`);
+        }
+        yield* client.request("turn/interrupt", {
+          threadId,
+          turnId,
+        });
+        for (const processId of runningCommandProcessIds.get(turnId)?.values() ?? []) {
+          yield* client.raw.request("thread/backgroundTerminals/terminate", {
             threadId,
+            processId,
           });
-          if (approvalGate) {
-            yield* Deferred.succeed(approvalGate, void 0);
-            approvalGate = undefined;
-          }
         }
+      }
 
-        if (step.type === "interruptedTurn") {
-          if (step.interruptAfterCommandExecutionStarted === true) {
-            const commandExecutionStarted = yield* getCommandExecutionStarted(turnId);
-            yield* Deferred.await(commandExecutionStarted);
-          } else {
-            yield* Effect.sleep(`${step.interruptAfterMs ?? 1_500} millis`);
-          }
-          yield* client.request("turn/interrupt", {
-            threadId,
-            turnId,
-          });
-          for (const processId of runningCommandProcessIds.get(turnId)?.values() ?? []) {
-            yield* client.raw.request("thread/backgroundTerminals/terminate", {
-              threadId,
-              processId,
-            });
-          }
-        }
+      const completed = yield* getCompletion(turnId);
+      yield* Deferred.await(completed);
+      turnIds = [...turnIds, turnId];
+    });
 
-        const completed = yield* getCompletion(turnId);
-        yield* Deferred.await(completed);
-        lastTurnIdByThread.set(threadId, turnId);
-      });
+    const revertTurns = Effect.fn("record-codex-app-server-replay-fixture.revertTurns")(function* (
+      client: CodexClient.CodexAppServerClient["Service"],
+      threadId: string,
+      numTurns: number,
+    ) {
+      const keptTurnId = turnIds.at(-1 - numTurns);
+      yield* keptTurnId === undefined
+        ? revertCodexThread(client, threadId, numTurns)
+        : revertCodexThreadAfterTurn(client, threadId, keptTurnId, numTurns);
+      turnIds = turnIds.slice(0, Math.max(turnIds.length - numTurns, 0));
+    });
 
     if (scenario.name === "provider_thread_resume") {
       const firstStep = run.steps[0];
@@ -1472,9 +1251,7 @@ function runReplaySession({
         !firstStep ||
         !secondStep ||
         firstStep.type === "rollback" ||
-        firstStep.type === "fork" ||
-        secondStep.type === "rollback" ||
-        secondStep.type === "fork"
+        secondStep.type === "rollback"
       ) {
         throw new Error("provider_thread_resume replay recording requires two turn steps.");
       }
@@ -1523,11 +1300,8 @@ function runReplaySession({
         rollback?.type !== "rollback" ||
         after === undefined ||
         first.type === "rollback" ||
-        first.type === "fork" ||
         second.type === "rollback" ||
-        second.type === "fork" ||
-        after.type === "rollback" ||
-        after.type === "fork"
+        after.type === "rollback"
       ) {
         throw new Error(
           "thread_rollback_after_restart replay recording requires turn, turn, rollback, turn.",
@@ -1550,11 +1324,10 @@ function runReplaySession({
       yield* Effect.gen(function* () {
         const client = yield* initializeClient;
         const resumeParams = { threadId, excludeTurns: true, ...threadRuntimeParams };
-        // Like the adapter: the fresh app-server reports the thread notLoaded,
-        // so it is resumed before thread/revert, and the next turn resumes it again.
+        // Fresh app-servers report notLoaded; resume before thread/revert and again on the next turn.
         yield* client.request("thread/read", { threadId, includeTurns: false });
         yield* client.request("thread/resume", resumeParams);
-        yield* revertCodexThread(client, threadId, rollback.numTurns);
+        yield* revertTurns(client, threadId, rollback.numTurns);
         yield* client.request("thread/resume", resumeParams);
         yield* runTurnStep(client, threadId, after);
       }).pipe(Effect.provide(layerCodex({ recorder })));
@@ -1567,42 +1340,15 @@ function runReplaySession({
         ...threadRuntimeParams,
         config: { ...threadRuntimeParams.config, ...run.threadConfig },
       });
-      let activeThreadId = thread.thread.id;
-      const threadIds = new Map<string, string>([["source", thread.thread.id]]);
+      const threadId = thread.thread.id;
 
-      for (const [stepIndex, step] of run.steps.entries()) {
+      for (const step of run.steps) {
         if (step.type === "rollback") {
-          yield* client.request("thread/read", { threadId: activeThreadId, includeTurns: false });
-          yield* revertCodexThread(client, activeThreadId, step.numTurns);
+          yield* client.request("thread/read", { threadId, includeTurns: false });
+          yield* revertTurns(client, threadId, step.numTurns);
           continue;
         }
-        if (step.type === "fork") {
-          const sourceThreadId =
-            step.from === undefined ? activeThreadId : threadIds.get(step.from);
-          if (sourceThreadId === undefined) {
-            throw new Error(`Unknown replay thread alias '${step.from}'.`);
-          }
-          const lastTurnId = lastTurnIdByThread.get(sourceThreadId);
-          const forked = yield* client.request("thread/fork", {
-            threadId: sourceThreadId,
-            ...(lastTurnId === undefined ? {} : { lastTurnId }),
-            ...threadRuntimeParams,
-          });
-          activeThreadId = forked.thread.id;
-          if (step.as !== undefined) {
-            threadIds.set(step.as, forked.thread.id);
-          }
-          continue;
-        }
-
-        const threadAlias = "thread" in step ? step.thread : undefined;
-        const turnThreadId =
-          threadAlias === undefined ? activeThreadId : threadIds.get(threadAlias);
-        if (turnThreadId === undefined) {
-          throw new Error(`Unknown replay thread alias '${threadAlias}'.`);
-        }
-        yield* runTurnStep(client, turnThreadId, step);
-        void stepIndex;
+        yield* runTurnStep(client, threadId, step);
       }
     }).pipe(
       Effect.provide(
@@ -1611,43 +1357,53 @@ function runReplaySession({
         }),
       ),
     );
-  });
-}
+  },
+);
 
-function runScenario({
+const runScenario = Effect.fn("record-codex-app-server-replay-fixture.runScenario")(function* ({
   scenario,
   outPath,
 }: {
   readonly scenario: ReplayScenario;
   readonly outPath: string;
 }) {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const checkout = path.resolve(yield* path.fromFileUrl(new URL("../../..", import.meta.url)));
-    const recorder = yield* makeRecorder({ outPath, scenario, checkout });
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const checkout = path.resolve(yield* path.fromFileUrl(new URL("../../..", import.meta.url)));
+  const recorder = yield* makeRecorder({ outPath, scenario, checkout });
 
-    yield* fs.makeDirectory(path.dirname(outPath), { recursive: true });
-    yield* Console.log(`Writing ${scenario.name} Codex replay events to ${recorder.path}`);
+  yield* fs.makeDirectory(path.dirname(outPath), { recursive: true });
+  yield* Console.log(`Writing ${scenario.name} Codex replay events to ${recorder.path}`);
 
-    yield* Effect.forEach(scenario.runs, (run) => runReplaySession({ scenario, run, recorder }), {
-      concurrency: 1,
-    });
-
-    yield* recorder.writeRecord({
-      type: "runtime_exit",
-      status: "success",
-    });
-    yield* recorder.flush();
+  yield* Effect.forEach(scenario.runs, (run) => runReplaySession({ scenario, run, recorder }), {
+    concurrency: 1,
   });
-}
+
+  yield* recorder.writeRecord({
+    type: "runtime_exit",
+    status: "success",
+  });
+  yield* recorder.flush();
+});
+
+const RecorderEnv = Config.all({
+  T3_CODEX_REPLAY_OUT_DIR: Config.String("T3_CODEX_REPLAY_OUT_DIR").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+  T3_CODEX_REPLAY_OUT: Config.String("T3_CODEX_REPLAY_OUT").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+});
 
 const program = Effect.gen(function* () {
+  const recorderEnv = yield* RecorderEnv;
   const path = yield* Path.Path;
   const requestedScenarios = parseScenarios();
   const allScenarios = scenarios();
-  const outDir = readArgValue("--out-dir") ?? process.env.T3_CODEX_REPLAY_OUT_DIR;
-  const singleOutPath = readArgValue("--out") ?? process.env.T3_CODEX_REPLAY_OUT;
+  const outDir = readArgValue("--out-dir") ?? recorderEnv.T3_CODEX_REPLAY_OUT_DIR;
+  const singleOutPath = readArgValue("--out") ?? recorderEnv.T3_CODEX_REPLAY_OUT;
   const selected = allScenarios.filter((scenario) => requestedScenarios.includes(scenario.name));
 
   if (selected.length === 0) {

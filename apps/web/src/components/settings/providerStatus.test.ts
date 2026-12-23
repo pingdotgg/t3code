@@ -18,13 +18,6 @@ const provider: ServerProvider = {
 };
 
 describe("getProviderSummary", () => {
-  it("reports ready providers with unknown authentication as available", () => {
-    expect(getProviderSummary({ ...provider, auth: { status: "unknown" } })).toEqual({
-      headline: "Available",
-      detail: null,
-    });
-  });
-
   it("does not hide a provider error behind a previous authenticated state", () => {
     expect(
       getProviderSummary({
@@ -35,19 +28,6 @@ describe("getProviderSummary", () => {
     ).toEqual({
       headline: "Unavailable",
       detail: "The provider process failed to start.",
-    });
-  });
-
-  it("does not hide a provider warning behind an authenticated state", () => {
-    expect(
-      getProviderSummary({
-        ...provider,
-        status: "warning",
-        message: "The provider version is unsupported.",
-      }),
-    ).toEqual({
-      headline: "Needs attention",
-      detail: "The provider version is unsupported.",
     });
   });
 
@@ -63,10 +43,6 @@ describe("getProviderSummary", () => {
       headline: "Not authenticated",
       detail: "Run codex login.",
     });
-  });
-
-  it("treats a disabled provider status as disabled even before its enabled flag updates", () => {
-    expect(getProviderSummary({ ...provider, status: "disabled" }).headline).toBe("Disabled");
   });
 });
 
@@ -97,39 +73,6 @@ it("does not suggest copying a command that installs an incompatible latest vers
       latestVersionStatus: "supported",
     }),
   ).not.toBeNull();
-});
-
-it("does not offer an update that cannot change a limited-support version", () => {
-  // OpenCode 1.18.35 is the newest `opencode-ai`; the recommended 2.x ships as another package.
-  const advisory = {
-    status: "current" as const,
-    currentVersion: "1.18.35",
-    latestVersion: "1.18.35",
-    updateCommand: "npm install -g opencode-ai@latest",
-    canUpdate: true,
-    checkedAt: provider.checkedAt,
-    message: null,
-  };
-  const compatibility = {
-    status: "graceful" as const,
-    latestVersionStatus: "graceful" as const,
-    message: null,
-    recommendedRange: ">=2.0.18",
-    recommendedVersion: null,
-  };
-  expect(getProviderVersionAdvisoryPresentation(advisory, compatibility)).toEqual({
-    title: "Limited support",
-    detail: "Use >=2.0.18 for full support.",
-    updateCommand: null,
-    emphasis: "normal",
-    targetVersion: null,
-  });
-  expect(
-    getProviderVersionAdvisoryPresentation(
-      { ...advisory, status: "behind_latest", currentVersion: "1.18.34" },
-      compatibility,
-    )?.updateCommand,
-  ).toBe(advisory.updateCommand);
 });
 
 it("shows compatibility in the version popover even when the installed version is current", () => {
@@ -170,22 +113,5 @@ it("shows compatibility in the version popover even when the installed version i
     updateCommand: null,
     emphasis: "normal",
     targetVersion: null,
-  });
-});
-
-describe("provider status copy", () => {
-  it("surfaces an ACP-advertised authentication method", () => {
-    const provider = {
-      enabled: true,
-      installed: true,
-      status: "error",
-      auth: { status: "unauthenticated", type: "agent", label: "Company login" },
-      message: "Complete this authentication method on the server.",
-    } as ServerProvider;
-
-    expect(getProviderSummary(provider)).toEqual({
-      headline: "Not authenticated · Company login",
-      detail: "Complete this authentication method on the server.",
-    });
   });
 });

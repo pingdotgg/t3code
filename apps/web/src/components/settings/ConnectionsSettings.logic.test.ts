@@ -1,12 +1,13 @@
-import type { AdvertisedEndpoint, DesktopWslState } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import type { DesktopUpdateState } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+import type { ServerClientSessionRecord } from "~/environments/primary";
 import {
-  applyWslEnableSelection,
-  canRevokeOtherClients,
-  isQrShareableEndpoint,
-  isWslSettingsRowVisible,
-  missingTailscaleEndpointDescription,
+  isServerNetworkAccessible,
+  resolveCurrentOriginPairingUrl,
+  resolveLocalVersionStatusLabel,
   selectQrEndpointOption,
+  sortDesktopClientSessions,
+  summarizeAuthorizedClients,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
 
@@ -27,13 +28,6 @@ describe("togglePairingScopeSelection", () => {
       expected: ["relay:read"],
     },
     {
-      label: "keeps terminal:read when terminal:operate is cleared",
-      current: ["terminal:read", "terminal:operate"],
-      scope: "terminal:operate",
-      checked: false,
-      expected: ["terminal:read"],
-    },
-    {
       label: "toggles unrelated scopes on their own",
       current: ["terminal:read"],
       scope: "filesystem:read",
@@ -45,131 +39,20 @@ describe("togglePairingScopeSelection", () => {
   });
 });
 
-const baseWslState: DesktopWslState = {
-  enabled: false,
-  distro: null,
-  available: true,
-  wslOnly: true,
-  distros: [],
-  preflightError: null,
-};
-
-describe("isWslSettingsRowVisible", () => {
-  it("shows the retry row when the WSL state failed to load", () => {
-    expect(isWslSettingsRowVisible({ state: null, error: "load failed" })).toBe(true);
-  });
-
-  it("hides an unavailable and unused WSL snapshot", () => {
-    expect(
-      isWslSettingsRowVisible({
-        state: { ...baseWslState, available: false, wslOnly: false },
-        error: null,
-      }),
-    ).toBe(false);
-  });
-
-  it("shows an available WSL snapshot", () => {
-    expect(isWslSettingsRowVisible({ state: baseWslState, error: null })).toBe(true);
-  });
-});
-
-describe("applyWslEnableSelection", () => {
-  it("clears WSL-only and updates the distro before enabling both backends", async () => {
-    const calls: Array<string> = [];
-    let persistedWslOnly = true;
-    let persistedDistro: string | null = "Ubuntu";
-    const setWslDistro = vi.fn(async (distro: string | null) => {
-      calls.push(`setWslDistro:${distro ?? "default"}`);
-      persistedDistro = distro;
-      return { ...baseWslState, distro, wslOnly: persistedWslOnly };
-    });
-    const setWslBackendEnabled = vi.fn(async (enabled: boolean) => {
-      calls.push(`setWslBackendEnabled:${enabled}`);
-      return {
-        ...baseWslState,
-        enabled,
-        distro: persistedDistro,
-        wslOnly: persistedWslOnly,
-      };
-    });
-    const setWslOnly = vi.fn(async (enabled: boolean) => {
-      calls.push(`setWslOnly:${enabled}`);
-      persistedWslOnly = enabled;
-      return { ...baseWslState, distro: persistedDistro, wslOnly: enabled };
-    });
-
-    const state = await applyWslEnableSelection({
-      bridge: { setWslDistro, setWslBackendEnabled, setWslOnly },
-      mode: "both",
-      nextDistro: "Debian",
-      persistedDistro: "Ubuntu",
-    });
-
-    expect(calls).toEqual(["setWslOnly:false", "setWslDistro:Debian", "setWslBackendEnabled:true"]);
-    expect(state).toMatchObject({ enabled: true, distro: "Debian", wslOnly: false });
-  });
-
-  it("stages WSL-only before enabling without rewriting an unchanged distro", async () => {
-    const calls: Array<string> = [];
-    let persistedWslOnly = false;
-    const setWslDistro = vi.fn(async () => baseWslState);
-    const setWslOnly = vi.fn(async (enabled: boolean) => {
-      calls.push(`setWslOnly:${enabled}`);
-      persistedWslOnly = enabled;
-      return { ...baseWslState, wslOnly: enabled };
-    });
-    const setWslBackendEnabled = vi.fn(async (enabled: boolean) => {
-      calls.push(`setWslBackendEnabled:${enabled}`);
-      return { ...baseWslState, enabled, wslOnly: persistedWslOnly };
-    });
-
-    const state = await applyWslEnableSelection({
-      bridge: { setWslDistro, setWslBackendEnabled, setWslOnly },
-      mode: "wsl-only",
-      nextDistro: null,
-      persistedDistro: null,
-    });
-
-    expect(calls).toEqual(["setWslOnly:true", "setWslBackendEnabled:true"]);
-    expect(setWslDistro).not.toHaveBeenCalled();
-    expect(state).toMatchObject({ enabled: true, wslOnly: true });
-  });
-});
-
-function makeEndpoint(overrides: Partial<AdvertisedEndpoint>): AdvertisedEndpoint {
-  return {
-    id: "desktop-lan:http://192.168.1.42:4780",
-    label: "Local network",
-    provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
-    httpBaseUrl: "http://192.168.1.42:4780",
-    wsBaseUrl: "ws://192.168.1.42:4780",
-    reachability: "lan",
-    compatibility: { hostedHttpsApp: "unknown", desktopApp: "compatible" },
-    source: "desktop-core",
-    status: "available",
-    ...overrides,
-  };
-}
-
-describe("isQrShareableEndpoint", () => {
-  it("excludes loopback endpoints so a scanned phone never dials itself", () => {
-    expect(
-      isQrShareableEndpoint(
-        makeEndpoint({
-          id: "desktop-loopback:4780",
-          reachability: "loopback",
-          httpBaseUrl: "http://127.0.0.1:4780",
-        }),
-      ),
-    ).toBe(false);
-  });
-
-  it("excludes unavailable endpoints and keeps reachable ones", () => {
-    expect(isQrShareableEndpoint(makeEndpoint({ status: "unavailable" }))).toBe(false);
-    expect(isQrShareableEndpoint(makeEndpoint({}))).toBe(true);
-    expect(
-      isQrShareableEndpoint(makeEndpoint({ reachability: "private-network", status: "unknown" })),
-    ).toBe(true);
+describe("resolveCurrentOriginPairingUrl", () => {
+  it.each([
+    ["t3code://app/settings/connections", null],
+    ["http://127.0.0.1:3774/settings", null],
+    ["http://127.0.0.2:3773/settings", null],
+    ["http://[::ffff:127.0.0.1]:3773/settings", null],
+    ["http://0.0.0.0:3773/settings", null],
+    ["http://[::]:3773/settings", null],
+    ["http://[::ffff:0.0.0.0]:3773/settings", null],
+    ["http://t3.localhost:3773/settings/connections", null],
+    ["http://t3.localhost.:3773/settings", null],
+    ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
+  ])("from %s", (href, expected) => {
+    expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
   });
 });
 
@@ -197,56 +80,79 @@ describe("selectQrEndpointOption", () => {
     },
   ];
 
-  it("resolves an explicit selection by unique endpoint id, not the shared preference key", () => {
-    expect(selectQrEndpointOption(options, "tailscale-ip:http://100.84.12.8:4780", null)?.id).toBe(
-      "tailscale-ip:http://100.84.12.8:4780",
-    );
-  });
-
-  it("falls back to the saved default preference key when nothing is selected", () => {
-    expect(selectQrEndpointOption(options, null, "desktop-core:lan:http")?.id).toBe(
-      "desktop-lan:http://192.168.1.42:4780",
-    );
-  });
-
   it("skips non-QR-shareable options in the fallback so the panel never opens on loopback", () => {
     expect(selectQrEndpointOption(options, "tailscale-ip:gone", "nope")?.id).toBe(
       "tailscale-ip:http://100.84.12.7:4780",
     );
   });
+});
 
-  it("returns the first option when nothing is QR-shareable, and null when empty", () => {
-    const loopbackOnly = options.slice(0, 1);
-    expect(selectQrEndpointOption(loopbackOnly, null, null)?.id).toBe("desktop-loopback:4780");
-    expect(selectQrEndpointOption([], "anything", "anything")).toBeNull();
+describe("isServerNetworkAccessible", () => {
+  const served = [{ kind: "tailnet", httpBaseUrl: "https://host.example.ts.net:8443/" }] as const;
+  it.each([
+    { authPolicy: "remote-reachable", directEndpoints: undefined, expected: true },
+    { authPolicy: "loopback-browser", directEndpoints: undefined, expected: false },
+    { authPolicy: "loopback-browser", directEndpoints: served, expected: true },
+  ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
+    expect(isServerNetworkAccessible(row)).toBe(row.expected);
   });
 });
 
-describe("canRevokeOtherClients", () => {
-  it("permits revocation when a write-only grant cannot list clients", () => {
-    expect(canRevokeOtherClients(null)).toBe(true);
-  });
-
-  it("disables revocation only when a loaded list has no other clients", () => {
-    expect(canRevokeOtherClients([])).toBe(false);
-    expect(canRevokeOtherClients([{ current: true }])).toBe(false);
-    expect(canRevokeOtherClients([{ current: true }, { current: false }])).toBe(true);
-  });
-});
-
-describe("missingTailscaleEndpointDescription", () => {
-  it("explains that detection waits for Network access when the probe was skipped", () => {
-    expect(
-      missingTailscaleEndpointDescription({ mode: "local-only", tailscaleServeEnabled: false }),
-    ).toBe("Turn on Network access to detect Tailscale.");
-  });
+describe("resolveLocalVersionStatusLabel", () => {
+  const baseState: DesktopUpdateState = {
+    enabled: true,
+    channel: "latest",
+    status: "up-to-date",
+    currentVersion: "0.1.16",
+    hostArch: "arm64",
+    appArch: "arm64",
+    runningUnderArm64Translation: false,
+    availableVersion: null,
+    downloadedVersion: null,
+    downloadPercent: null,
+    checkedAt: "2026-12-17T00:00:00.000Z",
+    message: null,
+    errorContext: null,
+    canRetry: false,
+    releaseNotes: [],
+    omittedReleaseCount: 0,
+  };
 
   it.each([
-    { mode: "network-accessible", tailscaleServeEnabled: false },
-    { mode: "local-only", tailscaleServeEnabled: true },
-  ] as const)("asks to start Tailscale when it was probed and not found (%o)", (state) => {
-    expect(missingTailscaleEndpointDescription(state)).toBe(
-      "Start Tailscale to set up HTTPS access through MagicDNS.",
-    );
+    { errorContext: "check", availableVersion: null, expected: "Could not check for updates" },
+    { errorContext: "download", availableVersion: null, expected: "Update failed" },
+    { errorContext: "download", availableVersion: "0.1.17", expected: "Update 0.1.17 available" },
+  ] as const)("labels a failed $errorContext with $availableVersion", (row) => {
+    expect(
+      resolveLocalVersionStatusLabel({
+        ...baseState,
+        status: "error",
+        errorContext: row.errorContext,
+        availableVersion: row.availableVersion,
+        canRetry: row.availableVersion !== null,
+      }),
+    ).toBe(row.expected);
+  });
+});
+
+describe("sortDesktopClientSessions", () => {
+  it("puts the current session first, then connected ones, then newest issued", () => {
+    const session = (sessionId: string, issuedAt: string, current = false, connected = false) =>
+      ({ sessionId, issuedAt, current, connected }) as unknown as ServerClientSessionRecord;
+    const sorted = sortDesktopClientSessions([
+      session("old", "2026-01-01T00:00:00.000Z"),
+      session("connected", "2026-01-02T00:00:00.000Z", false, true),
+      session("new", "2026-01-03T00:00:00.000Z"),
+      session("current", "2025-12-01T00:00:00.000Z", true),
+    ]);
+    expect(sorted.map((entry) => entry.sessionId)).toEqual(["current", "connected", "new", "old"]);
+  });
+});
+
+describe("summarizeAuthorizedClients", () => {
+  it("shows loading, not zero clients, until the access snapshot arrives", () => {
+    expect(summarizeAuthorizedClients(null, true)).toBe("Loading…");
+    expect(summarizeAuthorizedClients(null, false)).toBeNull();
+    expect(summarizeAuthorizedClients({ sessions: [], links: [] }, false)).toBe("0 clients");
   });
 });

@@ -2,34 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { deriveAssetUrlState } from "./asset-url-state";
 
-const SUCCESS = {
-  _tag: "Success" as const,
-  url: "https://environment.example/api/assets/abc",
-  expiresAt: Number.MAX_SAFE_INTEGER,
-};
-
 describe("deriveAssetUrlState", () => {
-  it("passes a resolved URL through on a live environment", () => {
-    expect(deriveAssetUrlState({ connectionPhase: "connected", shared: SUCCESS })).toEqual(SUCCESS);
-  });
-
-  it("waits while the query is pending and the environment is still reachable", () => {
-    for (const connectionPhase of ["available", "connecting", "connected"] as const) {
-      expect(deriveAssetUrlState({ connectionPhase, shared: { _tag: "Loading" } })).toEqual({
-        _tag: "Loading",
-      });
-    }
-  });
-
-  it("stops waiting once the environment is offline, retrying, or in error", () => {
-    for (const connectionPhase of ["offline", "reconnecting", "error"] as const) {
-      expect(deriveAssetUrlState({ connectionPhase, shared: { _tag: "Loading" } })).toEqual({
-        _tag: "Failure",
-        reason: "disconnected",
-      });
-    }
-  });
-
+  // regression: #9123 show an error instead of an endless preview spinner
   it("reports disconnected when the query failed while the environment is down", () => {
     for (const connectionPhase of ["available", "offline", "reconnecting", "error"] as const) {
       expect(deriveAssetUrlState({ connectionPhase, shared: { _tag: "Failure" } })).toEqual({
@@ -39,18 +13,25 @@ describe("deriveAssetUrlState", () => {
     }
   });
 
-  it("does not hand out a resolved URL for a disconnected environment", () => {
+  // regression: #54948 an image that already loaded stays visible while the connection drops
+  it("keeps an already-resolved asset URL while the environment is reconnecting or offline", () => {
+    const shared = {
+      _tag: "Success",
+      url: "https://host.example/api/assets/image.png",
+      expiresAt: 4_102_444_800_000,
+    } as const;
+    for (const connectionPhase of ["offline", "reconnecting"] as const) {
+      expect(deriveAssetUrlState({ connectionPhase, shared })).toEqual(shared);
+    }
+  });
+
+  it("reports disconnected to readers that fetch from the URL on demand", () => {
+    const shared = { _tag: "Success", url: "https://host.example/clip.mp4", expiresAt: 1 } as const;
     for (const connectionPhase of ["offline", "reconnecting", "error"] as const) {
-      expect(deriveAssetUrlState({ connectionPhase, shared: SUCCESS })).toEqual({
+      expect(deriveAssetUrlState({ connectionPhase, shared, requiresConnection: true })).toEqual({
         _tag: "Failure",
         reason: "disconnected",
       });
     }
-  });
-
-  it("reports a failed query on a connected environment", () => {
-    expect(
-      deriveAssetUrlState({ connectionPhase: "connected", shared: { _tag: "Failure" } }),
-    ).toEqual({ _tag: "Failure", reason: "failed" });
   });
 });

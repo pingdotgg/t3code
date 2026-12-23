@@ -54,7 +54,7 @@ function canSignalCategory(category: ResourceTelemetryProcessCategory): boolean 
   );
 }
 
-/** @public Service construction is part of the canonical Effect module API. */
+/** @public */
 export const make = Effect.fn("makeProcessDiagnostics")(function* () {
   const telemetry = yield* ResourceTelemetry.ResourceTelemetry;
   const refreshedTelemetry = telemetry.refresh.pipe(Effect.catch(() => telemetry.latest));
@@ -72,6 +72,7 @@ export const make = Effect.fn("makeProcessDiagnostics")(function* () {
           rssBytes: entry.residentBytes,
           elapsed: formatElapsed(entry.runTimeMs),
           command: entry.command || entry.name || "unknown",
+          name: entry.command || entry.name || "unknown",
           depth: Math.max(0, entry.depth - 1),
           childPids: entry.childPids,
         }));

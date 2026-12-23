@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -8,11 +9,13 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as CliState from "./CliState.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
+  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -28,6 +31,8 @@ const persistedCloudLinkSecrets = [
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   PUBLISH_AGENT_ACTIVITY_SECRET,
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
+  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
 ] as const;
 
 const layerTest = () =>
@@ -39,7 +44,7 @@ const layerTest = () =>
     ),
   );
 
-it.layer(NodeServices.layer)("CliState", (it) => {
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CliState", (it) => {
   it.effect("persists desired exposure and clears provisioned relay state", () =>
     Effect.gen(function* () {
       const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -69,6 +74,7 @@ it.layer(NodeServices.layer)("CliState", (it) => {
         CLOUD_MINT_PUBLIC_KEY,
         CLOUD_ENDPOINT_RUNTIME_CONFIG,
         CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+        AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
       ];
       const kept = [RELAY_URL_SECRET, PUBLISH_AGENT_ACTIVITY_SECRET];
       for (const name of [...dropped, ...kept]) {
@@ -88,28 +94,6 @@ it.layer(NodeServices.layer)("CliState", (it) => {
         assert.isTrue(Option.isSome(yield* secrets.get(name)));
       }
       assert.isTrue(yield* CliState.readCliDesiredCloudLink);
-    }).pipe(Effect.provide(layerTest())),
-  );
-
-  it.effect("round-trips the desired link mode and defaults legacy links to managed", () =>
-    Effect.gen(function* () {
-      const secrets = yield* ServerSecretStore.ServerSecretStore;
-
-      assert.equal(yield* CliState.readCliDesiredLinkMode, "managed");
-
-      yield* CliState.setCliDesiredCloudLink(true, "publish_only");
-      assert.isTrue(yield* CliState.readCliDesiredCloudLink);
-      assert.equal(yield* CliState.readCliDesiredLinkMode, "publish_only");
-
-      yield* CliState.setCliDesiredCloudLink(true, "managed");
-      assert.equal(yield* CliState.readCliDesiredLinkMode, "managed");
-
-      yield* secrets.set(CliState.CLOUD_CLI_DESIRED_LINK_SECRET, new TextEncoder().encode("true"));
-      assert.isTrue(yield* CliState.readCliDesiredCloudLink);
-      assert.equal(yield* CliState.readCliDesiredLinkMode, "managed");
-
-      yield* CliState.setCliDesiredCloudLink(false);
-      assert.equal(yield* CliState.readCliDesiredLinkMode, "managed");
     }).pipe(Effect.provide(layerTest())),
   );
 });

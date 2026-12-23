@@ -10,20 +10,21 @@ import {
   authScopeResponse,
   AuthSessionState,
   sessionGrantsScope,
-  sessionHasLegacyPermissions,
 } from "./auth.ts";
+import { EnvironmentAuthInvalidError } from "./environmentHttp.ts";
 
 describe("authorization grants", () => {
   it("decodes legacy review credentials without offering them in new grants", () => {
-    expect(Schema.decodeUnknownSync(AuthEnvironmentScopes)(["review:write"])).toEqual([
-      "review:write",
-    ]);
-    expect(() => Schema.decodeUnknownSync(AuthGrantScopes)(["review:write"])).toThrow();
+    const decodeAuthEnvironmentScopes = Schema.decodeSync(AuthEnvironmentScopes);
+
+    expect(decodeAuthEnvironmentScopes(["review:write"])).toEqual(["review:write"]);
+    const decodeAuthGrantScopes = Schema.decodeUnknownSync(AuthGrantScopes);
+
+    expect(() => decodeAuthGrantScopes(["review:write"])).toThrow();
     expect(AuthStandardClientScopes).not.toContain("review:write");
   });
 
-  // Frozen vocabulary from the client before granular scopes shipped. Do not
-  // derive it from the current enum: that would hide compatibility regressions.
+  // Keep the pre-granular vocabulary frozen to expose compatibility regressions.
   const oldScopes = Schema.Array(
     Schema.Literals([
       "orchestration:read",
@@ -56,7 +57,9 @@ describe("authorization grants", () => {
   });
 
   it("ignores unknown response permissions without falling back to broader scopes", () => {
-    const session = Schema.decodeUnknownSync(AuthSessionState)({
+    const decodeAuthSessionState = Schema.decodeUnknownSync(AuthSessionState);
+
+    const session = decodeAuthSessionState({
       authenticated: true,
       auth: {
         policy: "loopback-browser",
@@ -127,30 +130,38 @@ describe("authorization grants", () => {
   ] as const)("sessionGrantsScope accepts $label", ({ session, scope, expected }) => {
     expect(sessionGrantsScope(session, scope)).toBe(expected);
   });
-});
 
-describe("legacy permission notice", () => {
-  it.each(["orchestration:read", "orchestration:operate", "terminal:operate"] as const)(
-    "recognizes an old %s grant on an upgraded server",
-    (scope) =>
-      expect(sessionHasLegacyPermissions({ authenticated: true, permissions: [scope] })).toBe(true),
-  );
-  it("waits for a new server and an authenticated session", () => {
+  it("keeps auth invalid credential failure reasons forward- and backward-compatible", () => {
+    const codec = Schema.toCodecJson(EnvironmentAuthInvalidError);
+    const expired = new EnvironmentAuthInvalidError({
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      credentialFailureReason: "session_expired",
+      traceId: "trace-1",
+    });
+    const encoded = Schema.encodeSync(codec)(expired);
+    expect(encoded).toMatchObject({
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      credentialFailureReason: "session_expired",
+    });
+    expect(Schema.decodeSync(codec)(encoded).credentialFailureReason).toBe("session_expired");
     expect(
-      sessionHasLegacyPermissions({ authenticated: true, scopes: ["orchestration:operate"] }),
-    ).toBe(false);
+      Schema.decodeSync(codec)({
+        _tag: "EnvironmentAuthInvalidError",
+        code: "auth_invalid",
+        reason: "invalid_credential",
+        traceId: "trace-old",
+      }).credentialFailureReason,
+    ).toBeUndefined();
     expect(
-      sessionHasLegacyPermissions({ authenticated: false, permissions: ["orchestration:operate"] }),
-    ).toBe(false);
-  });
-  it("skips new grants and old grants that lost no implied permissions", () => {
-    for (const permissions of [
-      AuthStandardClientScopes,
-      ["orchestration:read", "filesystem:read"] as const,
-      ["access:read"] as const,
-      [],
-    ]) {
-      expect(sessionHasLegacyPermissions({ authenticated: true, permissions })).toBe(false);
-    }
+      Schema.decodeSync(codec)({
+        _tag: "EnvironmentAuthInvalidError",
+        code: "auth_invalid",
+        reason: "invalid_credential",
+        credentialFailureReason: "future_reason",
+        traceId: "trace-future",
+      }).credentialFailureReason,
+    ).toBeUndefined();
   });
 });

@@ -1,10 +1,11 @@
 import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { createPortal } from "react-dom";
+import { describe, expect, it, vi } from "vite-plus/test";
 
+import { act, render as renderUi } from "../../../test/render";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
 import type { RemoteOpenState } from "../../remoteOpen";
 
 const state = vi.hoisted(() => ({
@@ -39,10 +40,21 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomCommand: (() => state.run) as never,
 }));
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironment: (() => ({ label: "Test host" })) as never,
-}));
+vi.mock(import("../../connection/catalog"), async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await importOriginal();
+  const catalogValueAtom = Atom.make({
+    isReady: true,
+    entries: new Map([[EnvironmentId.make("selected"), { target: { label: "Test host" } }]]),
+  });
+  return {
+    ...actual,
+    environmentCatalog: {
+      ...actual.environmentCatalog,
+      catalogValueAtom: catalogValueAtom as never,
+    },
+  };
+});
 vi.mock(import("../../editorPreferences"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -66,14 +78,17 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
 }));
 
 import { OpenInPicker } from "./OpenInPicker";
+import type { FileManagerAction } from "./OpenInPicker.logic";
+import {
+  registerOpenFavoriteEditorCommand,
+  useOpenFavoriteEditorShortcut,
+} from "./OpenInPickerShortcut";
 
 const primary = EnvironmentId.make("primary");
 const selected = EnvironmentId.make("selected");
 const editors: readonly EditorId[] = ["vscode"];
-let root: Root;
-let container: HTMLDivElement;
 
-beforeEach(() => {
+async function setup() {
   state.allowed.clear();
   state.remote = { mode: "local-exec" };
   state.clientEditors = editors;
@@ -83,172 +98,246 @@ beforeEach(() => {
   state.markHintSeen.mockReset();
   state.listeners.clear();
   window.localStorage.clear();
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
 
-afterEach(async () => {
-  await act(async () => root.unmount());
-  document.body.replaceChildren();
-  window.localStorage.clear();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
-async function renderPicker(
-  availableEditors: readonly EditorId[] = editors,
-  panel = false,
-  { openInCwd = "/work/project", revealFileManager = false } = {},
-) {
-  await act(async () => {
-    for (const listener of state.listeners) listener();
-    const node = (
-      <OpenInPicker
-        environmentId={selected}
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
-        availableEditors={availableEditors}
-        openInCwd={openInCwd}
-        revealFileManager={revealFileManager}
-        displayMode={panel ? "panel" : "toolbar"}
-        compact={!panel}
-      />
-    );
-    root.render(node);
-  });
-}
-
-function byLabel(label: string) {
-  const element = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
-  expect(element, label).not.toBeNull();
-  return element!;
-}
-
-const primaryButton = () => byLabel("Open file in preferred editor");
-const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-
-async function click(element: HTMLElement) {
-  await act(async () => element.click());
-}
-
-async function pressOpenFavorite() {
-  const event = new KeyboardEvent("keydown", {
-    key: "o",
-    ctrlKey: true,
-    bubbles: true,
-    cancelable: true,
-  });
-  await act(async () => window.dispatchEvent(event));
-  return event;
-}
-
-it.each(["local-exec", "remote-links"] as const)(
-  "selects the preferred editor without launching a %s workspace",
-  async (mode) => {
-    state.allowed.add(selected);
-    state.clientEditors = ["cursor", "vscode"];
-    state.remote =
-      mode === "local-exec" ? { mode } : { mode, host: { kind: "ssh-alias", host: "test-host" } };
-    await renderPicker(["cursor", "vscode"], true);
-    byLabel("Open in Cursor");
-    await click(byLabel("Choose editor"));
-    await click(menuItems().find((item) => item.textContent?.includes("VS Code"))!);
-    expect(window.localStorage.getItem("t3code:last-editor")).toBe('"vscode"');
-    const openButton = byLabel("Open in VS Code");
-    expect(state.run).not.toHaveBeenCalled();
-    expect(state.openUrl).not.toHaveBeenCalled();
-
-    await click(openButton);
-    if (mode === "local-exec") {
-      expect(state.run).toHaveBeenCalledExactlyOnceWith({
-        environmentId: selected,
-        input: { cwd: "/work/project", editor: "vscode" },
-      });
-    } else {
-      expect(state.openUrl).toHaveBeenCalledExactlyOnceWith(
-        "vscode://vscode-remote/ssh-remote+test-host/work/project",
+  await using stack = new AsyncDisposableStack();
+  const _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
+  stack.use(_platform);
+  const _storage = { [Symbol.dispose]: () => window.localStorage.clear() };
+  stack.use(_storage);
+  // The app registers this command at startup (appInit).
+  const _openFavorite = { [Symbol.dispose]: registerOpenFavoriteEditorCommand() };
+  stack.use(_openFavorite);
+  const screen = stack.use(await renderUi(null));
+  async function renderPicker(
+    availableEditors: readonly EditorId[] = editors,
+    panel = false,
+    { openInCwd = "/work/project", fileManagerAction = "open" as FileManagerAction } = {},
+  ) {
+    await act(async () => {
+      for (const listener of state.listeners) listener();
+      const node = (
+        <OpenInPicker
+          environmentId={selected}
+          openFavoriteEditorShortcutLabel={null}
+          availableEditors={availableEditors}
+          openInCwd={openInCwd}
+          fileManagerAction={fileManagerAction}
+          displayMode={panel ? "panel" : "toolbar"}
+          compact={!panel}
+        />
       );
-    }
-  },
-);
+      await screen.rerender(node);
+    });
+  }
+
+  function byLabel(label: string) {
+    const element = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    expect(element, label).not.toBeNull();
+    return element!;
+  }
+
+  const primaryButton = () => byLabel("Open file in preferred editor");
+  const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+
+  async function click(element: HTMLElement) {
+    await act(async () => element.click());
+  }
+
+  async function pressOpenFavorite(mac = false) {
+    const event = new KeyboardEvent("keydown", {
+      key: "o",
+      ctrlKey: !mac,
+      metaKey: mac,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => document.body.dispatchEvent(event));
+    return event;
+  }
+
+  function FavoriteEditorFallback({ openInCwd = "/work/project" }: { openInCwd?: string }) {
+    useOpenFavoriteEditorShortcut({
+      enabled: true,
+      environmentId: selected,
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+      availableEditors: editors,
+      openInCwd,
+    });
+    return null;
+  }
+
+  const environment = stack.move();
+  return {
+    screen,
+    renderPicker,
+    byLabel,
+    primaryButton,
+    menuItems,
+    click,
+    pressOpenFavorite,
+    FavoriteEditorFallback,
+    [Symbol.asyncDispose]: () => environment.disposeAsync(),
+  };
+}
 
 describe("host editor access", () => {
   it("uses the selected grant for both the button and a retained shortcut", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, primaryButton, click, pressOpenFavorite } = fixture;
     state.allowed.add(selected);
     await renderPicker();
-    // Revoke without rerendering: the mounted button and shortcut must re-check the grant.
+    // Revoke without rerendering to exercise execution-time grant checks.
     state.allowed.delete(selected);
     state.allowed.add(primary);
     await click(primaryButton());
-    const event = await pressOpenFavorite();
+    // The shortcut is consumed and opens nothing once the grant is gone.
+    expect((await pressOpenFavorite()).defaultPrevented).toBe(true);
     expect(state.run).not.toHaveBeenCalled();
     expect(state.setPreferred).not.toHaveBeenCalled();
-    expect(event.defaultPrevented).toBe(false);
 
     await renderPicker();
     expect(primaryButton().disabled).toBe(true);
     expect(byLabel("Choose editor").disabled).toBe(true);
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
   });
+});
 
-  it("closes an open picker on revocation and launches only after a fresh grant", async () => {
+describe("previewed file targets", () => {
+  it("opens a file whose name ends in a number as an exact path", async () => {
+    await using fixture = await setup();
+    const {
+      screen,
+      renderPicker,
+      primaryButton,
+      click,
+      pressOpenFavorite,
+      FavoriteEditorFallback,
+    } = fixture;
     state.allowed.add(selected);
-    await renderPicker();
-    await click(byLabel("Choose editor"));
-    expect(menuItems().length).toBeGreaterThan(0);
-    state.allowed.delete(selected);
-    await renderPicker();
-    // The menu unmounts after its exit animation, so wait for it rather than asserting at once.
-    await vi.waitFor(() => expect(menuItems()).toHaveLength(0));
-    state.allowed.add(selected);
-    await renderPicker();
-    expect(menuItems()).toHaveLength(0);
-    await click(primaryButton());
-    expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    const exact = {
       environmentId: selected,
-      input: { cwd: "/work/project", editor: "vscode" },
-    });
-  });
-});
+      input: { cwd: "/work/report.txt:12", editor: "vscode", position: {} },
+    };
 
-it("reveals a file in the file manager instead of opening it", async () => {
-  state.allowed.add(selected);
-  await renderPicker(["file-manager"], false, {
-    openInCwd: "/work/project/README.md",
-    revealFileManager: true,
-  });
-  await click(primaryButton());
-  expect(state.run).toHaveBeenCalledExactlyOnceWith({
-    environmentId: selected,
-    input: { cwd: "/work/project/README.md", editor: "file-manager", reveal: true },
-  });
-});
-
-describe("client editor links", () => {
-  it("opens an SSH editor URL without host operate permission", async () => {
-    state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "test-host" } };
-    await renderPicker();
-    expect(primaryButton().disabled).toBe(false);
+    await renderPicker(editors, false, { openInCwd: "/work/report.txt:12" });
     await click(primaryButton());
-    expect(state.openUrl).toHaveBeenCalledExactlyOnceWith(
-      "vscode://vscode-remote/ssh-remote+test-host/work/project",
-    );
-    expect(state.run).not.toHaveBeenCalled();
-    expect(state.markHintSeen).toHaveBeenCalledOnce();
-    expect(state.setPreferred).toHaveBeenCalledExactlyOnceWith("vscode");
-  });
+    expect(state.run).toHaveBeenLastCalledWith(exact);
 
-  it("does not change preferences when the client rejects the SSH URL", async () => {
-    state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "test-host" } };
-    state.openUrl.mockResolvedValue(false);
-    await renderPicker();
-    const event = await pressOpenFavorite();
-    expect(state.openUrl).toHaveBeenCalledOnce();
-    expect(event.defaultPrevented).toBe(true);
-    expect(state.run).not.toHaveBeenCalled();
-    expect(state.setPreferred).not.toHaveBeenCalled();
-    expect(state.markHintSeen).not.toHaveBeenCalled();
+    state.run.mockClear();
+    await act(async () =>
+      screen.rerender(<FavoriteEditorFallback openInCwd="/work/report.txt:12" />),
+    );
+    await pressOpenFavorite();
+    expect(state.run).toHaveBeenLastCalledWith(exact);
+  });
+});
+
+describe("no detected editor", () => {
+  it("keeps an icon on the compact open button", async () => {
+    await using fixture = await setup();
+    const { renderPicker, primaryButton } = fixture;
+    state.allowed.add(selected);
+    state.clientEditors = [];
+
+    await renderPicker([]);
+    expect(primaryButton().querySelector("svg")).not.toBeNull();
+  });
+});
+
+describe("thread pop-out windows", () => {
+  it("opens the pop-out previewed file in capture phase without touching the main window", async () => {
+    const popoutWindow = window.open("about:blank", "", "popup");
+    expect(popoutWindow).not.toBeNull();
+    using _closePopout = { [Symbol.dispose]: () => popoutWindow!.close() };
+    await using fixture = await setup();
+    const { screen, pressOpenFavorite, FavoriteEditorFallback } = fixture;
+    state.allowed.add(selected);
+    const popoutDocument = popoutWindow!.document;
+    // Matches threadPopoutStore's makeNodesWithThisDocument shim for portaled pop-out content.
+    Object.defineProperties(popoutDocument, {
+      createElement: { value: document.createElement.bind(document) },
+      createElementNS: { value: document.createElementNS.bind(document) },
+      createTextNode: { value: document.createTextNode.bind(document) },
+      createComment: { value: document.createComment.bind(document) },
+      createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
+    });
+    const popoutHost = document.createElement("div");
+    popoutDocument.body.appendChild(popoutHost);
+    const terminalLike = document.createElement("div");
+    terminalLike.tabIndex = 0;
+    terminalLike.addEventListener("keydown", (event) => event.stopPropagation());
+    popoutDocument.body.appendChild(terminalLike);
+
+    using _popoutCommand = {
+      [Symbol.dispose]: registerOpenFavoriteEditorCommand(popoutWindow!),
+    };
+    await act(async () => {
+      for (const listener of state.listeners) listener();
+      await screen.rerender(
+        <>
+          <OpenInPicker
+            environmentId={selected}
+            openFavoriteEditorShortcutLabel={null}
+            availableEditors={editors}
+            openInCwd="/work/main-project"
+            displayMode="toolbar"
+            compact
+          />
+          {createPortal(
+            <OwnerWindowContext value={popoutWindow!}>
+              <OpenInPicker
+                environmentId={selected}
+                openFavoriteEditorShortcutLabel={null}
+                availableEditors={editors}
+                openInCwd="/work/popout-file.ts"
+                openInCwdIsFile
+                displayMode="toolbar"
+                compact
+              />
+              <FavoriteEditorFallback openInCwd="/work/popout-workspace" />
+            </OwnerWindowContext>,
+            popoutHost,
+          )}
+        </>,
+      );
+    });
+
+    const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+    const pressInPopout = async (target: EventTarget) => {
+      const event = new PopoutKeyboardEvent("keydown", {
+        key: "o",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => target.dispatchEvent(event));
+      return event;
+    };
+
+    const bodyEvent = await pressInPopout(popoutDocument.body);
+    expect(bodyEvent.defaultPrevented).toBe(true);
+    expect(state.run).toHaveBeenCalledTimes(1);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/popout-file.ts", editor: "vscode", position: {} },
+    });
+
+    state.run.mockClear();
+    const terminalEvent = await pressInPopout(terminalLike);
+    expect(terminalEvent.defaultPrevented).toBe(true);
+    expect(state.run).toHaveBeenCalledTimes(1);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/popout-file.ts", editor: "vscode", position: {} },
+    });
+
+    state.run.mockClear();
+    const mainEvent = await pressOpenFavorite();
+    expect(mainEvent.defaultPrevented).toBe(true);
+    expect(state.run).toHaveBeenCalledTimes(1);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/main-project", editor: "vscode", position: {} },
+    });
   });
 });

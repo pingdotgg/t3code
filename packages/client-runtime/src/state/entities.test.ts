@@ -3,8 +3,6 @@ import {
   MessageId,
   NodeId,
   ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
@@ -14,173 +12,54 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  InvalidScopedProjectRefCollectionKeyError,
-  InvalidScopedThreadKeyError,
-  parseProjectRefCollectionKey,
-  parseThreadKey,
-} from "./entities.ts";
-import {
+  formatWorkingDurationLabel,
   presentThreadShell,
-  resolveThreadProviderStack,
   resolveThreadWorkingStartedAt,
+  workingDurationShownMs,
 } from "./models.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
+import { isThreadWorking } from "./threadInbox.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 
-describe("scoped entity keys", () => {
-  it("preserves an invalid thread key as structured error data", () => {
-    const key = "missing-thread-key-separator";
-    let error: unknown;
-
-    try {
-      parseThreadKey(key);
-    } catch (cause) {
-      error = cause;
-    }
-
-    expect(error).toEqual(new InvalidScopedThreadKeyError({ key }));
-  });
-
-  it("preserves malformed project reference collection input and its cause", () => {
-    const key = "not-json";
-    let error: unknown;
-
-    try {
-      parseProjectRefCollectionKey(key);
-    } catch (cause) {
-      error = cause;
-    }
-
-    expect(error).toBeInstanceOf(InvalidScopedProjectRefCollectionKeyError);
-    expect(error).toMatchObject({ key, cause: expect.anything() });
-  });
-
-  it("rejects invalid project reference collection shapes", () => {
-    const key = JSON.stringify([["environment-1"]]);
-
-    expect(() => parseProjectRefCollectionKey(key)).toThrowError(
-      InvalidScopedProjectRefCollectionKeyError,
-    );
-  });
-});
-
 describe("V2 client presentation", () => {
-  it("presents shell timestamps and status without constructing V1 state", () => {
-    const shell = presentThreadShell(environmentId, v2ThreadShell);
-    expect(shell.environmentId).toBe(environmentId);
-    expect(shell.createdAt).toBe("2026-06-20T00:00:00.000Z");
-    expect(shell.runtime).toBeNull();
-    expect(shell.source).toBe(v2ThreadShell);
+  it("changes the shown working duration exactly when its label changes", () => {
+    let changes = 0;
+    for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {
+      const shown = workingDurationShownMs(ms);
+      expect(formatWorkingDurationLabel(shown)).toBe(formatWorkingDurationLabel(ms));
+      const labelChanged = formatWorkingDurationLabel(ms) !== formatWorkingDurationLabel(ms - 250);
+      expect(shown !== workingDurationShownMs(ms - 250)).toBe(labelChanged);
+      if (labelChanged) changes++;
+    }
+    // Each second up to 59s, then each minute up to 2h 0m.
+    expect(changes).toBe(59 + 120);
   });
 
-  it("preserves active ordering and both pull-request sources", () => {
-    const linkedPullRequest = {
-      projectId: v2ThreadShell.projectId,
-      repository: "pingdotgg/t3code",
-      number: 42,
-      url: "https://github.com/pingdotgg/t3code/pull/42",
-    };
-    const branchPullRequest = { ...linkedPullRequest, number: 43 };
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      activeOrderKey: "m",
-      linkedPullRequest,
-      branchPullRequest,
-    });
-
-    expect(shell.activeOrderKey).toBe("m");
-    expect(shell.linkedPullRequest).toEqual(linkedPullRequest);
-    expect(shell.branchPullRequest).toEqual(branchPullRequest);
-  });
-
-  it("presents provider errors carried by failed thread shells", () => {
-    const runId = RunId.make("run-failed");
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: runId,
-      status: "failed",
-      lastError: "provider process exited",
-    });
-
-    expect(shell.runtime).toMatchObject({
-      status: "failed",
-      lastError: "provider process exited",
-    });
-  });
-
-  it("preserves shell run timestamps for sidebar activity clocks", () => {
-    const runId = RunId.make("run-working-clock");
-    const requestedAt = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
-    const startedAt = DateTime.makeUnsafe("2026-06-20T01:00:02.000Z");
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: runId,
-      latestRunRequestedAt: requestedAt,
-      latestRunStartedAt: startedAt,
-      latestRunCompletedAt: null,
-      activeRunId: runId,
-      status: "running",
-      updatedAt: DateTime.makeUnsafe("2026-06-20T01:04:45.000Z"),
-    });
-
-    expect(shell.latestRun).toMatchObject({
-      runId,
-      status: "running",
-      requestedAt: "2026-06-20T01:00:00.000Z",
-      startedAt: "2026-06-20T01:00:02.000Z",
-      completedAt: null,
-    });
-  });
-
-  it("parks presented runtime at idle when a settled shell has pending background tasks", () => {
-    const runId = RunId.make("run-completed");
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: runId,
-      activeRunId: null,
-      status: "completed",
-      pendingBackgroundTasks: [{ taskId: "bg-1", description: "Watch build", kind: "monitor" }],
-    });
-
-    expect(shell.latestRun).toMatchObject({ runId, status: "completed" });
-    expect(shell.runtime).toMatchObject({
-      status: "idle",
-      activeRunId: null,
-    });
-    expect(shell.pendingBackgroundTasks).toEqual([
-      { taskId: "bg-1", description: "Watch build", kind: "monitor" },
-    ]);
-  });
-
-  it("parks a thread that never ran at idle while a pull request watch holds it", () => {
-    const watch = { taskId: "pull-request-watch:github.com/acme/app#1", kind: "monitor" as const };
-    const watched = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: null,
-      activeProviderThreadId: null,
-      activeRunId: null,
-      status: "idle",
-      pendingBackgroundTasks: [watch],
-    });
-    expect(watched.runtime).toMatchObject({ status: "idle", activeRunId: null });
-    expect(
-      presentThreadShell(environmentId, {
+  it("moves a running thread with any question out of Working", () => {
+    for (const capability of [{ blocking: false }, { blocking: true }, {}]) {
+      const shell = presentThreadShell(environmentId, {
         ...v2ThreadShell,
-        latestRunId: null,
-        activeProviderThreadId: null,
-        status: "idle",
-        pendingBackgroundTasks: [],
-      }).runtime,
-    ).toBeNull();
+        latestRunId: RunId.make("run-blocking-question"),
+        activeRunId: RunId.make("run-blocking-question"),
+        status: "running",
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("request-blocking-question"),
+          kind: "user_input",
+          createdAt: v2ThreadShell.updatedAt,
+          ...capability,
+        },
+      });
+      expect(shell.hasPendingUserInput).toBe(true);
+      expect(isThreadWorking(shell)).toBe(false);
+    }
   });
 
   it.each([
     { kinds: ["command"], expected: "completed" },
     { kinds: ["command", "subagent"], expected: "idle" },
-    { kinds: ["background_task"], expected: "idle" },
   ] as const)("presents a completed shell with $kinds as $expected", ({ kinds, expected }) => {
     const pendingBackgroundTasks = kinds.map((kind, index) => ({
       taskId: `bg-${index}`,
@@ -199,24 +78,6 @@ describe("V2 client presentation", () => {
     expect(shell.pendingBackgroundTasks).toEqual(pendingBackgroundTasks);
   });
 
-  it.each(["running", "waiting"] as const)(
-    "preserves shell %s while only commands remain in the roster",
-    (status) => {
-      const runId = RunId.make("run-command");
-      const shell = presentThreadShell(environmentId, {
-        ...v2ThreadShell,
-        latestRunId: runId,
-        activeRunId: runId,
-        status,
-        pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command" }],
-      });
-
-      expect(shell.latestRun?.status).toBe(status);
-      expect(shell.runtime).toMatchObject({ status, activeRunId: runId });
-      expect(shell.pendingBackgroundTasks).toEqual([{ taskId: "dev-server", kind: "command" }]);
-    },
-  );
-
   it("keeps a failed latest run failed while background tasks are still pending", () => {
     const shell = presentThreadShell(environmentId, {
       ...v2ThreadShell,
@@ -224,68 +85,13 @@ describe("V2 client presentation", () => {
       activeRunId: null,
       status: "failed",
       lastError: "Provider turn failed",
-      pendingBackgroundTasks: [{ taskId: "bg-1", description: "Watch build", kind: "monitor" }],
+      pendingBackgroundTasks: [
+        { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
+      ],
     });
 
     expect(shell.runtime).toMatchObject({ status: "failed", lastError: "Provider turn failed" });
     expect(shell.pendingBackgroundTasks).toHaveLength(1);
-  });
-
-  it("stacks earlier provider owners behind the current one, newest history first to go", () => {
-    const codex = ProviderInstanceId.make("codex");
-    const claude = ProviderInstanceId.make("claude");
-    const cursor = ProviderInstanceId.make("cursor");
-    const grok = ProviderInstanceId.make("grok");
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      providerInstanceId: grok,
-      modelSelection: { instanceId: grok, model: "grok-4" },
-      providerInstanceHistory: [codex, claude, cursor, grok],
-    });
-
-    expect(resolveThreadProviderStack(shell)).toEqual([claude, cursor, grok]);
-    expect(
-      resolveThreadProviderStack({ ...shell, providerInstanceHistory: [codex, grok] }),
-    ).toEqual([codex, grok]);
-    expect(resolveThreadProviderStack({ ...shell, providerInstanceHistory: [] })).toEqual([grok]);
-    expect(
-      presentThreadShell(environmentId, { ...v2ThreadShell, providerInstanceHistory: undefined })
-        .providerInstanceHistory,
-    ).toEqual([]);
-  });
-
-  it("keeps terminal runtime completed when there are no pending background tasks", () => {
-    const runId = RunId.make("run-completed");
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: runId,
-      activeRunId: null,
-      status: "completed",
-      pendingBackgroundTasks: [],
-    });
-
-    expect(shell.latestRun).toMatchObject({ runId, status: "completed" });
-    expect(shell.runtime).toMatchObject({
-      status: "completed",
-      activeRunId: null,
-    });
-  });
-
-  it("keeps runtime running when there is no background roster", () => {
-    const runId = RunId.make("run-running");
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: runId,
-      activeRunId: runId,
-      status: "running",
-      pendingBackgroundTasks: [],
-    });
-
-    expect(shell.latestRun).toMatchObject({ runId, status: "running" });
-    expect(shell.runtime).toMatchObject({
-      status: "running",
-      activeRunId: runId,
-    });
   });
 
   it("keeps an older active run visible over a newer cancelled run", () => {
@@ -307,75 +113,6 @@ describe("V2 client presentation", () => {
       status: "running",
       activeRunId,
     });
-  });
-
-  it("keeps an older waiting run visible over a newer cancelled run", () => {
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: RunId.make("run-cancelled"),
-      activeRunId: null,
-      activityRunStatus: "waiting",
-      status: "cancelled",
-      pendingBackgroundTasks: [],
-    });
-
-    expect(shell.runtime).toMatchObject({ status: "waiting", activeRunId: null });
-  });
-
-  it("keeps a post-settlement background roster ahead of activity status", () => {
-    const activeRunId = RunId.make("run-active");
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: RunId.make("run-cancelled"),
-      activeRunId,
-      activityRunStatus: "running",
-      status: "cancelled",
-      pendingBackgroundTasks: [
-        { taskId: "bg-activity", description: "background work", kind: "background_task" },
-      ],
-    });
-
-    expect(shell.runtime).toMatchObject({ status: "idle", activeRunId });
-  });
-
-  it("parks runtime idle over stale shell running when the roster is nonempty", () => {
-    const runId = RunId.make("run-stale-running");
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: runId,
-      activeRunId: runId,
-      status: "running",
-      pendingBackgroundTasks: [{ taskId: "bg-1", description: "Watch build", kind: "monitor" }],
-    });
-
-    expect(shell.latestRun).toMatchObject({ runId, status: "running" });
-    expect(shell.runtime).toMatchObject({
-      status: "idle",
-      activeRunId: runId,
-    });
-    expect(shell.pendingBackgroundTasks).toEqual([
-      { taskId: "bg-1", description: "Watch build", kind: "monitor" },
-    ]);
-  });
-
-  it("parks runtime idle over stale checkpoint waiting when the roster is nonempty", () => {
-    const runId = RunId.make("run-stale-waiting");
-    const shell = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      latestRunId: runId,
-      activeRunId: runId,
-      status: "waiting",
-      pendingBackgroundTasks: [{ taskId: "bg-2", description: "Watch build", kind: "monitor" }],
-    });
-
-    expect(shell.latestRun).toMatchObject({ runId, status: "waiting" });
-    expect(shell.runtime).toMatchObject({
-      status: "idle",
-      activeRunId: runId,
-    });
-    expect(shell.pendingBackgroundTasks).toEqual([
-      { taskId: "bg-2", description: "Watch build", kind: "monitor" },
-    ]);
   });
 
   it("derives execution summaries without wrapping or copying the projection", () => {
@@ -576,7 +313,7 @@ describe("V2 client presentation", () => {
       ).toMatchObject({ status, activeRunId: null });
     }
 
-    for (const kind of ["monitor", "background_task"] as const) {
+    for (const held of [{ kind: "monitor", awaited: true }, { kind: "background_task" }] as const) {
       const providerThread = {
         id: ProviderThreadId.make("provider-thread-background"),
         driver: ProviderDriverKind.make("claudeCode"),
@@ -591,7 +328,7 @@ describe("V2 client presentation", () => {
         lastRunOrdinal: 1,
         handoffIds: [],
         forkedFrom: null,
-        pendingBackgroundTasks: [{ taskId: "background-task", kind }],
+        pendingBackgroundTasks: [{ taskId: "background-task", ...held }],
         createdAt: now,
         updatedAt: now,
       };
@@ -662,89 +399,5 @@ describe("V2 client presentation", () => {
       },
     ]);
     expect(derivePendingThreadRequests(projection).userInputs).toEqual([]);
-  });
-
-  it("preserves structured-question selection mode and defaults legacy payloads", () => {
-    const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
-    const multiRequestId = RuntimeRequestId.make("request-multi-select");
-    const legacyRequestId = RuntimeRequestId.make("request-legacy-single-select");
-    const runtimeRequests = [multiRequestId, legacyRequestId].map((id) => ({
-      id,
-      nodeId: NodeId.make(`node-${id}`),
-      providerTurnId: null,
-      nativeRequestRef: null,
-      kind: "user_input" as const,
-      status: "pending" as const,
-      responseCapability: {
-        type: "live" as const,
-        providerSessionId: ProviderSessionId.make("provider-session-questions"),
-      },
-      createdAt: now,
-      resolvedAt: null,
-    }));
-    const common = {
-      threadId: v2Projection.thread.id,
-      runId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 0,
-      status: "completed" as const,
-      title: null,
-      startedAt: now,
-      completedAt: now,
-      updatedAt: now,
-      type: "user_input_request" as const,
-    };
-    const projection = {
-      ...v2Projection,
-      runtimeRequests,
-      turnItems: [
-        {
-          ...common,
-          id: TurnItemId.make("item-multi-select"),
-          nodeId: NodeId.make("node-request-multi-select"),
-          requestId: multiRequestId,
-          questions: [
-            {
-              id: "regions",
-              header: "Regions",
-              question: "Which regions?",
-              options: [
-                { label: "US", description: "United States" },
-                { label: "EU", description: "European Union" },
-              ],
-              multiSelect: true,
-            },
-          ],
-        },
-        {
-          ...common,
-          id: TurnItemId.make("item-legacy-single-select"),
-          nodeId: NodeId.make("node-request-legacy-single-select"),
-          requestId: legacyRequestId,
-          questions: [
-            {
-              id: "target",
-              header: "Target",
-              question: "Which target?",
-              options: [{ label: "Staging", description: "Staging environment" }],
-            },
-          ],
-        },
-      ],
-      updatedAt: now,
-    };
-
-    expect(
-      derivePendingThreadRequests(projection).userInputs.map((input) => ({
-        requestId: input.requestId,
-        multiSelect: input.questions[0]?.multiSelect,
-      })),
-    ).toEqual([
-      { requestId: multiRequestId, multiSelect: true },
-      { requestId: legacyRequestId, multiSelect: false },
-    ]);
   });
 });

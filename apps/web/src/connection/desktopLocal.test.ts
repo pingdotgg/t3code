@@ -1,58 +1,7 @@
-import {
-  BearerConnectionTarget,
-  PrimaryConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import {
-  type DesktopEnvironmentBootstrap,
-  EnvironmentId,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@t3tools/contracts";
+import { type DesktopEnvironmentBootstrap, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  createDesktopSecondaryBootstrapsReader,
-  desktopLocalBackendId,
-  desktopLocalConnectionId,
-  isDesktopLocalConnectionTarget,
-  isWslConnectionTarget,
-} from "./desktopLocal";
-
-describe("desktop local connection identity", () => {
-  it("preserves the desktop backend instance id", () => {
-    const target = new BearerConnectionTarget({
-      connectionId: desktopLocalConnectionId("wsl:Ubuntu"),
-      environmentId: EnvironmentId.make("environment-wsl"),
-      label: "WSL (Ubuntu)",
-    });
-
-    expect(isDesktopLocalConnectionTarget(target)).toBe(true);
-    expect(desktopLocalBackendId(target)).toBe("wsl:Ubuntu");
-    expect(isWslConnectionTarget(target)).toBe(true);
-  });
-
-  it("does not infer WSL for another desktop-local backend", () => {
-    const target = new BearerConnectionTarget({
-      connectionId: desktopLocalConnectionId("native-linux"),
-      environmentId: EnvironmentId.make("environment-native-linux"),
-      label: "Linux",
-    });
-
-    expect(isDesktopLocalConnectionTarget(target)).toBe(true);
-    expect(isWslConnectionTarget(target)).toBe(false);
-  });
-
-  it("does not classify the primary environment as desktop-local", () => {
-    const target = new PrimaryConnectionTarget({
-      environmentId: EnvironmentId.make("environment-primary"),
-      httpBaseUrl: "http://127.0.0.1:3773",
-      label: "This device",
-      wsBaseUrl: "ws://127.0.0.1:3773",
-    });
-
-    expect(isDesktopLocalConnectionTarget(target)).toBe(false);
-    expect(desktopLocalBackendId(target)).toBeNull();
-  });
-});
+import { createDesktopBootstrapsReader } from "./desktopLocal";
 
 describe("desktop local topology reads", () => {
   it("reuses snapshots when polling returns fresh objects for the same topology", () => {
@@ -65,25 +14,23 @@ describe("desktop local topology reads", () => {
       bootstrapToken: "bootstrap-1",
     };
     let entries = [secondary];
-    const reader = createDesktopSecondaryBootstrapsReader(() => ({
+    const reader = createDesktopBootstrapsReader(() => ({
       getLocalEnvironmentBootstraps: () => entries.map((entry) => ({ ...entry })),
     }));
 
-    const connected = reader.readSnapshot();
-    expect(reader.readSnapshot()).toBe(connected);
-    expect(reader.readResult()).toEqual({ _tag: "Success", bootstraps: connected });
-    expect(reader.readSnapshot()).toBe(connected);
+    const connected = reader.readSecondarySnapshot();
+    expect(reader.readSecondarySnapshot()).toBe(connected);
+    expect(reader.readResult()).toEqual({ _tag: "Success", primary: null, secondaries: connected });
+    expect(reader.readSecondarySnapshot()).toBe(connected);
 
     entries = [];
-    const empty = reader.readSnapshot();
+    const empty = reader.readSecondarySnapshot();
     expect(empty).toEqual([]);
-    expect(reader.readSnapshot()).toBe(empty);
+    expect(reader.readSecondarySnapshot()).toBe(empty);
   });
 
   it.each<Partial<DesktopEnvironmentBootstrap>>([
     { id: "wsl:Debian" },
-    { label: "Renamed backend" },
-    { runningDistro: "Debian" },
     { httpBaseUrl: "http://127.0.0.1:4001" },
     { wsBaseUrl: "ws://127.0.0.1:4001" },
     { bootstrapToken: "bootstrap-2" },
@@ -96,38 +43,18 @@ describe("desktop local topology reads", () => {
       wsBaseUrl: "ws://127.0.0.1:4000",
       bootstrapToken: "bootstrap-1",
     };
-    const reader = createDesktopSecondaryBootstrapsReader(() => ({
+    const reader = createDesktopBootstrapsReader(() => ({
       getLocalEnvironmentBootstraps: () => [{ ...secondary }],
     }));
-    const before = reader.readSnapshot();
+    const before = reader.readSecondarySnapshot();
     secondary = { ...secondary, ...change };
-    const after = reader.readSnapshot();
+    const after = reader.readSecondarySnapshot();
     expect(after).not.toBe(before);
     expect(after).toEqual([secondary]);
-    expect(reader.readSnapshot()).toBe(after);
+    expect(reader.readSecondarySnapshot()).toBe(after);
   });
 
-  it("keeps the empty snapshot stable without a desktop bridge", () => {
-    const reader = createDesktopSecondaryBootstrapsReader(() => undefined);
-    expect(reader.readSnapshot()).toBe(reader.readSnapshot());
-  });
-
-  it("distinguishes a successful empty topology from a read failure", () => {
-    let readBootstraps = () => [];
-    const reader = createDesktopSecondaryBootstrapsReader(() => ({
-      getLocalEnvironmentBootstraps: () => readBootstraps(),
-    }));
-
-    expect(reader.readResult()).toEqual({ _tag: "Success", bootstraps: [] });
-
-    const cause = new Error("IPC unavailable");
-    readBootstraps = () => {
-      throw cause;
-    };
-    expect(reader.readResult()).toEqual({ _tag: "Failure", cause });
-  });
-
-  it("filters the primary bootstrap from successful topology reads", () => {
+  it("separates the primary and secondary bootstraps from one read", () => {
     const secondary = {
       id: "wsl:Ubuntu",
       label: "WSL: Ubuntu",
@@ -135,18 +62,12 @@ describe("desktop local topology reads", () => {
       wsBaseUrl: "ws://127.0.0.1:4000",
     };
 
-    const reader = createDesktopSecondaryBootstrapsReader(() => ({
-      getLocalEnvironmentBootstraps: () => [
-        {
-          ...secondary,
-          id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-          label: "Windows",
-        },
-        secondary,
-      ],
+    const primary = { ...secondary, id: PRIMARY_LOCAL_ENVIRONMENT_ID, label: "Windows" };
+    const reader = createDesktopBootstrapsReader(() => ({
+      getLocalEnvironmentBootstraps: () => [primary, secondary],
     }));
 
-    expect(reader.readResult()).toEqual({ _tag: "Success", bootstraps: [secondary] });
+    expect(reader.readResult()).toEqual({ _tag: "Success", primary, secondaries: [secondary] });
   });
 
   it("retains the last successful snapshot only until another read succeeds", () => {
@@ -157,25 +78,28 @@ describe("desktop local topology reads", () => {
       wsBaseUrl: "ws://127.0.0.1:4000",
     };
     let readBootstraps = () => [secondary];
-    const reader = createDesktopSecondaryBootstrapsReader(() => ({
+    const reader = createDesktopBootstrapsReader(() => ({
       getLocalEnvironmentBootstraps: () => readBootstraps(),
     }));
 
-    const connectedSnapshot = reader.readSnapshot();
+    const connectedSnapshot = reader.readSecondarySnapshot();
     expect(connectedSnapshot).toEqual([secondary]);
 
+    const cause = new Error("IPC unavailable");
     readBootstraps = () => {
-      throw new Error("IPC unavailable");
+      throw cause;
     };
-    expect(reader.readSnapshot()).toBe(connectedSnapshot);
+    expect(reader.readResult()).toEqual({ _tag: "Failure", cause });
+    expect(reader.readSecondarySnapshot()).toBe(connectedSnapshot);
 
     readBootstraps = () => [];
-    const removedSnapshot = reader.readSnapshot();
+    expect(reader.readResult()).toEqual({ _tag: "Success", primary: null, secondaries: [] });
+    const removedSnapshot = reader.readSecondarySnapshot();
     expect(removedSnapshot).toEqual([]);
 
     readBootstraps = () => {
       throw new Error("IPC unavailable again");
     };
-    expect(reader.readSnapshot()).toBe(removedSnapshot);
+    expect(reader.readSecondarySnapshot()).toBe(removedSnapshot);
   });
 });

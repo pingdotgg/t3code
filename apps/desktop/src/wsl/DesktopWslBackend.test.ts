@@ -77,6 +77,7 @@ const layerBackendConfiguration = Layer.succeed(
 
 const layerNet = Layer.succeed(NetService.NetService, {
   canListenOnHost: () => Effect.succeed(true),
+  probeListenOnHost: () => Effect.succeed(true),
   isPortAvailableOnLoopback: () => Effect.succeed(true),
   hasListenerOnHost: () => Effect.succeed(false),
   reserveLoopbackPort: () => Effect.succeed(41773),
@@ -84,33 +85,11 @@ const layerNet = Layer.succeed(NetService.NetService, {
 } satisfies NetService.NetService["Service"]);
 
 describe("DesktopWslBackend", () => {
-  it.effect("does not discover or start WSL when local execution is disabled", () =>
-    Effect.gen(function* () {
-      const backend = yield* DesktopWslBackend.DesktopWslBackend;
-      yield* backend.reconcile;
-    }).pipe(
-      Effect.provide(
-        DesktopWslBackend.layer.pipe(
-          Layer.provide(Layer.mock(DesktopBackendPool.DesktopBackendPool, {})),
-          Layer.provide(layerBackendConfiguration),
-          Layer.provide(layerServerExposure),
-          Layer.provide(layerNet),
-          Layer.provide(Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {})),
-          Layer.provide(
-            DesktopAppSettings.layerTest({
-              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-              localEnvironmentEnabled: false,
-              wslBackendEnabled: true,
-            }),
-          ),
-        ),
-      ),
-    ),
-  );
   it.effect("clears the stored preflight error when a registered WSL backend becomes ready", () => {
     let registeredSpec: DesktopBackendPool.BackendInstanceSpec | undefined;
     let registeredWsl: DesktopBackendPool.DesktopBackendInstance | undefined;
     let startCount = 0;
+    let wslInstalled = true;
     const primary = makeStubInstance({
       id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
       label: "Windows",
@@ -170,30 +149,45 @@ describe("DesktopWslBackend", () => {
       assert.isFalse(yield* recordFailure({ reason: "Node.js not found", fatal: true }));
       assert.deepEqual(yield* backend.lastPreflightError, Option.some("Node.js not found"));
 
-      yield* recordOwnershipFailure();
+      yield* recordOwnershipFailure({});
       const refusal = yield* backend.lastPreflightError;
       assert.include(Option.getOrThrow(refusal), "Another T3 Code server");
       yield* backend.reconcile;
       assert.equal(startCount, 1);
       assert.deepEqual(yield* backend.lastPreflightError, refusal);
 
-      yield* clearFailure(new URL("http://127.0.0.1:41773"));
+      yield* clearFailure(new URL("http://127.0.0.1:41773"), 123);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
-      yield* recordOwnershipFailure();
+      yield* recordOwnershipFailure({});
       const settings = yield* DesktopAppSettings.DesktopAppSettings;
       yield* settings.setWslDistro("Debian");
       yield* backend.reconcile;
       assert.equal(startCount, 2);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
       const nextSpec = registeredSpec;
-      if (nextSpec?.onStateDirOwned === undefined) throw new Error("Expected ownership callback");
-      yield* nextSpec.onStateDirOwned();
+      if (!nextSpec?.onStartupFailure) throw new Error("Expected startup failure callback");
+      yield* nextSpec.onStartupFailure({
+        kind: "incompatible-database",
+        reason: "Incompatible database",
+        output: "",
+      });
+      yield* backend.reconcile;
+      assert.equal(startCount, 2);
+      assert.deepEqual(yield* backend.lastPreflightError, Option.some("Incompatible database"));
       yield* settings.setWslBackendEnabled(false);
       yield* backend.reconcile;
       yield* settings.setWslBackendEnabled(true);
       yield* backend.reconcile;
       assert.equal(startCount, 3);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
+
+      wslInstalled = false;
+      yield* backend.reconcile;
+      assert.isUndefined(registeredWsl);
+      assert.equal(startCount, 3);
+      wslInstalled = true;
+      yield* backend.reconcile;
+      assert.equal(startCount, 4);
     }).pipe(
       Effect.provide(
         DesktopWslBackend.layer.pipe(
@@ -209,50 +203,13 @@ describe("DesktopWslBackend", () => {
               wslOnly: false,
             }),
           ),
-          Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
-        ),
-      ),
-    );
-  });
-
-  it.effect("retries an unchanged WSL instance when it is idle after failed preflight", () => {
-    let startCount = 0;
-    const primary = makeStubInstance({
-      id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
-      label: "Windows",
-      snapshot: primarySnapshot,
-    });
-    const wsl = makeStubInstance({
-      id: DesktopBackendPool.BackendInstanceId("wsl:Ubuntu"),
-      label: "WSL (Ubuntu)",
-      snapshot: idleSnapshot,
-      start: Effect.sync(() => {
-        startCount += 1;
-      }),
-    });
-
-    return Effect.gen(function* () {
-      const backend = yield* DesktopWslBackend.DesktopWslBackend;
-
-      yield* backend.reconcile;
-
-      assert.equal(startCount, 1);
-    }).pipe(
-      Effect.provide(
-        DesktopWslBackend.layer.pipe(
-          Layer.provideMerge(DesktopBackendPool.layerTest([primary, wsl])),
-          Layer.provideMerge(layerBackendConfiguration),
-          Layer.provideMerge(layerServerExposure),
-          Layer.provideMerge(layerNet),
+          // Launched without WSL: only the recheck can see an install, or a removal, made since.
           Layer.provideMerge(
-            DesktopAppSettings.layerTest({
-              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-              wslBackendEnabled: true,
-              wslDistro: "Ubuntu",
-              wslOnly: false,
+            DesktopWslEnvironment.layerTest({
+              isAvailable: false,
+              recheckAvailability: () => wslInstalled,
             }),
           ),
-          Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
         ),
       ),
     );

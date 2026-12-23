@@ -1,15 +1,17 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
+import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { environmentCatalog } from "../../connection/catalog";
 import {
   ensureClientSettingsHydrated,
   useClientSettings,
   useClientSettingsHydrationStatus,
 } from "../../hooks/useSettings";
-import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
   isFirstRunWorkspaceProvenanceAuthoritative,
@@ -19,18 +21,13 @@ import {
   transitionFirstRunGateState,
   type FirstRunGateState,
 } from "../../onboarding/firstRun.logic";
-import { useAllEnvironmentShellsBootstrapped, useProjects } from "../../state/entities";
-import { useEnvironments } from "../../state/environments";
 import { environmentProjects } from "../../state/projects";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../../state/server";
-import { environmentShell } from "../../state/shell";
+import { allEnvironmentShellsBootstrappedAtom, environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { Button } from "../ui/button";
 
-/**
- * Nothing renders while pending — no shell, no EventRouter (whose welcome
- * payload would otherwise navigate into a thread), no dialogs.
- */
+/** Pending blocks all rendering, including EventRouter welcome navigation. */
 
 const FIRST_RUN_DECISION_TIMEOUT_MS = 4_000;
 
@@ -57,17 +54,57 @@ const workspaceEvidenceLiveAtom = Atom.make((get) => {
   return true;
 }).pipe(Atom.withLabel("web-onboarding-workspace-evidence-live"));
 
-// The gate only needs how many threads exist and, while there is at most one,
-// that thread; a shell update of any thread in a populated workspace must not
-// re-render the app root.
+// Subscribe only to thread count and the sole thread so populated-workspace shell updates cannot rerender the
+// app root.
 const threadCountAtom = Atom.make(
   (get) => get(environmentThreadShells.threadShellsAtom).length,
 ).pipe(Atom.withLabel("web-onboarding-thread-count"));
 
-const soleThreadAtom = Atom.make((get) => {
+const SETTLED_TRUE_ATOM = Atom.make(true);
+const SETTLED_ZERO_ATOM = Atom.make(0);
+const SETTLED_NULL_ATOM = Atom.make(null);
+const SETTLED_PROJECTS_ATOM = Atom.make<ReadonlyArray<EnvironmentProject>>(Object.freeze([]));
+
+const environmentCatalogReadyAtom = Atom.make(
+  (get) => get(environmentCatalog.catalogValueAtom).isReady,
+).pipe(Atom.withLabel("web-onboarding-catalog-ready"));
+
+interface SoleFirstRunThread {
+  readonly id: string;
+  readonly projectId: string;
+  readonly environmentId: string;
+  readonly latestRun: boolean | null;
+  readonly latestUserMessageAt: string | null;
+  readonly runtime: boolean | null;
+}
+
+const soleThreadAtom = Atom.make((get): SoleFirstRunThread | null => {
   const threads = get(environmentThreadShells.threadShellsAtom);
-  return threads.length === 1 ? threads[0]! : null;
-}).pipe(Atom.withLabel("web-onboarding-sole-thread"));
+  if (threads.length !== 1) return null;
+  const thread = threads[0]!;
+  return {
+    id: thread.id,
+    projectId: thread.projectId,
+    environmentId: thread.environmentId,
+    latestRun: thread.latestRun === null ? null : true,
+    latestUserMessageAt: thread.latestUserMessageAt === null ? null : "",
+    runtime: thread.runtime === null ? null : true,
+  };
+}).pipe(
+  Atom.withEquality(
+    (previous: SoleFirstRunThread | null, next: SoleFirstRunThread | null) =>
+      previous === next ||
+      (previous !== null &&
+        next !== null &&
+        previous.id === next.id &&
+        previous.projectId === next.projectId &&
+        previous.environmentId === next.environmentId &&
+        previous.latestRun === next.latestRun &&
+        previous.latestUserMessageAt === next.latestUserMessageAt &&
+        previous.runtime === next.runtime),
+  ),
+  Atom.withLabel("web-onboarding-sole-thread"),
+);
 
 export function FirstRunGate({
   enabled,
@@ -79,32 +116,40 @@ export function FirstRunGate({
   readonly children: React.ReactNode;
 }) {
   const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
   const hydrationStatus = useClientSettingsHydrationStatus();
   const hydrated = hydrationStatus === "ready";
   const onboardingCompletedAt = useClientSettings((settings) => settings.onboardingCompletedAt);
-  const bootstrapped = useAllEnvironmentShellsBootstrapped();
-  const { environments, isReady: environmentCatalogReady } = useEnvironments();
-  const projects = useProjects();
-  const threadCount = useAtomValue(threadCountAtom);
-  const soleThread = useAtomValue(soleThreadAtom);
-  const serverConfig = useAtomValue(primaryServerConfigAtom);
-  const serverWelcome = useAtomValue(primaryServerWelcomeAtom);
-  const primaryShellLive = useAtomValue(primaryShellLiveAtom);
-  const workspaceEvidenceLive = useAtomValue(workspaceEvidenceLiveAtom);
+  const settled =
+    (!enabled && !hostedStatic) ||
+    (hostedStatic && hydrated) ||
+    (hydrated && onboardingCompletedAt !== null);
+  // Setup opens by itself only from the home route. A direct link, such as
+  // Settings, opens as asked so setup can never lock a user out of the app.
+  const wizardOwnsRoute = useLocation({
+    select: (location) => !settled && location.pathname === "/",
+  });
+  const bootstrapped = useAtomValue(
+    settled ? SETTLED_TRUE_ATOM : allEnvironmentShellsBootstrappedAtom,
+  );
+  const environmentCatalogReady = useAtomValue(
+    settled ? SETTLED_TRUE_ATOM : environmentCatalogReadyAtom,
+  );
+  const projects = useAtomValue(settled ? SETTLED_PROJECTS_ATOM : environmentProjects.projectsAtom);
+  const threadCount = useAtomValue(settled ? SETTLED_ZERO_ATOM : threadCountAtom);
+  const soleThread = useAtomValue(settled ? SETTLED_NULL_ATOM : soleThreadAtom);
+  const serverConfig = useAtomValue(settled ? SETTLED_NULL_ATOM : primaryServerConfigAtom);
+  const serverWelcome = useAtomValue(settled ? SETTLED_NULL_ATOM : primaryServerWelcomeAtom);
+  const primaryShellLive = useAtomValue(settled ? SETTLED_TRUE_ATOM : primaryShellLiveAtom);
+  const workspaceEvidenceLive = useAtomValue(
+    settled ? SETTLED_TRUE_ATOM : workspaceEvidenceLiveAtom,
+  );
   const [gateState, setGateState] = useState<FirstRunGateState>(() => ({
-    decision:
-      (!enabled && !hostedStatic) || (hydrated && onboardingCompletedAt !== null)
-        ? "app"
-        : "pending",
+    decision: settled ? "app" : "pending",
     stalled: false,
   }));
   const { decision, stalled } = gateState;
   const settingsReadFailed = hydrationStatus === "failed" || hydrationStatus === "retrying";
-  // A workspace still counts as fresh when its only content is the server's own
-  // cwd auto-bootstrap: web mode creates a project + thread from cwd at startup
-  // (`autoBootstrapProjectFromCwd` defaults on there), so "no projects at all"
-  // would mean `npx t3` users never see the wizard.
+  // The server's sole cwd-bootstrap project/thread still counts as fresh so npx t3 users see onboarding.
   const serverCwd = serverConfig?.cwd ?? null;
   const primaryEnvironmentId = serverConfig?.environment.environmentId ?? null;
   const workspaceFresh =
@@ -121,13 +166,7 @@ export function FirstRunGate({
     });
 
   const { decision: nextDecision, persistCompletion } = hostedStatic
-    ? resolveHostedFirstRunDecision({
-        localEnvironmentDisabled: isLocalEnvironmentDisabled(),
-        hydrated,
-        completed: onboardingCompletedAt !== null,
-        catalogReady: environmentCatalogReady,
-        environmentCount: environments.length,
-      })
+    ? resolveHostedFirstRunDecision(hydrated)
     : resolveFirstRunDecision({
         enabled,
         hydrated,
@@ -146,7 +185,7 @@ export function FirstRunGate({
         threadCount,
       });
 
-  if (decision !== "wizard" && hydrated) {
+  if (hydrated) {
     const transitioned = transitionFirstRunGateState(gateState, {
       type: "evidence",
       decision: nextDecision,
@@ -154,6 +193,7 @@ export function FirstRunGate({
     if (transitioned !== gateState) setGateState(transitioned);
   }
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists onboarding completion to settings once the gate settles on skipping the wizard
   useEffect(() => {
     if (decision === "wizard" || !hydrated) return;
     if (persistCompletion && onboardingCompletedAt === null) {
@@ -161,6 +201,7 @@ export function FirstRunGate({
     }
   }, [decision, hydrated, onboardingCompletedAt, persistCompletion]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timer gives up on a pending first-run decision after the timeout
   useEffect(() => {
     if (!enabled || decision !== "pending" || !hydrated) return;
     const timer = window.setTimeout(
@@ -170,14 +211,18 @@ export function FirstRunGate({
     return () => window.clearTimeout(timer);
   }, [decision, enabled, hydrated]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates from the home route to /welcome when the gate decides on the wizard
   useEffect(() => {
-    if (decision === "wizard" && pathname !== "/welcome") {
+    if (decision === "wizard" && wizardOwnsRoute) {
       void navigate({ to: "/welcome", replace: true });
     }
-  }, [decision, navigate, pathname]);
+  }, [decision, navigate, wizardOwnsRoute]);
 
   if (settingsReadFailed) {
     return <FirstRunRecovery reason="settings" retrying={hydrationStatus === "retrying"} />;
+  }
+  if (decision === "wizard" && !wizardOwnsRoute) {
+    return children;
   }
   if (decision !== "app") {
     return stalled ? <FirstRunRecovery reason="connection" /> : null;
@@ -193,16 +238,17 @@ function FirstRunRecovery({
   readonly retrying?: boolean;
 }) {
   const settingsReadFailed = reason === "settings";
+  const gt = useGT();
   return (
     <main className="flex h-dvh min-h-0 items-center justify-center bg-background px-6 text-foreground">
       <div className="flex max-w-sm flex-col items-center text-center">
         <h1 className="text-lg font-semibold">
-          {settingsReadFailed ? "Could not read settings" : "Still connecting"}
+          {settingsReadFailed ? gt`Could not read settings` : gt`Still connecting`}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {settingsReadFailed
-            ? "Your saved settings could not be loaded."
-            : "T3 Code could not confirm this workspace."}
+            ? gt`Your saved settings could not be loaded.`
+            : gt`T3 Code could not confirm this workspace.`}
         </p>
         <Button
           className="mt-5"
@@ -218,7 +264,7 @@ function FirstRunRecovery({
           }}
         >
           <RefreshIcon refreshing={retrying} />
-          {settingsReadFailed ? "Retry" : "Reload"}
+          {settingsReadFailed ? gt`Retry` : gt`Reload`}
         </Button>
       </div>
     </main>

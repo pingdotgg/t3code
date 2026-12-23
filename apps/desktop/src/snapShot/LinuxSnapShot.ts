@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off -- D-Bus deadlines run at a native async boundary.
-// @effect-diagnostics nodeBuiltinImport:off -- Read the portal file through one bounded file descriptor at the native adapter boundary.
+// oxlint-disable effecttsgo/global-timers -- D-Bus deadlines run at a native async boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Read the portal file through one bounded file descriptor at the native adapter boundary.
 
 import * as NodeCrypto from "node:crypto";
 import {
@@ -17,7 +17,6 @@ import {
 import * as Schema from "effect/Schema";
 import { isKdeCaptureSession, type KdeCapturePaths } from "./KdeSnapShot.ts";
 import { isGnomeCaptureSession, readPortalPng, resizeLinuxCapture } from "./linuxCaptureSession.ts";
-export { readPortalPng, resizeLinuxCapture } from "./linuxCaptureSession.ts";
 import { isHyprlandCaptureSession, type HyprlandCapturePaths } from "./HyprlandSnapShot.ts";
 
 const PORTAL = "org.freedesktop.portal.Desktop";
@@ -98,7 +97,7 @@ function unavailable(error: unknown): boolean {
 }
 
 /** One connection per operation: portal registration and request ownership stay together. */
-export class LinuxCaptureConnection {
+class LinuxCaptureConnection {
   private readonly bus: MessageBus;
   private readonly disconnected: Promise<never>;
   private uniqueName = "";

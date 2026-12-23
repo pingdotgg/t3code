@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderDriverKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -11,105 +10,6 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
-
-describe("resolveProviderCatalog", () => {
-  it("resolves generic model presentation through a reusable profile", () => {
-    const manifest: ModelManifest.ModelManifestData = {
-      version: 1,
-      currentModels: {},
-      providers: {
-        synthetic: {
-          defaults: { chat: "model-next" },
-          profiles: {
-            standard: {
-              capabilities: {
-                optionDescriptors: [
-                  {
-                    id: "mode",
-                    label: "Mode",
-                    type: "select",
-                    options: [{ id: "fast", label: "Fast", isDefault: true }],
-                  },
-                ],
-              },
-              adapter: { opaque: true },
-            },
-          },
-          models: [
-            {
-              slug: "model-next",
-              name: "Model Next",
-              aliases: ["next"],
-              status: "current",
-              badge: "new",
-              profile: "standard",
-            },
-          ],
-        },
-      },
-    };
-
-    const catalog = ModelManifest.resolveProviderCatalog(
-      manifest,
-      ProviderDriverKind.make("synthetic"),
-    );
-    assert.deepStrictEqual(catalog?.models[0], {
-      slug: "model-next",
-      name: "Model Next",
-      aliases: ["next"],
-      badge: "new",
-      status: "current",
-      capabilities: manifest.providers!.synthetic!.profiles.standard!.capabilities!,
-      adapter: undefined,
-      profileAdapter: { opaque: true },
-    });
-    assert.strictEqual(catalog?.defaultChatModel, "model-next");
-  });
-
-  it("rejects invalid catalog references", () => {
-    const invalidCatalog = (input: {
-      readonly models: NonNullable<ModelManifest.ModelManifestData["providers"]>[string]["models"];
-      readonly defaultChat?: string;
-    }): ModelManifest.ModelManifestData => ({
-      version: 1,
-      currentModels: {},
-      providers: {
-        synthetic: {
-          ...(input.defaultChat ? { defaults: { chat: input.defaultChat } } : {}),
-          profiles: {},
-          models: input.models,
-        },
-      },
-    });
-
-    for (const invalid of [
-      invalidCatalog({
-        models: [
-          { slug: "duplicate", name: "First", status: "current" },
-          { slug: "duplicate", name: "Second", status: "current" },
-        ],
-      }),
-      invalidCatalog({
-        models: [
-          {
-            slug: "missing-profile",
-            name: "Missing Profile",
-            status: "current",
-            profile: "missing",
-          },
-        ],
-      }),
-      invalidCatalog({
-        models: [{ slug: "present", name: "Present", status: "current" }],
-        defaultChat: "absent",
-      }),
-    ]) {
-      assert.isNull(
-        ModelManifest.resolveProviderCatalog(invalid, ProviderDriverKind.make("synthetic")),
-      );
-    }
-  });
-});
 
 const REMOTE_UPDATED_AT = "2099-01-01T00:00:00Z";
 
@@ -236,85 +136,7 @@ const layerService = (input: {
   );
 
 describe("ModelManifest service", () => {
-  it.live("explicit refresh bypasses fresh memory and disk caches", () => {
-    let fetchCount = 0;
-    const updated: ModelManifest.ModelManifestData = {
-      ...REMOTE_MANIFEST,
-      currentModels: { codex: ["gpt-reloaded"] },
-    };
-    return Effect.gen(function* () {
-      const service = yield* ModelManifest.make;
-      assert.deepStrictEqual(yield* service.refresh, REMOTE_MANIFEST);
-      assert.deepStrictEqual(yield* service.refresh, REMOTE_MANIFEST);
-      assert.strictEqual(fetchCount, 1);
-
-      const rebooted = yield* ModelManifest.make;
-      assert.deepStrictEqual(yield* rebooted.refresh, REMOTE_MANIFEST);
-      assert.strictEqual(fetchCount, 1);
-      assert.deepStrictEqual(yield* rebooted.forceRefresh, updated);
-      assert.strictEqual(fetchCount, 2);
-      assert.deepStrictEqual(yield* rebooted.current, updated);
-      assert.deepStrictEqual(yield* (yield* ModelManifest.make).current, updated);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        layerService({
-          prefix: "model-manifest-force-refresh-test",
-          response: () => Response.json(fetchCount++ === 0 ? REMOTE_MANIFEST : updated),
-        }),
-      ),
-    );
-  });
-
-  it.live("explicit refresh retries immediately after failure and preserves last-good data", () => {
-    let fetchCount = 0;
-    return Effect.gen(function* () {
-      const service = yield* ModelManifest.make;
-      assert.deepStrictEqual(yield* service.refresh, REMOTE_MANIFEST);
-      assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
-      assert.deepStrictEqual(yield* service.current, REMOTE_MANIFEST);
-      assert.deepStrictEqual(yield* (yield* ModelManifest.make).current, REMOTE_MANIFEST);
-      assert.strictEqual(fetchCount, 2);
-      assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
-      assert.strictEqual(fetchCount, 3);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        layerService({
-          prefix: "model-manifest-force-retry-test",
-          response: () =>
-            fetchCount++ === 1
-              ? new Response(null, { status: 503 })
-              : Response.json(REMOTE_MANIFEST),
-        }),
-      ),
-    );
-  });
-
-  it.live("explicit refresh bypasses the retry delay after an initial failure", () => {
-    let fetchCount = 0;
-    return Effect.gen(function* () {
-      const service = yield* ModelManifest.make;
-      assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
-      assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
-      assert.strictEqual(fetchCount, 1);
-      assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
-      assert.strictEqual(fetchCount, 2);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        layerService({
-          prefix: "model-manifest-force-initial-retry-test",
-          response: () =>
-            fetchCount++ === 0
-              ? new Response(null, { status: 503 })
-              : Response.json(REMOTE_MANIFEST),
-        }),
-      ),
-    );
-  });
-
-  it.live("prefers a fetched manifest over the bundle and caches it to disk", () =>
+  it.effect("prefers a fetched manifest over the bundle and caches it to disk", () =>
     Effect.gen(function* () {
       const service = yield* ModelManifest.make;
       const refreshed = yield* service.refresh;
@@ -333,43 +155,31 @@ describe("ModelManifest service", () => {
     ),
   );
 
-  it.live("ignores older remote edits without replacing the current manifest or disk cache", () => {
-    let remote = { ...REMOTE_MANIFEST, updatedAt: "2000-01-01T00:00:00Z" };
-    return Effect.gen(function* () {
-      const service = yield* ModelManifest.make;
-      assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
-      assert.deepStrictEqual(yield* service.current, ModelManifest.BUNDLED_MODEL_MANIFEST);
+  it.effect(
+    "ignores older remote edits without replacing the current manifest or disk cache",
+    () => {
+      let remote = { ...REMOTE_MANIFEST, updatedAt: "2000-01-01T00:00:00Z" };
+      return Effect.gen(function* () {
+        const service = yield* ModelManifest.make;
+        assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
+        assert.deepStrictEqual(yield* service.current, ModelManifest.BUNDLED_MODEL_MANIFEST);
 
-      remote = { ...REMOTE_MANIFEST, updatedAt: REMOTE_UPDATED_AT };
-      assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
-      remote = { ...REMOTE_MANIFEST, updatedAt: ModelManifest.BUNDLED_MODEL_MANIFEST.updatedAt! };
-      assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
-      const rebooted = yield* ModelManifest.make;
-      assert.deepStrictEqual(yield* rebooted.current, REMOTE_MANIFEST);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        layerService({
-          prefix: "model-manifest-stale-fetch-test",
-          response: () => Response.json(remote),
-        }),
-      ),
-    );
-  });
-
-  it.live("keeps the bundled manifest when the remote payload is malformed", () =>
-    Effect.gen(function* () {
-      const service = yield* ModelManifest.make;
-      assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        layerService({
-          prefix: "model-manifest-malformed-test",
-          response: () => Response.json({ version: 999, nonsense: true }),
-        }),
-      ),
-    ),
+        remote = { ...REMOTE_MANIFEST, updatedAt: REMOTE_UPDATED_AT };
+        assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
+        remote = { ...REMOTE_MANIFEST, updatedAt: ModelManifest.BUNDLED_MODEL_MANIFEST.updatedAt! };
+        assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
+        const rebooted = yield* ModelManifest.make;
+        assert.deepStrictEqual(yield* rebooted.current, REMOTE_MANIFEST);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "model-manifest-stale-fetch-test",
+            response: () => Response.json(remote),
+          }),
+        ),
+      );
+    },
   );
 
   it.effect("preserves the last-good remote cache when later payloads are invalid", () => {
@@ -399,7 +209,7 @@ describe("ModelManifest service", () => {
     );
   });
 
-  it.live("drops a disk cache of a manifest older than the bundled one", () =>
+  it.effect("drops a disk cache of a manifest older than the bundled one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -409,6 +219,8 @@ describe("ModelManifest service", () => {
       for (const stale of [
         undatedManifest,
         { ...REMOTE_MANIFEST, updatedAt: "2000-01-01T00:00:00Z" },
+        // The last bundle before Antigravity below 1.5 became broken.
+        { ...REMOTE_MANIFEST, updatedAt: "2026-11-14T15:58:47Z" },
       ]) {
         yield* fs.writeFileString(
           cachePath,
@@ -435,7 +247,7 @@ describe("ModelManifest service", () => {
     ),
   );
 
-  it.live("does not fetch when provider update checks are disabled", () =>
+  it.effect("does not fetch when provider update checks are disabled", () =>
     Effect.gen(function* () {
       let fetchCount = 0;
       const service = yield* ModelManifest.make.pipe(
@@ -458,46 +270,6 @@ describe("ModelManifest service", () => {
           settings: { enableProviderUpdateChecks: false },
         }),
       ),
-    ),
-  );
-});
-
-it.effect("caches valid compatibility policies and keeps them after a malformed refresh", () => {
-  const remote: ModelManifest.ModelManifestData = {
-    ...REMOTE_MANIFEST,
-    compatibility: [
-      {
-        driver: "codex",
-        t3CodeRange: ">=0.0.42",
-        recommendedVersion: "2.0.0",
-        ranges: [{ range: "=2.0.0", status: "supported" }],
-      },
-    ],
-  };
-  let invalid = false;
-  return Effect.gen(function* () {
-    const service = yield* ModelManifest.make;
-    assert.deepStrictEqual((yield* service.refresh).compatibility, remote.compatibility);
-    invalid = true;
-    yield* TestClock.adjust("1 hour");
-    assert.deepStrictEqual((yield* service.refresh).compatibility, remote.compatibility);
-    const rebooted = yield* ModelManifest.make;
-    assert.deepStrictEqual((yield* rebooted.current).compatibility, remote.compatibility);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      layerService({
-        prefix: "model-manifest-compatibility-test",
-        response: () =>
-          Response.json(
-            invalid
-              ? {
-                  ...remote,
-                  compatibility: [{ ...remote.compatibility![0], recommendedVersion: "3.0.0" }],
-                }
-              : remote,
-          ),
-      }),
     ),
   );
 });

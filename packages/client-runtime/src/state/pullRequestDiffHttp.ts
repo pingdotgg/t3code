@@ -1,3 +1,5 @@
+import { msg } from "gt-i18n";
+import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import {
   EnvironmentAuthInvalidError,
   type PullRequestDiffInput,
@@ -28,7 +30,25 @@ export class PullRequestDiffCredentialRejectedError extends Schema.TaggedError<P
   },
 ) {
   override get message(): string {
-    return "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T3 Code.";
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    if (this.cause.credentialFailureReason === "session_expired") {
+      return [
+        msg("This environment session has expired. Refresh the page or pair this device again."),
+      ];
+    }
+    if (this.cause.credentialFailureReason === "session_revoked") {
+      return [
+        msg("This environment session was revoked. Pair this device again to restore access."),
+      ];
+    }
+    return [
+      msg(
+        "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T3 Code.",
+      ),
+    ];
   }
 }
 
@@ -86,14 +106,19 @@ export const layer: Layer.Layer<PullRequestDiffLoader, never, HttpClient.HttpCli
     const remoteAuthorization = yield* Effect.serviceOption(
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
+    // The HTTP fetch owns the load span.
     return PullRequestDiffLoader.of({
-      load: (prepared, input) =>
-        fetchEnvironmentPullRequestDiff({
-          prepared,
-          diff: input,
-          signer,
-          remoteAuthorization,
-        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
+      load: Effect.fnUntraced(
+        function* (prepared, input) {
+          return yield* fetchEnvironmentPullRequestDiff({
+            prepared,
+            diff: input,
+            signer,
+            remoteAuthorization,
+          });
+        },
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      ),
     });
   }),
 );

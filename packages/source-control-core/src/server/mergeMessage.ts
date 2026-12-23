@@ -8,16 +8,36 @@ const AGENT_EMAILS = new Set([
   "noreply@github.com",
 ]);
 
+// GitHub writes Copilot's trailer with its bot account's numbered noreply address.
+const COPILOT_BOT_EMAIL = /^\d+\+copilot@users\.noreply\.github\.com$/;
+
 const GENERATED_BY_AGENT =
   /^(?:🤖\s*)?generated (?:with|by)\s+(?:claude(?: code)?|codex|cursor|github copilot|copilot|opencode|grok|antigravity)[.!]?$/i;
+
+const CO_AUTHOR_PREFIX = /^co-authored-by:/i;
+
+function isAgentAuthor(text: string): boolean {
+  const prefix = CO_AUTHOR_PREFIX.exec(text);
+  if (prefix === null || !text.endsWith(">")) return false;
+  const emailStart = text.lastIndexOf("<");
+  if (emailStart < prefix[0].length) return false;
+  const email = text.slice(emailStart + 1, -1).toLowerCase();
+  if (COPILOT_BOT_EMAIL.test(email)) return true;
+  if (!AGENT_EMAILS.has(email)) return false;
+  // GitHub's generic noreply address is also used by people; require Copilot's name.
+  return (
+    email !== "noreply@github.com" ||
+    /^(?:github )?copilot$/i.test(text.slice(prefix[0].length, emailStart).trim())
+  );
+}
 
 export function removeAgentCredits(message: string): string {
   let fence: string | undefined;
   let removed = false;
-  const newline = message.includes("\r\n") ? "\r\n" : "\n";
-  const lines = message.split(/\r?\n/).filter((line) => {
+  const lines = message.split(/(?<=\n)/).filter((rawLine) => {
+    const line = rawLine.replace(/\r?\n$/, "");
     if (/^(?: {4}|\t)/.test(line)) return true;
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const delimiter = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/.exec(line);
     const marker = delimiter?.[1];
     const remainder = delimiter?.[2] ?? "";
     if (marker !== undefined) {
@@ -34,20 +54,19 @@ export function removeAgentCredits(message: string): string {
     }
     if (fence !== undefined) return true;
     const text = line.trim().replace(/^(?:[-*]\s+)/, "");
-    const author = /^co-authored-by:\s*(.*?)\s*<([^<>]+)>\s*$/i.exec(text);
-    // GitHub's generic noreply address is also used by people; require Copilot's name.
-    const email = author?.[2]?.toLowerCase();
-    const agentAuthor =
-      email !== undefined &&
-      AGENT_EMAILS.has(email) &&
-      (email !== "noreply@github.com" || /^github copilot$|^copilot$/i.test(author![1]!));
-    const footer = text.replace(
-      /\[([^\]]+)\]\(https:\/\/(?:claude\.ai|www\.anthropic\.com|chatgpt\.com|openai\.com|cursor\.com|github\.com|opencode\.ai|x\.ai|antigravity\.google)(?:\/[^\s)]*)?\)/gi,
-      "$1",
-    );
-    if (!agentAuthor && !GENERATED_BY_AGENT.test(footer)) return true;
+    if (!isAgentAuthor(text)) {
+      const footer = text.replace(
+        /\[([^[\]\r\n]+)\]\(https:\/\/(?:claude\.ai|claude\.com|www\.anthropic\.com|chatgpt\.com|openai\.com|cursor\.com|github\.com|opencode\.ai|x\.ai|antigravity\.google)(?:\/[^\s)[\]]*)?\)/gi,
+        "$1",
+      );
+      if (!GENERATED_BY_AGENT.test(footer)) return true;
+    }
     removed = true;
     return false;
   });
-  return removed ? lines.join(newline).replace(/(?:\r?\n[ \t]*)+$/, "") : message;
+  if (!removed) return message;
+  while (lines.length > 1 && /^[ \t]*\r?\n?$/.test(lines.at(-1)!)) {
+    lines.pop();
+  }
+  return lines.join("").replace(/\r?\n$/, "");
 }

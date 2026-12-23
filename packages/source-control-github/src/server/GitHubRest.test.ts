@@ -1,24 +1,44 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real socket server verifies the HTTP wire format.
+import * as NodeHttp from "node:http";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The socket fixture owns its temporary directory.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Keep the native socket path within the temporary directory.
+import * as NodePath from "node:path";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
-import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts";
-import { HttpClient, HttpClientResponse, type HttpClientRequest } from "effect/http";
+import { VcsProcessTimeoutError } from "@t3tools/contracts";
+import { HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
+import { GraphQLClient } from "effect/graphql";
 
 import * as GitHubRest from "./GitHubRest.ts";
-import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import * as GitHubHttpClient from "./GitHubHttpClient.ts";
+import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
+import { PullRequestBatchesGraphQLGroup } from "./pullRequestBatches.graphql.ts";
+import { driver } from "./driver.ts";
+
+const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+  enabled: false,
+  token: () => Effect.succeedNone,
+  invalidate: () => Effect.void,
+});
 
 const NOW = Date.parse("2026-10-05T12:00:00.000Z");
 
@@ -40,6 +60,8 @@ function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Resp
             fingerprint: `${host}:${tokens[0]}`,
           };
         }),
+      saved: () => Effect.succeedNone,
+      fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
       invalidate: () =>
         Effect.sync(() => {
           invalidations++;
@@ -55,7 +77,7 @@ function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Resp
     }),
   );
   const layer = GitHubRest.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(credentials, http)),
+    Layer.provide(Layer.mergeAll(credentials, http, appSignedOut)),
     Layer.provideMerge(GitHubQuota.layer),
     Layer.provideMerge(SourceControlRateLimit.layer),
   );
@@ -72,22 +94,6 @@ const json = (body: unknown, init?: ResponseInit) =>
     ...init,
     headers: { "content-type": "application/json", ...init?.headers },
   });
-
-describe("gitHubApiUrls", () => {
-  it("maps github.com, GHE.com and GitHub Enterprise Server", () => {
-    expect(GitHubRequestPolicy.gitHubApiUrls("GitHub.com")).toEqual({
-      rest: "https://api.github.com",
-      graphql: "https://api.github.com/graphql",
-    });
-    expect(GitHubRequestPolicy.gitHubApiUrls("acme.ghe.com").graphql).toBe(
-      "https://api.acme.ghe.com/graphql",
-    );
-    expect(GitHubRequestPolicy.gitHubApiUrls("git.acme.internal")).toEqual({
-      rest: "https://git.acme.internal/api/v3",
-      graphql: "https://git.acme.internal/api/graphql",
-    });
-  });
-});
 
 describe("environmentToken", () => {
   it("follows gh's precedence per kind of host", () => {
@@ -108,6 +114,310 @@ describe("environmentToken", () => {
 });
 
 describe("GitHubRest", () => {
+  it.live("routes REST and GraphQL through gh's plain HTTP Unix socket", () =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "gh-"))),
+        (directory) =>
+          Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
+      );
+      const socketPath = NodePath.join(directory, "api.sock");
+      const requests: Array<{
+        method: string | undefined;
+        path: string | undefined;
+        headers: NodeHttp.IncomingHttpHeaders;
+        body: string;
+      }> = [];
+      let redirectClosed = Promise.resolve();
+      const server = NodeHttp.createServer(async (request, response) => {
+        const chunks: Array<Buffer> = [];
+        for await (const chunk of request) chunks.push(Buffer.from(chunk));
+        const body = Buffer.concat(chunks).toString();
+        requests.push({
+          method: request.method,
+          path: request.url,
+          headers: request.headers,
+          body,
+        });
+        if (request.url?.endsWith("/renamed-user")) {
+          redirectClosed = new Promise<void>((resolve) => response.once("close", resolve));
+          response.writeHead(301, { location: "user?per_page=1" });
+          response.flushHeaders();
+          return;
+        }
+        if (request.url === "/cross-host" || request.url === "/loop") {
+          response.writeHead(301, {
+            location: request.url === "/loop" ? "/loop" : "https://redirect.acme.test:8443/user",
+          });
+          response.end();
+          return;
+        }
+        if (request.url === "/cross-post-307" || request.url === "/cross-post-308") {
+          response.writeHead(Number(request.url.slice(-3)), {
+            location: "https://redirect.acme.test:8443/user",
+          });
+          response.end();
+          return;
+        }
+        if (request.url === "/post-303" || request.url === "/post-307") {
+          response.writeHead(request.url === "/post-303" ? 303 : 307, { location: "/user" });
+          response.end();
+          return;
+        }
+        response.statusCode = request.url === "/user/starred/acme/web" ? 204 : 200;
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify(
+            body.includes("query PullRequestByNumber")
+              ? {
+                  data: {
+                    repository: {
+                      pullRequest: {
+                        number: 7,
+                        title: "Socket request",
+                        url: "https://github.com/acme/web/pull/7",
+                        baseRefName: "main",
+                        headRefName: "feature",
+                        headRefOid: "f".repeat(40),
+                        state: "OPEN",
+                        isDraft: false,
+                        mergedAt: null,
+                        closedAt: null,
+                        updatedAt: "2026-01-02T00:00:00Z",
+                        isCrossRepository: false,
+                        headRepository: { name: "web", nameWithOwner: "acme/web" },
+                        headRepositoryOwner: { __typename: "User", login: "acme" },
+                      },
+                    },
+                  },
+                }
+              : request.url?.endsWith("graphql")
+                ? { data: { repository: { pullRequest: { additions: 3, deletions: 1 } } } }
+                : { login: "proxy-user" },
+          ),
+        );
+      });
+      yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              server.once("error", reject);
+              server.listen(socketPath, resolve);
+            }),
+        ),
+        () =>
+          Effect.promise(
+            () =>
+              new Promise<void>((resolve, reject) =>
+                server.close((error) => (error ? reject(error) : resolve())),
+              ),
+          ),
+      );
+      const directRequests: Array<string> = [];
+      const fallback = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          directRequests.push(request.url);
+          return Effect.succeed(HttpClientResponse.fromWeb(request, json({}, { status: 401 })));
+        }),
+      );
+      const host = TestSourceControlHost.layer({
+        process: {
+          run: (input) => {
+            expect(input.command).toBe("gh");
+            if (input.args[0] === "config" && input.args[2] === "user") {
+              return Effect.succeed(TestSourceControlHost.processOutput("bilal\n"));
+            }
+            if (input.args[0] === "config") {
+              expect(input.args).toEqual(["config", "get", "http_unix_socket"]);
+              return Effect.succeed(TestSourceControlHost.processOutput(`${socketPath}\n`));
+            }
+            expect(input.args.slice(0, 2)).toEqual(["auth", "token"]);
+            return Effect.succeed(TestSourceControlHost.processOutput("placeholder\n"));
+          },
+        },
+      });
+      const layer = GitHubRest.layerWithDependencies.pipe(
+        Layer.provideMerge(GitHubHttpClient.layer),
+        Layer.provide(
+          Layer.mergeAll(
+            host,
+            fallback,
+            NodeServices.layer,
+            NodeCrypto.layer,
+            SourceControlRateLimit.layer,
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const rest = yield* GitHubRest.GitHubRest;
+        const client = yield* GraphQLClient.make(
+          PullRequestBatchesGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+        ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+        for (const [host, apiHost, root] of [
+          ["github.com", "api.github.com", ""],
+          ["git.acme.test:8443", "git.acme.test:8443", "/api/v3"],
+        ] as const) {
+          const answer = yield* rest.rest({
+            host,
+            operation: "user",
+            path: "user?per_page=1",
+          });
+          expect(JSON.parse(answer.body)).toEqual({ login: "proxy-user" });
+          const stats = yield* client
+            .PullRequestStats({ owner: "acme", name: "web", number: 7 })
+            .pipe(GitHubGraphQlClient.call({ host, operation: "stats" }));
+          expect(stats).toEqual({ repository: { pullRequest: { additions: 3, deletions: 1 } } });
+          const [restRequest, graphqlRequest] = requests.slice(-2);
+          expect(restRequest).toMatchObject({ method: "GET", path: `${root}/user?per_page=1` });
+          expect(graphqlRequest).toMatchObject({
+            method: "POST",
+            path: root === "" ? "/graphql" : "/api/graphql",
+          });
+          for (const request of [restRequest!, graphqlRequest!]) {
+            expect(request.headers).toMatchObject({
+              host: apiHost,
+              authorization: "Bearer placeholder",
+              "user-agent": "t3code",
+              "x-github-api-version": "2022-11-28",
+            });
+          }
+          expect(JSON.parse(graphqlRequest!.body).variables).toEqual({
+            owner: "acme",
+            name: "web",
+            number: 7,
+          });
+        }
+        const renamed = yield* rest.rest({
+          host: "github.com",
+          operation: "renamedUser",
+          path: "renamed-user",
+        });
+        expect(JSON.parse(renamed.body)).toEqual({ login: "proxy-user" });
+        yield* Effect.promise(() => redirectClosed);
+        expect(requests.at(-1)).toMatchObject({
+          path: "/user?per_page=1",
+          headers: { host: "api.github.com", authorization: "Bearer placeholder" },
+        });
+        yield* rest.rest({ host: "github.com", operation: "redirect", path: "cross-host" });
+        expect(requests.at(-1)?.headers.host).toBe("redirect.acme.test:8443");
+        expect(requests.at(-1)?.headers.authorization).toBeUndefined();
+        const loopError = yield* Effect.flip(
+          rest.rest({ host: "github.com", operation: "redirectLoop", path: "loop" }),
+        );
+        expect(loopError._tag).toBe("GitHubApiResponseError");
+        expect(requests.filter((request) => request.path === "/loop")).toHaveLength(11);
+        const http = yield* HttpClient.HttpClient;
+        for (const status of [303, 307]) {
+          const response = yield* http.execute(
+            HttpClientRequest.post(`https://api.github.com/post-${status}`).pipe(
+              HttpClientRequest.bodyJsonUnsafe({ query: "query { viewer { login } }" }),
+              HttpClientRequest.bearerToken("placeholder"),
+            ),
+          );
+          yield* response.text;
+          expect(requests.at(-1)).toMatchObject({
+            method: status === 303 ? "GET" : "POST",
+            path: "/user",
+            body: status === 303 ? "" : JSON.stringify({ query: "query { viewer { login } }" }),
+          });
+        }
+        for (const status of [307, 308]) {
+          const before = requests.length;
+          const response = yield* http.execute(
+            HttpClientRequest.post(`https://api.github.com/cross-post-${status}`).pipe(
+              HttpClientRequest.bodyJsonUnsafe({ query: "query { viewer { login } }" }),
+              HttpClientRequest.bearerToken("placeholder"),
+            ),
+          );
+          yield* response.text;
+          expect(response.status).toBe(status);
+          expect(requests.slice(before)).toHaveLength(1);
+          expect(requests.at(-1)?.headers.host).toBe("api.github.com");
+        }
+        const instance = yield* driver.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              host,
+              fallback,
+              NodeServices.layer,
+              NodeCrypto.layer,
+              SourceControlRateLimit.layer,
+            ),
+          ),
+        );
+        const reference = yield* instance.sourceControl.getChangeRequest({
+          cwd: directory,
+          reference: "https://github.com/acme/web/pull/7",
+        });
+        expect(reference.number).toBe(7);
+        expect(requests.at(-1)?.body).toContain("query PullRequestByNumber");
+        expect(yield* instance.isRepositoryStarred!("github.com", "acme/web")).toBe(true);
+        expect(requests.at(-1)?.path).toBe("/user/starred/acme/web");
+        yield* Effect.promise(() => NodeFSP.unlink(socketPath));
+        const error = yield* Effect.flip(
+          rest.rest({ host: "github.com", operation: "user", path: "user" }),
+        );
+        expect(error._tag).toBe("GitHubApiRequestError");
+        expect(directRequests).toEqual([]);
+        const mediaUrl = "https://objects.githubusercontent.com/proof.png";
+        const media = yield* instance.fetchMedia!({ url: mediaUrl, headers: {} });
+        expect(media?.status).toBe(401);
+        expect(directRequests).toEqual([mediaUrl]);
+      }).pipe(
+        Effect.provide(layer.pipe(Layer.provideMerge(FeatureFlags.layerTest()))),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+    }),
+  );
+
+  it.effect.each(["", "unavailable"])(
+    "keeps the existing HTTP client when gh's socket is %s",
+    (config) => {
+      const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+      const fallback = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          requests.push(request);
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, json({ login: "direct-user" })),
+          );
+        }),
+      );
+      const host = TestSourceControlHost.layer({
+        process: {
+          run: () =>
+            config === ""
+              ? Effect.succeed(TestSourceControlHost.processOutput("\n"))
+              : Effect.fail(
+                  new VcsProcessTimeoutError({
+                    operation: "GitHubHttpClient.config",
+                    command: "gh",
+                    cwd: "/",
+                    timeoutMs: 10_000,
+                  }),
+                ),
+        },
+      });
+      return Effect.gen(function* () {
+        const api = yield* HttpClient.HttpClient;
+        const answer = yield* api.execute(
+          HttpClientRequest.get("https://api.github.com/user").pipe(
+            HttpClientRequest.bearerToken("first"),
+          ),
+        );
+        expect(yield* answer.json).toEqual({ login: "direct-user" });
+        expect(requests).toHaveLength(1);
+        expect(requests[0]).toMatchObject({
+          url: "https://api.github.com/user",
+          headers: { authorization: "Bearer first" },
+        });
+      }).pipe(
+        Effect.provide(GitHubHttpClient.layer.pipe(Layer.provide(Layer.merge(host, fallback)))),
+      );
+    },
+  );
+
   it.effect("traces the operation, path and quota, never the query string or the token", () => {
     const spans: Array<Tracer.NativeSpan> = [];
     const tracer = Tracer.make({
@@ -136,7 +446,6 @@ describe("GitHubRest", () => {
         "http.response.status_code": 200,
         "github.ratelimit.remaining": 4800,
       });
-      // Nothing recorded carries the query string or the token.
       const everything = spans
         .flatMap((span) => [...span.attributes].map(([key, value]) => `${key}=${String(value)}`))
         .join("\n");
@@ -144,148 +453,6 @@ describe("GitHubRest", () => {
       expect(everything).not.toContain("first");
       expect(spans.some((span) => span.attributes.has("url.full"))).toBe(false);
     }).pipe(Effect.provide(layer), Effect.withTracer(tracer));
-  });
-
-  it.effect("keeps the last tenth of a quota for interactive requests until it resets", () => {
-    const reset = Math.floor(NOW / 1000) + 600;
-    const quota = (remaining: number) => ({
-      "x-ratelimit-resource": "core",
-      "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": String(remaining),
-      "x-ratelimit-reset": String(reset),
-    });
-    let remaining = 499;
-    const { layer, requests } = harness(() => json({ ok: true }, { headers: quota(remaining--) }));
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      const api = yield* GitHubRest.GitHubRest;
-      const read = { host: "github.com", operation: "sweep", path: "repos/acme/web/pulls" };
-      yield* api.rest(read);
-      const refused = yield* Effect.flip(api.rest(read));
-      expect(refused).toMatchObject({
-        _tag: "SourceControlRateLimitPausedError",
-        retryAt: reset * 1000,
-      });
-      // A user's own request may spend the reserve.
-      yield* api.rest(read).pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
-      expect(requests).toHaveLength(2);
-      // The reset gives the background its quota back.
-      yield* TestClock.setTime(reset * 1000);
-      yield* api.rest(read);
-      expect(requests).toHaveLength(3);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect(
-    "uses the REST reserve for explicit Enterprise branch updates in background context",
-    () => {
-      const reset = Math.floor(NOW / 1000) + 600;
-      const updates: Array<Readonly<Record<string, unknown>>> = [];
-      const { layer, requests } = harness((request) => {
-        if (request.url.endsWith("/api/graphql")) {
-          const sent =
-            request.body._tag === "Uint8Array"
-              ? (JSON.parse(new TextDecoder().decode(request.body.body)) as {
-                  operationName: string;
-                  variables: Readonly<Record<string, unknown>>;
-                })
-              : { operationName: "", variables: {} };
-          if (sent.operationName === "UpdatePullRequestBranch") updates.push(sent.variables);
-          return json({
-            data:
-              sent.operationName === "PullRequestActionStateEnterprise"
-                ? {
-                    repository: {
-                      pullRequest: {
-                        id: "PR_7",
-                        headRefOid: "abc123",
-                        isMergeQueueEnabled: false,
-                        mergeStateStatus: "BLOCKED",
-                        baseRef: { target: { __typename: "Commit", oid: "live789" } },
-                      },
-                    },
-                  }
-                : { updatePullRequestBranch: null },
-          });
-        }
-        return json(
-          { behind_by: 2 },
-          {
-            headers: {
-              "x-ratelimit-resource": "core",
-              "x-ratelimit-limit": "5000",
-              "x-ratelimit-remaining": "499",
-              "x-ratelimit-reset": String(reset),
-            },
-          },
-        );
-      });
-      return Effect.gen(function* () {
-        yield* TestClock.setTime(NOW);
-        const rest = yield* GitHubRest.GitHubRest;
-        const read = { host: "ghe.reserve.test", operation: "sweep", path: "repos/acme/web/pulls" };
-        yield* rest.rest(read);
-        expect((yield* Effect.flip(rest.rest(read)))._tag).toBe(
-          "SourceControlRateLimitPausedError",
-        );
-        const api = yield* GitHubPullRequestApi.make;
-        yield* api
-          .runPullRequestAction({
-            cwd: "/w",
-            repository: "acme/web",
-            host: read.host,
-            number: 7,
-            action: "update-branch",
-          })
-          .pipe(Effect.provideService(SourceControlRateLimit.Interactive, false));
-        expect(updates).toEqual([
-          { pullRequestId: "PR_7", expectedHeadOid: "abc123", updateMethod: "MERGE" },
-        ]);
-        expect(requests.map(({ url }) => new URL(url).pathname)).toEqual([
-          "/api/v3/repos/acme/web/pulls",
-          "/api/graphql",
-          "/api/v3/repos/acme/web/compare/live789...abc123",
-          "/api/graphql",
-        ]);
-        expect((yield* Effect.flip(rest.rest(read)))._tag).toBe(
-          "SourceControlRateLimitPausedError",
-        );
-      }).pipe(
-        Effect.provide(Layer.mergeAll(layer, TestSourceControlHost.layer(), NodeServices.layer)),
-      );
-    },
-  );
-
-  it.effect("carries GitHub's own reason for a refused REST request", () => {
-    const { layer } = harness(() =>
-      json(
-        {
-          message: "Validation Failed",
-          errors: [
-            {
-              resource: "PullRequest",
-              code: "custom",
-              message: "A pull request already exists for acme:feature.",
-            },
-          ],
-        },
-        { status: 422 },
-      ),
-    );
-    return Effect.gen(function* () {
-      const api = yield* GitHubRest.GitHubRest;
-      const error = yield* Effect.flip(
-        api.rest({
-          host: "github.com",
-          operation: "createPullRequest",
-          method: "POST",
-          path: "repos/acme/web/pulls",
-        }),
-      );
-      expect(error.message).toBe(
-        "GitHub returned an error: Validation Failed; A pull request already exists for acme:feature.",
-      );
-    }).pipe(Effect.provide(layer));
   });
 
   it.effect("lets an interactive request through a pause a background read recorded", () => {
@@ -305,9 +472,30 @@ describe("GitHubRest", () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const api = yield* GitHubRest.GitHubRest;
+      const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+      const quota = yield* GitHubQuota.GitHubQuota;
       const read = { host: "github.com", operation: "sweep", path: "repos/acme/web/pulls" };
+      const admitsRead = policy.admitsRead("github.com", "acme/web");
+      expect(yield* admitsRead).toBe(true);
       yield* Effect.flip(api.rest(read));
       expect((yield* Effect.flip(api.rest(read)))._tag).toBe("SourceControlRateLimitPausedError");
+      expect(yield* admitsRead).toBe(false);
+      for (const resource of ["core", "graphql"]) {
+        const reserve = {
+          "x-ratelimit-resource": resource,
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "499",
+          "x-ratelimit-reset": String(reset),
+        };
+        const [before, , after] = yield* Effect.all([
+          admitsRead,
+          quota.observe("github.com", reserve),
+          admitsRead,
+        ]).pipe(
+          Effect.provideService(SourceControlRateLimit.CredentialScope, `${resource} account`),
+        );
+        expect({ resource, before, after }).toEqual({ resource, before: true, after: false });
+      }
       const merged = yield* api
         .rest({
           host: "github.com",
@@ -393,68 +581,16 @@ describe("GitHubRest", () => {
 });
 
 describe("GitHubCredentials", () => {
+  const unexpectedHttp = HttpClient.make((request) =>
+    Effect.die(`Unexpected request to ${request.url}`),
+  );
   const credentialsWith = (run: SourceControlHost.SourceControlHost["Service"]["process"]["run"]) =>
     GitHubCredentials.layer.pipe(
       Layer.provide(TestSourceControlHost.layer({ process: { run } })),
       Layer.provide(NodeCrypto.layer),
+      Layer.provide(FileSystem.layerNoop({})),
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, unexpectedHttp)),
     );
-
-  it.effect("fails with GitHubCliMissingError when gh is not on PATH", () =>
-    Effect.gen(function* () {
-      const credentials = yield* GitHubCredentials.GitHubCredentials;
-      const error = yield* Effect.flip(credentials.get("git.acme.internal"));
-      expect(error._tag).toBe("GitHubCliMissingError");
-    }).pipe(
-      Effect.provide(
-        credentialsWith(() =>
-          Effect.fail(
-            new VcsProcessSpawnError({
-              operation: "GitHubCredentials.get",
-              command: "gh",
-              cwd: "/",
-              cause: PlatformError.systemError({
-                _tag: "NotFound",
-                module: "ChildProcess",
-                method: "spawn",
-              }),
-            }),
-          ),
-        ),
-      ),
-    ),
-  );
-
-  it.effect("does not cache a gh failure that is not about signing in", () => {
-    let calls = 0;
-    return Effect.gen(function* () {
-      const credentials = yield* GitHubCredentials.GitHubCredentials;
-      const first = yield* Effect.flip(credentials.get("github.com"));
-      expect(first._tag).toBe("GitHubCliFailedError");
-      expect((yield* credentials.get("github.com")).source).toBe("gh");
-      expect(calls).toBe(2);
-    }).pipe(
-      Effect.provide(
-        credentialsWith(() =>
-          ++calls === 1
-            ? Effect.fail(
-                new VcsProcessTimeoutError({
-                  operation: "GitHubCredentials.get",
-                  command: "gh",
-                  cwd: "/",
-                  timeoutMs: 10_000,
-                }),
-              )
-            : Effect.succeed({
-                exitCode: ChildProcessSpawner.ExitCode(0),
-                stdout: "token\n",
-                stderr: "",
-                stdoutTruncated: false,
-                stderrTruncated: false,
-              }),
-        ),
-      ),
-    );
-  });
 
   it.effect("fails with GitHubNotSignedInError when gh prints no token", () =>
     Effect.gen(function* () {

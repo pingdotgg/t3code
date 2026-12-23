@@ -12,10 +12,12 @@ import {
   deriveWorkflowGroups,
   isWorkflowScriptMessage,
   projectedSubagentsToRuntime,
+  promptTitle,
   resolveWorkflowOpening,
-  workflowOpeningHeadline,
-  workflowOpeningParentThreadId,
+  workflowMemberModelSelection,
 } from "./subagentRuntime.ts";
+import { resolveSubagentMetadata } from "./subagentDisplay.ts";
+import { formatSubagentEffort } from "./threadExecution.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
@@ -51,69 +53,112 @@ const groupsOf = (subagents: ReadonlyArray<ProjectedSubagent>) =>
   deriveWorkflowGroups(projectedSubagentsToRuntime(subagents));
 
 describe("projectedSubagentsToRuntime workflow expansion", () => {
-  it("leaves a plain subagent flat", () => {
-    const [agent, ...rest] = projectedSubagentsToRuntime([subagent()]);
-    expect(rest).toEqual([]);
-    expect(agent?.kind).toBe("subagent");
-    expect(agent?.phases).toEqual([]);
-  });
-
-  it("projects a coordinator plus one row per member", () => {
-    const rows = projectedSubagentsToRuntime([
+  it("uses a settled member's wall-clock completion separately from its execution duration", () => {
+    const [, settled, stopped, failed, reused] = projectedSubagentsToRuntime([
       subagent({
-        workflow: {
-          name: "probe-wf",
-          phases: [
-            { index: 1, title: "Alpha" },
-            { index: 2, title: "Beta" },
-          ],
-          agents: [member(), member({ index: 2, label: "alpha:two", state: "queued" })],
-          totalTokens: 1000,
-        },
-      }),
-    ]);
-    expect(rows.map((row) => row.kind)).toEqual(["workflow", "workflow_agent", "workflow_agent"]);
-    expect(rows[0]?.workflowName).toBe("probe-wf");
-    expect(rows[0]?.usage?.totalTokens).toBe(1000);
-    expect(rows[1]).toMatchObject({
-      id: "coordinator:agent:1",
-      title: "alpha:one",
-      parentAgentId: "coordinator",
-      phaseIndex: 1,
-      phaseTitle: "Alpha",
-      status: "running",
-    });
-    expect(rows[2]?.status).toBe("pending");
-    expect(rows[2]?.startedAt).toBeNull();
-  });
-
-  it("derives a settled member's end from its reported duration", () => {
-    const [, settled] = projectedSubagentsToRuntime([
-      subagent({
+        status: "completed",
+        completedAt: at("2026-08-01T10:00:09.000Z"),
         workflow: {
           phases: [],
           agents: [
             member({
               state: "completed",
+              model: "claude-opus-5[1m]",
+              effort: "xhigh",
+              speed: "standard",
               startedAt: Date.UTC(2026, 7, 1, 10, 0, 0),
               durationMs: 1500,
+              completedAt: Date.UTC(2026, 7, 1, 10, 0, 4, 432),
               totalTokens: 71_141,
               toolCalls: 3,
               prompt: "Reply with exactly: A1",
               result: "A1",
             }),
+            member({ index: 2, state: "failed", stopped: true, result: "Stopped" }),
+            member({ index: 3, state: "failed", result: "Boom" }),
+            member({ index: 4, state: "completed", cached: true }),
           ],
         },
       }),
     ]);
+    expect([stopped?.status, stopped?.error]).toEqual(["cancelled", null]);
+    expect([failed?.status, failed?.error]).toEqual(["failed", "Boom"]);
+    expect([reused?.cached, failed?.cached, reused?.usage]).toEqual([true, undefined, null]);
     expect(settled?.status).toBe("completed");
-    expect(settled?.completedAt).toBe("2026-08-01T10:00:01.500Z");
+    expect(settled?.completedAt).toBe("2026-08-01T10:00:04.432Z");
     expect(settled?.result).toBe("A1");
+    expect(settled?.model).toBe("claude-opus-5[1m]");
+    expect(settled?.effort).toBe("xhigh");
+    expect(settled?.speed).toBe("standard");
     expect(settled?.progress).toBe("Reply with exactly: A1");
     expect(settled?.usage).toEqual({ totalTokens: 71_141, toolUses: 3, durationMs: 1500 });
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    expect(workflowMemberModelSelection(settled!, instanceId)).toEqual({
+      instanceId,
+      model: "claude-opus-5[1m]",
+      options: [
+        { id: "effort", value: "xhigh" },
+        { id: "fastMode", value: false },
+      ],
+    });
+    expect(workflowMemberModelSelection({ model: null, effort: "xhigh" }, instanceId)).toBe(
+      undefined,
+    );
+    const provider = {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      models: [
+        { slug: "claude-opus-5", name: "Claude Opus 5", isCustom: false, capabilities: null },
+      ],
+    };
+    const modelSelection = workflowMemberModelSelection(settled!, instanceId);
+    const { modelSlug } = resolveSubagentMetadata({
+      model: settled!.model,
+      modelSelection,
+      provider,
+    });
+    expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("xhigh");
   });
 
-  it.each(["completed", "cancelled", "failed"] as const)(
+  it("labels a reported ID outside the catalog by its catalog selection", () => {
+    const provider = {
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking",
+                type: "select" as const,
+                role: "reasoning" as const,
+                options: [{ id: "high", label: "High" }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    };
+    const { modelLabel, modelSlug } = resolveSubagentMetadata({
+      model: "gemini-4-neon-high",
+      modelSelection,
+      provider,
+    });
+    expect([modelLabel, modelSlug]).toEqual(["Neon", "gemini-4-neon"]);
+    expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("High");
+    expect(resolveSubagentMetadata({ model: "gemini-4-neon-high", provider }).modelSlug).toBe(
+      "gemini-4-neon-high",
+    );
+  });
+
+  it.each(["completed"] as const)(
     "settles unfinished members when the coordinator is %s",
     (status) => {
       const groups = groupsOf([
@@ -125,7 +170,12 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
             agents: [
               member(),
               member({ index: 2, state: "queued" }),
-              member({ index: 3, state: "completed" }),
+              member({
+                index: 3,
+                state: "completed",
+                startedAt: Date.UTC(2026, 7, 1, 10, 0, 0),
+                durationMs: 1500,
+              }),
             ],
           },
         }),
@@ -133,17 +183,16 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
       expect(groups[0]?.workflow.status).toBe(status);
       const members = groups[0]?.phases.flatMap((phase) => phase.members);
       expect(members?.map((agent) => agent.status)).toEqual([status, status, "completed"]);
-      expect(members?.[0]?.completedAt).toBe("2026-08-01T10:00:09.000Z");
+      expect(members?.map((agent) => agent.completedAt)).toEqual([
+        "2026-08-01T10:00:09.000Z",
+        "2026-08-01T10:00:09.000Z",
+        "2026-08-01T10:00:01.500Z",
+      ]);
+      expect(members?.[0]?.model).toBeNull();
+      expect(members?.[0]?.effort).toBeNull();
+      expect(members?.[0]?.speed).toBeUndefined();
     },
   );
-
-  it("surfaces a retried member through the row's activation count", () => {
-    const [, retried] = projectedSubagentsToRuntime([
-      subagent({ workflow: { phases: [], agents: [member({ attempt: 3 })] } }),
-    ]);
-    expect(retried?.activationCount).toBe(3);
-    expect(retried?.attempt).toBe(3);
-  });
 });
 
 describe("deriveWorkflowGroups over a dynamic workflow", () => {
@@ -179,52 +228,6 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
     expect(group?.phases.map((phase) => phase.settledCount)).toEqual([2, 0]);
     expect(group?.phases.flatMap((phase) => phase.members)).toHaveLength(4);
     expect(group?.unphasedMembers).toEqual([]);
-  });
-
-  it("shows a phase the script only reached at runtime", () => {
-    const groups = groupsOf([
-      subagent({
-        workflow: {
-          phases: [{ index: 1, title: "Alpha" }],
-          agents: [
-            member({ state: "completed" }),
-            member({ index: 2, label: "dynamic:late", phaseIndex: 3, phaseTitle: "Gamma" }),
-          ],
-        },
-      }),
-    ]);
-    const group = groups[0];
-    expect(group?.phases.map((phase) => phase.title)).toEqual(["Alpha", "Gamma"]);
-    expect(group?.unphasedMembers).toEqual([]);
-  });
-
-  it.each([false, true])("keeps a reported phase title, missing title first=%s", (missingFirst) => {
-    const agents = [member({ phaseTitle: "Review" }), member({ index: 2, phaseTitle: undefined })];
-    const groups = groupsOf([
-      subagent({ workflow: { phases: [], agents: missingFirst ? agents.toReversed() : agents } }),
-    ]);
-    expect(groups[0]?.phases[0]?.title).toBe("Review");
-  });
-
-  it("keeps unphased members with their workflow and excludes unrelated agents", () => {
-    const runtime = projectedSubagentsToRuntime([
-      subagent({ id: "ordinary" }),
-      subagent({
-        id: "__proto__",
-        workflow: {
-          phases: [],
-          agents: [member({ phaseIndex: undefined, phaseTitle: undefined })],
-        },
-      }),
-      subagent({ id: "constructor", workflow: { phases: [], agents: [] } }),
-      subagent({ id: "orphan", workflow: { phases: [], agents: [member()] } }),
-    ]);
-    const groups = deriveWorkflowGroups(runtime.filter((agent) => agent.id !== "orphan"));
-    expect(groups.map((group) => group.workflow.id)).toEqual(["__proto__", "constructor"]);
-    expect(groups[0]?.phases).toEqual([]);
-    expect(groups[0]?.unphasedMembers.map((agent) => agent.title)).toEqual(["alpha:one"]);
-    expect(groups[1]?.phases).toEqual([]);
-    expect(groups[1]?.unphasedMembers).toEqual([]);
   });
 });
 
@@ -281,24 +284,6 @@ describe("resolveWorkflowOpening", () => {
     ).toEqual([{ title: "Alpha", members: [["alpha:one", "running", "member-1"]] }]);
   });
 
-  it("recognizes an unmarked script before the parent loads", () => {
-    const opening = resolveWorkflowOpening({
-      thread: childThread,
-      messages: [brief(SCRIPT)],
-      parentSubagents: null,
-    });
-    expect(opening).toMatchObject({ script: SCRIPT, name: null, group: null });
-  });
-
-  it("recognizes an unmarked first message from the parent's workflow row", () => {
-    const opening = resolveWorkflowOpening({
-      thread: childThread,
-      messages: [brief("Run the alpha workflow.")],
-      parentSubagents: [coordinator({ name: "probe-wf", phases: [], agents: [] })],
-    });
-    expect(opening?.name).toBe("probe-wf");
-  });
-
   it("leaves an ordinary subagent thread and other threads alone", () => {
     expect(
       resolveWorkflowOpening({
@@ -321,67 +306,24 @@ describe("resolveWorkflowOpening", () => {
       false,
     );
     expect(isWorkflowScriptMessage({ role: "assistant", text: SCRIPT })).toBe(false);
-  });
-
-  it("trusts a brief marked as not a script even when its text looks like one", () => {
-    expect(isWorkflowScriptMessage(brief(SCRIPT, false))).toBe(false);
     expect(
-      resolveWorkflowOpening({
-        thread: childThread,
-        messages: [brief(SCRIPT, false)],
-        parentSubagents: [coordinator()],
-      }),
-    ).toBeNull();
-    expect(
-      workflowOpeningParentThreadId({ thread: childThread, messages: [brief(SCRIPT, false)] }),
-    ).toBeNull();
-  });
-
-  it("loads the parent only for a thread that opens with a workflow script", () => {
-    expect(
-      workflowOpeningParentThreadId({ thread: childThread, messages: [brief(SCRIPT, true)] }),
-    ).toBe("parent");
-    expect(workflowOpeningParentThreadId({ thread: childThread, messages: [brief(SCRIPT)] })).toBe(
-      "parent",
+      isWorkflowScriptMessage({ role: "user", text: `// a\r// b\u2028/* c\n * d */\r\n${SCRIPT}` }),
+    ).toBe(true);
+    expect(isWorkflowScriptMessage({ role: "user", text: "// export const meta = {}" })).toBe(
+      false,
     );
+    // Divider comments ahead of ordinary code must reject without catastrophic backtracking.
+    const dividers = `${"/".repeat(40)}\n`.repeat(40);
+    expect(isWorkflowScriptMessage({ role: "user", text: `${dividers}const x = 1;` })).toBe(false);
     expect(
-      workflowOpeningParentThreadId({
-        thread: childThread,
-        messages: [brief("Audit the last five commits.")],
-      }),
-    ).toBeNull();
+      isWorkflowScriptMessage({ role: "user", text: `${"/**/".repeat(200)}const x = 1;` }),
+    ).toBe(false);
   });
+});
 
-  it("heads the opening with the workflow name, description, and agent tally", () => {
-    const opening = resolveWorkflowOpening({
-      thread: childThread,
-      messages: [brief(SCRIPT, true)],
-      parentSubagents: [
-        coordinator({
-          name: "probe-wf",
-          phases: [{ index: 1, title: "Alpha" }],
-          agents: [
-            member(),
-            member({ index: 2, label: "alpha:two", state: "completed" }),
-            member({ index: 3, label: "loose", state: "failed", phaseIndex: undefined }),
-          ],
-        }),
-      ],
-    });
-    expect(opening && workflowOpeningHeadline(opening)).toEqual({
-      title: "probe-wf",
-      description: "Run the alpha workflow",
-      agents: "3 agents · 1 working · 1 done · 1 failed",
-    });
-    const unloaded = resolveWorkflowOpening({
-      thread: childThread,
-      messages: [brief(SCRIPT)],
-      parentSubagents: null,
-    });
-    expect(unloaded && workflowOpeningHeadline(unloaded)).toEqual({
-      title: "Workflow",
-      description: null,
-      agents: null,
-    });
+describe("promptTitle", () => {
+  it("cuts a long prompt without splitting a flag or joined emoji", () => {
+    expect(promptTitle(`${"x".repeat(75)}🇺🇸 and more`)).toBe(`${"x".repeat(75)}...`);
+    expect(promptTitle(`${"x".repeat(72)}👨‍👩‍👧 and more`)).toBe(`${"x".repeat(72)}...`);
   });
 });

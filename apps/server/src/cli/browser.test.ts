@@ -1,148 +1,256 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import type { ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { ChildProcessSpawner } from "effect/process";
 
-import { browserCommand } from "./browser.ts";
+import packageJson from "../../package.json" with { type: "json" };
+import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
+import { browserCommand, openBrowserUrl } from "./browser.ts";
 
-const BROWSER = "/t3/tools/chrome-headless-shell/linux64/154/chrome-headless-shell";
-const FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf";
+const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+const BROWSER_ROOT = "/home/me/.t3/tools/chrome-headless-shell";
+const BROWSER = `${BROWSER_ROOT}/linux64/154/chrome-headless-shell`;
+
+const notFound = (method: string, path: string) =>
+  PlatformError.systemError({
+    _tag: "NotFound",
+    module: "FileSystem",
+    method,
+    pathOrDescriptor: path,
+  });
 
 /**
- * Records every command. `fc-match` is missing until fonts are installed, unless
- * the host starts with a font; the browser fails to load libnss3 when asked to.
+ * A French-locale Ubuntu host with the browser installed and a system font: either the userns
+ * restriction on, or the restriction off and the browser missing libasound.
  */
-const fakeSpawner = (host: { readonly font?: string; readonly missingLibrary?: boolean }) => {
-  const commands: Array<ReadonlyArray<string>> = [];
-  let font = host.font;
+const runSetupAsRoot = (input: {
+  readonly profile: string | undefined;
+  readonly missingAudioLibrary?: boolean;
+}) => {
+  const environment = { SUDO_USER: "me", LC_ALL: "fr_FR.UTF-8" };
+  const files = new Map([
+    [USERNS_RESTRICTION, input.missingAudioLibrary ? "0\n" : "1\n"],
+    [BROWSER, ""],
+    ["/usr/bin/apt-get", ""],
+  ]);
+  if (input.profile !== undefined) {
+    files.set(PreviewBrowserHost.APPARMOR_PROFILE_PATH, input.profile);
+  }
+  const directories = new Map([
+    [BROWSER_ROOT, ["linux64"]],
+    [`${BROWSER_ROOT}/linux64`, ["154"]],
+  ]);
+  const commands: Array<string> = [];
+  const fileSystem = FileSystem.makeNoop({
+    exists: (path) => Effect.succeed(files.has(path)),
+    readFileString: (path) => {
+      const content = files.get(path);
+      return content === undefined
+        ? Effect.fail(notFound("readFileString", path))
+        : Effect.succeed(content);
+    },
+    readDirectoryEntries: (path) => {
+      const entries = directories.get(path);
+      return entries === undefined
+        ? Effect.fail(notFound("readDirectoryEntries", path))
+        : Effect.succeed(entries.map((name) => ({ name, type: "Directory" as const })));
+    },
+    writeFileString: (path, content) => Effect.sync(() => void files.set(path, content)),
+  });
   const spawner = ChildProcessSpawner.make((command) =>
-    Effect.gen(function* () {
-      if (!ChildProcess.isStandardCommand(command)) return yield* Effect.die("Unexpected pipeline");
-      commands.push([command.command, ...command.args]);
-      if (command.command === "apt-get" && command.args.includes("fonts-liberation")) font = FONT;
-      if (command.command === "fc-match" && font === undefined) {
-        return yield* PlatformError.systemError({
-          _tag: "NotFound",
-          module: "ChildProcess",
-          method: "spawn",
-        });
+    Effect.sync(() => {
+      if (command._tag !== "StandardCommand") throw new Error("Expected a standard command");
+      const { command: name, args, options } = command;
+      commands.push([name, ...args].join(" "));
+      let output = "";
+      if (name === "fc-match") output = "/usr/share/fonts/sans.ttf";
+      if (name === BROWSER) {
+        output = input.missingAudioLibrary
+          ? "error while loading shared libraries: libasound.so.2: cannot open shared object file\n"
+          : "Chrome 154\n";
       }
-      const output =
-        command.command === "fc-match"
-          ? font!
-          : command.command === BROWSER && host.missingLibrary
-            ? "error while loading shared libraries: libnss3.so: cannot open shared object file"
-            : command.command === "ldd"
-              ? "\tlibnss3.so => not found\n"
-              : "";
-      const bytes = Stream.make(new TextEncoder().encode(output));
+      if (name === "apt-cache") {
+        const locale = options.env?.LC_ALL ?? environment.LC_ALL;
+        const field = locale === "C" ? "Candidate:" : "Candidat :";
+        output = args
+          .slice(1)
+          .map((pkg) => `${pkg}:\n  ${field} ${pkg === "libasound2" ? "1.2.8-1" : "(none)"}\n`)
+          .join("");
+      }
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.drain,
-        stdout: bytes,
+        stdout: Stream.make(new TextEncoder().encode(output)),
         stderr: Stream.empty,
-        all: bytes,
+        all: Stream.make(new TextEncoder().encode(output)),
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
       });
     }),
   );
-  return { spawner, commands };
-};
-
-/** A Linux host with apt and T3's browser installed under `/t3`. */
-const runSetup = (host: {
-  readonly root: boolean;
-  readonly font?: string;
-  readonly missingLibrary?: boolean;
-}) => {
-  const { spawner, commands } = fakeSpawner(host);
-  const fs = FileSystem.makeNoop({
-    exists: (path) => Effect.succeed(path === "/usr/bin/apt-get" || path === BROWSER),
-    readDirectory: (path) =>
-      Effect.succeed(path.endsWith("chrome-headless-shell") ? ["linux64"] : ["154"]),
-  });
   return Effect.gen(function* () {
-    yield* Command.runWith(browserCommand, { version: "0.0.0" })(["setup", "--base-dir", "/t3"]);
-    return { commands, output: (yield* TestConsole.logLines).join("\n") };
+    yield* Command.runWith(browserCommand, { version: packageJson.version })([
+      "setup",
+      "--base-dir",
+      "/home/me/.t3",
+    ]);
+    return {
+      output: (yield* TestConsole.logLines).join("\n"),
+      profile: files.get(PreviewBrowserHost.APPARMOR_PROFILE_PATH),
+      loads: commands.filter((command) => command.startsWith("apparmor_parser")),
+      aptCacheCalls: commands.filter((command) => command.startsWith("apt-cache ")),
+      audioPackages: commands
+        .find((command) => command.startsWith("apt-get install "))
+        ?.split(" ")
+        .filter((arg) => arg.startsWith("libasound")),
+    };
   }).pipe(
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(HostProcess.Platform, "linux"),
-    Effect.provideService(HostProcess.UserId, host.root ? 0 : 1000),
-    // Root through sudo from a regular user, so setup reports ready instead of the root warning.
-    Effect.provideService(HostProcess.Environment, host.root ? { SUDO_USER: "alice" } : {}),
-    Effect.provide(Layer.mergeAll(NodeServices.layer, TestConsole.layer)),
+    Effect.provideService(HostProcess.UserId, 0),
+    Effect.provideService(HostProcess.Environment, environment),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        FetchHttpClient.layer,
+        Layer.fresh(TestConsole.layer),
+      ),
+    ),
   );
 };
 
-const aptGet = (commands: ReadonlyArray<ReadonlyArray<string>>) =>
-  commands.filter(([name]) => name === "apt-get");
+const LOAD = `apparmor_parser -r ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`;
 
-it.effect("setup in a root shell warns that the server cannot run as root", () =>
+it.effect.each([
+  {
+    label: "writes and loads a missing profile",
+    profile: undefined,
+    written: PreviewBrowserHost.APPARMOR_PROFILE,
+    said: "Wrote and loaded",
+  },
+])("t3 browser setup as root $label", (input) =>
   Effect.gen(function* () {
-    // Every file read fails, so setup finds nothing to install and changes nothing.
-    yield* Command.runWith(browserCommand, { version: "0.0.0" })([
-      "setup",
-      "--base-dir",
-      "/nonexistent",
-    ]).pipe(
-      Effect.provide(FileSystem.layerNoop({})),
-      Effect.provideService(
-        ChildProcessSpawner.ChildProcessSpawner,
-        fakeSpawner({ font: FONT }).spawner,
-      ),
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.UserId, 0),
-      // A root user who follows the old advice runs setup through sudo.
-      Effect.provideService(HostProcess.Environment, { SUDO_USER: "root" }),
-    );
-    const output = (yield* TestConsole.logLines).join("\n");
-    expect(output).toContain("Chrome will not start its sandbox as root");
-    expect(output).not.toContain("ready");
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, TestConsole.layer))),
-);
-
-it.effect("setup without root does not report a host without fonts as ready", () =>
-  Effect.gen(function* () {
-    const { commands, output } = yield* runSetup({ root: false });
-    expect(output).toContain(
-      "T3's browser needs fontconfig and system fonts; setup installs them.",
-    );
-    expect(output).toContain("This needs root. Run:");
-    expect(output).not.toContain("ready");
-    expect(aptGet(commands)).toEqual([]);
+    const result = yield* runSetupAsRoot({ profile: input.profile });
+    expect(result.loads).toEqual([LOAD]);
+    expect(result.profile).toBe(input.written);
+    expect(result.output).toContain(input.said);
+    expect(result.output).toContain("This host is ready for T3's browser.");
   }),
 );
 
-it.effect("setup as root installs missing libraries and fonts after one package refresh", () =>
+it.effect("t3 browser setup asks apt once, only about libraries with a t64 alternative", () =>
   Effect.gen(function* () {
-    const { commands, output } = yield* runSetup({ root: true, missingLibrary: true });
-    const apt = aptGet(commands);
-    expect(apt.filter(([, action]) => action === "update")).toHaveLength(1);
-    expect(apt.find((args) => args.includes("libnss3"))).toBeDefined();
-    expect(apt).toContainEqual([
-      "apt-get",
-      "install",
-      "-y",
-      "--no-install-recommends",
-      "fontconfig",
-      "fonts-liberation",
+    const result = yield* runSetupAsRoot({
+      profile: PreviewBrowserHost.APPARMOR_PROFILE,
+      missingAudioLibrary: true,
+    });
+    expect(result.aptCacheCalls).toEqual([
+      `apt-cache policy ${PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1)
+        .flat()
+        .join(" ")}`,
     ]);
-    expect(output).toContain("Installed the browser's fonts.");
-    expect(output).toContain("This host is ready for T3's browser.");
+    expect(result.audioPackages).toEqual(["libasound2"]);
   }),
+);
+
+const OAUTH_URL = "https://github.com/login/device?code=AB&next=/";
+const inThread = (url: string) =>
+  `Opened in T3 Code's browser. If the page does not load, use this URL: ${url}`;
+const onHost = (url: string) =>
+  `Opened in this host's default browser. If no page opens, use this URL: ${url}`;
+const nowhere = (url: string) => `No browser could open the page. Use this URL: ${url}`;
+
+it.effect.each([
+  {
+    label: "opens a web page in the terminal's thread",
+    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
+    url: OAUTH_URL,
+    thread: "app" as const,
+    hostFails: false,
+    expected: { thread: [OAUTH_URL], host: [], printed: [inThread(OAUTH_URL)] },
+  },
+  {
+    label: "opens on this host when the server says links open there",
+    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
+    url: OAUTH_URL,
+    thread: "system" as const,
+    hostFails: false,
+    expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [onHost(OAUTH_URL)] },
+  },
+  {
+    label: "opens on this host when T3 cannot",
+    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser", Browser: "x" },
+    url: OAUTH_URL,
+    thread: "fails" as const,
+    hostFails: false,
+    expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [onHost(OAUTH_URL)] },
+  },
+  {
+    label: "opens on this host outside a thread's terminal",
+    env: { BROWSER: "/t3/bin/t3-browser" },
+    url: OAUTH_URL,
+    thread: "app" as const,
+    hostFails: false,
+    expected: { thread: [], host: [OAUTH_URL], printed: [onHost(OAUTH_URL)] },
+  },
+  ...["file:///tmp/report.html", "javascript:alert(1)", "example.com"].map((url) => ({
+    label: `leaves ${url} to this host`,
+    env: { T3CODE_THREAD_ID: "thread-1" },
+    url,
+    thread: "app" as const,
+    hostFails: false,
+    expected: { thread: [], host: [url], printed: [onHost(url)] },
+  })),
+  {
+    label: "prints the URL when no browser can open it",
+    env: { T3CODE_THREAD_ID: "thread-1" },
+    url: OAUTH_URL,
+    thread: "fails" as const,
+    hostFails: true,
+    expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [nowhere(OAUTH_URL)] },
+  },
+])("t3 browser open $label", (input) =>
+  Effect.gen(function* () {
+    const thread: Array<string> = [];
+    const host: Array<string> = [];
+    yield* openBrowserUrl({
+      url: input.url,
+      openInThread: (threadId: ThreadId, url) =>
+        Effect.gen(function* () {
+          expect(threadId).toBe("thread-1");
+          thread.push(url);
+          if (input.thread === "fails") return yield* Effect.fail("unreachable");
+          return input.thread;
+        }),
+      openOnHost: (url) =>
+        Effect.gen(function* () {
+          // The host opener must not hand the URL back to this command through $BROWSER.
+          const env = yield* HostProcess.Environment;
+          expect(Object.keys(env).filter((key) => key.toUpperCase() === "BROWSER")).toEqual([]);
+          host.push(url);
+          if (input.hostFails) return yield* Effect.fail("no opener");
+        }),
+    }).pipe(Effect.provideService(HostProcess.Environment, input.env));
+    expect({ thread, host, printed: yield* TestConsole.errorLines }).toEqual(input.expected);
+  }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
 );

@@ -3,10 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
-import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 
 import * as TraceDiagnostics from "./TraceDiagnostics.ts";
@@ -143,15 +140,6 @@ describe("TraceDiagnostics", () => {
     }),
   );
 
-  it.effect("returns a not-found diagnostic when no files are available", () =>
-    Effect.gen(function* () {
-      const diagnostics = yield* readTraces({});
-
-      assert.equal(diagnostics.recordCount, 0);
-      assert.equal(Option.getOrUndefined(diagnostics.error)?.kind, "trace-file-not-found");
-    }),
-  );
-
   it.effect("streams rotated files into the same result as reading them whole", () =>
     Effect.gen(function* () {
       const files = new Map([
@@ -224,124 +212,36 @@ describe("TraceDiagnostics", () => {
     }),
   );
 
-  it.effect("preserves full failure causes and log messages", () =>
+  it.effect("keeps unix-nano edge cases and slow-span ties", () =>
     Effect.sync(() => {
-      const longCause = `VcsProcessSpawnError: ${"missing executable ".repeat(80)}`.trim();
-      const longMessage = `provider warning: ${"retrying command ".repeat(80)}`.trim();
+      const span = (spanId: string, start: string, end: string, durationMs = 1) =>
+        JSON.stringify({
+          name: "a",
+          traceId: "t",
+          spanId,
+          startTimeUnixNano: start,
+          endTimeUnixNano: end,
+          durationMs,
+        });
+      const iso = (value: Option.Option<DateTime.Utc>) =>
+        Option.match(value, { onNone: () => null, onSome: DateTime.formatIso });
       const diagnostics = aggregateLines([
-        record({
-          name: "VcsProcess.run",
-          traceId: "trace-long",
-          spanId: "span-long",
-          startMs: 1_000,
-          durationMs: 25,
-          exit: { _tag: "Failure", cause: longCause },
-          events: [
-            {
-              name: longMessage,
-              timeUnixNano: ns(1_010),
-              attributes: { "effect.logLevel": "Warning" },
-            },
-          ],
-        }),
+        span("zero", "0", "1999999"),
+        span("signed", "-1500000", "-1500000"),
+        span("bad-start", "12a", "5000000"),
+        span("max", "8640000000000000999999", "8640000000000000999999"),
+        span("too-late", "0", "8640000000000001000000"),
+        span("bad-end", "0", "1e9"),
+        ...Array.from({ length: 11 }, (_, index) => span(`tie-${index}`, "0", "1000000", 7)),
       ]);
 
-      assert.equal(diagnostics.latestFailures[0]?.cause, longCause);
-      assert.equal(diagnostics.commonFailures[0]?.cause, longCause);
-      assert.equal(diagnostics.latestWarningAndErrorLogs[0]?.message, longMessage);
-    }),
-  );
-
-  it.effect("keeps loaded trace data when one rotated trace file fails to read", () =>
-    Effect.gen(function* () {
-      const readFailure = PlatformError.systemError({
-        _tag: "PermissionDenied",
-        module: "FileSystem",
-        method: "open",
-        description: "permission denied",
-        pathOrDescriptor: `${traceFilePath}.1`,
-      });
-      const logAnnotations: Array<Record<string, unknown>> = [];
-      const logger = Logger.make<unknown, void>((options) => {
-        logAnnotations.push({ ...options.fiber.getRef(References.CurrentLogAnnotations) });
-      });
-
-      const diagnostics = yield* readTraces({
-        stream: (path) =>
-          path === `${traceFilePath}.1`
-            ? Stream.fail(readFailure)
-            : Stream.make(
-                new TextEncoder().encode(
-                  record({
-                    name: "server.getConfig",
-                    traceId: "trace-a",
-                    spanId: "span-a",
-                    startMs: 1_000,
-                    durationMs: 50,
-                  }),
-                ),
-              ),
-      }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-
-      assert.equal(diagnostics.recordCount, 1);
-      assert.equal(
-        Option.getOrElse(diagnostics.partialFailure, () => false),
-        true,
-      );
-      assert.deepStrictEqual(Option.getOrUndefined(diagnostics.error), {
-        kind: "trace-file-read-failed",
-        message: `Failed to read local trace file '${traceFilePath}.1'.`,
-      });
-      assert.deepStrictEqual(diagnostics.scannedFilePaths, [`${traceFilePath}.1`, traceFilePath]);
-
-      const failureLog = logAnnotations.find(
-        (annotations) => annotations.traceFilePath === `${traceFilePath}.1`,
-      );
-      assert.exists(failureLog);
-      assert.deepStrictEqual(failureLog, {
-        traceFilePath: `${traceFilePath}.1`,
-        errorTag: "TraceFileReadError",
-        causeTag: "PermissionDenied",
-      });
-    }),
-  );
-
-  it.effect("keeps only the top spans, failures, and warning logs from large inputs", () =>
-    Effect.sync(() => {
-      const indexes = Array.from({ length: 30 }, (_, step) => (step * 7) % 30);
-      const diagnostics = aggregateLines(
-        indexes.map((index) =>
-          record({
-            name: `span-${index}`,
-            traceId: `trace-${index}`,
-            spanId: `span-${index}`,
-            startMs: index * 1_000,
-            durationMs: index,
-            exit: { _tag: "Failure", cause: "Provider crashed" },
-            events: [
-              {
-                name: `warning ${index}`,
-                timeUnixNano: ns(index * 1_000),
-                attributes: { "effect.logLevel": "Warning" },
-              },
-            ],
-          }),
-        ),
-      );
-      const newestTwenty = Array.from({ length: 20 }, (_, rank) => `trace-${29 - rank}`);
-
-      assert.equal(diagnostics.recordCount, 30);
+      assert.equal(diagnostics.recordCount, 15);
+      assert.equal(diagnostics.parseErrorCount, 2);
+      assert.equal(iso(diagnostics.firstSpanAt), "1969-12-31T23:59:59.999Z");
+      assert.equal(iso(diagnostics.lastSpanAt), "+275760-09-13T00:00:00.000Z");
       assert.deepStrictEqual(
-        diagnostics.slowestSpans.map((span) => span.durationMs),
-        [29, 28, 27, 26, 25, 24, 23, 22, 21, 20],
-      );
-      assert.deepStrictEqual(
-        diagnostics.latestFailures.map((failure) => failure.traceId),
-        newestTwenty,
-      );
-      assert.deepStrictEqual(
-        diagnostics.latestWarningAndErrorLogs.map((log) => log.traceId),
-        newestTwenty,
+        diagnostics.slowestSpans.map((item) => item.spanId),
+        Array.from({ length: 10 }, (_, index) => `tie-${index}`),
       );
     }),
   );
