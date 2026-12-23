@@ -1075,6 +1075,32 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       decision: "acceptAlways" as const,
       siblingStartsLater: true,
     },
+    {
+      name: "a sibling loaded after a session grant",
+      decision: "acceptForSession" as const,
+      siblingStartsLater: true,
+      siblingLoadsLater: true,
+    },
+    // A later load reads Codex's saved approval, or finds it removed, so Codex decides there.
+    {
+      name: "no sibling loaded after a permanent grant",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: true,
+      siblingLoadsLater: true,
+    },
+    // Approving another tool rewrites the server's entry without making it another server.
+    {
+      name: "an open card after another tool's approval was saved",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: false,
+      siblingWikiTools: { page_search: { approval_mode: "approve" } },
+    },
+    {
+      name: "a later request after another tool's approval was saved",
+      decision: "acceptAlways" as const,
+      siblingStartsLater: true,
+      siblingWikiTools: { page_search: { approval_mode: "approve" } },
+    },
     // Codex reads MCP servers per working directory, so the same name can be another server.
     {
       name: "no open card in another checkout",
@@ -1120,6 +1146,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const siblingCwd = "siblingCwd" in row ? row.siblingCwd : undefined;
       const serverName = "serverName" in row ? row.serverName : "wiki";
       let wikiUrl = "https://wiki.staging.example/mcp";
+      let wikiTools: Record<string, unknown> | undefined;
       const replies = new Map<string, unknown>();
       const { harness } = yield* openCodexHarness({
         scenario: `shared-mcp-approval-${decision}`,
@@ -1128,7 +1155,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           onRequest: (method, _params, _controller, defaultHandle) =>
             method === "config/read"
               ? Effect.succeed({
-                  config: { mcp_servers: { [serverName]: { url: wikiUrl } } },
+                  config: {
+                    mcp_servers: {
+                      [serverName]: {
+                        url: wikiUrl,
+                        ...(wikiTools === undefined ? {} : { tools: wikiTools }),
+                      },
+                    },
+                  },
                   origins: {},
                 })
               : defaultHandle(),
@@ -1167,18 +1201,25 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           },
         });
       const first = yield* subagent("first");
-      if ("siblingWikiUrl" in row) wikiUrl = row.siblingWikiUrl;
-      const sibling = yield* subagent("sibling", siblingCwd);
+      const loadSibling = Effect.suspend(() => {
+        if ("siblingWikiUrl" in row) wikiUrl = row.siblingWikiUrl;
+        if ("siblingWikiTools" in row) wikiTools = row.siblingWikiTools;
+        return subagent("sibling", siblingCwd);
+      });
+      const siblingLoadsLater = "siblingLoadsLater" in row;
+      const loadedSibling = siblingLoadsLater ? undefined : yield* loadSibling;
 
       const firstTurn = yield* first.startTurn("Read the wiki page.");
       const firstRequest = yield* firstTurn.awaitRequest();
-      const siblingTurn = siblingStartsLater
-        ? undefined
-        : yield* sibling.startTurn("Read the wiki page.");
+      const siblingTurn =
+        siblingStartsLater || loadedSibling === undefined
+          ? undefined
+          : yield* loadedSibling.startTurn("Read the wiki page.");
       if (siblingTurn !== undefined) yield* siblingTurn.awaitRequest();
       yield* firstTurn.respond({ requestId: firstRequest.id, decision });
       yield* firstTurn.awaitTerminal();
 
+      const sibling = loadedSibling ?? (yield* loadSibling);
       const laterTurn = siblingTurn ?? (yield* sibling.startTurn("Read the wiki page."));
       const askedAgain = yield* laterTurn
         .awaitRequest()
@@ -1191,7 +1232,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       yield* laterTurn.awaitTerminal();
 
       const covered =
-        siblingCwd === undefined && !("siblingWikiUrl" in row) && serverName === "wiki";
+        siblingCwd === undefined &&
+        !("siblingWikiUrl" in row) &&
+        serverName === "wiki" &&
+        !(siblingLoadsLater && decision === "acceptAlways");
       assert.strictEqual(
         Option.isNone(stillAsking),
         covered,

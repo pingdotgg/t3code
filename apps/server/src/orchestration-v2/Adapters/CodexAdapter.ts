@@ -1778,6 +1778,17 @@ interface CodexMcpLoadSource {
   readonly configured: object | undefined;
 }
 
+/** Saved tool approvals say what a server may do unasked, not which server it is. */
+const withoutCodexMcpToolApprovals = (entry: unknown): unknown => {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return entry;
+  const {
+    tools: _tools,
+    default_tools_approval_mode: _mode,
+    ...definition
+  } = entry as Record<string, unknown>;
+  return definition;
+};
+
 /**
  * The definition a native thread runs a server with, or undefined when it is not known or an
  * in-place resume changed it. The thread's own id and start limit are left out: T3 adds them per
@@ -1792,8 +1803,10 @@ function codexMcpServerDefinition(
     const configured: unknown =
       source.configured === undefined ? undefined : Reflect.get(source.configured, server);
     if (override === undefined && configured == null) return undefined;
-    return JSON.stringify([override ?? null, configured ?? null], (key, value: unknown) =>
-      key === PortScanner.AGENT_THREAD_ENV || key === "startup_timeout_sec" ? undefined : value,
+    return JSON.stringify(
+      [override ?? null, configured ?? null].map(withoutCodexMcpToolApprovals),
+      (key, value: unknown) =>
+        key === PortScanner.AGENT_THREAD_ENV || key === "startup_timeout_sec" ? undefined : value,
     );
   };
   const first = definition(loads.first);
@@ -2857,10 +2870,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             backgroundCompaction: boolean;
             hasT3Mcp: boolean;
             mcp: { readonly first: CodexMcpLoadSource; readonly latest: CodexMcpLoadSource };
+            /** Orders this thread's latest load against the permanent grants of its siblings. */
+            loadedAt: number;
           }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
+        let mcpLoadCount = 0;
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
@@ -2872,6 +2888,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const latest = { overrides, configured: names.configured };
           loadedConfig.set(id, {
             mcp: { first: previous?.mcp.first ?? latest, latest },
+            loadedAt: ++mcpLoadCount,
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
@@ -2883,11 +2900,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           { readonly runtimeMode: RuntimeMode; readonly kinds: Set<ProviderRequestKind> }
         >();
-        // Subagents of one thread are separate native threads, and Codex settles an MCP tool
-        // approval per thread, a permanent one too: it reloads its config only on the thread that
-        // was answered. A key names the working directory and the server's definition as each
-        // thread loaded it, so the same server name is never taken for one server.
-        const siblingMcpGrants = new Map<ThreadId, Set<string>>();
+        // Codex settles an MCP tool approval per native thread, so subagents of one thread share
+        // them here, by working directory and by the server's definition as each one loaded it.
+        // A session grant covers every load. A permanent one covers the loads before it, which
+        // have the config without it; a later load reads Codex's saved approval, or its removal.
+        const siblingMcpGrants = new Map<ThreadId, Map<string, number>>();
         const siblingMcpApprovalCards = new Map<string, Set<SiblingMcpApprovalCard>>();
         // `codex resume` and the Codex app list the native name. A failed rename, including on a
         // Codex without thread/name/set, is forgotten so the next turn sends it again.
@@ -7602,9 +7619,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (
               siblingParent !== null &&
               siblingKey !== undefined &&
-              siblingMcpGrants.get(siblingParent)?.has(siblingKey) === true
+              loaded !== undefined &&
+              loaded.loadedAt <= (siblingMcpGrants.get(siblingParent)?.get(siblingKey) ?? 0)
             ) {
-              // A sibling that loaded before a permanent grant still has the config without it.
               return toMcpElicitationResponse(
                 payload,
                 described.options.some((option) => option.decision === "acceptForSession")
@@ -7732,9 +7749,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               !card.settledBySibling &&
               (resolved === "acceptForSession" || resolved === "acceptAlways")
             ) {
-              const granted = siblingMcpGrants.get(siblingParent);
-              if (granted === undefined) siblingMcpGrants.set(siblingParent, new Set([siblingKey]));
-              else granted.add(siblingKey);
+              const granted = siblingMcpGrants.get(siblingParent) ?? new Map<string, number>();
+              siblingMcpGrants.set(siblingParent, granted);
+              granted.set(
+                siblingKey,
+                Math.max(
+                  granted.get(siblingKey) ?? 0,
+                  resolved === "acceptForSession" ? Number.POSITIVE_INFINITY : mcpLoadCount,
+                ),
+              );
               for (const open of siblingMcpApprovalCards.get(siblingKey) ?? []) {
                 if (!open.options.some((option) => option.decision === resolved)) continue;
                 if (yield* Deferred.succeed(open.decision, resolved)) {
