@@ -232,7 +232,7 @@ it("keeps an unsent reply when a resolved conversation is collapsed and reopened
   await userEvent.click(screen.getByRole("button", { name: "Reply" }));
   await userEvent.type(screen.getByLabelText("Reply to this conversation"), "Unsent reply");
   await userEvent.click(status);
-  await expect.element(screen.getByLabelText("Reply to this conversation")).not.toBeVisible();
+  await expect.element(screen.getByLabelText("Reply to this conversation")).not.toBeInTheDocument();
   await userEvent.click(status);
 
   await expect

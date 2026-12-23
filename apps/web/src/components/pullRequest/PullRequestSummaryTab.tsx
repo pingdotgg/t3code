@@ -403,12 +403,7 @@ function CollapsedComment({
             </div>
           ) : null}
         </CollapsiblePanel>
-        {/* Stays mounted while collapsed so an unsent reply survives. */}
-        {replyForm ? (
-          <div hidden={!open} className="px-3 pb-3">
-            {replyForm}
-          </div>
-        ) : null}
+        {open && replyForm ? <div className="px-3 pb-3">{replyForm}</div> : null}
         {moreReplies ? <div className="px-3 pb-3">{moreReplies}</div> : null}
       </article>
     </Collapsible>

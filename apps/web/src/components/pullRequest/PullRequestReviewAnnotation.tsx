@@ -43,7 +43,7 @@ import { PullRequestActorAvatar, PullRequestActorLabel } from "./pullRequestPres
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
-import { type PendingReviewComment } from "./pullRequestReviewStore";
+import type { PendingReviewComment } from "./pullRequestReviewStore";
 import {
   PullRequestMarkdownTextarea,
   type PullRequestCompletionScope,
@@ -494,21 +494,18 @@ export function ReviewThreadCard({
               </Button>
             </div>
           ) : null}
+          {canReply ? (
+            <PullRequestThreadReplyForm
+              environmentId={environmentId}
+              reference={reference}
+              threadId={thread.id}
+              completionScope={completionScope}
+              pending={pending}
+              onReply={onReply}
+              onSent={keepLoadedPage}
+            />
+          ) : null}
         </>
-      ) : null}
-      {/* Stays mounted while collapsed so an unsent reply survives. */}
-      {canReply ? (
-        <div hidden={!expanded}>
-          <PullRequestThreadReplyForm
-            environmentId={environmentId}
-            reference={reference}
-            threadId={thread.id}
-            completionScope={completionScope}
-            pending={pending}
-            onReply={onReply}
-            onSent={keepLoadedPage}
-          />
-        </div>
       ) : null}
     </div>
   );
