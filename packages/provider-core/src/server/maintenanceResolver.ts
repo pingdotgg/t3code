@@ -767,20 +767,18 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       (isShim ? context.realCommandPath : null);
     if (!misePath) return notOwned(context.realCommandPath);
     // Asked even off mise's usual paths, since `MISE_DATA_DIR` can put installs anywhere.
-    const [whichOutput, listing] = yield* Effect.all(
-      [
-        runProbe(misePath, ["which", miseCommand], context.env),
-        runProbe(misePath, ["ls", "--json", "--installed", miseTool], context.env),
-      ],
-      { concurrency: "unbounded" },
-    );
-    const which = nonEmptyString(whichOutput);
+    const which = nonEmptyString(yield* runProbe(misePath, ["which", miseCommand], context.env));
     const resolvedPath = which ? yield* realPath(which) : null;
     // Through a shim T3 Code runs whatever mise resolves; otherwise the configured binary.
     const binaryPath = isShim ? resolvedPath : context.realCommandPath;
     if (!binaryPath) return manual(context.realCommandPath);
     const binary = normalizeCommandPath(binaryPath);
     const runsBinary = resolvedPath !== null && normalizeCommandPath(resolvedPath) === binary;
+    const listing = yield* runProbe(
+      misePath,
+      ["ls", "--json", "--installed", miseTool],
+      context.env,
+    );
     if (!listing) return runsBinary ? manual(binaryPath) : notOwned(binaryPath);
     const isUnder = (path: string, dir: string) =>
       path.startsWith(`${normalizeCommandPath(dir).replace(/\/+$/, "")}/`);

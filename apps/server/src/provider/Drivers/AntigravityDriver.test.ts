@@ -868,84 +868,42 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  it.effect.skipIf(windowsHost)(
-    "uses the mise release for PATH agy and leaves pinned installs manual-only",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mise-" });
-        const tool = path.join(root, "mise", "installs", "antigravity-cli");
-        const install = path.join(tool, "1.5.11");
-        const agy = path.join(tool, "latest", "agy");
-        const bin = path.join(root, "bin");
-        const shim = path.join(bin, "agy");
-        yield* fs.makeDirectory(install, { recursive: true });
-        yield* fs.makeDirectory(bin);
-        yield* fs.writeFileString(path.join(install, "antigravity"), "\x7fELF", { mode: 0o755 });
-        yield* fs.symlink("antigravity", path.join(install, "agy"));
-        yield* fs.symlink(install, path.join(tool, "latest"));
-        yield* fs.symlink("mise", shim);
-        const configure = (requested: string, latest: string) => {
-          const installs = [{ install_path: install, requested_version: requested, active: true }];
-          return fs.writeFileString(
-            path.join(bin, "mise"),
-            `#!/bin/sh
+  it.effect.skipIf(windowsHost)("updates an agy shim through mise upgrade antigravity-cli", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mise-" });
+      const h = yield* makeHarness({ environment: [{ name: "PATH", value: bin }] });
+      const shim = h.path.join(bin, "agy");
+      const install = {
+        install_path: h.first.managedVersionDirectory,
+        requested_version: "latest",
+        active: true,
+      };
+      yield* fs.writeFileString(
+        h.path.join(bin, "mise"),
+        `#!/bin/sh
 case "$*" in
-  "which agy") echo ${shellQuote(agy)} ;;
-  "ls --json --installed antigravity-cli") echo ${shellQuote(JSON.stringify(installs))} ;;
-  "ls --json --installed") echo ${shellQuote(JSON.stringify({ "antigravity-cli": installs }))} ;;
-  "latest antigravity-cli") echo ${shellQuote(latest)} ;;
+  "which agy") echo ${shellQuote(h.first.executablePath)} ;;
+  "ls --json --installed antigravity-cli") echo ${shellQuote(JSON.stringify([install]))} ;;
+  "ls --json --installed") echo ${shellQuote(JSON.stringify({ "antigravity-cli": [install] }))} ;;
   *) exit 1 ;;
 esac
 `,
-            { mode: 0o755 },
-          );
-        };
-        yield* configure("latest", "1.5.11");
-        const h = yield* makeHarness({
-          environment: [{ name: "PATH", value: bin }],
-          installState: { ...noManagedRuntime, version: "1.5.20" },
-        });
-        h.controls.selected = {
-          executablePath: agy,
-          source: "path",
-          version: "1.5.11",
-          managedVersionDirectory: null,
-        };
-        expect((yield* h.instance.snapshot.refresh).versionAdvisory).toMatchObject({
-          status: "current",
-          latestVersion: "1.5.11",
-        });
-
-        yield* configure("latest", "1.5.18");
-        const launches = h.launches.length;
-        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe("current");
-        expect(h.launches).toHaveLength(launches);
-        h.controls.selected = { ...h.controls.selected, executablePath: shim };
-        expect((yield* h.instance.snapshot.refresh).versionAdvisory).toMatchObject({
-          status: "behind_latest",
-          latestVersion: "1.5.18",
-          updateCommand: "mise upgrade antigravity-cli",
-        });
-        yield* configure("latest", "");
-        expect((yield* h.instance.snapshot.refresh).versionAdvisory?.latestVersion).toBe("1.5.18");
-
-        const settings = yield* ServerSettings.ServerSettingsService;
-        yield* configure("latest", "1.5.19");
-        const next = yield* Stream.toPull(h.instance.snapshot.streamChanges);
-        yield* settings.updateSettings({ enableProviderUpdateChecks: false });
-        expect((yield* next)[0]?.versionAdvisory).toBeUndefined();
-        yield* settings.updateSettings({ enableProviderUpdateChecks: true });
-        expect((yield* next)[0]?.versionAdvisory?.latestVersion).toBe("1.5.19");
-
-        yield* configure("1.5.11", "1.5.18");
-        expect((yield* h.instance.snapshot.resolveMaintenance()).update).toBeNull();
-        yield* h.instance.snapshot.refresh;
-        yield* configure("latest", "");
-        yield* h.instance.snapshot.refresh;
-        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toBeUndefined();
-      }),
+        { mode: 0o755 },
+      );
+      yield* fs.symlink("mise", shim);
+      h.controls.selected = {
+        executablePath: shim,
+        source: "path",
+        version: "1.5.11",
+        managedVersionDirectory: null,
+      };
+      const maintenance = yield* h.instance.snapshot.resolveMaintenance();
+      expect(maintenance.update).toMatchObject({
+        executable: h.path.join(bin, "mise"),
+        args: ["upgrade", "antigravity-cli"],
+      });
+    }),
   );
 
   it.effect.skipIf(windowsHost)(
