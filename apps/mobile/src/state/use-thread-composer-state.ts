@@ -939,7 +939,9 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
+      // Kept with the message only when it is not the thread's own model (a pick, or an unstarted
+      // thread's replacement); otherwise the message follows the thread's model at delivery.
+      ...(modelSelection === thread.modelSelection ? {} : { modelSelection }),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
@@ -950,7 +952,10 @@ export function useThreadComposerState(input: {
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
-    clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+    clearComposerDraftContent(threadKey, {
+      deferAttachmentCleanup: true,
+      modelSelectionMessageId: messageId,
+    });
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {

@@ -3,6 +3,8 @@ import {
   isForkComposerCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
+import type { ModelSelection } from "@t3tools/contracts";
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 
@@ -86,4 +88,19 @@ export function composerRunsDraftLocally(input: {
     (input.fork && isForkComposerCommand(commandText)) ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
+}
+
+/**
+ * The model a message to an existing thread names. Without a pick, a message on the thread's own
+ * model names none, so the server runs it on the thread's model when it starts: behind a queued
+ * pick that is the pick, and after another client's change it is that change.
+ */
+export function messageModelSelection(input: {
+  readonly selection: ModelSelection;
+  readonly threadSelection: ModelSelection;
+  readonly picked: boolean;
+}): ModelSelection | undefined {
+  return !input.picked && draftModelPickMatchesThread(input.selection, input.threadSelection)
+    ? undefined
+    : input.selection;
 }

@@ -40,7 +40,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -514,6 +514,8 @@ export interface ComposerDraft {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
   readonly modelSelection?: ModelSelection;
+  /** The queued message `modelSelection` was last sent with; its delivery releases the pick. */
+  readonly modelSelectionMessageId?: string;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
@@ -592,6 +594,7 @@ const ComposerDraftSchema = Schema.Struct({
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
   modelSelection: Schema.optional(ModelSelectionSchema),
+  modelSelectionMessageId: Schema.optional(Schema.String),
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
@@ -1856,12 +1859,19 @@ export function updateComposerDraftSettings(
   settings: Partial<ComposerDraftSettingsUpdate>,
 ): void {
   updateComposerDrafts((current) => {
+    const existing = normalizeDraft(current[draftKey]);
     const draft = {
-      ...normalizeDraft(current[draftKey]),
+      // A new pick has not been sent with any message yet.
+      ...("modelSelection" in settings ? withoutModelPick(existing) : existing),
       ...settings,
     };
     return withComposerDraft(current, draftKey, draft);
   });
+}
+
+function withoutModelPick(draft: ComposerDraft): ComposerDraft {
+  const { modelSelection: _modelSelection, modelSelectionMessageId: _messageId, ...rest } = draft;
+  return rest;
 }
 
 /** Lets the thread's model show again once the server accepted this exact pick. */
@@ -1873,8 +1883,34 @@ export function releaseComposerDraftModelSelection(
     const existing = current[draftKey];
     // A newer pick, even of the same model, is still waiting for its own reply.
     if (existing?.modelSelection !== modelSelection) return current;
-    const { modelSelection: _modelSelection, ...draft } = existing;
-    return withComposerDraft(current, draftKey, draft);
+    return withComposerDraft(current, draftKey, withoutModelPick(existing));
+  });
+}
+
+/**
+ * Lets the thread's model show again once the message this pick was sent with reached the
+ * server, which now holds the pick. A pick made since belongs to a later message and stays.
+ */
+export function releaseDeliveredComposerDraftModelSelection(
+  draftKey: string,
+  message: { readonly messageId: string; readonly modelSelection?: ModelSelection },
+): void {
+  const sent = message.modelSelection;
+  if (sent === undefined) return;
+  updateComposerDrafts((current) => {
+    const existing = current[draftKey];
+    const pick = existing?.modelSelection;
+    if (
+      !existing ||
+      !pick ||
+      // Object identity ends at a restart; the saved message id carries ownership across it.
+      (pick !== sent &&
+        (existing.modelSelectionMessageId !== message.messageId ||
+          !modelSelectionsEqual(pick, sent)))
+    ) {
+      return current;
+    }
+    return withComposerDraft(current, draftKey, withoutModelPick(existing));
   });
 }
 
@@ -1936,8 +1972,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
         let next = current;
         for (const [key, matchedDraft] of matches) {
           if (next[key] !== matchedDraft) continue;
-          const { modelSelection: _modelSelection, ...draft } = matchedDraft;
-          next = withComposerDraft(next, key, draft);
+          next = withComposerDraft(next, key, withoutModelPick(matchedDraft));
         }
         return next;
       });
@@ -1984,6 +2019,8 @@ export function clearComposerDraftContentState(
   options?: {
     readonly clearModelSelection?: boolean;
     readonly clearWorkspaceSelection?: boolean;
+    /** The queued message that carries the draft's model pick. */
+    readonly modelSelectionMessageId?: string;
   },
 ): Record<string, ComposerDraft> {
   const existing = current[draftKey];
@@ -1994,13 +2031,20 @@ export function clearComposerDraftContentState(
     importedShareIds: _importedShareIds,
     context: _context,
     modelSelection,
+    modelSelectionMessageId,
     workspaceSelection,
     project: _project,
     ...retained
   } = existing;
+  const sentWith = options?.modelSelectionMessageId ?? modelSelectionMessageId;
   const draft = {
     ...retained,
-    ...(options?.clearModelSelection || modelSelection === undefined ? {} : { modelSelection }),
+    ...(options?.clearModelSelection || modelSelection === undefined
+      ? {}
+      : {
+          modelSelection,
+          ...(sentWith === undefined ? {} : { modelSelectionMessageId: sentWith }),
+        }),
     ...(options?.clearWorkspaceSelection || workspaceSelection === undefined
       ? {}
       : { workspaceSelection }),
@@ -2247,6 +2291,7 @@ export function clearComposerDraftContent(
   options?: {
     readonly clearModelSelection?: boolean;
     readonly clearWorkspaceSelection?: boolean;
+    readonly modelSelectionMessageId?: string;
     // Defer sweeping during enqueue; rollback can briefly remove ownership before restoring attachments.
     readonly deferAttachmentCleanup?: boolean;
   },

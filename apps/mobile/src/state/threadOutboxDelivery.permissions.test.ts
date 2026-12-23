@@ -168,6 +168,7 @@ vi.mock("./use-composer-drafts", async () => {
     clearComposerDraftContent: vi.fn(),
     flushComposerDrafts: vi.fn(async () => {}),
     getComposerDraftSnapshot: vi.fn(() => ({ text: state.draftText, attachments: [] })),
+    releaseDeliveredComposerDraftModelSelection: vi.fn(),
     mergeComposerDraftContent: vi.fn(async (_key: string, input: { text: string }) => {
       state.draftText += `\n${input.text}`;
     }),
@@ -578,6 +579,28 @@ describe("compaction before a queued send", () => {
       expect.objectContaining(compactTurn),
       expect.objectContaining({ commandId: "command", dispatchMode: "queue" }),
     ]);
+    expect(remaining()).toEqual([]);
+  });
+});
+
+describe("the model a queued message names", () => {
+  it("names one only when the message was sent with a pick", async () => {
+    setOperateGrant("secondary", true);
+    const pick = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    await state.manager.enqueue(message());
+    await runDrain();
+    await state.manager.enqueue(
+      message({
+        messageId: MessageId.make("message-picked"),
+        commandId: CommandId.make("command-picked"),
+        modelSelection: pick,
+      }),
+    );
+    await runDrain();
+
+    const [unpicked, picked] = state.start.mock.calls.map(([call]) => call.input);
+    expect(unpicked).not.toHaveProperty("modelSelection");
+    expect(picked).toMatchObject({ commandId: "command-picked", modelSelection: pick });
     expect(remaining()).toEqual([]);
   });
 });

@@ -1,6 +1,12 @@
 import { expect, it } from "vite-plus/test";
 
-import { compactionBlocksSteering, composerRunsDraftLocally } from "./composerDispatch.ts";
+import { ProviderInstanceId } from "@t3tools/contracts";
+
+import {
+  compactionBlocksSteering,
+  composerRunsDraftLocally,
+  messageModelSelection,
+} from "./composerDispatch.ts";
 
 it("blocks steering for explicit compaction, and for automatic compaction unless the provider takes steers then", () => {
   const during = (
@@ -72,4 +78,19 @@ it("treats only the commands the composer runs itself as local", () => {
   expect(composerRunsDraftLocally({ ...all, text: "fix the bug" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/clear" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/side why?" })).toBe(true);
+});
+
+it("names a model only for a pick or a model the thread is not on", () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const threadSelection = { instanceId, model: "gpt-5" };
+  const fastOff = { ...threadSelection, options: [{ id: "fastMode", value: false }] };
+  const other = { instanceId, model: "gpt-5-mini" };
+
+  expect(
+    messageModelSelection({ selection: fastOff, threadSelection, picked: false }),
+  ).toBeUndefined();
+  expect(messageModelSelection({ selection: fastOff, threadSelection, picked: true })).toBe(
+    fastOff,
+  );
+  expect(messageModelSelection({ selection: other, threadSelection, picked: false })).toBe(other);
 });

@@ -207,6 +207,7 @@ import {
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
+  releaseDeliveredComposerDraftModelSelection,
   releaseUnusedComposerAttachmentFiles,
   removeComposerDraftsForEnvironment,
   replaceComposerDraftAttachments,
@@ -1426,6 +1427,46 @@ describe("mobile composer drafts", () => {
     clearComposerDraftContent(first, { clearModelSelection: true, clearWorkspaceSelection: true });
     expect(appAtomRegistry.get(composerDraftsAtom)[first]).toBeUndefined();
     expect(getComposerDraftSnapshot(second).text).toBe("second idea");
+  });
+
+  it("releases a sent model pick on its own message's delivery, also after a restart, and keeps a newer pick", () => {
+    const key = "environment-1:thread-sent-pick";
+    const pick = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+    const send = (messageId: string) => {
+      setComposerDraftText(key, "hello");
+      clearComposerDraftContent(key, { modelSelectionMessageId: messageId });
+    };
+    const saved = () =>
+      decodePersistedComposerState({
+        schemaVersion: 1,
+        drafts: JSON.parse(JSON.stringify(appAtomRegistry.get(composerDraftsAtom))),
+      }).drafts;
+
+    // A restart loses object identity, so the saved message id decides.
+    updateComposerDraftSettings(key, { modelSelection: pick });
+    send("message-1");
+    appAtomRegistry.set(composerDraftsAtom, saved());
+    releaseDeliveredComposerDraftModelSelection(key, {
+      messageId: "message-0",
+      modelSelection: { ...pick },
+    });
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(pick);
+    releaseDeliveredComposerDraftModelSelection(key, {
+      messageId: "message-1",
+      modelSelection: { ...pick },
+    });
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
+
+    // The same model picked again for the next message is not the pick message-1 carried.
+    updateComposerDraftSettings(key, { modelSelection: pick });
+    send("message-1");
+    updateComposerDraftSettings(key, { modelSelection: { ...pick } });
+    appAtomRegistry.set(composerDraftsAtom, saved());
+    releaseDeliveredComposerDraftModelSelection(key, {
+      messageId: "message-1",
+      modelSelection: pick,
+    });
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(pick);
   });
 
   it("retargets a new-task draft to another project, keeping only a pull request workspace", () => {

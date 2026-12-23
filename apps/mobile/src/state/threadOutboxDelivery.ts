@@ -13,6 +13,7 @@ import {
   awaitAtomResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { messageModelSelection } from "@t3tools/client-runtime/state/composer-dispatch";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
@@ -90,6 +91,7 @@ import {
   type ComposerDraft,
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
+  releaseDeliveredComposerDraftModelSelection,
   replaceComposerDraftAttachments,
   removeDeliveredCloudQueuedMessage,
   undoComposerDraftMerge,
@@ -331,10 +333,9 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   deliveryRevision: number,
   sequence?: number,
 ) {
-  clearThreadComposerError(
-    scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
-    queuedMessage.messageId,
-  );
+  const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
+  clearThreadComposerError(threadKey, queuedMessage.messageId);
+  releaseDeliveredComposerDraftModelSelection(threadKey, queuedMessage);
   yield* forgetCloudQueuedMessage(queuedMessage);
   // Editors can acquire entries during startTurn without bumping revisions; CAS alone would lose unsaved edits.
   if (isEditingQueuedMessage(queuedMessage.messageId)) return "edited" as const;
@@ -995,6 +996,12 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    const modelSelection = messageModelSelection({
+      selection: sendSettings.modelSelection,
+      threadSelection: thread.modelSelection,
+      picked: queuedMessage.modelSelection !== undefined,
+    });
+    const namedModel = modelSelection === undefined ? {} : { modelSelection };
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1011,7 +1018,7 @@ export function createThreadOutboxDelivery(): {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: sendSettings.modelSelection,
+          ...namedModel,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1052,7 +1059,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
+        ...namedModel,
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
