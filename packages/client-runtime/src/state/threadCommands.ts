@@ -1,13 +1,18 @@
-import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  type RunId,
+  type ThreadId,
+  type EnvironmentId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
-import {
-  WS_METHODS,
-  type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-} from "@t3tools/contracts";
 
 import { translatableMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
@@ -31,7 +36,6 @@ import {
   resolveGuestMessage,
   cancelQueuedRun,
   confirmSideChatTurn,
-  createThread,
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
@@ -261,7 +265,6 @@ export function createThreadEnvironmentAtoms<R, E>(
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
-    create: threadCommand("create", createThread),
     delete: threadCommand("delete", deleteThread),
     closeGuestShare: threadCommand("close-guest-share", closeGuestShare),
     resolveGuestMessage: threadCommand("resolve-guest-message", resolveGuestMessage),
@@ -382,6 +385,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    setGroup: rowAction(sent.setGroup),
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   /**

@@ -1,10 +1,7 @@
-import {
-  ThreadId,
-  type OrchestrationV2LinkOrigin,
-  type Project,
-  type ProjectId,
-  type TerminalCwdNotFoundError,
-} from "@t3tools/contracts";
+import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import type { TerminalCwdNotFoundError } from "@t3tools/contracts/terminal";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -113,6 +110,7 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
     thread: Pick<WorktreeThread, "worktreePath" | "branch">,
@@ -121,7 +119,9 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
     if (worktreePath === null || thread.branch === null) return Option.none<string>();
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder === null) {
-      return (yield* isRemoved(worktreePath)) ? Option.some(worktreePath) : Option.none<string>();
+      return (yield* isRemoved(worktreePath)) && (yield* isManagedWorktreePath(worktreePath))
+        ? Option.some(worktreePath)
+        : Option.none<string>();
     }
     // A project folder that is not a checkout itself may hold nothing but its repositories' links.
     if (
