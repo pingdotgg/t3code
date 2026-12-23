@@ -257,7 +257,9 @@ export function useThreadSearch(
   // Messages need a word of three or more letters; older settled titles match from two.
   const canSearch =
     scopedEnvironmentIds.length > 0 &&
-    ((scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
+    ((scope.titlesOnly !== true &&
+      normalizedQuery.length >= 3 &&
+      messageSearchTokens(normalizedQuery).long.length > 0) ||
       (anyOlderSettled && normalizedQuery.length >= 2));
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
   const searchKeyOf = (searchQuery: string) =>

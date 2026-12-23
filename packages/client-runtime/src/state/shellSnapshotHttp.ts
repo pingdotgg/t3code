@@ -79,11 +79,23 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
   });
 });
 
-const decodeEnvironmentHttpCommonError = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(EnvironmentHttpCommonError),
-);
+let cachedDecodeEnvironmentHttpCommonError:
+  | ReturnType<
+      typeof Schema.decodeUnknownEffect<
+        ReturnType<typeof Schema.toCodecJson<typeof EnvironmentHttpCommonError>>
+      >
+    >
+  | undefined;
+const decodeEnvironmentHttpCommonError = (input: unknown) =>
+  (cachedDecodeEnvironmentHttpCommonError ??= Schema.decodeUnknownEffect(
+    Schema.toCodecJson(EnvironmentHttpCommonError),
+  ))(input);
 
-const isShellResumable = Schema.is(OrchestrationV2ShellResumable);
+let cachedIsShellResumable:
+  | ((input: unknown) => input is OrchestrationV2ShellResumable)
+  | undefined;
+const isShellResumable = (input: unknown): input is OrchestrationV2ShellResumable =>
+  (cachedIsShellResumable ??= Schema.is(OrchestrationV2ShellResumable))(input);
 
 const decodeShellSnapshotResponse = (
   response: HttpClientResponse.HttpClientResponse,

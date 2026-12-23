@@ -2,11 +2,8 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Predicate from "effect/Predicate";
 
-import {
-  ORCHESTRATION_CACHE_SCHEMA_VERSION,
-  type ShellCacheOrigin,
-  type StoredOrchestrationShellSnapshot,
-} from "./orchestrationCache.ts";
+import type { ShellCacheOrigin, StoredOrchestrationShellSnapshot } from "./orchestrationCache.ts";
+import { ORCHESTRATION_CACHE_SCHEMA_VERSION } from "./orchestrationCacheVersion.ts";
 
 type DateKey = {
   [K in keyof OrchestrationV2ThreadShell]-?: DateTime.Utc extends OrchestrationV2ThreadShell[K]

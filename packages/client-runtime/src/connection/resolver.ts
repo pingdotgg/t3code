@@ -79,9 +79,15 @@ export class ConnectionResolver extends Context.Service<
   }
 >()("@t3tools/client-runtime/connection/resolver/ConnectionResolver") {}
 
-const isBearerProfile = Schema.is(BearerConnectionProfile);
-const isSshProfile = Schema.is(SshConnectionProfile);
-const isBearerCredential = Schema.is(BearerConnectionCredential);
+let cachedIsBearerProfile: ((input: unknown) => input is BearerConnectionProfile) | undefined;
+const isBearerProfile = (input: unknown): input is BearerConnectionProfile =>
+  (cachedIsBearerProfile ??= Schema.is(BearerConnectionProfile))(input);
+let cachedIsSshProfile: ((input: unknown) => input is SshConnectionProfile) | undefined;
+const isSshProfile = (input: unknown): input is SshConnectionProfile =>
+  (cachedIsSshProfile ??= Schema.is(SshConnectionProfile))(input);
+let cachedIsBearerCredential: ((input: unknown) => input is BearerConnectionCredential) | undefined;
+const isBearerCredential = (input: unknown): input is BearerConnectionCredential =>
+  (cachedIsBearerCredential ??= Schema.is(BearerConnectionCredential))(input);
 
 function primarySocketUrl(
   target: PrimaryConnectionTarget,

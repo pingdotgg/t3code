@@ -1,6 +1,5 @@
 import {
   EnvironmentId,
-  isListedThreadLineage,
   OrchestrationSearchThreadsInput,
   ProjectId,
   type OrchestrationThreadSearchMatch,
@@ -8,6 +7,7 @@ import {
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestration-v2-helpers";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

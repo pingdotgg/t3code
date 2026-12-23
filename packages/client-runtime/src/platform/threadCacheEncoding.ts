@@ -31,75 +31,94 @@ const THREAD_CACHE_MAX_JSON_LENGTH = 4 * 1024 * 1024;
 const ROWS_PER_CHUNK = 32;
 const WORK_SLICE_MS = 2;
 
-const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
-  ...fields,
-  // 6 predates deferred-turn folds, so it still reads.
-  schemaVersion: Schema.Literals([6, COMPACT_THREAD_CACHE_SCHEMA_VERSION]),
-  snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-    ...snapshotFields,
-    // Required metadata prevents partial compact records from masquerading as full ones.
-    turnItemsOmitLocalVisible: Schema.Boolean,
-    turnItemCount: Schema.Int,
-    visibleTurnItemCount: Schema.Int,
-  })),
-}));
-
 class InvalidThreadCache extends Schema.TaggedError<InvalidThreadCache>()(
   "InvalidThreadCache",
   {},
 ) {}
 
-const decodeCompatible = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
-  ),
-);
+function makeCodecs() {
+  const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
+    ...fields,
+    // 6 predates deferred-turn folds, so it still reads.
+    schemaVersion: Schema.Literals([6, COMPACT_THREAD_CACHE_SCHEMA_VERSION]),
+    snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+      ...snapshotFields,
+      // Required metadata prevents partial compact records from masquerading as full ones.
+      turnItemsOmitLocalVisible: Schema.Boolean,
+      turnItemCount: Schema.Int,
+      visibleTurnItemCount: Schema.Int,
+    })),
+  }));
 
-const EncodedRows = Schema.Array(Schema.Unknown);
-const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
-  ...fields,
-  messages: EncodedRows,
-  runs: EncodedRows,
-  turnItems: EncodedRows,
-  visibleTurnItems: EncodedRows,
-}));
-const encodeFullEnvelope = Schema.encodeEffect(
-  Schema.fromJsonString(
-    StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
-      ...fields,
-      snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-        ...snapshotFields,
-        projection: ProjectionWithEncodedRows,
+  const decodeCompatible = Schema.decodeUnknownEffect(
+    Schema.fromJsonString(
+      Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
+    ),
+  );
+
+  const EncodedRows = Schema.Array(Schema.Unknown);
+  const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
+    ...fields,
+    messages: EncodedRows,
+    runs: EncodedRows,
+    turnItems: EncodedRows,
+    visibleTurnItems: EncodedRows,
+  }));
+  const encodeFullEnvelope = Schema.encodeEffect(
+    Schema.fromJsonString(
+      StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
+        ...fields,
+        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+          ...snapshotFields,
+          projection: ProjectionWithEncodedRows,
+        })),
       })),
-    })),
-  ),
-);
-const encodeCompactEnvelope = Schema.encodeEffect(
-  Schema.fromJsonString(
-    StoredCompactThreadSnapshot.mapFields((fields) => ({
-      ...fields,
-      snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-        ...snapshotFields,
-        projection: ProjectionWithEncodedRows,
+    ),
+  );
+  const encodeCompactEnvelope = Schema.encodeEffect(
+    Schema.fromJsonString(
+      StoredCompactThreadSnapshot.mapFields((fields) => ({
+        ...fields,
+        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+          ...snapshotFields,
+          projection: ProjectionWithEncodedRows,
+        })),
       })),
-    })),
-  ),
-);
-const encodeMessageChunk = Schema.encodeEffect(OrchestrationV2ThreadProjectionJson.fields.messages);
-const encodeRunChunk = Schema.encodeEffect(OrchestrationV2ThreadProjectionJson.fields.runs);
-// Projection array codecs also filter unknown union members on decode; encode known rows directly.
-const encodeTurnItemChunk = Schema.encodeEffect(Schema.Array(OrchestrationV2TurnItemJson));
-const encodeVisibleRowHeaders = Schema.encodeEffect(
-  Schema.Array(
-    OrchestrationV2ProjectedTurnItemJson.mapFields((fields) => ({
-      ...fields,
-      item: Schema.Unknown,
-    })),
-  ),
-);
-const encodeVisibleRowChunk = Schema.encodeEffect(
-  Schema.Array(OrchestrationV2ProjectedTurnItemJson),
-);
+    ),
+  );
+  const encodeMessageChunk = Schema.encodeEffect(
+    OrchestrationV2ThreadProjectionJson.fields.messages,
+  );
+  const encodeRunChunk = Schema.encodeEffect(OrchestrationV2ThreadProjectionJson.fields.runs);
+  // Projection array codecs also filter unknown union members on decode; encode known rows directly.
+  const encodeTurnItemChunk = Schema.encodeEffect(Schema.Array(OrchestrationV2TurnItemJson));
+  const encodeVisibleRowHeaders = Schema.encodeEffect(
+    Schema.Array(
+      OrchestrationV2ProjectedTurnItemJson.mapFields((fields) => ({
+        ...fields,
+        item: Schema.Unknown,
+      })),
+    ),
+  );
+  const encodeVisibleRowChunk = Schema.encodeEffect(
+    Schema.Array(OrchestrationV2ProjectedTurnItemJson),
+  );
+  return {
+    StoredCompactThreadSnapshot,
+    decodeCompatible,
+    EncodedRows,
+    ProjectionWithEncodedRows,
+    encodeFullEnvelope,
+    encodeCompactEnvelope,
+    encodeMessageChunk,
+    encodeRunChunk,
+    encodeTurnItemChunk,
+    encodeVisibleRowHeaders,
+    encodeVisibleRowChunk,
+  };
+}
+let cachedCodecs: ReturnType<typeof makeCodecs> | undefined;
+const codecs = () => (cachedCodecs ??= makeCodecs());
 
 type StoredThread = Pick<
   typeof StoredOrchestrationThreadSnapshot.Type,
@@ -249,11 +268,11 @@ export function makeStoredThreadSnapshotEncoder(options: {
           freshRows.push(row);
         }
       }
-      if (freshRows.length === 0) return yield* encodeVisibleRowHeaders(reusedHeaders);
-      if (reusedHeaders.length === 0) return yield* encodeVisibleRowChunk(freshRows);
+      if (freshRows.length === 0) return yield* codecs().encodeVisibleRowHeaders(reusedHeaders);
+      if (reusedHeaders.length === 0) return yield* codecs().encodeVisibleRowChunk(freshRows);
       const [encodedReused, encodedFresh] = yield* Effect.all([
-        encodeVisibleRowHeaders(reusedHeaders),
-        encodeVisibleRowChunk(freshRows),
+        codecs().encodeVisibleRowHeaders(reusedHeaders),
+        codecs().encodeVisibleRowChunk(freshRows),
       ]);
       const combined = new Array<unknown>(rows.length);
       reusedIndices.forEach((targetIndex, i) => {
@@ -270,7 +289,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
         const turnItems = yield* encodeRows(
           projection.turnItems,
           encodedTurnItems,
-          encodeTurnItemChunk,
+          codecs().encodeTurnItemChunk,
         );
         if (turnItems === undefined) return undefined;
         const visibleTurnItems = yield* encodeRows(
@@ -282,10 +301,10 @@ export function makeStoredThreadSnapshotEncoder(options: {
         const messages = yield* encodeRows(
           projection.messages,
           encodedMessages,
-          encodeMessageChunk,
+          codecs().encodeMessageChunk,
         );
         if (messages === undefined) return undefined;
-        const runs = yield* encodeRows(projection.runs, encodedRuns, encodeRunChunk);
+        const runs = yield* encodeRows(projection.runs, encodedRuns, codecs().encodeRunChunk);
         if (runs === undefined) return undefined;
         if (hasWorked) yield* yieldToHost;
         return { ...projection, turnItems, visibleTurnItems, messages, runs };
@@ -296,7 +315,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
     if (options.format === "full") {
       const projection = yield* encodeProjectionRows(snapshot.projection);
       if (projection === undefined) return Option.none<string>();
-      payload = yield* encodeFullEnvelope({
+      payload = yield* codecs().encodeFullEnvelope({
         ...stored,
         schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
         snapshot: { ...snapshot, projection },
@@ -305,7 +324,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
       const compact = omitLocalVisibleTurnItems(snapshot.projection);
       const projection = yield* encodeProjectionRows(compact ?? snapshot.projection);
       if (projection === undefined) return Option.none<string>();
-      payload = yield* encodeCompactEnvelope({
+      payload = yield* codecs().encodeCompactEnvelope({
         ...stored,
         schemaVersion: COMPACT_THREAD_CACHE_SCHEMA_VERSION,
         snapshot: {
@@ -323,7 +342,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const stored = yield* decodeCompatible(raw);
+  const stored = yield* codecs().decodeCompatible(raw);
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;

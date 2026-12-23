@@ -63,7 +63,7 @@ export const startupFetch: typeof fetch = (input, init) => {
   if (ready !== null) return Promise.resolve(toResponse(ready));
   // The caller's timeout still applies while the launch request is in flight.
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-  return untilAborted(native.takePrefetchedGet(url), signal).then((prefetched) =>
-    prefetched === null ? fetch(input, init) : toResponse(prefetched),
-  );
+  return untilAborted(native.takePrefetchedGet(url), signal).then((prefetched) => {
+    return prefetched === null ? fetch(input, init) : toResponse(prefetched);
+  });
 };

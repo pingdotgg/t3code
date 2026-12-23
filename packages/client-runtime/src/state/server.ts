@@ -591,7 +591,9 @@ export function desktopTrackMismatchText(mismatch: {
   return msg`This ${select({ build: mismatch.buildChannel }, { nightly: "Nightly", other: "Stable" })} build can't update from the ${select({ saved: mismatch.savedChannel }, { nightly: "Nightly", other: "Stable" })} track on its own. Switch the update track back to ${select({ build: mismatch.buildChannel }, { nightly: "Nightly", other: "Stable" })}, or use Review beside Update track to retry the switch to ${select({ saved: mismatch.savedChannel }, { nightly: "Nightly", other: "Stable" })}.`;
 }
 
-const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);
+let serverSelfUpdateErrorGuard: ((u: unknown) => u is ServerSelfUpdateError) | undefined;
+const isServerSelfUpdateError = (u: unknown): u is ServerSelfUpdateError =>
+  (serverSelfUpdateErrorGuard ??= Schema.is(ServerSelfUpdateError))(u);
 
 /** Gives a host's track mismatch marked text; older hosts send only the English `reason`. */
 export function localizeServerSelfUpdateError<E>(error: E): E {

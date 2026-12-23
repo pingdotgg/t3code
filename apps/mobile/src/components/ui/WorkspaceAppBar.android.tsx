@@ -1,6 +1,4 @@
 import { useGT } from "gt-react-native";
-import { Box, Icon, RNHostView } from "@expo/ui/jetpack-compose";
-import { size } from "@expo/ui/jetpack-compose/modifiers";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   createContext,
@@ -16,13 +14,9 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
-import { NativeAppBar } from "./NativeAppBar.android";
-import { useControlTheme } from "./useControlTheme";
+import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { useToolbarLayout } from "./useToolbarLayout";
 
-const SEARCH_ICON = require("../../../assets/icons/search.xml");
-const FILTER_ICON = require("../../../assets/icons/filter.xml");
-const FILTER_FILLED_ICON = require("../../../assets/icons/filter-filled.xml");
 // Material TopAppBar: 48dp icon buttons, the last one 4dp from the end.
 const ACTION_SIZE = 48;
 const ACTION_END_INSET = 4;
@@ -46,6 +40,44 @@ export interface WorkspaceAppBarProps {
   };
 }
 
+function sameWorkspaceAppBarProps(
+  previous: WorkspaceAppBarProps | null,
+  next: WorkspaceAppBarProps,
+): boolean {
+  if (previous === null) return false;
+  if (previous.title !== next.title || previous.titleContent !== next.titleContent) return false;
+  const prevSearch = previous.search;
+  const nextSearch = next.search;
+  if (prevSearch !== nextSearch) {
+    if (
+      !prevSearch ||
+      !nextSearch ||
+      prevSearch.accessibilityLabel !== nextSearch.accessibilityLabel ||
+      prevSearch.active !== nextSearch.active ||
+      prevSearch.field !== nextSearch.field ||
+      prevSearch.onOpen !== nextSearch.onOpen ||
+      prevSearch.onClose !== nextSearch.onClose
+    ) {
+      return false;
+    }
+  }
+  const prevFilter = previous.filter;
+  const nextFilter = next.filter;
+  if (prevFilter !== nextFilter) {
+    if (
+      !prevFilter ||
+      !nextFilter ||
+      prevFilter.accessibilityLabel !== nextFilter.accessibilityLabel ||
+      prevFilter.customized !== nextFilter.customized ||
+      prevFilter.actions !== nextFilter.actions ||
+      prevFilter.onSelect !== nextFilter.onSelect
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function createWorkspaceAppBarStore() {
   let owner: object | null = null;
   let content: WorkspaceAppBarProps | null = null;
@@ -62,6 +94,7 @@ function createWorkspaceAppBarStore() {
     },
     get: () => content,
     set: (nextOwner: object, next: WorkspaceAppBarProps) => {
+      if (owner === nextOwner && sameWorkspaceAppBarProps(content, next)) return;
       owner = nextOwner;
       content = next;
       emit();
@@ -80,8 +113,7 @@ const WorkspaceAppBarStoreContext = createContext<ReturnType<
 > | null>(null);
 
 /**
- * Hosts one app bar above a set of workspace tab panes, so a tab switch swaps the bar's contents
- * instead of mounting a Compose bar per pane. The shown tab projects its contents into it.
+ * Hosts one app bar above the workspace panes. The shown tab projects its contents into it.
  */
 export function WorkspaceAppBarScope(props: {
   readonly children: ReactNode;
@@ -126,45 +158,52 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   return store ? null : <WorkspaceAppBarView {...props} />;
 }
 
-/**
- * Every tab draws the same bar, so a switch only changes its contents. The actions are Compose nodes
- * and the title host keeps one height: React Native content hosted in Compose lags Compose's layout
- * by a frame whenever its size changes, which showed as the filter jumping between tabs.
- */
+function WorkspaceAction(props: {
+  readonly accessibilityLabel: string;
+  readonly icon: AppSymbolName;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityRole="button"
+      android_ripple={{ borderless: true, radius: 20 }}
+      className="items-center justify-center"
+      onPress={props.onPress}
+      style={{ width: ACTION_SIZE, height: ACTION_SIZE }}
+    >
+      <SymbolView
+        name={props.icon}
+        size={24}
+        tintColorClassName="accent-header-foreground"
+        type="monochrome"
+      />
+    </Pressable>
+  );
+}
+
 function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
   const { search, filter } = props;
   const searching = search?.active === true;
-  const { colors } = useControlTheme();
-  const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
+  const FilterButton = searching ? AndroidHeaderIconButton : WorkspaceAction;
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
       actions={filter.actions}
       onPressAction={({ nativeEvent }) => filter.onSelect(nativeEvent.event)}
     >
-      {(open) =>
-        searching ? (
-          <AndroidHeaderIconButton
-            accessibilityLabel={filter.accessibilityLabel}
-            icon={
-              filter.customized
-                ? "line.3.horizontal.decrease.circle.fill"
-                : "line.3.horizontal.decrease.circle"
-            }
-            onPress={open}
-          />
-        ) : (
-          // The bar draws the icon; this takes the touch so the menu can anchor to the slot.
-          <Pressable
-            accessibilityLabel={filter.accessibilityLabel}
-            accessibilityRole="button"
-            android_ripple={{ borderless: true, radius: 20 }}
-            onPress={open}
-            style={{ width: ACTION_SIZE, height: ACTION_SIZE }}
-          />
-        )
-      }
+      {(open) => (
+        <FilterButton
+          accessibilityLabel={filter.accessibilityLabel}
+          icon={
+            filter.customized
+              ? "line.3.horizontal.decrease.circle.fill"
+              : "line.3.horizontal.decrease.circle"
+          }
+          onPress={open}
+        />
+      )}
     </AndroidAnchoredMenu>
   ) : null;
   return (
@@ -187,64 +226,28 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           {filterMenu}
         </View>
       ) : (
-        <View>
-          <NativeAppBar
-            title={
-              <RNHostView matchContents={{ vertical: true }}>
-                <View
-                  collapsable={false}
-                  className="justify-center"
-                  style={{ height: ACTION_SIZE }}
-                >
-                  {props.titleContent ?? (
-                    <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
-                      {props.title}
-                    </AppText>
-                  )}
-                </View>
-              </RNHostView>
-            }
-            // Both slots always exist: Expo UI applies a child insert or removal a frame before the
-            // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
-            nativeActions={
-              <>
-                {/* Not a Compose button: a disabled one would stay in the accessibility tree unnamed. */}
-                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
-                  <Icon source={SEARCH_ICON} size={24} tint={search ? tint : "transparent"} />
-                </Box>
-                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
-                  <Icon
-                    source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
-                    size={24}
-                    tint={filter ? tint : "transparent"}
-                  />
-                </Box>
-              </>
-            }
-          />
-          {search ? (
-            <Pressable
-              accessibilityLabel={search.accessibilityLabel}
-              accessibilityRole="button"
-              android_ripple={{ borderless: true, radius: 20 }}
-              onPress={search.onOpen}
-              className="absolute"
-              style={{
-                right: ACTION_END_INSET + ACTION_SIZE,
-                top: (height - ACTION_SIZE) / 2,
-                width: ACTION_SIZE,
-                height: ACTION_SIZE,
-              }}
-            />
-          ) : null}
-          {filter ? (
-            <View
-              className="absolute"
-              style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
-            >
-              {filterMenu}
-            </View>
-          ) : null}
+        <View
+          className="flex-row items-center"
+          style={{ height, paddingStart: 16, paddingEnd: ACTION_END_INSET }}
+        >
+          <View className="min-w-0 flex-1 justify-center" style={{ height: ACTION_SIZE }}>
+            {props.titleContent ?? (
+              <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
+                {props.title}
+              </AppText>
+            )}
+          </View>
+          {/* Both slots stay reserved as tabs change, even when one has no action. */}
+          <View style={{ width: ACTION_SIZE }}>
+            {search ? (
+              <WorkspaceAction
+                accessibilityLabel={search.accessibilityLabel}
+                icon="magnifyingglass"
+                onPress={search.onOpen}
+              />
+            ) : null}
+          </View>
+          <View style={{ width: ACTION_SIZE }}>{filterMenu}</View>
         </View>
       )}
     </View>

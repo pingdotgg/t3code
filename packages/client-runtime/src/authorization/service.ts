@@ -7,7 +7,7 @@ import {
   EnvironmentId,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
-import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
+import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay-schemas";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
@@ -805,11 +805,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         Effect.forkChild,
       );
       const opened = yield* socket;
+
       if (Result.isFailure(opened)) {
         yield* Fiber.interrupt(reading);
         return Result.fail(opened.failure);
       }
       const descriptor = yield* Fiber.join(reading);
+
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
         staleRelayDescriptor = true;
         return Result.fail(
@@ -822,6 +824,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       return Result.succeed(authorized(issued.token, opened.success, descriptor));
     });
     let selected = yield* getDpopToken(input);
+
     if (selected.fromCache) {
       const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
       if (Result.isSuccess(cachedSocket)) {

@@ -1,7 +1,6 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
@@ -262,10 +261,15 @@ export const sideChatContextThreadId = (lineage: OrchestrationV2AppThreadLineage
  * Subagents and side chats live inside their parent's view, and a workflow run's agent steps
  * inside the run's, never in thread lists.
  */
-export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage): boolean =>
-  lineage.relationshipToParent !== "subagent" &&
-  lineage.sideChat !== true &&
-  lineage.workflowStep !== true;
+export {
+  isListedThreadLineage,
+  isOlderSettledThreadShell,
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+  latestProviderTurnForAttempt,
+  orchestrationV2RunWorkStartedAt,
+  sameThreadGroup,
+} from "./orchestrationV2Helpers.ts";
 
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",
@@ -587,18 +591,6 @@ export const ThreadGroup = Schema.Struct({
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
 
-const iconKey = (icon: ProjectIconOverride | undefined) =>
-  icon === undefined
-    ? ""
-    : icon.kind === "emoji"
-      ? `emoji:${icon.emoji}`
-      : `${icon.kind}:${icon.kind === "lucide" ? icon.name : icon.text}:${icon.color}`;
-
-export const sameThreadGroup = (
-  a: ThreadGroup | null | undefined,
-  b: ThreadGroup | null | undefined,
-) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
-
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -723,12 +715,6 @@ export const isDelegatedAppThread = (
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
 
 /** Provider-native children cannot receive messages; T3 delegate_task children can. */
-export function isProviderNativeSubagentThread(thread: {
-  readonly lineage: Pick<OrchestrationV2AppThreadLineage, "relationshipToParent">;
-  readonly creationSource: OrchestrationV2AppThread["creationSource"];
-}): boolean {
-  return thread.lineage.relationshipToParent === "subagent" && thread.creationSource === "provider";
-}
 
 export const IDLE_COMPACTION_TEXT = "/compact";
 
@@ -1006,12 +992,6 @@ export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
 });
 export type OrchestrationV2RunOutputSubmitted = typeof OrchestrationV2RunOutputSubmitted.Type;
 
-export function orchestrationV2RunWorkStartedAt(
-  run: Pick<OrchestrationV2Run, "workStartedAt" | "startedAt" | "requestedAt">,
-): OrchestrationV2Run["requestedAt"] {
-  return run.workStartedAt ?? run.startedAt ?? run.requestedAt;
-}
-
 export const OrchestrationV2RunAttempt = Schema.Struct({
   id: RunAttemptId,
   // Provider-thread rows can be reused after recovery; retain the native input destination.
@@ -1226,12 +1206,6 @@ export function orchestrationV2SubagentDisplayStatus(
   subagent: Pick<OrchestrationV2Subagent, "status" | "parked">,
 ): OrchestrationV2Subagent["status"] {
   return subagent.status === "idle" && subagent.parked === true ? "waiting" : subagent.status;
-}
-
-export function isOrchestrationV2WorkActive(
-  status: OrchestrationV2ExecutionNode["status"],
-): boolean {
-  return status === "pending" || status === "running" || status === "waiting";
 }
 
 export const OrchestrationV2CheckpointScope = Schema.Struct({
@@ -1552,19 +1526,6 @@ export function isDeliveredProviderTurn(
 }
 
 /** Codex goals can span multiple native turns within one attempt. */
-export function latestProviderTurnForAttempt<
-  Turn extends Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal">,
->(
-  providerTurns: ReadonlyArray<Turn>,
-  attemptId: RunAttemptId | null | undefined,
-): Turn | undefined {
-  let latest: Turn | undefined;
-  for (const turn of providerTurns) {
-    if (attemptId == null || turn.runAttemptId !== attemptId) continue;
-    if (latest === undefined || turn.ordinal > latest.ordinal) latest = turn;
-  }
-  return latest;
-}
 
 /** A queued provider thread reserves a seat for the next run; it does not own the thread yet. */
 export function isQueuedProviderThreadPlaceholder(
@@ -2931,21 +2892,6 @@ export function isLiveSubagentShell(
  * count every such thread, so the server and clients share this one rule. A task delegated from a
  * linked environment never is: only the client knows whether it lists it under its parent.
  */
-export function isOlderSettledThreadShell(
-  thread: Pick<
-    OrchestrationV2ThreadShell,
-    "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
-  >,
-  beforeMs: number,
-): boolean {
-  return (
-    isListedThreadLineage(thread.lineage) &&
-    thread.delegatedFrom == null &&
-    thread.settledOverride === "settled" &&
-    thread.settledAt !== null &&
-    DateTime.toEpochMillis(thread.settledAt) < beforeMs
-  );
-}
 
 export const OrchestrationV2OlderSettledCount = Schema.Struct({
   projectId: ProjectId,
@@ -4438,31 +4384,8 @@ export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalComma
 
 export type OrchestrationV2ServerCommand = OrchestrationV2Command | OrchestrationV2InternalCommand;
 
-export const ORCHESTRATION_V2_WS_METHODS = {
-  dispatchCommand: "orchestration.dispatchCommand",
-  getTurnDiff: "orchestration.getTurnDiff",
-  getFullThreadDiff: "orchestration.getFullThreadDiff",
-  searchThreads: "orchestration.searchThreads",
-  searchThread: "orchestration.searchThread",
-  searchThreadStream: "orchestration.searchThreadStream",
-  getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
-  getThreadFamily: "orchestration.getThreadFamily",
-  getThreadTitles: "orchestration.getThreadTitles",
-  getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
-  getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
-  getOlderSettledThreads: "orchestration.getOlderSettledThreads",
-  getThreadProjection: "orchestration.getThreadProjection",
-  getWorkflowScript: "orchestration.getWorkflowScript",
-  getNativeChildWork: "orchestration.getNativeChildWork",
-  stopWorkflow: "orchestration.stopWorkflow",
-  forceStopThread: "orchestration.forceStopThread",
-  getTurnItem: "orchestration.getTurnItem",
-  launchThread: "orchestration.launchThread",
-  subscribeShell: "orchestration.subscribeShell",
-  subscribeThread: "orchestration.subscribeThread",
-  subscribeCommandOutput: "orchestration.subscribeCommandOutput",
-  subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
-} as const;
+import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2WsMethods.ts";
+export { ORCHESTRATION_V2_WS_METHODS };
 
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
   threadId: ThreadId,

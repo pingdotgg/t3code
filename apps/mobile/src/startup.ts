@@ -24,14 +24,9 @@ const EARLY_STARTUP_CAP_MS = 25;
 const CONNECTION_KICKOFF_YIELD_MS = 4;
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
-// The iOS splash shows the welcome art; Home fades in under it rather than cutting. Welcome
-// covers the splash with an identical first frame, so the fade is invisible there.
-// Android: Home holds the splash until its rows are laid out, so a fade only hides finished rows.
+// Home holds the splash until its rows are laid out, so a fade only hides finished rows.
 // expo-splash-screen's Android code reads `duration` and ignores `fade`.
-SplashScreen.setOptions(
-  Platform.OS === "ios" ? { fade: true, duration: 250 } : { fade: false, duration: 0 },
-);
-prewarmDpopProofKeyPair();
+SplashScreen.setOptions({ fade: false, duration: 0 });
 
 /**
  * On wide iOS layouts (iPad / unfolded columns), starts reading the remembered thread's cached
@@ -108,6 +103,8 @@ const startupDisposers = [
   appAtomRegistry.mount(mobilePreferencesAtom),
   startRememberedThreadPreopen(),
 ];
+
+prewarmDpopProofKeyPair();
 
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of startupDisposers) dispose();

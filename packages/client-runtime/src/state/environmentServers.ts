@@ -714,15 +714,28 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
             workspaceSnapshots: yield* SubscriptionRef.make<
               ReadonlyArray<FetchedWorkspaceSnapshot>
             >([]),
-            skillMentions: yield* SubscriptionRef.make(
-              Option.getOrElse(
-                yield* skillMentionsPersistence.load(environmentId, SKILL_MENTIONS_KEY),
-                (): ReadonlyArray<RetainedSkillMentions> => [],
-              ),
-            ),
+            skillMentions: yield* SubscriptionRef.make<ReadonlyArray<RetainedSkillMentions>>([]),
             holders: 0,
           };
           activeFetched.set(environmentId, lists);
+          // The cached config, which gives rows their provider icons, does not wait for this read.
+          // A scan recorded meanwhile is newer, so it wins for its instance.
+          yield* skillMentionsPersistence.load(environmentId, SKILL_MENTIONS_KEY).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: (stored) =>
+                  SubscriptionRef.update(lists.skillMentions, (held) => [
+                    ...held,
+                    ...stored.filter(
+                      (entry) => !held.some((next) => next.instanceId === entry.instanceId),
+                    ),
+                  ]),
+              }),
+            ),
+            Effect.interruptible,
+            Effect.forkScoped,
+          );
           return lists;
         }),
         (lists) =>

@@ -1,13 +1,26 @@
+import type { WsRpcGroup } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { RpcClient } from "effect/rpc";
+import { RpcClient, type RpcGroup } from "effect/rpc";
+import type { RpcClientError } from "effect/rpc/RpcClientError";
 
-import { WsRpcClientGroup } from "./clientGroup.ts";
+import { isWsRpcTag, wsClientRpc } from "./clientGroup.ts";
 
-export const makeWsRpcProtocolClient = RpcClient.make(WsRpcClientGroup);
-type RpcClientFactory = typeof makeWsRpcProtocolClient;
-export type WsRpcProtocolClient =
-  RpcClientFactory extends Effect.Effect<infer Client, any, any> ? Client : never;
+type WsRpcs = RpcGroup.Rpcs<typeof WsRpcGroup>;
+export type WsRpcProtocolClient = RpcClient.RpcClient<WsRpcs, RpcClientError>;
 
-// A server busy for a few seconds stops answering pings. Allow 15 seconds
-// without any frame before dropping the socket.
-export const PING_TIMEOUT = "15 seconds";
+// A flattened client only looks RPCs up by tag, so the group never has to hold all of them.
+const lazyGroup = { requests: { get: wsClientRpc } } as unknown as RpcGroup.RpcGroup<WsRpcs>;
+
+/** The `RpcClient.make` client, except that each method is built when it is first read. */
+export const makeWsRpcProtocolClient = Effect.map(
+  RpcClient.make(lazyGroup, { flatten: true }),
+  (call) =>
+    new Proxy({} as Record<string, unknown>, {
+      get(methods, tag) {
+        if (typeof tag !== "string" || !isWsRpcTag(tag)) return undefined;
+        return (methods[tag] ??= (payload: never, options?: never) => call(tag, payload, options));
+      },
+    }) as unknown as WsRpcProtocolClient,
+);
+
+export { PING_TIMEOUT } from "./constants.ts";

@@ -1,14 +1,14 @@
 import * as DateTime from "effect/DateTime";
-import {
-  isOrchestrationV2WorkActive,
-  type EnvironmentId,
-  type NodeId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItemStatus,
-  type ThreadId,
+import type {
+  EnvironmentId,
+  NodeId,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItemStatus,
+  ThreadId,
 } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestration-v2-helpers";
 import { copySorted } from "@t3tools/shared/Array";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";

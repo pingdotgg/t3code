@@ -1,6 +1,7 @@
 import { MarkedText, markedTextEnglish, translatableMessage } from "../errors/translatable.ts";
 import { msg } from "gt-i18n";
 import {
+  ENVIRONMENT_HTTP_GROUPS,
   EnvironmentHttpApi,
   EnvironmentHttpCommonError,
   type EnvironmentAuthInvalidError,
@@ -19,9 +20,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
+import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
-const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
+let cachedIsEnvironmentHttpCommonError:
+  | ((input: unknown) => input is EnvironmentHttpCommonError)
+  | undefined;
+const isEnvironmentHttpCommonError = (input: unknown): input is EnvironmentHttpCommonError =>
+  (cachedIsEnvironmentHttpCommonError ??= Schema.is(EnvironmentHttpCommonError))(input);
 
 export class RemoteEnvironmentAuthFetchError extends Schema.TaggedError<RemoteEnvironmentAuthFetchError>()(
   "RemoteEnvironmentAuthFetchError",
@@ -77,7 +83,15 @@ export class RemoteEnvironmentAuthTimeoutError extends Schema.TaggedError<Remote
   }
 }
 
-const isRemoteEnvironmentAuthTimeoutError = Schema.is(RemoteEnvironmentAuthTimeoutError);
+let cachedIsRemoteEnvironmentAuthTimeoutError:
+  | ((input: unknown) => input is RemoteEnvironmentAuthTimeoutError)
+  | undefined;
+const isRemoteEnvironmentAuthTimeoutError = (
+  input: unknown,
+): input is RemoteEnvironmentAuthTimeoutError =>
+  (cachedIsRemoteEnvironmentAuthTimeoutError ??= Schema.is(RemoteEnvironmentAuthTimeoutError))(
+    input,
+  );
 
 export type RemoteEnvironmentRequestError =
   | EnvironmentRequestInvalidError
@@ -115,11 +129,17 @@ export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>
 
 type EnvironmentHttpApiGroup = keyof typeof EnvironmentHttpApi.groups;
 
+// Building every group's schemas costs a phone more than the request that needs one of them.
+const apiWithGroup = (group: EnvironmentHttpApiGroup) =>
+  HttpApi.make("environment").add(
+    ENVIRONMENT_HTTP_GROUPS[group](),
+  ) as unknown as typeof EnvironmentHttpApi;
+
 const buildGroupClient = <Group extends EnvironmentHttpApiGroup>(
   httpClient: HttpClient.HttpClient,
   group: Group,
   baseUrl: string,
-) => HttpApiClient.group(EnvironmentHttpApi, { httpClient, group, baseUrl });
+) => HttpApiClient.group(apiWithGroup(group), { httpClient, group, baseUrl });
 
 // Building either compiles a codec per endpoint, which on a phone costs more than the request.
 // Both are reused per origin: the API registers no client middleware, so the context a group
@@ -151,11 +171,27 @@ export const makeEnvironmentHttpApiGroupClient = <Group extends EnvironmentHttpA
     );
   });
 
+const makeUrlBuilder = (baseUrl: string) => {
+  const builder = {} as HttpApiClient.UrlBuilder<typeof EnvironmentHttpApi>;
+  for (const group of Object.keys(ENVIRONMENT_HTTP_GROUPS) as Array<EnvironmentHttpApiGroup>) {
+    Object.defineProperty(builder, group, {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        const value = HttpApiClient.urlBuilder(apiWithGroup(group), { baseUrl })[group];
+        Object.defineProperty(builder, group, { value, enumerable: true });
+        return value;
+      },
+    });
+  }
+  return builder;
+};
+
 export const makeEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) => {
   const baseUrl = remoteApiBaseUrl(httpBaseUrl);
   let builder = urlBuilders.get(baseUrl);
   if (builder === undefined) {
-    builder = HttpApiClient.urlBuilder(EnvironmentHttpApi, { baseUrl });
+    builder = makeUrlBuilder(baseUrl);
     urlBuilders.set(baseUrl, builder);
   }
   return builder;

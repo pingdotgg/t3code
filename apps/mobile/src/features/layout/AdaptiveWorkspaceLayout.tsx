@@ -44,6 +44,7 @@ import {
 } from "react-native";
 import Animated, {
   runOnJS,
+  type SharedValue,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -808,12 +809,15 @@ function AdaptiveWorkspaceLayoutContent(
     panes.primarySidebarVisible ? (layout.listPaneWidth ?? 0) + (layout.listPaneGap ?? 0) : 0,
   );
   const renderedRailWidth = useSharedValue(navigationRailWidth);
+  const hadSplitChrome = useRef(layout.usesSplitView || navigationRailWidth > 0);
   const leavingWorkspacePage = useRef(false);
   // The slide starts after the commit that lays the pane out, not in the press handler: Reanimated
   // commits the shadow tree every frame, and that starves a large React commit until it stops.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated rail and sidebar width shared values toward the layout's targets
   useEffect(() => {
     if (nativeWorkspace) return;
+    if (!layout.usesSplitView && navigationRailWidth === 0 && !hadSplitChrome.current) return;
+    hadSplitChrome.current = true;
     renderedRailWidth.set(withTiming(navigationRailWidth, WORKSPACE_PANE_TIMING));
     // A workspace page hides the sidebar through React instead, in the same commit that mounts
     // the page. Animating it here would hide it a few frames before the page appears.
@@ -838,6 +842,7 @@ function AdaptiveWorkspaceLayoutContent(
   }, [
     nativeWorkspace,
     navigationRailWidth,
+    layout.usesSplitView,
     layout.listPaneWidth,
     layout.listPaneGap,
     panes.primarySidebarVisible,
@@ -849,18 +854,7 @@ function AdaptiveWorkspaceLayoutContent(
     listPaneRevision,
     workspacePage,
   ]);
-  const railAnimatedStyle = useAnimatedStyle(() => ({ width: renderedRailWidth.value }));
-  const floatingSidebarAnimatedStyle = useAnimatedStyle(() => ({
-    left: sidebarFloats ? renderedRailWidth.value : 0,
-  }));
   const floatingSidebarOpen = sidebarFloats && panes.primarySidebarVisible;
-  // Its own value, so a sidebar that was beside a list doesn't dim the page as it leaves.
-  const scrimOpacity = useSharedValue(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated scrim with the floating sidebar
-  useEffect(() => {
-    scrimOpacity.set(withTiming(floatingSidebarOpen ? 0.32 : 0, WORKSPACE_PANE_TIMING));
-  }, [floatingSidebarOpen, scrimOpacity]);
-  const scrimAnimatedStyle = useAnimatedStyle(() => ({ opacity: scrimOpacity.value }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Back closes a floating sidebar before it leaves the page
   useEffect(() => {
     if (!floatingSidebarOpen || nativeWorkspace) return;
@@ -875,32 +869,11 @@ function AdaptiveWorkspaceLayoutContent(
     });
     return () => subscription.remove();
   }, [floatingSidebarOpen, nativeWorkspace, navigation, setPrimarySidebarVisible]);
-  // Showing or hiding the sidebar clips a fixed-width list. A hinge resize instead tracks the
-  // animated edge, so the header actions slide with it rather than jumping or being covered.
   const listPaneGap = layout.listPaneGap ?? 0;
-  const listPaneAnimatedStyle = useAnimatedStyle(() => ({
-    width: Math.min(
-      listPaneCeiling,
-      Math.max(
-        listPaneFloor,
-        (stripSidebar ? sidebarSlotWidth : renderedSidebarWidth.value) - listPaneGap,
-      ),
-    ),
-  }));
   // How far the strip has slid: 0 with the sidebar shown, minus its width with it gone.
   const stripOffset = useDerivedValue(() =>
     stripSidebar ? renderedSidebarWidth.value - sidebarSlotWidth : 0,
   );
-  const sidebarAnimatedStyle = useAnimatedStyle(() => ({
-    // Fading a UIKit glass ancestor can leave remounted header effects missing.
-    opacity:
-      stripSidebar || Platform.OS === "ios" || floatingTabsEnabled
-        ? 1
-        : Math.min(1, renderedSidebarWidth.value / 80),
-    width: stripSidebar ? sidebarSlotWidth : renderedSidebarWidth.value,
-    flexShrink: stripSidebar ? 0 : 1,
-    transform: [{ translateX: stripOffset.value }],
-  }));
 
   // Clip the navigator at its settled width so native headers and markdown reflow only once per pane toggle.
   const renderedInspectorWidth = useSharedValue(inspectorColumnTargetWidth);
@@ -1031,54 +1004,28 @@ function AdaptiveWorkspaceLayoutContent(
     >
       <AndroidHingeObserver onChange={handleHingeChange} />
       {shouldRenderNavigationRail ? (
-        <Animated.View className="shrink self-stretch" style={railAnimatedStyle} />
+        <WorkspaceNavigationRailSpacer renderedRailWidth={renderedRailWidth} />
       ) : null}
       {shouldRenderPrimarySidebar && layout.listPaneWidth !== null ? (
-        <Animated.View
-          className="self-stretch overflow-hidden android:shrink"
-          accessibilityElementsHidden={workspacePage || !panes.primarySidebarVisible}
-          collapsable={false}
-          importantForAccessibility={
-            !workspacePage && panes.primarySidebarVisible ? "auto" : "no-hide-descendants"
-          }
-          pointerEvents={!workspacePage && panes.primarySidebarVisible ? "auto" : "none"}
-          // Under a workspace page the sidebar leaves the row but keeps its size, so its
-          // lists never lay out at zero size and are ready, unchanged, on the way back. The
-          // content pane, laid out after it, covers it, in the same mount as the page.
-          style={[
-            workspacePage ? { position: "absolute", top: 0, bottom: 0, left: 0 } : null,
-            sidebarFloats
-              ? { position: "absolute", top: 0, bottom: 0, zIndex: 2, elevation: 8 }
-              : null,
-            floatingSidebarAnimatedStyle,
-            sidebarAnimatedStyle,
-          ]}
-        >
-          <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
-            <PaneContext value="sidebar">
-              <RenderErrorBoundary
-                renderFallback={(fallback) => (
-                  <RenderFailureView
-                    {...fallback}
-                    title={gt`The sidebar couldn't be displayed`}
-                    exit={{ label: gt`Open settings`, onPress: handleOpenSettings }}
-                  />
-                )}
-              >
-                {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
-                {sidebar ?? <WorkspaceThreadSidebar />}
-              </RenderErrorBoundary>
-            </PaneContext>
-            {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
-            {floatingTabsEnabled && !workspacePage ? (
-              <FloatingWorkspaceTabs
-                paneWidth={layout.listPaneWidth}
-                onNewThread={handleStartNewTask}
-                onSelect={revealPrimarySidebar}
-              />
-            ) : null}
-          </Animated.View>
-        </Animated.View>
+        <WorkspacePrimarySidebarPane
+          floatingTabsEnabled={floatingTabsEnabled}
+          listPaneCeiling={listPaneCeiling}
+          listPaneFloor={listPaneFloor}
+          listPaneGap={listPaneGap}
+          listPaneWidth={layout.listPaneWidth}
+          onNewThread={handleStartNewTask}
+          onOpenSettings={handleOpenSettings}
+          onSelectTab={revealPrimarySidebar}
+          primarySidebarVisible={panes.primarySidebarVisible}
+          renderedRailWidth={renderedRailWidth}
+          renderedSidebarWidth={renderedSidebarWidth}
+          sidebar={sidebar}
+          sidebarFloats={sidebarFloats}
+          sidebarSlotWidth={sidebarSlotWidth}
+          stripOffset={stripOffset}
+          stripSidebar={stripSidebar}
+          workspacePage={workspacePage}
+        />
       ) : null}
       <Animated.View
         className={
@@ -1152,17 +1099,11 @@ function AdaptiveWorkspaceLayoutContent(
         </Animated.View>
       </Animated.View>
       {sidebarFloats ? (
-        <Animated.View
-          className="absolute inset-0 bg-black"
-          pointerEvents={floatingSidebarOpen ? "auto" : "none"}
-          style={[{ zIndex: 1 }, scrimAnimatedStyle]}
-        >
-          <Pressable
-            accessibilityLabel={gt`Hide sidebar`}
-            className="flex-1"
-            onPress={() => setPrimarySidebarVisible(false)}
-          />
-        </Animated.View>
+        <WorkspaceFloatingSidebarScrim
+          accessibilityLabel={gt`Hide sidebar`}
+          open={floatingSidebarOpen}
+          onHide={() => setPrimarySidebarVisible(false)}
+        />
       ) : null}
       <PaneContext value="inspector">
         <WorkspaceInspectorPane
@@ -1217,5 +1158,143 @@ function AdaptiveWorkspaceLayoutContent(
         </WorkspacePaneStateContext>
       </AdaptiveWorkspaceContext>
     </HomeListOptionsProvider>
+  );
+}
+
+function WorkspaceNavigationRailSpacer(props: { readonly renderedRailWidth: SharedValue<number> }) {
+  const { renderedRailWidth } = props;
+  const railAnimatedStyle = useAnimatedStyle(() => ({ width: renderedRailWidth.value }));
+  return <Animated.View className="shrink self-stretch" style={railAnimatedStyle} />;
+}
+
+function WorkspaceFloatingSidebarScrim(props: {
+  readonly accessibilityLabel: string;
+  readonly open: boolean;
+  readonly onHide: () => void;
+}) {
+  const { open } = props;
+  // Its own value, so a sidebar that was beside a list doesn't dim the page as it leaves.
+  const scrimOpacity = useSharedValue(open ? 0.32 : 0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated scrim with the floating sidebar
+  useEffect(() => {
+    scrimOpacity.set(withTiming(open ? 0.32 : 0, WORKSPACE_PANE_TIMING));
+  }, [open, scrimOpacity]);
+  const scrimAnimatedStyle = useAnimatedStyle(() => ({ opacity: scrimOpacity.value }));
+  return (
+    <Animated.View
+      className="absolute inset-0 bg-black"
+      pointerEvents={open ? "auto" : "none"}
+      style={[{ zIndex: 1 }, scrimAnimatedStyle]}
+    >
+      <Pressable
+        accessibilityLabel={props.accessibilityLabel}
+        className="flex-1"
+        onPress={props.onHide}
+      />
+    </Animated.View>
+  );
+}
+
+function WorkspacePrimarySidebarPane(props: {
+  readonly floatingTabsEnabled: boolean;
+  readonly listPaneCeiling: number;
+  readonly listPaneFloor: number;
+  readonly listPaneGap: number;
+  readonly listPaneWidth: number;
+  readonly onNewThread: () => void;
+  readonly onOpenSettings: () => void;
+  readonly onSelectTab: () => void;
+  readonly primarySidebarVisible: boolean;
+  readonly renderedRailWidth: SharedValue<number>;
+  readonly renderedSidebarWidth: SharedValue<number>;
+  readonly sidebar?: ReactNode;
+  readonly sidebarFloats: boolean;
+  readonly sidebarSlotWidth: number;
+  readonly stripOffset: SharedValue<number>;
+  readonly stripSidebar: boolean;
+  readonly workspacePage: boolean;
+}) {
+  const {
+    floatingTabsEnabled,
+    listPaneCeiling,
+    listPaneFloor,
+    listPaneGap,
+    renderedRailWidth,
+    renderedSidebarWidth,
+    sidebarFloats,
+    sidebarSlotWidth,
+    stripOffset,
+    stripSidebar,
+    workspacePage,
+  } = props;
+  const gt = useGT();
+  const floatingSidebarAnimatedStyle = useAnimatedStyle(() => ({
+    left: sidebarFloats ? renderedRailWidth.value : 0,
+  }));
+  // Showing or hiding the sidebar clips a fixed-width list. A hinge resize instead tracks the
+  // animated edge, so the header actions slide with it rather than jumping or being covered.
+  const listPaneAnimatedStyle = useAnimatedStyle(() => ({
+    width: Math.min(
+      listPaneCeiling,
+      Math.max(
+        listPaneFloor,
+        (stripSidebar ? sidebarSlotWidth : renderedSidebarWidth.value) - listPaneGap,
+      ),
+    ),
+  }));
+  const sidebarAnimatedStyle = useAnimatedStyle(() => ({
+    // Fading a UIKit glass ancestor can leave remounted header effects missing.
+    opacity:
+      stripSidebar || Platform.OS === "ios" || floatingTabsEnabled
+        ? 1
+        : Math.min(1, renderedSidebarWidth.value / 80),
+    width: stripSidebar ? sidebarSlotWidth : renderedSidebarWidth.value,
+    flexShrink: stripSidebar ? 0 : 1,
+    transform: [{ translateX: stripOffset.value }],
+  }));
+  return (
+    <Animated.View
+      className="self-stretch overflow-hidden android:shrink"
+      accessibilityElementsHidden={workspacePage || !props.primarySidebarVisible}
+      collapsable={false}
+      importantForAccessibility={
+        !workspacePage && props.primarySidebarVisible ? "auto" : "no-hide-descendants"
+      }
+      pointerEvents={!workspacePage && props.primarySidebarVisible ? "auto" : "none"}
+      // Under a workspace page the sidebar leaves the row but keeps its size, so its
+      // lists never lay out at zero size and are ready, unchanged, on the way back. The
+      // content pane, laid out after it, covers it, in the same mount as the page.
+      style={[
+        workspacePage ? { position: "absolute", top: 0, bottom: 0, left: 0 } : null,
+        sidebarFloats ? { position: "absolute", top: 0, bottom: 0, zIndex: 2, elevation: 8 } : null,
+        floatingSidebarAnimatedStyle,
+        sidebarAnimatedStyle,
+      ]}
+    >
+      <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
+        <PaneContext value="sidebar">
+          <RenderErrorBoundary
+            renderFallback={(fallback) => (
+              <RenderFailureView
+                {...fallback}
+                title={gt`The sidebar couldn't be displayed`}
+                exit={{ label: gt`Open settings`, onPress: props.onOpenSettings }}
+              />
+            )}
+          >
+            {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
+            {props.sidebar ?? <WorkspaceThreadSidebar />}
+          </RenderErrorBoundary>
+        </PaneContext>
+        {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
+        {floatingTabsEnabled && !workspacePage ? (
+          <FloatingWorkspaceTabs
+            paneWidth={props.listPaneWidth}
+            onNewThread={props.onNewThread}
+            onSelect={props.onSelectTab}
+          />
+        ) : null}
+      </Animated.View>
+    </Animated.View>
   );
 }

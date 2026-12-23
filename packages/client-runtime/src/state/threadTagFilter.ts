@@ -1,10 +1,10 @@
-import {
-  type EnvironmentId,
-  isListedThreadLineage,
-  type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ThreadId,
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ScopedThreadRef,
+  ThreadId,
 } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestration-v2-helpers";
 
 import { threadKey } from "./entities.ts";
 

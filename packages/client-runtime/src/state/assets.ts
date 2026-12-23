@@ -3,7 +3,7 @@ import {
   type AssetCreateUrlResult,
   type AssetImageDimensions,
   type AssetResource,
-  EnvironmentId,
+  type EnvironmentId,
   type ProjectCloneSnapshot,
 } from "@t3tools/contracts";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
@@ -16,7 +16,6 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -345,15 +344,16 @@ export function createProjectFaviconUrlAtomFamily<R, E>(input: {
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<ProjectCloneSnapshot>>;
 }) {
-  const decodeKey = Schema.decodeUnknownSync(
-    Schema.Tuple([EnvironmentId, Schema.String, Schema.NullOr(Schema.String)]),
-  );
   const { runtime, projectClones } = input;
   const refreshUrl = (target: ProjectFaviconTarget) =>
     Effect.flatMap(ProjectFaviconUrls.ProjectFaviconUrls, (urls) => urls.refresh(target));
-  const family = Atom.family((key: string) => {
-    const [environmentId, cwd, path] = decodeKey(JSON.parse(key));
-    const target = { environmentId, cwd, faviconPath: path };
+  let pendingTarget: ProjectFaviconTarget | null = null;
+  const family = Atom.family((_key: string) => {
+    if (pendingTarget === null) {
+      throw new Error("ProjectFaviconUrlAtomFamily called without a target");
+    }
+    const target = pendingTarget;
+    const { environmentId, cwd } = target;
     const urlResult = runtime.atom(
       Stream.unwrap(
         Effect.map(ProjectFaviconUrls.ProjectFaviconUrls, (urls) => urls.changes(target)),
@@ -400,8 +400,16 @@ export function createProjectFaviconUrlAtomFamily<R, E>(input: {
     execute: (target: ProjectFaviconTarget) => refreshUrl(target),
   });
   return Object.assign(
-    (target: ProjectFaviconTarget) =>
-      family(getProjectFaviconResourceKey(target.environmentId, target.cwd, target.faviconPath)),
+    (target: ProjectFaviconTarget) => {
+      pendingTarget = target;
+      try {
+        return family(
+          getProjectFaviconResourceKey(target.environmentId, target.cwd, target.faviconPath),
+        );
+      } finally {
+        pendingTarget = null;
+      }
+    },
     { refresh },
   );
 }

@@ -28,7 +28,13 @@ export { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
 export type RemoteEnvironmentAuthError = RemoteEnvironmentRequestError;
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
-const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
+let cachedIsUndeclaredStatusError:
+  | ((input: unknown) => input is RemoteEnvironmentAuthUndeclaredStatusError)
+  | undefined;
+const isUndeclaredStatusError = (
+  input: unknown,
+): input is RemoteEnvironmentAuthUndeclaredStatusError =>
+  (cachedIsUndeclaredStatusError ??= Schema.is(RemoteEnvironmentAuthUndeclaredStatusError))(input);
 
 const clientMetadataTokenExchangeFields = (
   clientMetadata: AuthClientPresentationMetadata | undefined,

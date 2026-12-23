@@ -21,6 +21,10 @@ import {
   ForwardCompatibleOptional,
   OmittedWhenNull,
   ProjectId,
+  DEFAULT_SIDEBAR_PROJECT_SORT_ORDER,
+  DEFAULT_SNOOZE_PRESETS,
+  SidebarProjectSortOrder,
+  SnoozePresetSettings,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -80,6 +84,20 @@ import {
   McpServerProjectOverrides,
   McpServers,
 } from "./agentTools.ts";
+import {
+  isSecretSetting,
+  makeProviderSettingsSchema,
+  secretSetting,
+  secretSettingsFields,
+  type ProviderSettingsOrder,
+} from "./providerSettingsSchema.ts";
+export {
+  isSecretSetting,
+  makeProviderSettingsSchema,
+  secretSetting,
+  secretSettingsFields,
+  type ProviderSettingsOrder,
+};
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -89,9 +107,7 @@ export const DiffLayout = Schema.Literals(["stacked", "split"]);
 export type DiffLayout = typeof DiffLayout.Type;
 const DEFAULT_DIFF_LAYOUT: DiffLayout = "stacked";
 
-export const SidebarProjectSortOrder = Schema.Literals(["updated_at", "created_at", "manual"]);
-export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;
-export const DEFAULT_SIDEBAR_PROJECT_SORT_ORDER: SidebarProjectSortOrder = "updated_at";
+export { SidebarProjectSortOrder } from "./baseSchemas.ts";
 
 export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at"]);
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
@@ -115,45 +131,15 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
 
-export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
-export const MAX_SNOOZE_PRESETS = 8;
-export const SnoozePresetDay = Schema.Literals([
-  "today",
-  "tomorrow",
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-]);
-export type SnoozePresetDay = typeof SnoozePresetDay.Type;
-/** `after` wakes a fixed time from now. `at` wakes at a local time; a weekday is its next occurrence after today. */
-export const SnoozePresetSetting = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("after"),
-    minutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_SNOOZE_PRESET_MINUTES })),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("at"),
-    day: SnoozePresetDay,
-    time: Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/)),
-  }),
-]);
-export type SnoozePresetSetting = typeof SnoozePresetSetting.Type;
-export const SnoozePresetSettings = Schema.Array(SnoozePresetSetting).check(
-  Schema.isMaxLength(MAX_SNOOZE_PRESETS),
-);
-export const DEFAULT_SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
-  { kind: "after", minutes: 60 },
-  { kind: "after", minutes: 180 },
-  { kind: "at", day: "today", time: "18:00" },
-  { kind: "at", day: "tomorrow", time: "09:00" },
-  { kind: "at", day: "monday", time: "09:00" },
-];
-/** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
-export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+export {
+  DEFAULT_SNOOZE_PRESETS,
+  INDEFINITE_SNOOZE_UNTIL,
+  MAX_SNOOZE_PRESET_MINUTES,
+  MAX_SNOOZE_PRESETS,
+  SnoozePresetDay,
+  SnoozePresetSetting,
+  SnoozePresetSettings,
+} from "./baseSchemas.ts";
 
 export const MIN_GLASS_OPACITY = 40;
 export const MAX_GLASS_OPACITY = 100;
@@ -715,14 +701,6 @@ export interface ProviderSettingsFormAnnotation {
     | undefined;
 }
 
-export function secretSettingsFields(schema: {
-  readonly fields: Readonly<Record<string, Schema.Top>>;
-}): ReadonlyArray<string> {
-  return Object.entries(schema.fields).flatMap(([field, fieldSchema]) => {
-    return isSecretSetting(fieldSchema) ? [field] : [];
-  });
-}
-
 export interface ProviderSettingsFormSchemaAnnotation {
   readonly order?: readonly string[] | undefined;
 }
@@ -738,38 +716,6 @@ declare module "effect/Schema" {
       readonly providerSettingsFormSchema?: ProviderSettingsFormSchemaAnnotation | undefined;
     }
   }
-}
-
-export function secretSetting<S extends Schema.Top>(schema: S): S["Rebuild"] {
-  return schema.annotateKey({ settingsSecret: true });
-}
-
-/** A masked form field is a credential too, so none is saved or sent to clients as plain text. */
-export function isSecretSetting(schema: Schema.Top): boolean {
-  const annotations = Schema.resolveAnnotationsKey(schema) ?? Schema.resolveAnnotations(schema);
-  return (
-    annotations?.settingsSecret === true ||
-    annotations?.providerSettingsForm?.control === "password"
-  );
-}
-
-export type ProviderSettingsOrder<Fields extends Schema.Struct.Fields> = readonly Extract<
-  keyof Fields,
-  string
->[];
-
-export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fields>(
-  fields: Fields,
-  options?: {
-    readonly order?: ProviderSettingsOrder<Fields> | undefined;
-  },
-): Schema.Struct<Fields> {
-  return Schema.Struct(fields).pipe(
-    Schema.annotate({
-      providerSettingsFormSchema:
-        options?.order === undefined ? undefined : { order: options.order },
-    }),
-  );
 }
 
 export const CodexSettings = makeProviderSettingsSchema(

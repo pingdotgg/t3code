@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { RelayManagedEndpoint } from "@t3tools/contracts/relay";
+import { RelayManagedEndpoint } from "@t3tools/contracts/relay-schemas";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

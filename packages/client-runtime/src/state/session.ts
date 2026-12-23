@@ -48,16 +48,45 @@ const SESSION_STATE_RETRY_MAX_MS = 60_000;
 export const sessionStateRetryDelayMs = (failures: number) =>
   Math.min(SESSION_STATE_RETRY_BASE_MS * 2 ** failures, SESSION_STATE_RETRY_MAX_MS);
 
-const isSessionRejectionError = Schema.is(
-  Schema.Union([
-    EnvironmentAuthInvalidError,
-    EnvironmentScopeRequiredError,
-    EnvironmentOperationForbiddenError,
-  ]),
-);
-const isSessionResponse = Schema.is(AuthSessionState);
-const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
-const isAuthFetchError = Schema.is(RemoteEnvironmentAuthFetchError);
+let cachedIsSessionRejectionError:
+  | ((
+      input: unknown,
+    ) => input is
+      | EnvironmentAuthInvalidError
+      | EnvironmentScopeRequiredError
+      | EnvironmentOperationForbiddenError)
+  | undefined;
+const isSessionRejectionError = (
+  input: unknown,
+): input is
+  | EnvironmentAuthInvalidError
+  | EnvironmentScopeRequiredError
+  | EnvironmentOperationForbiddenError =>
+  (cachedIsSessionRejectionError ??= Schema.is(
+    Schema.Union([
+      EnvironmentAuthInvalidError,
+      EnvironmentScopeRequiredError,
+      EnvironmentOperationForbiddenError,
+    ]),
+  ))(input);
+
+let cachedIsSessionResponse: ((input: unknown) => input is AuthSessionState) | undefined;
+const isSessionResponse = (input: unknown): input is AuthSessionState =>
+  (cachedIsSessionResponse ??= Schema.is(AuthSessionState))(input);
+
+let cachedIsUndeclaredStatusError:
+  | ((input: unknown) => input is RemoteEnvironmentAuthUndeclaredStatusError)
+  | undefined;
+const isUndeclaredStatusError = (
+  input: unknown,
+): input is RemoteEnvironmentAuthUndeclaredStatusError =>
+  (cachedIsUndeclaredStatusError ??= Schema.is(RemoteEnvironmentAuthUndeclaredStatusError))(input);
+
+let cachedIsAuthFetchError:
+  | ((input: unknown) => input is RemoteEnvironmentAuthFetchError)
+  | undefined;
+const isAuthFetchError = (input: unknown): input is RemoteEnvironmentAuthFetchError =>
+  (cachedIsAuthFetchError ??= Schema.is(RemoteEnvironmentAuthFetchError))(input);
 
 /**
  * True only when the host said no: its session lacks the scope, or it rejected the credential.

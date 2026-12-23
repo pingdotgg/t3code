@@ -1,5 +1,6 @@
 import { initializeGT } from "gt-react-native";
 
+import { ensurePluralRulesLocaleData } from "./intl-polyfills";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 
 // Committed catalogs, so forks and offline installs never reach GT's CDN. English is the source.
@@ -21,5 +22,8 @@ const CATALOGS: Readonly<Record<string, () => unknown>> = {
 initializeGT({
   defaultLocale: DEFAULT_LOCALE,
   locales: [...SUPPORTED_LOCALES],
-  loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},
+  loadTranslations: async (locale: string) => {
+    ensurePluralRulesLocaleData(locale);
+    return CATALOGS[locale]?.() ?? {};
+  },
 });

@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import { deriveDeviceType, isDuoDevice, type DeviceType } from "../lib/device-type";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
+import { rememberedLayoutMetrics, rememberLayoutMetrics } from "./remembered-layout-metrics";
 
 const IS_PAD = Platform.OS === "ios" && Platform.isPad;
 
@@ -41,12 +42,14 @@ export function currentNativeLayoutMetrics() {
 }
 
 export function NativeLayoutMetricsProvider(props: { readonly children: ReactNode }) {
-  const [metrics, setMetrics] = useState<NativeLayoutMetrics | null>(null);
+  // The native navigator waits for metrics, so a launch without these spends a round trip blank.
+  const [metrics, setMetrics] = useState(() => rememberedLayoutMetrics("window"));
   const [metricsDeadline] = useState(() => Date.now() + NATIVE_METRICS_TIMEOUT_MS);
   const publish = (next: NativeLayoutMetrics) => {
     latestMetrics = next;
     for (const settle of metricsWaiters) settle(next);
-    setMetrics(next);
+    setMetrics((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+    rememberLayoutMetrics("window", next);
   };
   const deviceType = deriveDeviceType({ isPad: IS_PAD, metrics });
   return (

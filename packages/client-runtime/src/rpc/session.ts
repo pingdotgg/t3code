@@ -9,7 +9,7 @@ import {
   type ServerConfigStreamEvent,
   type ServerProvider,
   type UsageLimitSourceSnapshot,
-  WsSubscribeServerConfigRpc,
+  type WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
@@ -44,7 +44,8 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
-import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
+import { PING_TIMEOUT } from "./constants.ts";
+import { makeWsRpcProtocolClient, type WsRpcProtocolClient } from "./protocol.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
   ConnectionAttemptError,
@@ -354,17 +355,19 @@ function serverConfigReplayEvents(
   ];
 }
 
-const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
+let cachedIsSocketErrorReason: ((input: unknown) => input is Socket.SocketErrorReason) | undefined;
+const isSocketErrorReason = (input: unknown): input is Socket.SocketErrorReason =>
+  (cachedIsSocketErrorReason ??= Schema.is(Socket.SocketErrorReason))(input);
 
 /**
- * Optional gate awaited after the WebSocket handshake has started and before the RPC client is
- * built. Mobile waits for the first screen, which shows saved rows and does not need the client.
+ * Optional gate awaited after the WebSocket handshake has started and before building the
+ * full RPC client schema group. Defaults to immediate completion; mobile awaits first paint
+ * so WsRpcGroup and server-settings defaults never block the initial Home frame.
  */
 export class RpcClientSetupGate extends Context.Reference<Effect.Effect<void>>(
   "@t3tools/client-runtime/rpc/session/RpcClientSetupGate",
   { defaultValue: () => Effect.void },
 ) {}
-
 const PING_TIMEOUT_DURATION = Duration.fromInputUnsafe(PING_TIMEOUT);
 const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
 

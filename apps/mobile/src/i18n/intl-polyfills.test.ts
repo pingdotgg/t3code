@@ -23,7 +23,9 @@ function restoreIntlProperty(
 
 describe("intl-polyfills", () => {
   beforeAll(async () => {
-    await import("./intl-polyfills");
+    const { ensurePluralRulesLocaleData } = await import("./intl-polyfills");
+    ensurePluralRulesLocaleData("pl");
+    ensurePluralRulesLocaleData("ru-RU");
   });
   afterAll(() => {
     String.prototype.localeCompare = native.localeCompare;

@@ -1,5 +1,5 @@
 import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
-import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
+import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay-schemas";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";

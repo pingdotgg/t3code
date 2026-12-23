@@ -19,6 +19,7 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useThreadSearch } from "../../state/queries";
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
+const EMPTY_SHOWN_ORDER: ShownOrder = { query: "", keys: [], shown: 0 };
 
 /**
  * Shared thread-list search state: scopes multi-environment server search,
@@ -37,7 +38,7 @@ export function useThreadListSearchMatches(input: {
   readonly query: string;
 }) {
   const [now] = useState(() => Date.now());
-  const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
+  const [shownOrder, setShownOrder] = useState<ShownOrder>(EMPTY_SHOWN_ORDER);
   const environmentLabelById =
     input.environmentLabelsById.size <= 1 ? undefined : input.environmentLabelsById;
   const projectTitleByKey = useMemo(

@@ -14,8 +14,8 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
-import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
-import { WS_METHODS } from "./rpc.ts";
+import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2WsMethods.ts";
+import { WS_METHODS } from "./wsMethods.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
@@ -120,21 +120,31 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
-const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
-const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
-const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+let decoders:
+  | {
+      readonly prepareThread: (input: unknown) => GitPreparePullRequestThreadInput;
+      readonly stackedAction: (input: unknown) => GitRunStackedActionInput;
+      readonly linkPairing: (input: unknown) => PeerLinkLinkPairingInput;
+    }
+  | undefined;
+const getDecoders = () =>
+  (decoders ??= {
+    prepareThread: Schema.decodeUnknownSync(GitPreparePullRequestThreadInput),
+    stackedAction: Schema.decodeUnknownSync(GitRunStackedActionInput),
+    linkPairing: Schema.decodeUnknownSync(PeerLinkLinkPairingInput),
+  });
 
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
-    const payload = decodePrepareThread(input);
+    const payload = getDecoders().prepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)
       return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.gitRunStackedAction && input !== undefined) {
-    const payload = decodeStackedAction(input);
+    const payload = getDecoders().stackedAction(input);
     if (
       payload.threadId !== undefined &&
       (payload.action === "create_pr" || payload.action === "commit_push_pr")
@@ -143,7 +153,7 @@ export function clientRpcRequiredScopes(
   }
   // Handing out access takes holding it: the caller gets back a credential it can spend itself.
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
-    const held = mcpClientScopes(decodeLinkPairing(input).access);
+    const held = mcpClientScopes(getDecoders().linkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
   }
   if (method === WS_METHODS.guestShareCreate) {

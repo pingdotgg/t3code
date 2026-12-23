@@ -42,12 +42,19 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
   };
 }
 
+const runtimeVariablesCache = new Map<string, MobileThemeVariables>();
+
 export function getMobileThemeRuntimeVariables(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
   platform: string,
 ): MobileThemeVariables {
-  return withVisibleSelection(platformThemeVariables(themeId, appearance, platform));
+  const key = `${themeId}:${appearance}:${platform}`;
+  const cached = runtimeVariablesCache.get(key);
+  if (cached !== undefined) return cached;
+  const computed = withVisibleSelection(platformThemeVariables(themeId, appearance, platform));
+  runtimeVariablesCache.set(key, computed);
+  return computed;
 }
 
 function platformThemeVariables(

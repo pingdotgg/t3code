@@ -62,7 +62,9 @@ import {
   type ReportedEndpoint,
 } from "./routes.ts";
 
-const isSshConnectionProfile = Schema.is(SshConnectionProfile);
+let cachedIsSshConnectionProfile: ((input: unknown) => input is SshConnectionProfile) | undefined;
+const isSshConnectionProfile = (input: unknown): input is SshConnectionProfile =>
+  (cachedIsSshConnectionProfile ??= Schema.is(SshConnectionProfile))(input);
 
 function unsupportedState(
   entry: ConnectionCatalogEntry,

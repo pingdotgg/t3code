@@ -2,7 +2,6 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   EnvironmentAuthorizationError,
-  isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   type OrchestrationV2ThreadDetailSnapshot,
@@ -16,6 +15,7 @@ import {
   type EnvironmentId as EnvironmentIdType,
   type ThreadId as ThreadIdType,
 } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestration-v2-helpers";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -121,12 +121,13 @@ export function threadErrorText(error: string | ThreadSyncError, resolve: M = mS
   return THREAD_ERRORS.has(error) ? resolve(error) : error;
 }
 
-const isServerThreadSyncError = Schema.is(
-  Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
-);
+const makeServerThreadSyncErrorGuard = () =>
+  Schema.is(Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]));
+let serverThreadSyncErrorGuard: ReturnType<typeof makeServerThreadSyncErrorGuard> | undefined;
 
 function threadSyncError(cause: Cause.Cause<unknown>): ThreadSyncError {
   const error = Cause.squash(cause);
+  const isServerThreadSyncError = (serverThreadSyncErrorGuard ??= makeServerThreadSyncErrorGuard());
   if (isServerThreadSyncError(error)) {
     const detail = error.message.trim();
     if (detail.length > 0) return new ThreadSyncError({ detail, cause: error });

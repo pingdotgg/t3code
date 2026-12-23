@@ -27,7 +27,7 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -41,96 +41,224 @@ import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-sto
 
 const PREFERENCES_KEY = "t3code.preferences";
 const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
-const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-export { PullRequestListControls, PullRequestSavedView };
-const isThreadSwipePreferences = Schema.is(ThreadSwipePreferences);
-const isPullRequestSavedView = Schema.is(PullRequestSavedView);
+let cachedEncodeJson:
+  | ReturnType<
+      typeof Schema.encodeUnknownEffect<
+        ReturnType<typeof Schema.fromJsonString<typeof Schema.Unknown>>
+      >
+    >
+  | undefined;
+const encodeJson = (value: unknown) =>
+  (cachedEncodeJson ??= Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown)))(value);
 
-export const IssueSavedView = Schema.Struct({
-  ...SavedViewIdentity.fields,
-  query: Schema.String,
-  state: IssueListState,
-  involvement: IssueInvolvement,
-  sort: IssueListSort,
-  labels: Schema.Array(Schema.String),
-  assignee: Schema.NullOr(
-    Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
-  ),
-  projectId: Schema.optional(ProjectId),
-  projectEnvironmentId: Schema.optional(EnvironmentId),
-});
-export type IssueSavedView = typeof IssueSavedView.Type;
-const isIssueSavedView = Schema.is(IssueSavedView);
-const isHostPressureDismissal = Schema.is(HostPressureDismissal);
+export { type PullRequestListControls, type PullRequestSavedView };
 
-const ThreadListFilters = Schema.Struct({
-  environmentId: Schema.NullOr(EnvironmentId),
-  projectKey: Schema.NullOr(Schema.String),
-});
-export type ThreadListFilters = typeof ThreadListFilters.Type;
+export interface IssueSavedView {
+  readonly id: string;
+  readonly name: string;
+  readonly query: string;
+  readonly state: IssueListState;
+  readonly involvement: IssueInvolvement;
+  readonly sort: IssueListSort;
+  readonly labels: ReadonlyArray<string>;
+  readonly assignee: { readonly login: string; readonly name: string | null } | null;
+  readonly projectId?: ProjectId | undefined;
+  readonly projectEnvironmentId?: EnvironmentId | undefined;
+}
 
-const PullRequestListPreferences = Schema.Struct({
-  environmentId: Schema.NullOr(Schema.String),
-  controls: Schema.Record(Schema.String, PullRequestListControls),
-});
-export type PullRequestListPreferences = typeof PullRequestListPreferences.Type;
+export interface ThreadListFilters {
+  readonly environmentId: EnvironmentId | null;
+  readonly projectKey: string | null;
+}
+
+export interface PullRequestListPreferences {
+  readonly environmentId: string | null;
+  readonly controls: Readonly<Record<string, PullRequestListControls>>;
+}
 
 /**
  * The page each workspace tab last showed, reopened when the tab returns with columns. `key` is
  * that page's route key: reopening under the same key reuses the screen a tab kept mounted.
  */
-const WorkspaceSelections = Schema.Struct({
-  threads: Schema.optional(
-    Schema.Struct({
-      environmentId: Schema.String,
-      threadId: Schema.String,
-      key: Schema.optional(Schema.String),
-    }),
-  ),
-  pullRequests: Schema.optional(
-    Schema.Struct({
-      environmentId: Schema.String,
-      projectId: Schema.String,
-      repository: Schema.String,
-      number: Schema.Number,
-      host: Schema.optional(Schema.String),
-      key: Schema.optional(Schema.String),
-    }),
-  ),
-  issues: Schema.optional(
-    Schema.Struct({
-      environmentId: Schema.String,
-      projectId: Schema.String,
-      tracker: Schema.String,
-      host: Schema.optional(Schema.String),
-      scope: Schema.String,
-      issueKey: Schema.String,
-      key: Schema.optional(Schema.String),
-    }),
-  ),
-  settings: Schema.optional(Schema.String),
-  settingsKey: Schema.optional(Schema.String),
+export interface WorkspaceSelections {
+  readonly threads?:
+    | {
+        readonly environmentId: string;
+        readonly threadId: string;
+        readonly key?: string | undefined;
+      }
+    | undefined;
+  readonly pullRequests?:
+    | {
+        readonly environmentId: string;
+        readonly projectId: string;
+        readonly repository: string;
+        readonly number: number;
+        readonly host?: string | undefined;
+        readonly key?: string | undefined;
+      }
+    | undefined;
+  readonly issues?:
+    | {
+        readonly environmentId: string;
+        readonly projectId: string;
+        readonly tracker: string;
+        readonly host?: string | undefined;
+        readonly scope: string;
+        readonly issueKey: string;
+        readonly key?: string | undefined;
+      }
+    | undefined;
+  readonly settings?: string | undefined;
+  readonly settingsKey?: string | undefined;
   /** A draft the threads tab showed after its last chat; only meaningful in its session. */
-  threadsDraft: Schema.optional(Schema.Struct({ key: Schema.String, params: Schema.Unknown })),
-});
-export type WorkspaceSelections = typeof WorkspaceSelections.Type;
+  readonly threadsDraft?: { readonly key: string; readonly params: unknown } | undefined;
+}
 
-const PullRequestActivityVisibility = Schema.Struct({
-  bots: Schema.Boolean,
-  resolved: Schema.Boolean,
-});
-export type PullRequestActivityVisibility = typeof PullRequestActivityVisibility.Type;
+export interface PullRequestActivityVisibility {
+  readonly bots: boolean;
+  readonly resolved: boolean;
+}
 
-const isThreadListFilters = Schema.is(ThreadListFilters);
-const isPullRequestActivityVisibility = Schema.is(PullRequestActivityVisibility);
-const isWorkspaceSelections = Schema.is(WorkspaceSelections);
-const isPullRequestListPreferences = Schema.is(PullRequestListPreferences);
-const ThreadProject = Schema.Struct({
-  environmentId: Schema.NonEmptyString,
-  projectId: Schema.NonEmptyString,
-});
-const isThreadProject = Schema.is(ThreadProject);
+interface ThreadProject {
+  readonly environmentId: string;
+  readonly projectId: string;
+}
+
+// Build preference validators lazily so cold start does not evaluate unused contract schemas
+// (pullRequest, readAloud, speech, resourceTelemetry) when those fields are absent.
+let cachedIsThreadSwipePreferences:
+  | ((input: unknown) => input is ThreadSwipePreferences)
+  | undefined;
+const isThreadSwipePreferences = (input: unknown): input is ThreadSwipePreferences =>
+  input !== undefined &&
+  (cachedIsThreadSwipePreferences ??= Schema.is(ThreadSwipePreferences))(input);
+
+let cachedIsPullRequestSavedView: ((input: unknown) => input is PullRequestSavedView) | undefined;
+const isPullRequestSavedView = (input: unknown): input is PullRequestSavedView =>
+  (cachedIsPullRequestSavedView ??= Schema.is(PullRequestSavedView))(input);
+
+let cachedIsIssueSavedView: ((input: unknown) => input is IssueSavedView) | undefined;
+const isIssueSavedView = (input: unknown): input is IssueSavedView => {
+  cachedIsIssueSavedView ??= Schema.is(
+    Schema.Struct({
+      ...SavedViewIdentity.fields,
+      query: Schema.String,
+      state: IssueListState,
+      involvement: IssueInvolvement,
+      sort: IssueListSort,
+      labels: Schema.Array(Schema.String),
+      assignee: Schema.NullOr(
+        Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
+      ),
+      projectId: Schema.optional(ProjectId),
+      projectEnvironmentId: Schema.optional(EnvironmentId),
+    }),
+  ) as (input: unknown) => input is IssueSavedView;
+  return cachedIsIssueSavedView(input);
+};
+
+let cachedIsHostPressureDismissal: ((input: unknown) => input is HostPressureDismissal) | undefined;
+const isHostPressureDismissal = (input: unknown): input is HostPressureDismissal =>
+  (cachedIsHostPressureDismissal ??= Schema.is(HostPressureDismissal))(input);
+
+const isNonBlankTrimmed = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.trim() === value;
+
+const isThreadListFilters = (input: unknown): input is ThreadListFilters => {
+  if (typeof input !== "object" || input === null) return false;
+  const candidate = input as { readonly environmentId?: unknown; readonly projectKey?: unknown };
+  return (
+    (candidate.environmentId === null || isNonBlankTrimmed(candidate.environmentId)) &&
+    (candidate.projectKey === null || typeof candidate.projectKey === "string")
+  );
+};
+
+const isPullRequestActivityVisibility = (input: unknown): input is PullRequestActivityVisibility =>
+  typeof input === "object" &&
+  input !== null &&
+  typeof (input as { readonly bots?: unknown }).bots === "boolean" &&
+  typeof (input as { readonly resolved?: unknown }).resolved === "boolean";
+
+const isOptionalString = (value: unknown): value is string | undefined =>
+  value === undefined || typeof value === "string";
+
+const isWorkspaceSelections = (input: unknown): input is WorkspaceSelections => {
+  if (typeof input !== "object" || input === null) return false;
+  const candidate = input as Record<string, unknown>;
+  if (!isOptionalString(candidate.settings) || !isOptionalString(candidate.settingsKey)) {
+    return false;
+  }
+  if (candidate.threads !== undefined) {
+    if (typeof candidate.threads !== "object" || candidate.threads === null) return false;
+    const t = candidate.threads as Record<string, unknown>;
+    if (
+      typeof t.environmentId !== "string" ||
+      typeof t.threadId !== "string" ||
+      !isOptionalString(t.key)
+    ) {
+      return false;
+    }
+  }
+  if (candidate.pullRequests !== undefined) {
+    if (typeof candidate.pullRequests !== "object" || candidate.pullRequests === null) return false;
+    const p = candidate.pullRequests as Record<string, unknown>;
+    if (
+      typeof p.environmentId !== "string" ||
+      typeof p.projectId !== "string" ||
+      typeof p.repository !== "string" ||
+      typeof p.number !== "number" ||
+      !isOptionalString(p.host) ||
+      !isOptionalString(p.key)
+    ) {
+      return false;
+    }
+  }
+  if (candidate.issues !== undefined) {
+    if (typeof candidate.issues !== "object" || candidate.issues === null) return false;
+    const i = candidate.issues as Record<string, unknown>;
+    if (
+      typeof i.environmentId !== "string" ||
+      typeof i.projectId !== "string" ||
+      typeof i.tracker !== "string" ||
+      !isOptionalString(i.host) ||
+      typeof i.scope !== "string" ||
+      typeof i.issueKey !== "string" ||
+      !isOptionalString(i.key)
+    ) {
+      return false;
+    }
+  }
+  if (candidate.threadsDraft !== undefined) {
+    if (typeof candidate.threadsDraft !== "object" || candidate.threadsDraft === null) return false;
+    const d = candidate.threadsDraft as Record<string, unknown>;
+    if (typeof d.key !== "string") return false;
+  }
+  return true;
+};
+
+let cachedIsPullRequestListPreferences:
+  | ((input: unknown) => input is PullRequestListPreferences)
+  | undefined;
+const isPullRequestListPreferences = (input: unknown): input is PullRequestListPreferences => {
+  if (input === undefined) return false;
+  cachedIsPullRequestListPreferences ??= Schema.is(
+    Schema.Struct({
+      environmentId: Schema.NullOr(Schema.String),
+      controls: Schema.Record(Schema.String, PullRequestListControls),
+    }),
+  );
+  return cachedIsPullRequestListPreferences(input);
+};
+
+const isThreadProject = (input: unknown): input is ThreadProject =>
+  typeof input === "object" &&
+  input !== null &&
+  typeof (input as { readonly environmentId?: unknown }).environmentId === "string" &&
+  (input as { readonly environmentId: string }).environmentId.length > 0 &&
+  typeof (input as { readonly projectId?: unknown }).projectId === "string" &&
+  (input as { readonly projectId: string }).projectId.length > 0;
 
 export interface Preferences {
   readonly readAloud?: ReadAloudSettings;
@@ -201,7 +329,7 @@ export interface Preferences {
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
-  readonly lastThreadProject?: typeof ThreadProject.Type;
+  readonly lastThreadProject?: ThreadProject;
   readonly modelFavorites?: ReadonlyArray<{
     readonly provider: ProviderInstanceId;
     readonly model: string;
@@ -238,7 +366,11 @@ export class MobilePreferencesSaveError extends Schema.TaggedError<MobilePrefere
   }
 }
 
-const isMobilePreferencesSaveError = Schema.is(MobilePreferencesSaveError);
+let cachedIsMobilePreferencesSaveError:
+  | ((input: unknown) => input is MobilePreferencesSaveError)
+  | undefined;
+const isMobilePreferencesSaveError = (input: unknown): input is MobilePreferencesSaveError =>
+  (cachedIsMobilePreferencesSaveError ??= Schema.is(MobilePreferencesSaveError))(input);
 
 interface PreferencesFallback {
   readonly payload: string;
@@ -259,9 +391,19 @@ export class MobilePreferencesStore extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
-const isReadAloudSettings = Schema.is(ReadAloudSettings);
-const isToolCallVisibility = Schema.is(ToolCallVisibility);
-const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
+let cachedIsReadAloudSettings: ((input: unknown) => input is ReadAloudSettings) | undefined;
+const isReadAloudSettings = (input: unknown): input is ReadAloudSettings =>
+  input !== undefined && (cachedIsReadAloudSettings ??= Schema.is(ReadAloudSettings))(input);
+
+const isToolCallVisibility = (input: unknown): input is ToolCallVisibility =>
+  input === "showAll" || input === "hideSuccessful" || input === "hideAll" || input === "zen";
+
+let cachedIsPullRequestMergeMethod:
+  | ((input: unknown) => input is PullRequestMergeMethod)
+  | undefined;
+const isPullRequestMergeMethod = (input: unknown): input is PullRequestMergeMethod =>
+  input !== undefined &&
+  (cachedIsPullRequestMergeMethod ??= Schema.is(PullRequestMergeMethod))(input);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
@@ -318,7 +460,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     labsWarningAccepted?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
-    lastThreadProject?: typeof ThreadProject.Type;
+    lastThreadProject?: ThreadProject;
     modelFavorites?: Preferences["modelFavorites"];
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
@@ -453,7 +595,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (Array.isArray(parsed.hostPressureDismissals)) {
     preferences.hostPressureDismissals =
-      parsed.hostPressureDismissals.filter(isHostPressureDismissal);
+      parsed.hostPressureDismissals.length === 0
+        ? []
+        : parsed.hostPressureDismissals.filter(isHostPressureDismissal);
   }
   if (parsed.composerEnterBehavior === "send" || parsed.composerEnterBehavior === "newline") {
     preferences.composerEnterBehavior = parsed.composerEnterBehavior;
@@ -584,10 +728,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.workspaceSelections = parsed.workspaceSelections;
   }
   if (Array.isArray(parsed.pullRequestSavedViews)) {
-    preferences.pullRequestSavedViews = parsed.pullRequestSavedViews.filter(isPullRequestSavedView);
+    preferences.pullRequestSavedViews =
+      parsed.pullRequestSavedViews.length === 0
+        ? []
+        : parsed.pullRequestSavedViews.filter(isPullRequestSavedView);
   }
   if (Array.isArray(parsed.issueSavedViews)) {
-    preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView);
+    preferences.issueSavedViews =
+      parsed.issueSavedViews.length === 0 ? [] : parsed.issueSavedViews.filter(isIssueSavedView);
   }
   return preferences;
 }
@@ -684,7 +832,13 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   });
 
   const loadUnlocked = Effect.gen(function* () {
-    const databaseResult = yield* Effect.result(database.loadPreferencesJson);
+    const [databaseResult, fallbackResult] = yield* Effect.all(
+      [
+        Effect.result(database.loadPreferencesJson),
+        Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY)),
+      ],
+      { concurrency: "unbounded" },
+    );
     const databaseAvailable = databaseResult._tag === "Success";
     const storedJson = databaseAvailable
       ? databaseResult.success
@@ -694,8 +848,6 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
         Effect.annotateLogs({ cause: databaseResult.failure }),
       );
     }
-
-    const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
     let fallbackJson: string | null = null;
     if (fallbackResult._tag === "Success") {
       fallbackJson = fallbackResult.success;

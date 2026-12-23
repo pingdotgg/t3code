@@ -120,7 +120,11 @@ export class EnvironmentRpcSubscriptionObserver extends Context.Reference<{
   }),
 }) {}
 
-export const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
+let cachedIsRpcClientError:
+  | ((input: unknown) => input is RpcClientError.RpcClientError)
+  | undefined;
+export const isRpcClientError = (input: unknown): input is RpcClientError.RpcClientError =>
+  (cachedIsRpcClientError ??= Schema.is(RpcClientError.RpcClientError))(input);
 
 /** The socket dropped before the reply arrived, so the server may or may not have applied it. */
 export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
@@ -128,7 +132,11 @@ export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
   Cause.hasInterruptsOnly(cause) ||
   cause.reasons.some((reason) => reason._tag === "Fail" && isRpcClientError(reason.error));
 
-const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+let cachedIsEnvironmentAuthorizationError:
+  | ((input: unknown) => input is EnvironmentAuthorizationError)
+  | undefined;
+const isEnvironmentAuthorizationError = (input: unknown): input is EnvironmentAuthorizationError =>
+  (cachedIsEnvironmentAuthorizationError ??= Schema.is(EnvironmentAuthorizationError))(input);
 
 export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuthorizationError {
   const text = msg`This connection requires ${{ scope }}.`;

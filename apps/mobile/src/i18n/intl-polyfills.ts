@@ -9,17 +9,49 @@ import "@formatjs/intl-displaynames/polyfill-force";
 import "@formatjs/intl-displaynames/locale-data/en";
 import "@formatjs/intl-pluralrules/polyfill-force";
 import "@formatjs/intl-pluralrules/locale-data/en";
-import "@formatjs/intl-pluralrules/locale-data/de";
-import "@formatjs/intl-pluralrules/locale-data/es";
-import "@formatjs/intl-pluralrules/locale-data/fr";
-import "@formatjs/intl-pluralrules/locale-data/ja";
-import "@formatjs/intl-pluralrules/locale-data/ko";
-import "@formatjs/intl-pluralrules/locale-data/pl";
-import "@formatjs/intl-pluralrules/locale-data/pt";
-import "@formatjs/intl-pluralrules/locale-data/ru";
-import "@formatjs/intl-pluralrules/locale-data/sv";
-import "@formatjs/intl-pluralrules/locale-data/zh";
 import { Platform } from "react-native";
+
+// Non-English plural rules load on demand when a non-English locale activates.
+const PLURAL_RULES_LOADERS: Readonly<Record<string, () => void>> = {
+  de: () => {
+    require("@formatjs/intl-pluralrules/locale-data/de");
+  },
+  es: () => {
+    require("@formatjs/intl-pluralrules/locale-data/es");
+  },
+  fr: () => {
+    require("@formatjs/intl-pluralrules/locale-data/fr");
+  },
+  ja: () => {
+    require("@formatjs/intl-pluralrules/locale-data/ja");
+  },
+  ko: () => {
+    require("@formatjs/intl-pluralrules/locale-data/ko");
+  },
+  pl: () => {
+    require("@formatjs/intl-pluralrules/locale-data/pl");
+  },
+  pt: () => {
+    require("@formatjs/intl-pluralrules/locale-data/pt");
+  },
+  ru: () => {
+    require("@formatjs/intl-pluralrules/locale-data/ru");
+  },
+  sv: () => {
+    require("@formatjs/intl-pluralrules/locale-data/sv");
+  },
+  zh: () => {
+    require("@formatjs/intl-pluralrules/locale-data/zh");
+  },
+};
+const loadedPluralRuleLanguages = new Set<string>(["en"]);
+
+export function ensurePluralRulesLocaleData(locale: string): void {
+  const language = locale.split(/[-_]/, 1)[0]?.toLowerCase();
+  if (!language || loadedPluralRuleLanguages.has(language)) return;
+  PLURAL_RULES_LOADERS[language]?.();
+  loadedPluralRuleLanguages.add(language);
+}
 
 // The plural polyfill runs decimal arithmetic on every select: the markdown view asks for 101
 // counts per message it mounts (~100 ms opening a long thread) and plural messages ask per render.

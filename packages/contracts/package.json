@@ -11,13 +11,29 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./base-schemas": {
+      "types": "./src/baseSchemas.ts",
+      "import": "./src/baseSchemas.ts"
+    },
     "./settings": {
       "types": "./src/settings.ts",
       "import": "./src/settings.ts"
     },
+    "./environment": {
+      "types": "./src/environment.ts",
+      "import": "./src/environment.ts"
+    },
+    "./orchestration-v2-helpers": {
+      "types": "./src/orchestrationV2Helpers.ts",
+      "import": "./src/orchestrationV2Helpers.ts"
+    },
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./relay-schemas": {
+      "types": "./src/relaySchemas.ts",
+      "import": "./src/relaySchemas.ts"
     }
   },
   "scripts": {

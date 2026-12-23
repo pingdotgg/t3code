@@ -1,5 +1,4 @@
 import {
-  ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
   ThreadId,
@@ -10,11 +9,9 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2ShellSnapshot, v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
-import { WsRpcClientGroup } from "./clientGroup.ts";
+import { makeSubscribeShellClientRpc } from "./clientGroup.ts";
 
-const shellSuccess = WsRpcClientGroup.requests.get(
-  ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-)!.successSchema;
+const shellSuccess = makeSubscribeShellClientRpc().successSchema;
 if (!RpcSchema.isStreamSchema(shellSuccess)) throw new Error("subscribeShell must stream");
 // The chunk decoder RpcClient derives from the rpc's stream schema.
 const decodeChunk = Schema.decodeUnknownSync(
@@ -33,7 +30,7 @@ function decodeThreadUpdated(thread: unknown) {
   return Predicate.hasProperty(item, "thread") ? item.thread : undefined;
 }
 
-describe("WsRpcClientGroup shell stream", () => {
+describe("shell stream client RPC", () => {
   it("reuses the decoded thread only while the payload is identical and valid", () => {
     const id = ThreadId.make("thread-remembered");
     const first = decodeThreadUpdated(wireThread({ id }));

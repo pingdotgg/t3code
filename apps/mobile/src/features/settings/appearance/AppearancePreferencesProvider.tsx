@@ -121,6 +121,8 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
   return initial;
 }).pipe(Atom.withLabel("mobile:system-color-palettes"));
 
+const NO_SYSTEM_COLOR_PALETTES_ATOM = Atom.make<MaterialYouPalettes | null>(null);
+
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
@@ -198,11 +200,7 @@ export function installAppearanceRuntime(): () => void {
   const unsubscribeRuntime = appAtomRegistry.subscribe(themeRuntimeStateAtom, applyThemeRuntime, {
     immediate: true,
   });
-  const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
-  return () => {
-    unsubscribeRuntime();
-    releasePalettes();
-  };
+  return unsubscribeRuntime;
 }
 
 export function AppearancePreferencesProvider(props: { readonly children: ReactNode }) {
@@ -230,10 +228,15 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
-  const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
-  const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
-    themeIds,
-    systemColorPalettes,
+  const needsSystemPalettes =
+    isSystemColorsAvailable &&
+    (themeIds.light === "material-you" || themeIds.dark === "material-you");
+  const systemColorPalettes = useAtomValue(
+    needsSystemPalettes ? systemColorPalettesAtom : NO_SYSTEM_COLOR_PALETTES_ATOM,
+  );
+  const themeVariablesByAppearance = useMemo(
+    () => resolveThemeVariablesByAppearance(themeIds, systemColorPalettes),
+    [themeIds, systemColorPalettes],
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
@@ -402,6 +405,12 @@ export function useAppearancePreferences(): AppearancePreferencesContextValue {
     throw new Error("useAppearancePreferences must be used within AppearancePreferencesProvider");
   }
   return context;
+}
+
+export function useSystemColorPalettes(): MaterialYouPalettes | null {
+  return useAtomValue(
+    isSystemColorsAvailable ? systemColorPalettesAtom : NO_SYSTEM_COLOR_PALETTES_ATOM,
+  );
 }
 
 export function useAndroidFloatingTabs() {

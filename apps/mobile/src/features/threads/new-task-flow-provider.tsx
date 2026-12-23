@@ -245,14 +245,28 @@ type NewTaskFlowContextValue = {
 
 const NewTaskFlowContext = React.createContext<NewTaskFlowContextValue | null>(null);
 
-export function NewTaskFlowProvider(
-  props: React.PropsWithChildren<{
-    active?: boolean;
-    /** Identifies the draft route this flow serves; a new key starts a fresh flow. */
-    flowKey?: string;
-    routeDraftId?: string;
-  }>,
-) {
+type NewTaskFlowProviderProps = React.PropsWithChildren<{
+  enabled?: boolean;
+  active?: boolean;
+  /** Identifies the draft route this flow serves; a new key starts a fresh flow. */
+  flowKey?: string;
+  routeDraftId?: string;
+}>;
+
+export function NewTaskFlowProvider(props: NewTaskFlowProviderProps) {
+  if (props.enabled === false) {
+    return (
+      <ActiveNewTaskContext value={null}>
+        <ActiveNewTaskEnvironmentContext value={null}>
+          {props.children}
+        </ActiveNewTaskEnvironmentContext>
+      </ActiveNewTaskContext>
+    );
+  }
+  return <ActiveNewTaskFlowProvider {...props} />;
+}
+
+function ActiveNewTaskFlowProvider(props: NewTaskFlowProviderProps) {
   const projects = useProjects();
   const messages = useMessages();
   const threads = useThreadShells();

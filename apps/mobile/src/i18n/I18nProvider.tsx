@@ -7,6 +7,7 @@ import { View } from "react-native";
 
 import { mobilePreferencesAtom } from "../state/preferences";
 import { FormattingLocaleContext } from "./formattingLocale";
+import { ensurePluralRulesLocaleData } from "./intl-polyfills";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 
 export function useLanguagePreference(): string {
@@ -27,6 +28,10 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
   );
+  if (!waiting) {
+    ensurePluralRulesLocaleData(catalogLocale);
+    ensurePluralRulesLocaleData(formattingLocale);
+  }
   const [displayedFormat, setDisplayedFormat] = useState<string>();
   const started = useRef(false);
 
@@ -55,7 +60,9 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
     };
   }, [waiting, catalogLocale, formattingLocale]);
 
-  if (displayedFormat === undefined) return <View className="flex-1 bg-screen" />;
+  if (displayedFormat === undefined) {
+    return <View className="flex-1 bg-screen" />;
+  }
   return (
     <GTProvider fallback={<View className="flex-1 bg-screen" />}>
       <FormattingLocaleContext value={displayedFormat}>{props.children}</FormattingLocaleContext>

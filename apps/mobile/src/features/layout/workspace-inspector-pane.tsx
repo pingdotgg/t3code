@@ -20,7 +20,7 @@ import type { InspectorContent } from "./inspector-panes";
 const PANE_EASING = cubicBezier(0.65, 0, 0.35, 1);
 
 /** Pass layout props to avoid an import cycle with AdaptiveWorkspaceLayout. */
-export function WorkspaceInspectorPane(props: {
+type WorkspaceInspectorPaneProps = {
   readonly renderedInspectorWidth: SharedValue<number>;
   readonly active?: boolean;
   readonly onClose: () => void;
@@ -28,7 +28,16 @@ export function WorkspaceInspectorPane(props: {
   readonly panes: WorkspacePaneLayout;
   readonly content: InspectorContent | undefined;
   readonly setAuxiliaryPaneWidth: (width: number) => void;
-}) {
+};
+
+export function WorkspaceInspectorPane(props: WorkspaceInspectorPaneProps) {
+  if (props.content === undefined || props.panes.auxiliaryPaneWidth === null) {
+    return null;
+  }
+  return <WorkspaceInspectorPaneActive {...props} />;
+}
+
+function WorkspaceInspectorPaneActive(props: WorkspaceInspectorPaneProps) {
   const gt = useGT();
   const { panes, setAuxiliaryPaneWidth } = props;
   const inspectorWidth = panes.auxiliaryPaneWidth;

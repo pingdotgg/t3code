@@ -7,9 +7,6 @@ import {
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
-  isOrchestrationV2WorkActive,
-  isProviderNativeSubagentThread,
-  latestProviderTurnForAttempt,
   PROVIDER_DISPLAY_NAMES,
   type ModelSelection,
   type ProviderDriverKind,
@@ -24,10 +21,15 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ThreadProjection,
-  orchestrationV2RunWorkStartedAt,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+  latestProviderTurnForAttempt,
+  orchestrationV2RunWorkStartedAt,
+} from "@t3tools/contracts/orchestration-v2-helpers";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,

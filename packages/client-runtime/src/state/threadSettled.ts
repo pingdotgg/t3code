@@ -4,7 +4,7 @@ import {
   DEFAULT_SNOOZE_PRESETS,
   INDEFINITE_SNOOZE_UNTIL,
   type SnoozePresetSetting,
-} from "@t3tools/contracts/settings";
+} from "@t3tools/contracts/base-schemas";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";

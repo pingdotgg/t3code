@@ -187,6 +187,12 @@ export function settingsLinkPage() {
   return REMEMBERS && workspaceHasColumns() ? rememberedSettingsPage(selections) : undefined;
 }
 
+/** Whether this window can start with columns. A compact iPhone window cannot. */
+export function mayLaunchWithColumns() {
+  const width = currentNativeLayoutMetrics()?.width ?? Dimensions.get("window").width;
+  return (Platform.OS === "ios" && Platform.isPad) || width >= 600;
+}
+
 /**
  * Where a cold start without a link opens. A window that starts with columns reopens the last
  * chat beside the list instead of an empty detail column; a compact window opens on the list.
@@ -197,8 +203,7 @@ export async function launchWorkspaceURL(): Promise<string | null> {
   await hydrateWorkspaceSelections();
   const thread = selections.threads;
   if (!thread) return null;
-  const knownWidth = currentNativeLayoutMetrics()?.width ?? Dimensions.get("window").width;
-  if (!(Platform.OS === "ios" && Platform.isPad) && knownWidth < 600) return null;
+  if (!mayLaunchWithColumns()) return null;
   const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   // Read the chat's cached copy while the layout metrics are still on their way.
   startOpeningEnvironmentThread(thread.environmentId as EnvironmentId, thread.threadId as ThreadId);

@@ -790,6 +790,8 @@ export interface SourceControlDefinitionRegistry {
   readonly mediaUrl: (url: string) => SourceControlMedia | null;
 }
 
+const PARSED_CHANGE_REQUEST_URL_LIMIT = 1_000;
+
 function httpUrl(value: string): URL | null {
   try {
     const url = new URL(value);
@@ -851,7 +853,19 @@ export function makeSourceControlDefinitionRegistry(
     identity?.provider === undefined
       ? defaultRepositorySelector(identity)
       : (byKind.get(identity.provider)?.repositorySelector ?? defaultRepositorySelector)(identity);
+  // A thread row reads the same few URLs many times, and Hermes parses a URL in JavaScript.
+  const parsedChangeRequestUrls = new Map<string, ParsedChangeRequest | null>();
   const parseChangeRequestUrl = (value: string): ParsedChangeRequest | null => {
+    const known = parsedChangeRequestUrls.get(value);
+    if (known !== undefined) return known;
+    const parsed = parseChangeRequestUrlUncached(value);
+    if (parsedChangeRequestUrls.size >= PARSED_CHANGE_REQUEST_URL_LIMIT) {
+      parsedChangeRequestUrls.clear();
+    }
+    parsedChangeRequestUrls.set(value, parsed);
+    return parsed;
+  };
+  const parseChangeRequestUrlUncached = (value: string): ParsedChangeRequest | null => {
     const url = httpUrl(value);
     if (url === null) return null;
     for (const definition of claimOrder) {
