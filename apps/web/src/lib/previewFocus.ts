@@ -1,5 +1,7 @@
 /** `doc` is the window to ask about: each thread pop-out has its own focus. */
 export function isPreviewFocused(doc: Document = document): boolean {
+  // The file dialog is modal: keys pressed in a menu over it are not for the chat behind it either.
+  if (doc.querySelector("[data-file-preview-dialog]")) return true;
   const activeElement = doc.activeElement;
   if (!(activeElement instanceof HTMLElement)) return false;
   if (!activeElement.isConnected) return false;
