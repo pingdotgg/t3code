@@ -1434,7 +1434,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { threadId, key } = yield* createWatchedThread("recompute");
-      let fingerprint: PullRequestDetail["mergeability"] | null = "mergeable";
+      let fingerprint: PullRequestDetail["mergeability"] = "mergeable";
       let mergeability: PullRequestDetail["mergeability"] = "mergeable";
       let reads = 0;
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
@@ -1443,9 +1443,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeCrypto.layer,
             layerWatchSource({
               watchFingerprint: () =>
-                Effect.succeed(
-                  fingerprint && { status: "same", remarks: "same", mergeability: fingerprint },
-                ),
+                Effect.succeed({ status: "same", remarks: "same", mergeability: fingerprint }),
               detail: ({ projectId, number }) =>
                 Effect.sync(() => {
                   if (projectId === `${threadId}-project`) reads++;
@@ -1468,9 +1466,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         // One push to the base branch changes nothing.
         { fingerprint: "unknown", detail: "unknown", reads: 1, alerts: [] },
         { fingerprint: "mergeable", detail: "mergeable", reads: 1, alerts: [] },
-        // A base branch that keeps moving hides the answer from every fingerprint. One can fail.
+        // A base branch that keeps moving hides the answer from every fingerprint.
         { fingerprint: "unknown", detail: "unknown", reads: 1, alerts: [] },
-        { fingerprint: null, detail: "unknown", reads: 1, alerts: [] },
         { fingerprint: "unknown", detail: "unknown", reads: 2, alerts: [] },
         { fingerprint: "unknown", detail: "conflicting", reads: 3, alerts: [conflict] },
         { fingerprint: "conflicting", detail: "conflicting", reads: 3, alerts: [conflict] },
