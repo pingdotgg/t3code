@@ -298,8 +298,11 @@ export function PreviewView({
   const browserDefaults = useBrowserDefaults();
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
-  const environmentProfiles = useEnvironmentBrowserProfiles(threadRef.environmentId);
-  const activeProfileName = previewProfileName(environmentProfiles, activeProfileId, messages);
+  // A desktop tab's data is on this device, even when its profile id came from the server.
+  const tabProfiles = useEnvironmentBrowserProfiles(
+    serverOwnsRendering ? threadRef.environmentId : null,
+  );
+  const activeProfileName = previewProfileName(tabProfiles, activeProfileId, messages);
   const panelRect = useBrowserSurfaceStore((state) =>
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
