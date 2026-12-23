@@ -1,5 +1,4 @@
 const { precomputeMessages, lowerTaggedTemplates } = require("@generaltranslation/compiler/babel");
-const workletsBytecode = require("./scripts/babel-worklets-bytecode.cjs");
 
 module.exports = function (api) {
   api.cache(true);
@@ -10,7 +9,7 @@ module.exports = function (api) {
     plugins: [precomputeMessages, lowerTaggedTemplates],
     // Presets run last to first, so worklets still transform after Expo's own plugins.
     presets: [
-      [workletsBytecode],
+      [require.resolve("./scripts/babel-worklets-bytecode.cjs")],
       [
         "babel-preset-expo",
         { unstable_transformImportMeta: true, worklets: false, reanimated: false },
