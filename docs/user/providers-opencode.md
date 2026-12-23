@@ -1,6 +1,8 @@
 # OpenCode
 
-Run OpenCode **1.14.19+** or **OpenCode 2.0.18+** in T3 Code. Install and authenticate OpenCode on the server machine, then enable it in **Settings → Providers** (see [provider setup](./install.md#providers)).
+Run OpenCode **1.14.19+** or **OpenCode 2.0.18+** in T3 Code. **Set up** on the [Welcome page](./welcome-page.md) installs OpenCode 2 on the server machine. Its free models need no account. To use your own subscription or API key, sign in under **Settings → Providers → OpenCode**. On OpenCode 1.x, run `opencode auth login` instead.
+
+T3 Code doesn't install OpenCode 2 on a machine with OpenCode 1 data, because OpenCode 2 converts that data for good. Upgrade OpenCode yourself when you are ready.
 
 ## OpenCode 1.x vs. 2.x
 
@@ -24,5 +26,5 @@ T3 Code detects your installed version automatically. OpenCode 1.x has **Limited
   - On OpenCode 2.3.1+, OpenCode prepares the summary itself. The switch takes effect the next time T3 Code starts the OpenCode server. It leaves running sessions alone and respects `compaction.background: false` and `compaction.auto: false`. If you set **Server URL**, configure background compaction on that server instead.
     - If T3 Code can't parse `OPENCODE_CONFIG_CONTENT`, for example because it contains an unquoted `{env:CONFIG}` substitution, it passes the value to OpenCode unchanged. Background compaction can stay on even with Labs off. To disable it, set `compaction.background` to `false` in OpenCode's configuration.
   - On OpenCode 2.1.4 through 2.3.0, only OpenCode's experimental `background_compaction` flag controls this feature. Earlier 2.x versions lack it. Upgrade to 2.3.1 or later to use the Labs switch.
-- **Approvals**: Follows [permission modes](./permission-modes.md); **Auto** behaves like **Supervised**. Reading `.env` / `.env.local` asks for approval in restricted modes (`.env.example` is allowed). **Allow for workspace** applies across all OpenCode sessions sharing that workspace—use **Allow once** on shared servers.
+- **Approvals**: Follows [permission modes](./permission-modes.md); **Auto** follows the `permission` rules in your own OpenCode configuration. Reading `.env` / `.env.local` asks for approval in **Supervised** and **Auto-accept edits** (`.env.example` is allowed). **Allow for workspace** applies across all OpenCode sessions sharing that workspace—use **Allow once** on shared servers.
 - **Refreshing provider status**: After upgrading OpenCode outside T3 Code or changing credentials or config, select **Refresh provider status** (web/desktop) or **Refresh providers** (mobile). This lets T3 Code detect the new version and settings. Local helper caches clear after 30 seconds of inactivity. External servers may need a restart. Project-specific models in `opencode.json` load when opening that project's model picker.
