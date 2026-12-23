@@ -1,4 +1,4 @@
-import { prepareWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
+import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -598,17 +598,15 @@ export function NewTaskDraftScreen(props: {
   const changeDraft = (text: string) => {
     flow.setPrompt(text);
     if (flow.workspaceMode !== "worktree" || !flow.selectedProject || !selectedBranchName) return;
-    prepareWorktreeWhileTyping(
+    createWorktreeWhileTyping(
       appAtomRegistry,
-      vcsEnvironment.prepareWorktree,
+      vcsEnvironment.createWorktreeAhead,
       selectedEnvironmentServerConfig,
+      flow.selectedProject.environmentId,
       {
-        environmentId: flow.selectedProject.environmentId,
-        input: {
-          cwd: flow.selectedProject.workspaceRoot,
-          refName: selectedBranchName,
-          startFromOrigin: flow.startFromOrigin,
-        },
+        cwd: flow.selectedProject.workspaceRoot,
+        refName: selectedBranchName,
+        startFromOrigin: flow.startFromOrigin,
       },
     );
   };

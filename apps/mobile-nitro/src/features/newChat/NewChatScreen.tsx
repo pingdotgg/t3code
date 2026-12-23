@@ -6,7 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { prepareWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
+import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -258,14 +258,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
   const prepareWorktree = () => {
     if (workspaceMode !== "worktree" || environmentId === null || !project || !baseBranch) return;
-    prepareWorktreeWhileTyping(appAtomRegistry, vcsEnvironment.prepareWorktree, context.config, {
+    createWorktreeWhileTyping(
+      appAtomRegistry,
+      vcsEnvironment.createWorktreeAhead,
+      context.config,
       environmentId,
-      input: {
+      {
         cwd: project.workspaceRoot,
         refName: baseBranch,
         startFromOrigin: context.startFromOrigin,
       },
-    });
+    );
   };
 
   const addProject = () => {

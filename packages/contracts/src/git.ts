@@ -167,15 +167,11 @@ export const VcsCreateWorktreeInput = Schema.Struct({
   newRefName: Schema.optional(GitRefName),
   baseRefName: Schema.optional(GitRefName),
   path: Schema.NullOr(NonBlankString),
-});
-export type VcsCreateWorktreeInput = typeof VcsCreateWorktreeInput.Type;
-
-export const VcsPrepareWorktreeInput = Schema.Struct({
-  cwd: NonBlankString,
-  refName: GitRefName,
+  /** Holds it for the next new thread; the request ends once it is used or deleted. */
+  ahead: Schema.optional(Schema.Boolean),
   startFromOrigin: Schema.optional(Schema.Boolean),
 });
-export type VcsPrepareWorktreeInput = typeof VcsPrepareWorktreeInput.Type;
+export type VcsCreateWorktreeInput = typeof VcsCreateWorktreeInput.Type;
 
 export const GitPullRequestRefInput = Schema.Struct({
   cwd: NonBlankString,

@@ -77,7 +77,7 @@ import {
 } from "./chat/threadSubagentsPanel.logic";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
-import { prepareWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
+import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -2763,10 +2763,13 @@ export default function ChatView(props: ChatViewProps) {
   const prepareWorktreeOnEdit = useStableCallback(() => {
     if (!isLocalDraftThread || sendEnvMode !== "worktree" || activeWorktreePath) return;
     if (!activeProject || !activeThreadBranch) return;
-    prepareWorktreeWhileTyping(appAtomRegistry, vcsEnvironment.prepareWorktree, serverConfig, {
-      environmentId: activeProject.environmentId,
-      input: { cwd: activeProject.workspaceRoot, refName: activeThreadBranch, startFromOrigin },
-    });
+    createWorktreeWhileTyping(
+      appAtomRegistry,
+      vcsEnvironment.createWorktreeAhead,
+      serverConfig,
+      activeProject.environmentId,
+      { cwd: activeProject.workspaceRoot, refName: activeThreadBranch, startFromOrigin },
+    );
   });
   // Only a new thread's draft holds a choice; anything else leaves it to the server's default.
   const worktreeRepositories = resolveWorktreeRepositorySelection({

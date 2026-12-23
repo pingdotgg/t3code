@@ -260,7 +260,7 @@ export const make = Effect.gen(function* () {
       settledWorktreeCleanup: true,
       worktreesDirectory: true,
       fastWorktreeCheckout: true,
-      prepareWorktree: true,
+      createWorktreeAhead: true,
       threadAutoSettlementScope: true,
       threadRestartContinuation: true,
       projectSettingsOverrides: true,
