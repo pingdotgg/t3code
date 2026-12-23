@@ -3441,6 +3441,21 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
           const text = slashCommand ? userText : withInlineContext(context, requestText);
+          let offerRecorded = false;
+          const onPromptOffer = inlineDeliveryLock.withPermits(1)(
+            Effect.suspend(() => {
+              // An adapter can send the same prompt again, also after its delivery was recorded.
+              if (offerRecorded || promptDroppedOnTerminal) return Effect.void;
+              offerRecorded = true;
+              return delivery.offered.pipe(
+                Effect.catchCause(() =>
+                  Effect.logWarning("Failed to record offered context handoffs", {
+                    runId: run.id,
+                  }),
+                ),
+              );
+            }),
+          );
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -3462,6 +3477,7 @@ export const layer: Layer.Layer<
                   ...(text === userText
                     ? {}
                     : { inlineContextLength: text.length - userText.length }),
+                  ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.

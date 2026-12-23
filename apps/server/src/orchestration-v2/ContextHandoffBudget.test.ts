@@ -786,6 +786,8 @@ describe("handoff delivery", () => {
         });
         assert.include(result.context, messages[0]!.text);
         assert.include(result.context, messages[1]!.text);
+        assert.isUndefined((() => durable.delivery)());
+        yield* result.offered;
         assert.equal(durable.delivery?.status, "pending");
         yield* result.delivered;
         assert.equal(durable.delivery?.status, "inline");

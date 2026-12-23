@@ -294,7 +294,13 @@ export function suite<R = never, E = never, LE = never>(
               ...fixture.openOptions,
             });
             const thread = yield* harness.ensureThread();
-            const { turn, terminal } = yield* thread.turn(fixture.prompt ?? "Hello");
+            let offers = 0;
+            const { turn, terminal } = yield* thread.turn(fixture.prompt ?? "Hello", {
+              onPromptOffer: Effect.sync(() => {
+                offers += 1;
+              }),
+            });
+            assert.equal(offers, 1, "startTurn runs onPromptOffer before it sends the prompt");
 
             assert.equal(terminal.driver, driver.driver);
             assert.equal(terminal.status, "completed");
