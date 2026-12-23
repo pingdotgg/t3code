@@ -11,6 +11,7 @@
     "./png": "./src/png.ts",
     "./pullRequestAnchor": "./src/pullRequestAnchor.ts",
     "./pullRequestArtifact": "./src/pullRequestArtifact.ts",
+    "./modelCapacityRetry": "./src/modelCapacityRetry.ts",
     "./changedFileKind": "./src/changedFileKind.ts",
     "./authScopeOptions": "./src/authScopeOptions.ts",
     "./orchestrationV2ThreadError": "./src/orchestrationV2ThreadError.ts",

@@ -231,6 +231,23 @@ query PullRequestCore(
         compare(headRef: $headRef) {
           behindBy
         }
+        branchProtectionRule {
+          requiredStatusCheckContexts
+        }
+        requiredCheckRules: rules(first: 100) @include(if: $required) {
+          nodes {
+            parameters {
+              ... on RequiredStatusChecksParameters {
+                requiredStatusChecks {
+                  context
+                }
+              }
+            }
+          }
+          pageInfo {
+            hasNextPage
+          }
+        }
         rules(first: 100) @include(if: $branchRules) {
           ...PullRequestMergeRules
         }
@@ -260,6 +277,9 @@ query PullRequestCoreEnterprise(
       baseRef {
         compare(headRef: $headRef) {
           behindBy
+        }
+        branchProtectionRule {
+          requiredStatusCheckContexts
         }
       }
     }

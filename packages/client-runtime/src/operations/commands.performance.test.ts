@@ -219,7 +219,7 @@ describe("routine command transport budget", () => {
 
       const command = commands[0]!;
       if (command.type !== "message.dispatch") {
-        throw new Error(`Expected message.dispatch, received ${command.type}`);
+        return yield* Effect.die(`Expected message.dispatch, received ${command.type}`);
       }
       if ("projection" in receipt) {
         throw new Error("Expected a dispatch receipt");

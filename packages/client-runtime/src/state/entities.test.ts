@@ -21,6 +21,7 @@ import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
+import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 
@@ -36,6 +37,45 @@ describe("V2 client presentation", () => {
     }
     // Each second up to 59s, then each minute up to 2h 0m.
     expect(changes).toBe(59 + 120);
+  });
+
+  it("an async question allows snooze and wakes an older snooze", () => {
+    const runId = RunId.make("run-async-question");
+    const running = {
+      ...v2ThreadShell,
+      snoozedAt: DateTime.makeUnsafe("2026-06-19T23:59:00.000Z"),
+      snoozedUntil: DateTime.makeUnsafe("2026-06-20T01:00:00.000Z"),
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running" as const,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("request-async-question"),
+        kind: "user_input" as const,
+        createdAt: v2ThreadShell.updatedAt,
+        blocking: false,
+      },
+    };
+    const active = presentThreadShell(environmentId, running);
+    expect(active.hasPendingUserInput).toBe(true);
+    expect(isThreadWorking(active)).toBe(false);
+    expect(active.runtime?.status).toBe("running");
+    expect(canSnooze(active, { now: "2026-06-20T00:05:00.000Z" })).toBe(true);
+
+    const answered = presentThreadShell(environmentId, {
+      ...running,
+      pendingRuntimeRequest: null,
+    });
+    expect(answered.hasPendingUserInput).toBe(false);
+    expect(isThreadWorking(answered)).toBe(true);
+
+    const completed = presentThreadShell(environmentId, {
+      ...running,
+      activeRunId: null,
+      status: "completed",
+    });
+    expect(completed.hasPendingUserInput).toBe(true);
+    expect(isThreadWorking(completed)).toBe(false);
+    expect(effectiveSnoozed(active, { now: "2026-06-20T00:05:00.000Z" })).toBe(false);
   });
 
   it("moves a running thread with any question out of Working", () => {

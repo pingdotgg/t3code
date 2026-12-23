@@ -369,8 +369,21 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
   // --no-renames lists a rename as its old and new path, as CI does.
-  const changedFiles = gitPaths(root, "diff", ["--name-only", "--no-renames", base, "--"]);
-  const untrackedFiles = gitPaths(root, "ls-files", ["--others", "--exclude-standard"]);
+  const changedFiles = gitPaths(root, "diff", [
+    "--name-only",
+    "--no-renames",
+    base,
+    "--",
+    ".",
+    ":(exclude).repos",
+  ]);
+  const untrackedFiles = gitPaths(root, "ls-files", [
+    "--others",
+    "--exclude-standard",
+    "--",
+    ".",
+    ":(exclude).repos",
+  ]);
   const listChangedFiles = Effect.gen(function* () {
     return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
   });
@@ -403,7 +416,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     return hash.digest("hex");
   });
   const inputSnapshot = Effect.gen(function* () {
-    const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", base, "--"];
+    const flags = [
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      base,
+      "--",
+      ".",
+      ":(exclude).repos",
+    ];
     const raw = yield* git(root, ["diff", "--raw", "-z", "--no-abbrev", ...flags]);
     // `-z` output is "<meta>\0<path>\0" per file, so splitting leaves one trailing "".
     const records = raw.toString().split("\0");

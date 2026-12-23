@@ -2,6 +2,7 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { usePullRequestLinkContextMenu } from "../../lib/openPullRequestLink";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -597,7 +598,7 @@ export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
 /** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
-export function sidebarCardHeightRem(input: {
+function sidebarCardHeightRem(input: {
   middleFolds: boolean;
   bottomFolds: boolean;
   titleLine: Exclude<SidebarRowLine, "hidden">;
@@ -709,6 +710,7 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
   working: CircleDashedIcon,
+  background: TerminalIcon,
   waiting: CircleDotDashedIcon,
   input: CircleHelpFilledIcon,
   action: UserAlertFilledIcon,
@@ -741,75 +743,81 @@ export function resolveThreadStatusPresentation(
     readonly unread: boolean;
   },
 ) {
-  return input.status === "preparing" || input.status === "working"
+  return input.status === "background"
     ? {
-        label:
-          input.status === "preparing"
-            ? gt`Setting up`
-            : input.goal
-              ? gt({ context: "thread status: working on a goal" })`Goal`
-              : gt({ context: "thread status" })`Working`,
-        icon: "working" as const,
-        className: "text-info-foreground",
+        label: gt({ context: "thread status: running in the background" })`Background`,
+        icon: "background" as const,
+        className: "text-teal-700 dark:text-teal-300",
       }
-    : input.status === "waiting"
+    : input.status === "preparing" || input.status === "working"
       ? {
-          label: gt({ context: "thread status" })`Waiting`,
-          icon: "waiting" as const,
-          className: "text-muted-foreground",
+          label:
+            input.status === "preparing"
+              ? gt`Setting up`
+              : input.goal
+                ? gt({ context: "thread status: working on a goal" })`Goal`
+                : gt({ context: "thread status" })`Working`,
+          icon: "working" as const,
+          className: "text-info-foreground",
         }
-      : input.status === "approval"
+      : input.status === "waiting"
         ? {
-            label: gt({ context: "thread status: needs approval" })`Approval`,
-            icon: "approval" as const,
-            className: "text-warning-foreground",
+            label: gt({ context: "thread status" })`Waiting`,
+            icon: "waiting" as const,
+            className: "text-muted-foreground",
           }
-        : input.status === "input"
+        : input.status === "approval"
           ? {
-              label: gt({ context: "thread status: needs user input" })`Input`,
-              icon: "input" as const,
-              className: "text-indigo-600 dark:text-indigo-300",
+              label: gt({ context: "thread status: needs approval" })`Approval`,
+              icon: "approval" as const,
+              className: "text-warning-foreground",
             }
-          : input.status === "action"
+          : input.status === "input"
             ? {
-                label: gt({
-                  context:
-                    "thread status: the agent waits until the user does something outside the thread",
-                })`Needs you`,
-                icon: "action" as const,
+                label: gt({ context: "thread status: needs user input" })`Input`,
+                icon: "input" as const,
                 className: "text-indigo-600 dark:text-indigo-300",
               }
-            : input.status === "request"
+            : input.status === "action"
               ? {
-                  label: gt({ context: "thread status: guest request" })`Request`,
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
+                  label: gt({
+                    context:
+                      "thread status: the agent waits until the user does something outside the thread",
+                  })`Needs you`,
+                  icon: "action" as const,
+                  className: "text-indigo-600 dark:text-indigo-300",
                 }
-              : input.status === "limited"
+              : input.status === "request"
                 ? {
-                    label: gt({ context: "thread status: usage limited" })`Limited`,
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    label: gt({ context: "thread status: guest request" })`Request`,
+                    icon: "request" as const,
+                    className: "text-guest-foreground",
                   }
-                : input.status === "failed"
+                : input.status === "limited"
                   ? {
-                      label: gt({ context: "thread status" })`Failed`,
+                      label: gt({ context: "thread status: usage limited" })`Limited`,
                       icon: "failed" as const,
-                      className: "text-error-foreground",
+                      className: "text-warning-foreground",
                     }
-                  : input.woke
+                  : input.status === "failed"
                     ? {
-                        label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                        icon: "woke" as const,
-                        className: "text-info-foreground",
+                        label: gt({ context: "thread status" })`Failed`,
+                        icon: "failed" as const,
+                        className: "text-error-foreground",
                       }
-                    : input.unread
+                    : input.woke
                       ? {
-                          label: gt({ context: "thread status" })`Done`,
-                          icon: "done" as const,
-                          className: "text-success-foreground",
+                          label: gt({ context: "thread status: woke from snooze" })`Woke`,
+                          icon: "woke" as const,
+                          className: "text-info-foreground",
                         }
-                      : null;
+                      : input.unread
+                        ? {
+                            label: gt({ context: "thread status" })`Done`,
+                            icon: "done" as const,
+                            className: "text-success-foreground",
+                          }
+                        : null;
 }
 
 /** Resolves a thread row's status and top-right badge; null `topStatus` leaves the slot to time. */
@@ -857,7 +865,7 @@ export function ThreadTopStatusLabel(props: {
   const durationStart =
     status === "preparing" || status === "working"
       ? resolveWorkingStartedAt(thread)
-      : status === "waiting"
+      : status === "waiting" || status === "background"
         ? (thread.latestRun?.completedAt ?? null)
         : null;
   return (
@@ -1075,6 +1083,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
   const openPrLink = useOpenPrLink();
+  const openPrLinkContextMenu = usePullRequestLinkContextMenu();
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
@@ -1458,6 +1467,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         onOpenList={openLinkedItems}
         onOpenPullRequest={handlePrClick}
         side="right"
+        onOpenPullRequestContextMenu={(event) => {
+          const url = pr?.url ?? currentLinkedPr?.url;
+          if (url) {
+            openPrLinkContextMenu(
+              event,
+              url,
+              readOpensPullRequestsInRightPanel() ? threadRef : undefined,
+            );
+          }
+        }}
       />
     ) : null;
   // The line folds on rows with no issues, so the badge must stay null outside the component.

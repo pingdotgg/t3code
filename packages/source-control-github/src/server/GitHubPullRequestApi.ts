@@ -2041,6 +2041,18 @@ export const make = Effect.gen(function* () {
         yield* readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
           readCore(detailedChecks, requestedReviewers),
         );
+      const pullRequest = result.repository?.pullRequest;
+      if (
+        pullRequest &&
+        "viewerCanUpdateBranch" in pullRequest &&
+        pullRequest.baseRef?.requiredCheckRules?.pageInfo.hasNextPage
+      ) {
+        return yield* readError(
+          input.cwd,
+          target.operation,
+          new Error("Required checks read is incomplete."),
+        );
+      }
       let core = yield* found(target)(toPullRequestCore(result));
       if (core.checksTruncated) {
         const all = yield* readAllCheckContexts(
@@ -2050,7 +2062,7 @@ export const make = Effect.gen(function* () {
         );
         core = {
           ...core,
-          ...pullRequestChecksFromContexts(all.contexts),
+          ...pullRequestChecksFromContexts(all.contexts, core.requiredCheckContexts),
           checksTruncated: all.truncated,
         };
       }

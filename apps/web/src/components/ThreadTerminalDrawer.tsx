@@ -67,7 +67,13 @@ import { formatThreadFindCount } from "./chat/threadFind";
 import { FindBar } from "./FindBar";
 import { type GhosttyColor, type GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
-import { isTerminalUrl, resolveTerminalLinkTarget } from "@t3tools/terminal-ghostty/links";
+import {
+  isTerminalUrl,
+  resolveTerminalLinkTarget,
+  terminalAppPathTarget,
+} from "@t3tools/terminal-ghostty/links";
+import { type RemoteOpenMode, useRemoteOpenResolution } from "../remoteOpen";
+import { useRightPanelStore } from "../rightPanelStore";
 import {
   isDiffToggleShortcut,
   isTerminalClearShortcut,
@@ -122,6 +128,13 @@ import { isPressMove } from "~/lib/pressPointer";
 
 const MIN_DRAWER_HEIGHT = 180;
 const MAX_DRAWER_HEIGHT_RATIO = 0.75;
+
+export function terminalPathOpenTarget(
+  remoteOpenMode: RemoteOpenMode,
+  isResolved = true,
+): "app" | "environment-editor" {
+  return isResolved && remoteOpenMode === "local-exec" ? "environment-editor" : "app";
+}
 
 interface DrawerLayout {
   viewportHeight: number;
@@ -436,6 +449,7 @@ export function terminalSelectionLineRange(
 export type TerminalContextMenuAction =
   | "add-to-chat"
   | "copy"
+  | "copy-link"
   | "paste"
   | "select-all"
   | "scroll-to-bottom";
@@ -456,20 +470,29 @@ function terminalSelectionMenuItems(
   ];
 }
 
-function terminalContextMenuItems(
+export function terminalContextMenuItems(
   m: M,
   options: {
     hasSelection: boolean;
+    link?: string | null;
     canAddToChat?: boolean;
     readOnly?: boolean;
   },
 ): ContextMenuItem<TerminalContextMenuAction>[] {
-  const { hasSelection, canAddToChat = true } = options;
+  const { hasSelection, link = null, canAddToChat = true } = options;
   return [
     ...terminalSelectionMenuItems(m, { canAddToChat }).map((item) => ({
       ...item,
       disabled: !hasSelection,
     })),
+    ...(link !== null
+      ? ([
+          {
+            id: "copy-link",
+            label: isTerminalUrl(link) ? m(msg("Copy link")) : m(msg("Copy path")),
+          },
+        ] satisfies ContextMenuItem<"copy-link">[])
+      : []),
     { id: "paste", label: m(msg("Paste")), ...(options.readOnly ? { disabled: true } : {}) },
     { id: "select-all", label: m(msg({ context: "select all terminal text" })`Select all`) },
     { id: "scroll-to-bottom", label: m(msg("Jump to latest")) },
@@ -512,6 +535,7 @@ interface TerminalViewportProps {
   terminalId: string;
   terminalLabel: string;
   cwd: string;
+  panelWorkspaceRoot: string;
   worktreePath?: string | null;
   runtimeEnv?: Record<string, string>;
   providerInstanceId?: ProviderInstanceId;
@@ -548,6 +572,7 @@ function TerminalSessionViewport({
   terminalId,
   terminalLabel,
   cwd,
+  panelWorkspaceRoot,
   worktreePath,
   runtimeEnv,
   providerInstanceId,
@@ -640,12 +665,24 @@ function TerminalSessionViewport({
       (result.value?.kind === "file" || result.value?.kind === "directory")
     );
   });
+  const remoteOpen = useRemoteOpenResolution(environmentId);
   const openInPreferredEditor = useOpenInPreferredEditor(
     environmentId,
     availableEditors ?? [],
     worktreePath ?? cwd,
   );
-  const openTerminalPath = useEffectEvent((target: string) => openInPreferredEditor(target));
+  const openTerminalPath = useEffectEvent((target: string) => {
+    if (terminalPathOpenTarget(remoteOpen.state.mode, remoteOpen.isResolved) === "app") {
+      const panelTarget = terminalAppPathTarget(target, panelWorkspaceRoot);
+      if (panelTarget.kind === "files") {
+        useRightPanelStore.getState().open(threadRef, "files");
+      } else {
+        useRightPanelStore.getState().openFile(threadRef, panelTarget.path, panelTarget.line);
+      }
+      return null;
+    }
+    return openInPreferredEditor(target);
+  });
   const openPreview = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });
@@ -816,8 +853,8 @@ function TerminalSessionViewport({
         onLinkHover: (text, ...fallbacks) =>
           setHoveredLink(text !== null && !isTerminalUrl(text) ? [text, ...fallbacks] : null),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
-        onContextMenu: (event) => {
-          if (terminalRef.current) void showTerminalContextMenu(event);
+        onContextMenu: (event, link) => {
+          if (terminalRef.current) void showTerminalContextMenu(event, link);
         },
       });
       const terminal = await GhosttyTerminalSurface.create(mount, terminalOptions);
@@ -943,21 +980,37 @@ function TerminalSessionViewport({
         }
       };
 
-      const copySelection = async (text: string, requestId: number) => {
-        try {
-          await writeTextToClipboard(text, {
+      const copyTerminalText = async (
+        text: string,
+        kind: "selection" | "link" | "path",
+        requestId: number,
+      ) => {
+        const copyTarget = {
+          selection: {
             target: "terminal selection",
             unavailableMessage: msg(
               "Clipboard API is unavailable while copying terminal selection.",
             ),
             failureMessage: msg("Failed to copy terminal selection to the clipboard."),
-          });
+            unableMessage: msg("Unable to copy terminal selection"),
+          },
+          link: {
+            target: "terminal link",
+            unavailableMessage: msg("Clipboard API is unavailable while copying terminal link."),
+            failureMessage: msg("Failed to copy terminal link to the clipboard."),
+            unableMessage: msg("Unable to copy terminal link"),
+          },
+          path: {
+            target: "terminal path",
+            unavailableMessage: msg("Clipboard API is unavailable while copying terminal path."),
+            failureMessage: msg("Failed to copy terminal path to the clipboard."),
+            unableMessage: msg("Unable to copy terminal path"),
+          },
+        }[kind];
+        try {
+          await writeTextToClipboard(text, copyTarget);
         } catch (error) {
-          reportIfCurrent(
-            requestId,
-            error,
-            readMessages()(msg("Unable to copy terminal selection")),
-          );
+          reportIfCurrent(requestId, error, readMessages()(copyTarget.unableMessage));
         }
         focusIfCurrent(requestId);
       };
@@ -986,7 +1039,7 @@ function TerminalSessionViewport({
         focusIfCurrent(requestId);
       };
 
-      const showTerminalContextMenu = async (event: MouseEvent) => {
+      const showTerminalContextMenu = async (event: MouseEvent, link: string | null) => {
         if (!localApi || !terminalRef.current) return;
         // Prevent default before awaits; native menus offer a permanently disabled Paste over the canvas.
         event.preventDefault();
@@ -998,6 +1051,7 @@ function TerminalSessionViewport({
           clicked = await localApi.contextMenu.show(
             terminalContextMenuItems(readMessages(), {
               hasSelection: selectionAction !== null,
+              link,
               canAddToChat: canAddSelectionToChat(),
               readOnly: !hasTerminalWriteAccess(),
             }),
@@ -1023,7 +1077,12 @@ function TerminalSessionViewport({
             }
             return;
           case "copy":
-            if (selectionAction) await copySelection(selectionAction.clipboardText, requestId);
+            if (selectionAction)
+              await copyTerminalText(selectionAction.clipboardText, "selection", requestId);
+            return;
+          case "copy-link":
+            if (link !== null)
+              await copyTerminalText(link, isTerminalUrl(link) ? "link" : "path", requestId);
             return;
           case "paste":
             await pasteFromClipboard(requestId);
@@ -1284,6 +1343,7 @@ function TerminalSessionViewport({
         const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readHomeDirectory());
         void (async () => {
           const result = await openTerminalPath(target);
+          if (result === null) return;
           if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
             return;
           }
@@ -1567,6 +1627,7 @@ function TerminalActionButton({
 }
 
 function TerminalSplitPanes({
+  panelWorkspaceRoot,
   terminalIds,
   splitDirection,
   activeTerminalId,
@@ -1581,6 +1642,7 @@ function TerminalSplitPanes({
   visible,
   keybindings,
 }: {
+  panelWorkspaceRoot: string;
   terminalIds: readonly string[];
   splitDirection: "horizontal" | "vertical";
   activeTerminalId: string;
@@ -1633,6 +1695,7 @@ function TerminalSplitPanes({
                 terminalId={terminalId}
                 terminalLabel={terminalLabelById.get(terminalId) ?? gt`Terminal`}
                 cwd={terminalLaunchLocation.cwd}
+                panelWorkspaceRoot={panelWorkspaceRoot}
                 {...(terminalLaunchLocation.worktreePath !== undefined
                   ? { worktreePath: terminalLaunchLocation.worktreePath }
                   : {})}
@@ -2210,6 +2273,7 @@ export default function ThreadTerminalDrawer({
         >
           <div className="min-w-0 flex-1">
             <TerminalSplitPanes
+              panelWorkspaceRoot={worktreePath ?? cwd}
               terminalIds={visibleTerminalIds}
               splitDirection={splitDirection}
               activeTerminalId={resolvedActiveTerminalId}

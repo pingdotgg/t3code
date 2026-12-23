@@ -62,6 +62,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         ([environmentId, presentation]) => ({ ...presentation, environmentId }),
       ),
     primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),
+    preferredEnvironmentId: () => getClientSettings().defaultScratchEnvironmentId,
     registry: appAtomRegistry,
     handleNewThread,
   });
@@ -86,6 +87,18 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       ? selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef) === "preview"
       : false;
   };
+  const readLivePreferredProjectRef = () => {
+    const preferred = useUiStateStore.getState().lastNewThreadProjectRef;
+    return preferred &&
+      readProjects().some(
+        (project) =>
+          project.environmentId === preferred.environmentId &&
+          project.id === preferred.projectId &&
+          project.archivedAt == null,
+      )
+      ? preferred
+      : null;
+  };
   const readThreadContext = () => {
     const lastUsedProjectKey = readLastUsedProjectKey();
     const target = readRouteTarget();
@@ -99,6 +112,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     return {
       activeDraftThread,
       activeThread: activeThread ?? undefined,
+      preferredProjectRef: readLivePreferredProjectRef(),
       defaultProjectRef: resolveDefaultProjectRef(
         readProjects(),
         useUiStateStore.getState().projectOrder,
@@ -160,6 +174,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
+        const { legacySidebarEnabled } = getClientSettings();
         const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
           useUiStateStore.getState();
         const excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
@@ -188,7 +203,10 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           void handleNewThread(readNewThreadProjectRef(scopedProjectRef));
           return;
         }
+        // Like a plain New click, the shortcut keeps the current project unless an environment filter is active.
         if (
+          !legacySidebarEnabled &&
+          hasEnvironmentFilter &&
           !shouldCreateNewThreadInCurrentProject(
             hasEnvironmentFilter,
             visibleGroups.length,

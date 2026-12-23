@@ -1,4 +1,4 @@
-import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { MarkedText, messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
@@ -7,6 +7,7 @@ import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
+  isMutableAssetResource,
   makeRevisionedAssetUrlFamily,
   type OpenAssetUrl,
   retainLoadedAssetUrl,
@@ -15,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -85,6 +86,7 @@ function useDerivedAssetUrlState(
   revision: string | null | undefined,
   requiresConnection: boolean,
 ): AssetUrlState {
+  const registry = useContext(RegistryContext);
   const fileAccessSession = useEnvironmentQuery(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
   );
@@ -99,16 +101,23 @@ function useDerivedAssetUrlState(
     },
     messages,
   );
+  const mutableResource = isMutableAssetResource(resource);
   const blocked = blockedAssetUrlState(resource, fileAccess);
   const preparedConnection = usePreparedConnection(environmentId);
   const connectionPhase = fileEnvironment.connection?.phase ?? "available";
-  const result = useAtomValue(
+  const query =
     blocked !== null || environmentId === null || resource === null
       ? EMPTY_ASSET_URL_ATOM
       : revision === undefined
         ? assetEnvironment.createUrl({ environmentId, input: { resource } })
-        : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
-  );
+        : revisionedAssetUrl({ environmentId, input: { resource }, revision });
+  const result = useAtomValue(query);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A new mounted image occurrence must invalidate the external URL cache once.
+  useEffect(() => {
+    if (blocked !== null || !mutableResource || revision !== undefined) return;
+    const cached = registry.get(query);
+    if (cached._tag === "Success" && !cached.waiting) registry.refresh(query);
+  }, [blocked, mutableResource, query, registry, revision]);
   const shared =
     blocked ??
     assetUrlStateFromResult(

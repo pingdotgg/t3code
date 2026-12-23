@@ -772,7 +772,33 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "turn_item.updated": {
-              const { type, providerTurnId } = input.event.turnItem;
+              let item = input.event.turnItem;
+              if (
+                input.event.sessionScoped === true &&
+                item.type === "command_execution" &&
+                item.providerThreadId !== null &&
+                item.nativeItemRef?.strength === "strong" &&
+                item.nativeItemRef.nativeId !== null
+              ) {
+                const previous = yield* projections.getCommandByNativeRef({
+                  threadId: item.threadId,
+                  providerThreadId: item.providerThreadId,
+                  nativeId: item.nativeItemRef.nativeId,
+                });
+                if (previous !== null) {
+                  item = {
+                    ...item,
+                    id: previous.id,
+                    runId: previous.runId,
+                    nodeId: previous.nodeId,
+                    providerTurnId: previous.providerTurnId,
+                    parentItemId: previous.parentItemId,
+                    ordinal: previous.ordinal,
+                    startedAt: previous.startedAt,
+                  };
+                }
+              }
+              const { type, providerTurnId } = item;
               const outputKey = `${input.providerInstanceId}:${providerTurnId}`;
               // A late update of a turn already reported must not start its entries again.
               const open = providerTurnId != null && !completedTurnAnalytics.has(outputKey);
@@ -790,14 +816,11 @@ export const layer: Layer.Layer<
               }
               if (open && Object.hasOwn(TOOL_COUNT_FIELDS, type)) {
                 const items = toolItems.get(outputKey) ?? new Map<string, CountedTool>();
-                const { turnItem } = input.event;
                 // Each update of an item arrives here, so the count is by item id, up to a cap.
-                if (items.size < MAX_COUNTED_TOOL_ITEMS || items.has(turnItem.id)) {
-                  items.set(turnItem.id, {
+                if (items.size < MAX_COUNTED_TOOL_ITEMS || items.has(item.id)) {
+                  items.set(item.id, {
                     field: TOOL_COUNT_FIELDS[type as keyof typeof TOOL_COUNT_FIELDS],
-                    ...(turnItem.type === "dynamic_tool"
-                      ? { name: toolNameKey(turnItem.toolName) }
-                      : {}),
+                    ...(item.type === "dynamic_tool" ? { name: toolNameKey(item.toolName) } : {}),
                   });
                 }
                 toolItems.set(outputKey, items);
@@ -806,14 +829,12 @@ export const layer: Layer.Layer<
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
-                  threadId: input.event.turnItem.threadId,
+                  threadId: item.threadId,
                   payload: capToolItemForStorage(
-                    boundFileChangeForStorage(
-                      stripUnservedToolOutputImageBytes(input.event.turnItem),
-                    ),
+                    boundFileChangeForStorage(stripUnservedToolOutputImageBytes(item)),
                   ),
-                  runId: input.event.turnItem.runId,
-                  nodeId: input.event.turnItem.nodeId,
+                  runId: item.runId,
+                  nodeId: item.nodeId,
                 }),
               ];
             }
@@ -860,11 +881,13 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
+              const withdrawn = input.event.status === "withdrawn";
+              const status = withdrawn ? "cancelled" : input.event.status;
               // A steered delegated completion or notification is shown as a notification item.
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-                item.status === input.event.status ||
+                item.status === status ||
                 (item.status !== "pending" && item.status !== "completed") ||
                 // A launch notice the provider dropped unread stays pending so it is requeued.
                 (input.event.status === "cancelled" && isLaunchNoticeItem(item))
@@ -878,7 +901,9 @@ export const layer: Layer.Layer<
                   threadId: item.threadId,
                   payload: {
                     ...item,
-                    status: input.event.status,
+                    status,
+                    // Its text went back to the composer, so the timeline hides it.
+                    ...(withdrawn ? { withdrawn: true as const } : {}),
                     completedAt: input.event.status === "pending" ? null : occurredAt,
                     updatedAt: occurredAt,
                   },

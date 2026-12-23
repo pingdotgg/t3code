@@ -13,6 +13,7 @@ import {
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
 import * as Context from "effect/Context";
+import * as UnifiedPushNotifications from "./relay/UnifiedPushNotifications.ts";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
@@ -3444,6 +3445,7 @@ const layerWsRpc = (
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
+        const pushNotifications = yield* UnifiedPushNotifications.UnifiedPushNotifications;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const intakeContext = yield* Effect.context<
@@ -3731,6 +3733,8 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
+          [ORCHESTRATION_V2_WS_METHODS.withdrawSteer]: (input) =>
+            threadManagement.withdrawSteer(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
             threadManagement.forceStopThread(input),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
@@ -4471,6 +4475,11 @@ const layerWsRpc = (
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
           [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
+          [WS_METHODS.notificationsGetConfig]: () => pushNotifications.getConfig(),
+          [WS_METHODS.notificationsSubscribe]: (input) =>
+            pushNotifications.subscribe(currentSessionId, input),
+          [WS_METHODS.notificationsUnsubscribe]: (input) =>
+            pushNotifications.unsubscribe(currentSessionId, input.deviceId),
           [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
           [WS_METHODS.cloudInstallRelayClient]: (_input) =>
             Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>(

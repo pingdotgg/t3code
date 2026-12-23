@@ -109,7 +109,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         viewerCanUpdate: true,
         viewerDidAuthor: false,
         viewerCanUpdateBranch: true,
-        baseRef: { compare: { behindBy: 2 } },
+        baseRef: { compare: { behindBy: 2 }, branchProtectionRule: null },
         reviewRequests: { nodes: [] },
         labels: { nodes: [] },
         commits: { nodes: [] },
@@ -3388,6 +3388,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const response = coreResponse({
         baseRef: {
           compare: null,
+          branchProtectionRule: null,
           rules: {
             nodes: [pullRequestRule("MERGE", "SQUASH")],
             pageInfo: { hasNextPage: true, endCursor: "next" },
@@ -3424,7 +3425,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
           coreResponse({
             baseRefName: "lower-layer",
             stack: { baseRefName: "release" },
-            baseRef: { compare: null, rules: branchRules([pullRequestRule("MERGE")]) },
+            baseRef: {
+              compare: null,
+              branchProtectionRule: null,
+              rules: branchRules([pullRequestRule("MERGE")]),
+            },
           }),
         ],
         [
@@ -3445,7 +3450,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
   );
 
   const unresolvedCore = {
-    ...coreResponse({ baseRef: { compare: null } }),
+    ...coreResponse({
+      baseRef: { ...coreResponse().data.repository.pullRequest.baseRef, compare: null },
+    }),
     errors: [unresolvedPullRef],
   };
   it.effect.each([{ description: "alone", answers: [unresolvedCore], requestedReviewers: [100] }])(
@@ -3515,7 +3522,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(detail.checks.map((check) => check.name).sort()).toEqual(["first", "last"]);
         expect(detail.checksState).toBe("failing");
         expect(detail.checksTruncated).toBe(false);
-        expect(variablesOf("CheckContexts")).toEqual([
+        expect(variablesOf("PullRequestCheckContexts")).toEqual([
           expect.objectContaining({ number: 7, after: "c1" }),
         ]);
         expect(mockedExecute).toHaveBeenCalledTimes(refused ? 3 : 2);
@@ -3645,6 +3652,182 @@ layer("GitHubPullRequestApi.layer", (it) => {
       );
       expect(error._tag).toBe("GitHubApiResponseError");
       expect(mockedExecute).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect.each(["protection", "ruleset", "paginated", "wrong app", "no runs"])(
+    "keeps unstarted required checks pending: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const paginated = mode === "paginated";
+        const required = [
+          "e2e",
+          "lint",
+          "Release Note",
+          "Analyze (javascript-typescript)",
+          "Analyze (actions)",
+        ];
+        const checks = (mode === "no runs" ? [] : required)
+          .slice(1)
+          .map((name) =>
+            checkRun({ name, status: "COMPLETED", conclusion: "SUCCESS", isRequired: true }),
+          );
+        if (mode === "wrong app")
+          checks.push(
+            checkRun({
+              name: "e2e",
+              status: "COMPLETED",
+              conclusion: "SUCCESS",
+              isRequired: false,
+            }),
+          );
+        const response = coreResponse({
+          baseRef: {
+            compare: { behindBy: 0 },
+            branchProtectionRule:
+              mode === "ruleset" ? null : { requiredStatusCheckContexts: required },
+            requiredCheckRules: {
+              nodes:
+                mode === "ruleset"
+                  ? [
+                      {
+                        parameters: {
+                          __typename: "RequiredStatusChecksParameters",
+                          requiredStatusChecks: required.map((context) => ({ context })),
+                        },
+                      },
+                    ]
+                  : [],
+              pageInfo: { hasNextPage: false },
+            },
+          },
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: {
+                    state: "PENDING",
+                    contexts: {
+                      nodes: checks,
+                      pageInfo: {
+                        hasNextPage: paginated,
+                        endCursor: paginated ? "checks-cursor" : null,
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        });
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(response))));
+        if (paginated)
+          mockedExecute.mockReturnValueOnce(
+            Effect.succeed(
+              output(
+                encodeJson({
+                  data: {
+                    repository: {
+                      pullRequest: {
+                        headRefOid: "abc123",
+                        commits: {
+                          nodes: [
+                            {
+                              commit: {
+                                statusCheckRollup: {
+                                  contexts: {
+                                    nodes: checks,
+                                    pageInfo: { hasNextPage: false, endCursor: null },
+                                  },
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                }),
+              ),
+            ),
+          );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const detail = yield* cli.getPullRequestDetail({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+        });
+        expect(detail.checks.find((check) => check.name === "e2e")).toMatchObject({
+          status: "pending",
+          required: true,
+        });
+        expect(detail.checks.filter((check) => check.required)).toHaveLength(5);
+        expect(detail.checksState).toBe("pending");
+        expect(queryAt(0)).toContain("requiredStatusCheckContexts");
+        // Once the dependent job exists, its real result replaces the pending placeholder.
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              encodeJson(
+                coreResponse({
+                  ...response.data.repository.pullRequest,
+                  commits: {
+                    nodes: [
+                      {
+                        commit: {
+                          statusCheckRollup: {
+                            state: "SUCCESS",
+                            contexts: {
+                              nodes: required.map((name) =>
+                                checkRun({
+                                  name,
+                                  status: "COMPLETED",
+                                  conclusion: "SUCCESS",
+                                  isRequired: true,
+                                }),
+                              ),
+                              pageInfo: { hasNextPage: false, endCursor: null },
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                }),
+              ),
+            ),
+          ),
+        );
+        const finished = yield* cli.getPullRequestDetail({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+        });
+        expect(finished.checks).toHaveLength(5);
+        expect(finished.checks.every((check) => check.required && check.status === "success")).toBe(
+          true,
+        );
+        expect(finished.checksState).toBe("passing");
+      }),
+  );
+
+  it.effect("refuses a truncated requirements read instead of reporting readiness", () =>
+    Effect.gen(function* () {
+      const response = coreResponse({
+        baseRef: {
+          compare: null,
+          branchProtectionRule: null,
+          requiredCheckRules: { nodes: [], pageInfo: { hasNextPage: true } },
+        },
+      });
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(response))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const error = yield* cli
+        .getPullRequestDetail({ cwd: "/w", repository: "acme/web", host: "github.com", number: 7 })
+        .pipe(Effect.flip);
+      expect(error._tag).toBe("GitHubPullRequestReadError");
     }),
   );
 

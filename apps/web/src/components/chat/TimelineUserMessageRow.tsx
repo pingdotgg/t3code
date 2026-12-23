@@ -1,5 +1,6 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
+import { FoldedMessageHeader, useScheduledTaskTitle } from "./UserMessagePresentation";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -12,7 +13,6 @@ import {
   isThreadMoveMessage,
   type MessageId,
   type OrchestrationV2LinkedSender,
-  type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
@@ -26,8 +26,6 @@ import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
@@ -45,15 +43,14 @@ import ChatMarkdown from "../ChatMarkdown";
 import {
   ArrowRightIcon,
   CalendarClockIcon,
-  ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
-  type LucideIcon,
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  XIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -573,94 +570,6 @@ function AutomationMessageRow({
   );
 }
 
-export function useScheduledTaskTitle(
-  environmentId: EnvironmentId,
-  scheduledTaskId: ScheduledTaskId | undefined,
-): string | undefined {
-  const tasksQuery = useEnvironmentQuery(
-    scheduledTaskId ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
-  );
-  return tasksQuery.data?.tasks.find((task) => task.id === scheduledTaskId)?.title;
-}
-
-export function FoldedMessageHeader(props: {
-  icon: LucideIcon;
-  label: string;
-  /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
-  fitLabel?: boolean;
-  summary: string;
-  expanded: boolean;
-  onToggle: () => void;
-  /** Opens what `label` names, which then is a link beside the toggle instead of part of it. */
-  onOpenLabel?: (() => void) | undefined;
-}) {
-  const gt = useGT();
-  const Icon = props.icon;
-  const icon = <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />;
-  const labelClassName = cn(
-    "shrink-0 text-muted-foreground",
-    props.fitLabel !== true && "max-w-1/2 truncate",
-  );
-  const labelDirection = props.fitLabel === true ? undefined : textDirection(props.label);
-  const toggle = (
-    <button
-      type="button"
-      aria-expanded={props.expanded}
-      // A message of attachments alone has no summary, and its label is then a link beside this.
-      aria-label={props.onOpenLabel && !props.summary ? props.label : undefined}
-      data-scroll-anchor-ignore
-      onClick={props.onToggle}
-      className={cn(
-        "flex min-w-0 items-center gap-1.5 rounded-2xl py-2 pr-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
-        // Beside a link, it still takes clicks anywhere else on the row.
-        props.onOpenLabel ? "flex-1 before:absolute before:inset-0" : "w-full pl-3",
-      )}
-    >
-      {props.onOpenLabel ? null : (
-        <>
-          {icon}
-          <span className={labelClassName} dir={labelDirection}>
-            {props.label}
-          </span>
-        </>
-      )}
-      {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
-        {props.summary.normalize("NFC")}
-      </span>
-      <ChevronDownIcon
-        className={cn(
-          "size-3.5 shrink-0 text-muted-foreground transition-transform",
-          props.expanded && "rotate-180",
-        )}
-      />
-    </button>
-  );
-  if (!props.onOpenLabel) return toggle;
-  return (
-    <div className="relative flex w-full min-w-0 items-center gap-1.5 pl-3 text-sm">
-      {icon}
-      <SharedTooltipTrigger
-        render={
-          <button
-            type="button"
-            onClick={props.onOpenLabel}
-            className={cn(
-              labelClassName,
-              "relative z-1 cursor-pointer rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring",
-            )}
-            dir={labelDirection}
-          />
-        }
-        label={gt`Open thread ${{ title: props.label }}`}
-      >
-        {props.label}
-      </SharedTooltipTrigger>
-      {toggle}
-    </div>
-  );
-}
-
 function UserTimelineRow({
   row,
   note,
@@ -1163,7 +1072,14 @@ function UserTimelineRow({
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
-      <UserMessageDeliveryMarker row={row} />
+      <UserMessageDeliveryMarker
+        row={row}
+        onWithdraw={
+          ctx.onWithdrawSteer === undefined
+            ? undefined
+            : () => ctx.onWithdrawSteer?.(row.message.id)
+        }
+      />
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
@@ -1397,7 +1313,14 @@ function UserTimelineRow({
 const ACTIONS_REVEAL_CLASS_NAME =
   "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
 
-function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserMessageDeliveryMarker({
+  row,
+  onWithdraw,
+}: {
+  readonly row: Extract<TimelineRow, { kind: "message" }>;
+  /** Absent hides taking back an unread steer. */
+  readonly onWithdraw?: (() => void) | undefined;
+}) {
   const gt = useGT();
   const intent = row.message.inputIntent;
   const delivery = resolveUserMessageDelivery({
@@ -1417,7 +1340,7 @@ function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: 
     <span className="text-destructive">{gt({ context: "steer status" })`Cancelled`}</span>
   ) : null;
   if (!delivery.isSteer) return <div className={className}>{problem}</div>;
-  return (
+  const marker = (
     <SharedTooltipTrigger
       render={<div className={className} data-user-message-intent={intent} />}
       label={
@@ -1439,6 +1362,27 @@ function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: 
       {problem ? <span aria-hidden="true">·</span> : null}
       {problem}
     </SharedTooltipTrigger>
+  );
+  if (!unread || onWithdraw === undefined) return marker;
+  return (
+    <div className="flex items-center justify-end gap-0.5">
+      {marker}
+      <SharedTooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="icon-micro"
+            variant="ghost-muted"
+            onClick={onWithdraw}
+            aria-label={gt`Take back this steer`}
+            data-user-message-withdraw-steer=""
+          />
+        }
+        label={gt`Take back this steer and edit it in the composer`}
+      >
+        <XIcon />
+      </SharedTooltipTrigger>
+    </div>
   );
 }
 

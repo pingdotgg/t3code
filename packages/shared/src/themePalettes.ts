@@ -1,4 +1,11 @@
-export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris"] as const;
+export const BUILT_IN_THEME_IDS = [
+  "t3-code-dim",
+  "t3-chat",
+  "grove",
+  "ocean",
+  "ember",
+  "iris",
+] as const;
 
 export const MOBILE_DEFAULT_THEME_ID = "t3-code";
 
@@ -306,6 +313,14 @@ const followingRoles = (
 const fillPalette = (
   palette: Omit<ThemeColors, keyof ReturnType<typeof followingRoles>> & Partial<ThemeColors>,
 ): ThemeColors => ({ ...followingRoles(palette), ...palette });
+export const T3_CODE_DIM_THEME: ThemeDefinition = {
+  id: "t3-code-dim",
+  label: "T3 Code Dim",
+  appearance: "light",
+  colors: T3_CODE_LIGHT_THEME_COLORS,
+  variants: { dark: T3_CODE_DARK_THEME_COLORS },
+  sidebarArtwork: true,
+};
 
 export const T3_CHAT_THEME: ThemeDefinition = {
   id: "t3-chat",
@@ -737,6 +752,7 @@ export const IRIS_THEME: ThemeDefinition = {
 };
 
 export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
+  T3_CODE_DIM_THEME,
   T3_CHAT_THEME,
   GROVE_THEME,
   OCEAN_THEME,

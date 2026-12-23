@@ -18,12 +18,14 @@ export type ThreadListRowItem = SharedThreadListRowItem<PendingNewTask>;
 
 export function isThreadListRowItem(value: { readonly type: string }): value is ThreadListRowItem {
   return (
+    value.type === "list-section" ||
     value.type === "list-thread" ||
     value.type === "list-group" ||
     value.type === "list-pending" ||
     value.type === "list-project-folder" ||
     value.type === "list-project-folder-more" ||
     value.type === "list-working-shelf" ||
+    value.type === "list-watching-shelf" ||
     value.type === "list-snoozed-shelf" ||
     value.type === "list-settled-shelf"
   );
@@ -78,6 +80,7 @@ export function threadListRowAccessibilityLabel(
     readonly snoozeWakeLabel: string | undefined;
     readonly providerNameLabel: string | null;
     readonly hasQueuedMessages: boolean;
+    readonly hasUnsentDraft: boolean;
     readonly regeneratingTitle: boolean;
   },
   resolve: MessageResolver = mSource,
@@ -95,6 +98,7 @@ export function threadListRowAccessibilityLabel(
     meta,
     input.providerNameLabel,
     input.hasQueuedMessages ? resolve(msg("messages queued to send")) : null,
+    input.hasUnsentDraft ? resolve(msg("unsent draft")) : null,
     input.regeneratingTitle ? resolve(msg("regenerating title")) : null,
   ]
     .filter(Boolean)

@@ -187,7 +187,10 @@ it("a first New worktree send reaches launch while Git status is pending", async
       envMode: "worktree",
       workspaceExplicit: true,
     });
-  await using _app = await openApp(`/draft/${draftId}`);
+  await using _app = await openApp(`/draft/${draftId}`, undefined, {
+    // A background start hands the user a fresh draft, so the setup card would show elsewhere.
+    startThreadsInBackground: false,
+  });
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toBeVisible();
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
@@ -224,7 +227,10 @@ it.each(["image only", "text with an image"] as const)(
       ORCHESTRATION_V2_WS_METHODS.launchThread,
       Effect.fail(new LaunchRefused()),
     );
-    await using _app = await openApp(`/draft/${draftId}`);
+    await using _app = await openApp(`/draft/${draftId}`, undefined, {
+      // A background start hands the user a fresh draft, so the failure would show elsewhere.
+      startThreadsInBackground: false,
+    });
     using _uploads = acceptAttachmentUploads();
     const editor = page.getByTestId("composer-editor");
     await expect.element(editor).toBeVisible();
@@ -481,6 +487,51 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
+it("a rejected send puts its reply back into the empty composer", async () => {
+  const thread = threadWithHistory("rejected-reply", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await page.getByRole("button", { name: "Reply to this response" }).first().click();
+  const replyBar = page.getByText("Replying to", { exact: true });
+  await expect.element(replyBar).toBeVisible();
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("Why?{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  await expect.element(replyBar).not.toBeInTheDocument();
+
+  await rejectPendingCommand("The provider is busy.");
+
+  await expect.element(page.getByText("The provider is busy.")).toBeVisible();
+  await expect.element(replyBar).toBeVisible();
+  expect(editor.element().textContent).toContain("Why?");
+});
+
+it("Enter on an empty prompt resumes an interrupted thread", async () => {
+  const history = threadWithHistory("interrupted", 1);
+  const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
+  const thread = { ...history, runs: [interruptedRun] };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByRole("button", { name: "Resume thread" })).toBeVisible();
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ manualContinuationOfRunId: interruptedRun.id }),
+    ),
+  );
+});
+
 it("a send leaves a queued message alone that was opened for an edit before it ended", async () => {
   const history = threadWithHistory("rejected-send-edit", 1);
   const queuedRun = {
@@ -497,7 +548,9 @@ it("a send leaves a queued message alone that was opened for an edit before it e
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
   });
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, undefined, {
+    followUpBehavior: "queue",
+  });
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("Failed prompt");
@@ -1512,4 +1565,43 @@ it("folds large logs containing thread links in both focused and redirected past
   pasteLog(document.body, "unavailable");
   await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
   expect(editor.element().textContent).not.toContain("retrying build job");
+});
+
+// Ctrl+Enter only switches queue timing here, so the steer shortcut promotes the queued message.
+it("the steer shortcut sends the first queued message from an empty composer", async () => {
+  const history = threadWithHistory("steer-first-queued", 3);
+  const [active, first, second] = history.runs;
+  const thread = {
+    ...history,
+    runs: [
+      { ...active!, status: "starting" as const, startedAt: null, completedAt: null },
+      ...[first!, second!].map((run) => ({
+        ...run,
+        status: "queued" as const,
+        startedAt: null,
+        completedAt: null,
+      })),
+    ],
+    items: history.items.filter((item) => item.type === "user_message"),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, undefined, {
+    followUpBehavior: "queue",
+  });
+  // A queued message steers into the active run, so its button reads Steer rather than Send now.
+  await expect.element(page.getByRole("button", { name: "Steer" }).first()).toBeEnabled();
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}{Enter}{/Shift}{/ControlOrMeta}");
+
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().filter((command) => command.type === "queued-message.promote-to-steer"),
+    ).toEqual([
+      expect.objectContaining({
+        threadId: thread.id,
+        queuedRunId: first!.id,
+        targetRunId: active!.id,
+      }),
+    ]);
+  });
 });

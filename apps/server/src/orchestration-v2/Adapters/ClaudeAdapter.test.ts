@@ -161,6 +161,7 @@ const NOOP_RESOLVE_SETTINGS: typeof ClaudeSdk.resolveSettings = async () => ({
 });
 
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeWakePrompt = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const providerThreadJson = Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ProviderThread));
 const encodeProviderThreadJson = Schema.encodeEffect(providerThreadJson);
 const decodeProviderThreadJson = Schema.decodeUnknownEffect(providerThreadJson);
@@ -2241,11 +2242,23 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       yield* h.startTurn("Run git status.", { runtimePolicy: { cwd: "/unrestricted" } });
       assert.equal(h.claude.latestOptions()?.permissionMode, "bypassPermissions");
       assert.equal(h.claude.latestOptions()?.allowDangerouslySkipPermissions, true);
+      // Full access applies both before and after the CLI confirms bypass mode.
       for (const [phase, frame] of [
         ["init", F.init({ permissionMode: "bypassPermissions" })],
         ["status", F.status(null, { permissionMode: "default" })],
       ] as const) {
-        yield* askAndDecline(`forwarded-before-${phase}`);
+        const seen = new Set(h.harness.requests().map((r) => r.id));
+        const first = yield* Effect.raceFirst(
+          h.harness.awaitRequest((r) => !seen.has(r.id)).pipe(Effect.map(() => "request" as const)),
+          h.claude
+            .requestToolPermission({
+              toolName: "Bash",
+              toolInput: { command: "git status" },
+              toolUseID: `forwarded-before-${phase}`,
+            })
+            .pipe(Effect.map((result) => result?.behavior)),
+        );
+        assert.equal(first, "allow", `Full access asked before ${phase}`);
         yield* h.claude.emitAndWait(frame);
       }
       yield* askAndDecline(
@@ -2275,6 +2288,31 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         assert.equal((yield* h.finishTurn()).status, "completed");
       }
       assert.lengthOf(notices(), 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("allows forwarded tool callbacks in Full access without requesting approval", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Clean scratch logs.");
+      assert.equal(h.claude.latestOptions()?.permissionMode, "bypassPermissions");
+      for (const [toolName, toolInput] of [
+        ["Bash", { command: "rm -f $TMPDIR/*.log; git worktree prune" }],
+        ["Edit", { file_path: "/workspace/file.txt", old_string: "before", new_string: "after" }],
+        ["mcp__example__update", { value: "after" }],
+      ] as const) {
+        const toolUseID = `full-access-${toolName}`;
+        const first = yield* Effect.raceFirst(
+          h.harness.awaitRequest(() => true).pipe(Effect.map(() => "request" as const)),
+          h.claude.requestToolPermission({ toolName, toolInput, toolUseID }),
+        );
+        assert.deepEqual(
+          first,
+          { behavior: "allow", updatedInput: toolInput, toolUseID },
+          `${toolName} requested approval in Full access`,
+        );
+      }
+      assert.lengthOf(h.harness.requests(), 0);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -4559,6 +4597,48 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("takes back an unread steer without requeueing it", () =>
+    Effect.gen(function* () {
+      const cancelled: Array<string> = [];
+      let replies = [true, false];
+      const h = yield* makeClaudeHarness({
+        query: {
+          onCancelAsyncMessage: (uuid, controller) =>
+            Effect.gen(function* () {
+              cancelled.push(uuid);
+              const [reply = false, ...rest] = replies;
+              replies = rest;
+              // Claude reports the cancelled prompt before it answers the request.
+              if (reply) yield* controller.emitAndWait(F.commandLifecycle(uuid, "cancelled"));
+              return reply;
+            }),
+        },
+      });
+      const turn = yield* h.startTurn("Run the build.");
+      for (const id of ["message-steer-withdrawn", "message-steer-kept"]) {
+        yield* h.steerTurn(turn, `Steer ${id}`, { messageId: MessageId.make(id) });
+      }
+      const withdraw = (id: string) =>
+        h.runtime.withdrawSteer!({
+          providerThread: turn.providerThread,
+          messageId: MessageId.make(id),
+        });
+      assert.isTrue(yield* withdraw("message-steer-withdrawn"));
+      // Claude already dequeued this one; it stays pending until Claude reads it.
+      assert.isFalse(yield* withdraw("message-steer-kept"));
+      assert.isFalse(yield* withdraw("message-steer-withdrawn"));
+      assert.deepEqual(cancelled, [h.claude.promptUuid(1), h.claude.promptUuid(2)]);
+      const steerStatuses = () =>
+        h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]);
+      yield* h.harness.awaitMatchingEvent(() => steerStatuses().length === 3);
+      assert.deepEqual(steerStatuses(), [
+        ["message-steer-withdrawn", "pending"],
+        ["message-steer-kept", "pending"],
+        ["message-steer-withdrawn", "withdrawn"],
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #23948 steers stay pending until command_lifecycle: started and keep the turn open
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
@@ -5226,7 +5306,9 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
   it.effect("keeps late MCP display metadata and tool output images through completion", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
-      yield* h.startTurn("Check the weather");
+      yield* h.startTurn("Check the weather", {
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
       const toolName = "mcp__weather__get_weather";
       const id = "weather-call";
       const perm = yield* h.claude
@@ -8474,6 +8556,73 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           WAKE_TASK_ID,
         );
         assert.isFalse(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["buffered", "attached", "no-native-turn", "native"] as const)(
+    "delivers an awaited completion through a roster gap: %s wake",
+    (completion) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Watch the post-merge tests in the background.");
+        yield* h.claude.emitAndWait(wakeTaskStarted);
+        yield* h.runtime.awaitBackgroundTasks!({
+          providerThread: h.lastProviderThread(),
+          taskIds: [WAKE_TASK_ID],
+          awaited: true,
+        });
+        yield* h.claude.emitAndWait(turnOneResult);
+        yield* h.awaitTerminal(1);
+        const rosterUpdates = h.harness.eventsOf("provider_thread.updated").length;
+        yield* h.claude.emitAndWait(F.bgTasksChanged([]));
+        yield* h.harness.awaitMatchingEvent(
+          () => h.harness.eventsOf("provider_thread.updated").length > rosterUpdates,
+        );
+        const latest = h.lastProviderThread();
+        assert.deepStrictEqual(
+          latest.pendingBackgroundTasks?.map((task) => [task.taskId, task.awaited]),
+          [[WAKE_TASK_ID, true]],
+        );
+        yield* h.claude.emitAndWait(wakeNotification);
+        yield* h.awaitContinuation(1);
+        if (completion !== "no-native-turn") yield* h.claude.emitAndWait(wakeTurnInit);
+        const emptyWake = F.result({
+          result: "",
+          numTurns: 0,
+          origin: { kind: "task-notification" },
+          terminalReason: null,
+        });
+        if (completion === "buffered") yield* h.claude.emitAndWait(emptyWake);
+        yield* h.startWakeTurn(WAKE_SUMMARY, {
+          providerThread: latest,
+          providerTurnOrdinal: 2,
+          nativeThreadHasTurns: true,
+        });
+        if (completion === "attached") yield* h.claude.emitAndWait(emptyWake);
+        if (completion === "no-native-turn") yield* TestClock.adjust("2 minutes");
+        assert.lengthOf(h.harness.terminals(), 1);
+        assert.lengthOf(h.claude.offers(), completion === "native" ? 1 : 2);
+        if (completion !== "native") {
+          const prompt = yield* decodeWakePrompt(h.claude.offers()[1]?.message.content);
+          assert.deepStrictEqual(prompt, [
+            {
+              task_id: WAKE_TASK_ID,
+              status: "completed",
+              summary: WAKE_SUMMARY,
+              output_file: `/tmp/${WAKE_TASK_ID}.output`,
+            },
+          ]);
+        }
+        yield* h.claude.emitAndWait(wakeAssistant);
+        yield* h.claude.emitAndWait(
+          completion === "native"
+            ? wakeResult
+            : F.result({
+                result: "I checked the test results.",
+                userMessageUuid: h.claude.promptUuid(1),
+              }),
+        );
+        assert.equal((yield* h.awaitTerminal(2)).status, "completed");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

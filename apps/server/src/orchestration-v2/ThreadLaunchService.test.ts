@@ -793,10 +793,10 @@ it.live("a chosen thread or task title names the branch without asking a model",
         return yield* preparationSettled(launched.threadId);
       });
       const parent = yield* launch("first", "Expired sessions");
-      assert.equal(parent.thread.branch, "t3/expired-sessions");
+      assert.equal(parent.thread.branch, "expired-sessions");
       assert.equal(
         (yield* launch("second", "Expired sessions")).thread.branch,
-        "t3/expired-sessions-1",
+        "expired-sessions-1",
       );
       // The start of the prompt was not chosen, so the model still names it.
       assert.equal((yield* launch("prompt", "Fix the login")).thread.branch, "generated-branch");
@@ -825,7 +825,7 @@ it.live("a chosen thread or task title names the branch without asking a model",
         yield* launches.prepareRun({ commandId, threadId: child.threadId, runId: child.id });
         return (yield* preparationSettled(child.threadId)).thread.branch;
       });
-      assert.equal(yield* delegate("titled", "Session length"), "t3/session-length");
+      assert.equal(yield* delegate("titled", "Session length"), "session-length");
       assert.equal(yield* delegate("untitled"), "generated-branch-1");
     }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer)),
   ),
@@ -855,6 +855,36 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
         const settled = yield* preparationSettled(launched.threadId);
         assert.equal(settled.runs[0]?.status, "starting");
         assert.equal(settled.thread.branch, "generated-branch-1");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("keeps the temporary branch name when automatic naming is disabled", () =>
+  withGitRepo("launch-no-branch-name-", ({ repo }) =>
+    Effect.gen(function* () {
+      let generated = 0;
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { autoGenerateBranchNames: false },
+        generateBranchName: () => {
+          generated++;
+          return Effect.succeed({ branch: "generated-branch" });
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:no-branch-name",
+            message: "Build the feature",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.notEqual(settled.thread.branch, "generated-branch");
+        assert.equal(generated, 0);
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),

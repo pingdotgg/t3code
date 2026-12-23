@@ -256,14 +256,13 @@ export function newTaskDestination(options: {
     options.projects.find(
       (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
     );
-  // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
   const picked =
     options.useLastProject === false
       ? undefined
-      : (find(options.currentProject) ??
-        find(options.filteredProject) ??
-        (last?.archivedAt == null ? last : undefined));
+      : ((last?.archivedAt == null ? last : undefined) ??
+        find(options.currentProject) ??
+        find(options.filteredProject));
   const project = picked && options.onReadyMachine(picked);
   return project
     ? {

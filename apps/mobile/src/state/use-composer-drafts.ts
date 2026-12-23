@@ -2151,6 +2151,29 @@ export async function mergeComposerDraftContent(
   return { skippedAttachmentCount };
 }
 
+export async function restoreComposerDraftSnapshot(
+  draftKey: string,
+  snapshot: ComposerDraft,
+): Promise<void> {
+  ensureComposerDraftsLoaded();
+  if (loadPromise !== null) {
+    await loadPromise;
+  }
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  const next = restoreComposerDraftSnapshotState(
+    appAtomRegistry.get(composerDraftsAtom),
+    draftKey,
+    snapshot,
+  );
+  appAtomRegistry.set(composerDraftsAtom, next);
+  await persistenceQueue.run(() =>
+    writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
+  );
+}
+
 export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): boolean {
   return (
     a.text === b.text &&
@@ -2525,6 +2548,20 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
     ensureComposerDraftsLoaded();
   }, []);
   return settings;
+}
+
+export function composerDraftHasUserContent(draft: ComposerDraft | undefined): boolean {
+  return (
+    draft !== undefined &&
+    (draft.text.trim().length > 0 ||
+      draft.attachments.length > 0 ||
+      (draft.context?.records.length ?? 0) > 0)
+  );
+}
+
+/** Select a boolean so draft indicators change only when content appears or disappears. */
+export function useThreadHasUnsentDraft(draftKey: string): boolean {
+  return useAtomValue(composerDraftAtom(draftKey), composerDraftHasUserContent);
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {

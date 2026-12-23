@@ -506,7 +506,10 @@ const ComposerListItemExtension = ListItem.extend({
     return {
       ...withoutBlockChords(this.parent?.(), LIST_NESTING_KEYS),
       // Replacing Tiptap's Backspace drops its undoInputRule, which keeps a just-typed "+ " literal.
-      Backspace: () => this.editor.commands.undoInputRule() || backspaceAcrossList(this.editor),
+      Backspace: () =>
+        this.editor.commands.undoInputRule() ||
+        undoListNormalization(this.editor) ||
+        backspaceAcrossList(this.editor),
       Delete: () => deleteAcrossList(this.editor.state, this.editor.view.dispatch),
     };
   },
@@ -529,7 +532,7 @@ export const ComposerListExtensions = [
   BulletList.extend({
     addProseMirrorPlugins() {
       return [
-        ...(this.parent?.() ?? []),
+        ...(this.parent?.() ?? []).filter((plugin) => plugin.spec.key !== listNormalizationKey),
         listNormalizationPlugin(() => this.editor.view.composing),
       ];
     },
@@ -668,17 +671,42 @@ function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: 
   return null;
 }
 
+interface ListNormalizationState {
+  readonly pending: Set<number>;
+  /** The last normalization, kept until the next edit or selection change so Backspace can undo it. */
+  readonly normalized: Transaction | null;
+}
+
+// Tiptap dispatches typing before its input rule, so normalization can run first.
+const listNormalizationKey = new PluginKey<ListNormalizationState>("composerListNormalization");
+
+function undoListNormalization(editor: Editor): boolean {
+  const normalized = listNormalizationKey.getState(editor.state)?.normalized;
+  if (!normalized) return false;
+  const tr = editor.state.tr;
+  for (let i = normalized.steps.length - 1; i >= 0; i--) {
+    tr.step(normalized.steps[i]!.invert(normalized.docs[i]!));
+  }
+  editor.view.dispatch(tr.setMeta(listNormalizationKey, "restore"));
+  return true;
+}
+
 /** Only changed top-level paragraphs can acquire a literal list prefix outside an input rule. */
 function listNormalizationPlugin(isComposing: () => boolean) {
-  const key = new PluginKey<Set<number>>("composerListNormalization");
-  return new Plugin<Set<number>>({
+  const key = listNormalizationKey;
+  return new Plugin<ListNormalizationState>({
     key,
     state: {
-      init: () => new Set<number>(),
+      init: () => ({ pending: new Set<number>(), normalized: null }),
       // Each state owns its copy because appendTransaction rewrites it in place.
       apply(tr, value) {
-        const next = tr.getMeta(key) as Set<number> | undefined;
-        return new Set(next ?? value);
+        const meta = tr.getMeta(key) as Set<number> | "restore" | undefined;
+        if (meta === "restore") return { pending: new Set<number>(), normalized: null };
+        if (meta) return { pending: new Set(meta), normalized: tr };
+        return {
+          pending: new Set(value.pending),
+          normalized: tr.docChanged || tr.selectionSet ? null : value.normalized,
+        };
       },
     },
     props: {
@@ -687,7 +715,11 @@ function listNormalizationPlugin(isComposing: () => boolean) {
         compositionend(view) {
           // oxlint-disable-next-line effecttsgo/global-timers -- a ProseMirror DOM handler, outside Effect.
           setTimeout(() => {
-            if (!view.isDestroyed && !view.composing && (key.getState(view.state)?.size ?? 0) > 0) {
+            if (
+              !view.isDestroyed &&
+              !view.composing &&
+              (key.getState(view.state)?.pending.size ?? 0) > 0
+            ) {
               view.dispatch(view.state.tr);
             }
           });
@@ -696,8 +728,9 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       },
     },
     appendTransaction(transactions, oldState, state) {
-      const prior = key.getState(oldState) ?? new Set<number>();
-      const pending = key.getState(state)!;
+      if (transactions.some((tr) => tr.getMeta(key) === "restore")) return null;
+      const prior = key.getState(oldState)?.pending ?? new Set<number>();
+      const pending = key.getState(state)!.pending;
       pending.clear();
       // Tiptap's undoInputRule (Backspace right after a rule) restores the typed text on purpose.
       const undoesInputRule = oldState.plugins.some(

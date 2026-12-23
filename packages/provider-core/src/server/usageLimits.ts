@@ -100,12 +100,25 @@ export function applyUsageLimitsUpdate(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  if (
+    (update.windows.length === 0 && update.credits === undefined) ||
+    previous?.unavailable?.reason === "unsupported"
+  ) {
     return previous;
   }
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
-  // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
-  let changed = false;
+  // Codex sends this notification beside every token-usage tick, almost
+  // always with unchanged numbers. Decide "nothing changed" per window on
+  // the way through so the no-op case never allocates a new snapshot.
+  const credits = update.credits === undefined ? previous?.credits : update.credits;
+  const oldCredits = previous?.credits;
+  let changed =
+    credits !== oldCredits &&
+    (credits == null ||
+      oldCredits == null ||
+      credits.balance !== oldCredits.balance ||
+      credits.hasCredits !== oldCredits.hasCredits ||
+      credits.unlimited !== oldCredits.unlimited);
   for (const window of update.windows) {
     const existing = merged.get(window.id);
     const next: ServerProviderUsageWindow = {
@@ -136,6 +149,7 @@ export function applyUsageLimitsUpdate(input: {
     ...limits,
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...(credits !== undefined ? { credits } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }
@@ -187,6 +201,7 @@ export function resolveUsageLimitsAfterProbe(input: {
     !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
+    const credits = published.credits !== undefined ? { credits: published.credits } : {};
     // A tick during a probe only supersedes the windows it updated.
     if (
       previous !== undefined &&
@@ -198,9 +213,9 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return { ...probed, checkedAt: published.checkedAt, windows, ...credits };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return { ...probed, checkedAt: published.checkedAt, windows: published.windows, ...credits };
   }
   return probed;
 }

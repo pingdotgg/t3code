@@ -633,12 +633,21 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(parent)),
 
       Story.when(Thread.autoSettle(child)),
-      Story.rejected("OrchestratorDispatchError", /still has a running background command/),
+      // This fork holds a thread for any running command, before the delegate check runs.
+      Story.rejected("OrchestratorDispatchError", /changed before automatic settlement/),
       Story.projection(child, (p) => {
         assert.isNull(p.thread.settledAt);
         assert.lengthOf(p.providerSessions, 1);
         commandRunning = false;
       }),
+      Story.emit(
+        Provider.turnItem(child, {
+          id: "build",
+          type: "command_execution",
+          status: "completed",
+          input: "make",
+        }),
+      ),
       Story.when(Thread.autoSettle(child)),
       Story.projection(child, (p) => {
         assert.isNotNull(p.thread.settledAt);

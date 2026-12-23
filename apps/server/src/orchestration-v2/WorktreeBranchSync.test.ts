@@ -140,3 +140,65 @@ it.effect(
       }).pipe(Effect.provide(layer));
     }),
 );
+
+it.effect("backfills active and archived worktrees without a branch-change event", () =>
+  Effect.gen(function* () {
+    const commands: OrchestrationV2ServerCommand[] = [];
+    const now = yield* DateTime.now;
+    const databaseLayer = SqlitePersistence.layerMemory;
+    const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+      { name: "worktree-branch-backfill" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer, runEffectWorker: false },
+    );
+    const decoratedThreads = Layer.effect(
+      ThreadManagement.ThreadManagementService,
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        return ThreadManagement.ThreadManagementService.of({
+          ...threads,
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return { sequence: commands.length, storedEvents: [] };
+            }),
+        });
+      }),
+    ).pipe(Layer.provide(baseRuntime));
+    const layer = Layer.mergeAll(
+      baseRuntime,
+      decoratedThreads,
+      FileSystem.layerNoop({ realPath: (path) => Effect.succeed(path) }),
+    );
+
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const seeded = [
+        makeThread(ThreadId.make("active"), now, {
+          branch: "generated",
+          worktreePath: "/worktree",
+        }),
+        makeThread(ThreadId.make("archived"), now, {
+          branch: null,
+          worktreePath: "/worktree",
+          archivedAt: now,
+        }),
+        makeThread(ThreadId.make("root"), now, { branch: "main", worktreePath: null }),
+      ];
+      yield* sink.write({
+        events: seeded.map((thread) => threadCreatedEvent(`seed:${thread.id}`, thread, now)),
+      });
+      yield* WorktreeBranchSync.backfillWith(() => Effect.succeed("actual"));
+      assert.deepEqual(
+        commands.map((command) => {
+          if (command.type !== "thread.metadata.update") throw new Error("Unexpected command");
+          return [command.threadId, command.branch, command.expectedBranch];
+        }),
+        [
+          ["active", "actual", "generated"],
+          ["archived", "actual", null],
+        ],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);

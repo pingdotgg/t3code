@@ -3783,7 +3783,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
 
   it.effect.each([
     { mode: "recover", maxRetries: 1, outcome: "completed" },
-    { mode: "exhaust", maxRetries: 5, outcome: "failed" },
+    { mode: "repeated", maxRetries: 6, outcome: "completed" },
     { mode: "late-interrupt", maxRetries: 1, outcome: "completed" },
     { mode: "unrecorded-prompt", maxRetries: 0, outcome: "failed" },
     { mode: "no-progress", maxRetries: 1, outcome: "failed" },
@@ -3803,7 +3803,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     ({ mode, maxRetries, outcome }) =>
       Effect.gen(function* () {
         let attempts = 0;
-        const err = mode === "recover" || mode === "exhaust" ? capacityError : lateInterruptError;
+        const err = mode === "recover" || mode === "repeated" ? capacityError : lateInterruptError;
         const progress =
           err === lateInterruptError && maxRetries === 2 && mode !== "capacity-then-late";
         const preparing = yield* Deferred.make<void>();
@@ -3971,8 +3971,15 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             )
             .pipe(Effect.raceFirst(turn.awaitTerminal()));
           assert.isEmpty(harness.terminals());
+          // Capacity retries have no limit and double a 10-second wait.
           yield* TestClock.adjust(
-            mode === "capacity-then-late" ? 2_000 : Math.min(2_000 * 2 ** (attempt - 1), 30_000),
+            mode === "capacity-then-late"
+              ? attempt === 1
+                ? 10_000
+                : 2_000
+              : err === capacityError
+                ? 10_000 * 2 ** (attempt - 1)
+                : Math.min(2_000 * 2 ** (attempt - 1), 30_000),
           );
         }
         if (mode === "no-progress") yield* TestClock.adjust("4 seconds");
@@ -4096,9 +4103,9 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         const providerTurnId = retryEvent.turnItem.providerTurnId!;
         if (phase === "during-backoff") {
           yield* turn.interrupt({ providerTurnId });
-          yield* TestClock.adjust("2 seconds");
+          yield* TestClock.adjust("10 seconds");
         } else {
-          yield* TestClock.adjust("2 seconds");
+          yield* TestClock.adjust("10 seconds");
           yield* Deferred.await(retriedStarted);
           yield* turn.interrupt({ providerTurnId });
         }
@@ -4147,7 +4154,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       const steerFiber = yield* turn
         .steer("Use the smaller change.", { providerTurnId: retryEvent.turnItem.providerTurnId! })
         .pipe(Effect.forkScoped);
-      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("10 seconds");
       yield* Fiber.join(steerFiber);
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.isTrue(controller.requests().some((r) => r.method === "turn/steer"));
@@ -4191,7 +4198,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           "turn_item.updated",
           (event) => event.turnItem.type === "error" && event.turnItem.status === "running",
         );
-        yield* TestClock.adjust("2 seconds");
+        yield* TestClock.adjust("10 seconds");
         assert.equal((yield* turn.awaitTerminal()).status, "failed");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -5189,6 +5196,60 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       assert.equal(assistantMessages(harness).at(-1)?.message.text, expected);
       assert.notInclude(encodeUnknownJson(harness.events()), secretBytes);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("preserves image paths in normalized native view calls", () =>
+    Effect.gen(function* () {
+      const projection = yield* CodexAdapter.projectCodexDynamicToolItem({
+        type: "dynamicToolCall",
+        id: "image",
+        tool: "view_image",
+        arguments: { path: "/workspace/preview.png" },
+        status: "completed",
+      });
+      assert.equal(projection.viewedImagePath, "/workspace/preview.png");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["completed", "completed-only", "interrupted"] as const)(
+    "projects native image views as standalone image actions: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const image = { type: "imageView", id: "image-view", path: "/workspace/preview.png" };
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `codex-image-view-${mode}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                if (mode !== "completed-only") {
+                  yield* controller.emitItem({ phase: "started", threadId, turnId, item: image });
+                }
+                if (mode !== "interrupted") {
+                  yield* controller.emitItem({ phase: "completed", threadId, turnId, item: image });
+                }
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId,
+                  status: mode === "interrupted" ? "interrupted" : "completed",
+                });
+              }),
+          },
+        });
+        yield* thread.turn("Inspect the image.");
+        const images = harness
+          .eventsOf("turn_item.updated")
+          .flatMap((event) =>
+            event.turnItem.type === "dynamic_tool" && event.turnItem.viewedImagePath === image.path
+              ? [event.turnItem]
+              : [],
+          );
+        assert.deepEqual(
+          images.map((item) => item.status),
+          mode === "completed-only" ? ["completed"] : ["running", mode],
+        );
+        assert.equal(new Set(images.map((item) => item.id)).size, 1);
+        assert.equal(images.at(-1)?.nativeItemRef?.nativeId, image.id);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("retains generating images after settlement until all finish", () =>
@@ -6250,7 +6311,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
           "turn_item.updated",
           (e) => e.turnItem.type === "error" && e.turnItem.status === "running",
         );
-        yield* TestClock.adjust("2 seconds");
+        yield* TestClock.adjust("10 seconds");
         const terminal = yield* turn.awaitTerminal();
         if (terminal.status === "failed") assert.isTrue(terminal.childTurnsContinue);
         yield* Deferred.succeed(finishChild, undefined);
