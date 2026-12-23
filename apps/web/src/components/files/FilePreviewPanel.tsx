@@ -16,17 +16,13 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
-import {
-  type AssetResource,
-  AuthPreviewOperateScope,
-  type EditorId,
-  type EnvironmentId,
-  type ProjectId,
-  type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import { AuthPreviewOperateScope, AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import { AuthFilesystemWriteScope } from "@t3tools/contracts";
 import {
   isWorkspaceAudioPreviewPath,
   isWorkspaceImagePreviewPath,
@@ -36,7 +32,7 @@ import {
   binaryPreviewKind,
 } from "@t3tools/shared/filePreview";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import {
   uniformLineEndings,
   VirtualizedFile,
@@ -99,7 +95,11 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, resolveComposerThreadId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewComment,
+  fileReviewCommentMatches,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -133,6 +133,7 @@ import {
   normalizeFileCommentRange,
   remapFileCommentAnnotations,
   promptFileCommentEntries,
+  restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
@@ -1074,12 +1075,10 @@ function EditableFileSurface({
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
-  const promptCommentIds = new Set(
-    useComposerDraftStore(
-      (store) =>
-        store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
-    ).map((comment) => comment.id),
+  const reviewComments = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
+  const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
   const threadId = useComposerDraftStore((store) =>
     resolveComposerThreadId(store, composerDraftTarget),
   );
@@ -1087,13 +1086,25 @@ function EditableFileSurface({
     `${environmentId}:${threadId}:${projectId}:${JSON.stringify([cwd, relativePath])}`,
   );
   // A comment the user returned to shows only where its lines still are.
-  const placeSavedDraft = (): FileCommentLineAnnotation[] =>
-    draft && draft.lines === withLines(draft, contents).lines
-      ? [{ lineNumber: draft.endLine, metadata: { entries: [draft] } }]
-      : [];
-  const [lineAnnotations, setLineAnnotations] = useState(placeSavedDraft);
+  const placeSavedDraft = (annotations: FileCommentLineAnnotation[]) => {
+    if (!draft || draft.lines !== withLines(draft, contents).lines) return annotations;
+    // Added from another view, or undone, it is in the prompt too. Its box stands for both.
+    const others = annotations.flatMap((annotation) => {
+      const entries = annotation.metadata.entries.filter((entry) => entry.id !== draft.id);
+      return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
+    });
+    const sameLine = others.find((annotation) => annotation.lineNumber === draft.endLine);
+    const entries = [...(sameLine?.metadata.entries ?? []), draft];
+    return [
+      ...others.filter((annotation) => annotation !== sameLine),
+      { lineNumber: draft.endLine, metadata: { entries } },
+    ];
+  };
+  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
+    placeSavedDraft(restoreFileCommentAnnotations(reviewComments, relativePath, contents)),
+  );
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(
-    draft && lineAnnotations.length > 0
+    draft && lineAnnotations.some(({ metadata }) => metadata.entries.includes(draft))
       ? { revealRequestId, range: { start: draft.startLine, end: draft.endLine } }
       : null,
   );
@@ -1125,23 +1136,28 @@ function EditableFileSurface({
     // hidden yet keep line selection and the comment button off for the whole file.
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
     const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    if (draft && unsent.box.isSaved && !unsent.box.hadFocus) {
-      // The view opens on the contents it read last, and the file can have changed since.
-      const placed = placeSavedDraft();
-      setLineAnnotations([
-        ...lineAnnotations.filter(({ metadata }) => metadata.entries[0]?.id !== draft.id),
-        ...placed,
-      ]);
-      setSelectedRange(placed.length > 0 ? { start: draft.startLine, end: draft.endLine } : null);
-    } else if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
-      if (draft && draft.endLine > lineCount) moveDraft(null);
-      setLineAnnotations(
-        lineAnnotations.flatMap((annotation) => {
-          if (annotation.lineNumber <= lineCount) return [annotation];
-          const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
-          return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-        }),
-      );
+    // The view can open on cached contents, so restored comments are checked again here, and so
+    // is an unsent one the user returned to and has not touched.
+    const replacesDraft = draft !== null && unsent.box.isSaved && !unsent.box.hadFocus;
+    const isStale = (entry: FileCommentAnnotationEntry) => {
+      if (entry.kind === "draft") return replacesDraft || entry.endLine > lineCount;
+      if (!entry.restored) return false;
+      const comment = reviewComments.find((candidate) => candidate.id === entry.id);
+      return !comment || !fileReviewCommentMatches(comment, contents);
+    };
+    if (
+      replacesDraft ||
+      lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))
+    ) {
+      const kept = lineAnnotations.flatMap((annotation) => {
+        const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
+        return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
+      });
+      const placed = replacesDraft ? placeSavedDraft(kept) : kept;
+      setLineAnnotations(placed);
+      if (replacesDraft) {
+        setSelectedRange(placed === kept ? null : { start: draft.startLine, end: draft.endLine });
+      } else if (draft && draft.endLine > lineCount) moveDraft(null);
     }
   }
   const { ready: editable, onPostRender: onEditablePostRender } =
@@ -1203,9 +1219,12 @@ function EditableFileSurface({
   };
 
   const removeAnnotationEntry = (entryId: string) => {
-    if (draft?.id === entryId) setDraft(null);
+    const isDraft = draft?.id === entryId;
+    // Closing a box the user returned to keeps the comment it was added as.
+    const isReturnedBox = isDraft && hasOpenCommentForm && unsent.box.isSaved;
+    if (!isReturnedBox) removeReviewComment(composerDraftTarget, entryId);
+    if (isDraft) setDraft(null);
     setSelectedRange(null);
-    removeReviewComment(composerDraftTarget, entryId);
     setLineAnnotations((current) => {
       return current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.id !== entryId);

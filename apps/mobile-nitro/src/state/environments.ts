@@ -6,7 +6,7 @@ import {
   createEnvironmentSnapshotAtom,
 } from "@t3tools/client-runtime/state/shell";
 import { createMcpFailuresAtom } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
