@@ -41,6 +41,7 @@ import {
 } from "react";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { htmlRenderLoadHold } from "./htmlRenderLoadHold";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
 
@@ -390,6 +391,7 @@ export function HtmlRenderDocument(props: {
   };
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [followHeight] = useState(htmlRenderHeightFollower);
+  const [loadHold] = useState(htmlRenderLoadHold);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
@@ -489,7 +491,8 @@ export function HtmlRenderDocument(props: {
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");
-      props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
+      const height = followHeight(size.height, event.timeStamp);
+      loadHold.report(height < frame.clientHeight, () => props.onContentHeight?.(height, size));
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
@@ -531,8 +534,11 @@ export function HtmlRenderDocument(props: {
     // A frame in a thread pop-out posts to the pop-out's window.
     const view = frame.ownerDocument.defaultView ?? window;
     view.addEventListener("message", onMessage);
-    return () => view.removeEventListener("message", onMessage);
-  }, [frameRef]);
+    return () => {
+      loadHold.cancel();
+      view.removeEventListener("message", onMessage);
+    };
+  }, [frameRef, loadHold]);
   return (
     <>
       <iframe
@@ -546,6 +552,7 @@ export function HtmlRenderDocument(props: {
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
+          loadHold.settle();
           report("hasLoaded");
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
