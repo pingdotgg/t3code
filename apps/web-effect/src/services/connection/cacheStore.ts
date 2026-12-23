@@ -47,6 +47,13 @@ const STORE_NAMES = [
 const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(
   Schema.fromJsonString(StoredOrchestrationShellSnapshot),
 );
+/**
+ * apps/web's gzipped saved thread. `head` repeats the start of that text, up to the projection,
+ * so a save can compare sequences inside its transaction.
+ */
+const isPackedThread = Schema.is(
+  Schema.Struct({ head: Schema.String, gzip: Schema.instanceOf(Uint8Array<ArrayBuffer>) }),
+);
 const StoredServerConfigJson = Schema.fromJsonString(
   Schema.Struct({
     schemaVersion: Schema.Literal(1),
@@ -286,6 +293,30 @@ const yieldToBrowserTask = Effect.callback<void>((resume) => {
   return Effect.sync(() => port1.close());
 });
 
+const unpackThread = (gzip: Uint8Array<ArrayBuffer>) =>
+  Effect.tryPromise({
+    try: () =>
+      new Response(new Blob([gzip]).stream().pipeThrough(new DecompressionStream("gzip"))).text(),
+    catch: persistenceError("load-thread"),
+  });
+
+// In steps, because Chromium compresses a whole page in one main-thread task.
+const packThread = Effect.fn("EnvironmentCacheStore.packThread")(function* (text: string) {
+  const { readable, writable } = new CompressionStream("gzip");
+  const writer = writable.getWriter();
+  const gzip = new Response(readable).arrayBuffer();
+  const bytes = new TextEncoder().encode(text);
+  for (let start = 0; start < bytes.length; start += 65_536) {
+    yield* Effect.promise(() => writer.write(bytes.subarray(start, start + 65_536)));
+    yield* yieldToBrowserTask;
+  }
+  yield* Effect.promise(() => writer.close());
+  return {
+    head: text.slice(0, text.indexOf('"projection":')),
+    gzip: new Uint8Array(yield* Effect.promise(() => gzip)),
+  };
+});
+
 /** The runtime's offline cache in IndexedDB; the connection closes with the layer's scope. */
 export const make = Effect.gen(function* () {
   const { withDatabase, close } = yield* makeDatabaseHandle;
@@ -314,10 +345,14 @@ export const make = Effect.gen(function* () {
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
     yieldToHost: yieldToBrowserTask,
   });
-  const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
+  const encodeThreadText = makeStoredThreadSnapshotEncoder({
     format: "full",
     yieldToHost: yieldToBrowserTask,
   });
+  const encodeStoredThreadSnapshot = (stored: Parameters<typeof encodeThreadText>[0]) =>
+    encodeThreadText(stored).pipe(
+      Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
+    );
   const threadWriteOrder = makeThreadCacheWriteOrder();
   const serverConfigReuse = makeServerConfigReuse();
 
@@ -391,12 +426,13 @@ export const make = Effect.gen(function* () {
     loadThread: Effect.fn("EnvironmentCacheStore.loadThread")(function (environmentId, threadId) {
       const key = threadKey(environmentId, threadId);
       if (knownThreadKeys !== null && !knownThreadKeys.has(key)) return Effect.succeedNone;
-      return readText(withDatabase, THREAD_STORE_NAME, key).pipe(
+      return withDatabase((db) => read(db, THREAD_STORE_NAME, key)).pipe(
         Effect.flatMap((raw) =>
-          typeof raw !== "string"
+          typeof raw !== "string" && !isPackedThread(raw)
             ? Effect.succeedNone
             : decodeOrDiscardOrchestrationCache(
-                decodeStoredThreadSnapshot(raw).pipe(
+                (typeof raw === "string" ? Effect.succeed(raw) : unpackThread(raw.gzip)).pipe(
+                  Effect.flatMap(decodeStoredThreadSnapshot),
                   Effect.mapError(persistenceError("load-thread")),
                   Effect.map((stored) =>
                     stored.environmentId === environmentId && stored.threadId === threadId
@@ -453,7 +489,12 @@ export const make = Effect.gen(function* () {
             THREAD_STORE_NAME,
             key,
             encoded.value,
-            (stored) => wanted() && storedThreadIsOlderThan(stored, snapshot.snapshotSequence),
+            (stored) =>
+              wanted() &&
+              storedThreadIsOlderThan(
+                isPackedThread(stored) ? stored.head : stored,
+                snapshot.snapshotSequence,
+              ),
           ),
         );
         if (wrote) knownThreadKeys?.add(key);
