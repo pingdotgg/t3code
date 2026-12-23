@@ -17,9 +17,11 @@ import {
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
+  FORM_STATE_FRAGMENT_KEY,
   FORM_STATE_GLOBAL,
   FORM_STATE_MAX_VALUE_LENGTH,
-  FORM_STATE_MESSAGE_TYPE,
+  FORM_STATE_METHOD,
+  FORM_STATE_RESTORE_METHOD,
 } from "./htmlRender/protocol.ts";
 import {
   base as baseCss,
@@ -527,9 +529,17 @@ export function htmlRenderFormFieldSize([, signature, value]: HtmlRenderFormFiel
   return value.reduce((sum, item) => sum + item.length + 1, signature.length);
 }
 
+/** Appended to an inline frame's URL: the page then reports the fields the reader edits. */
+export const HTML_RENDER_FORM_STATE_FRAGMENT = `&${FORM_STATE_FRAGMENT_KEY}`;
+
+/** Puts `saved` back into a framed page that was loaded with `HTML_RENDER_FORM_STATE_FRAGMENT`. */
+export function htmlRenderRestoreFormMessage(saved: ReadonlyArray<HtmlRenderFormField>) {
+  return { jsonrpc: "2.0", method: FORM_STATE_RESTORE_METHOD, params: { fields: saved } };
+}
+
 /**
- * For a native WebView, which is destroyed with its row: inject this and keep the fields that
- * `readHtmlRenderFormFields` reads from its messages. `saved` is put back into the page.
+ * For a native WebView, where the bootstrap's frame bridge stays off: inject this and keep the
+ * fields that `readHtmlRenderFormFields` reads from its messages. `saved` is put back into the page.
  */
 export function htmlRenderNativeFormScript(saved: ReadonlyArray<HtmlRenderFormField>): string {
   return `window.${FORM_STATE_GLOBAL}=${JSON.stringify(saved)};${nativeFormState}true;`;
@@ -540,8 +550,11 @@ export function readHtmlRenderFormFields(
   data: unknown,
 ): ReadonlyArray<HtmlRenderFormField> | undefined {
   if (typeof data !== "object" || data === null) return undefined;
-  const { type, fields } = data as Record<string, unknown>;
-  if (type !== FORM_STATE_MESSAGE_TYPE || !Array.isArray(fields)) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== FORM_STATE_METHOD) return undefined;
+  const fields =
+    typeof params === "object" && params !== null && "fields" in params ? params.fields : [];
+  if (!Array.isArray(fields)) return [];
   const read: HtmlRenderFormField[] = [];
   for (const field of fields.slice(0, FORM_STATE_MAX_FIELDS) as ReadonlyArray<unknown>) {
     if (!Array.isArray(field)) continue;

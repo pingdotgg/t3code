@@ -6,6 +6,7 @@ import {
   htmlRenderFitHeight,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
+import { htmlRenderFormKey } from "@t3tools/client-runtime/html-render-forms";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
@@ -110,7 +111,7 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
-            keepAliveKey={JSON.stringify([props.environmentId, attachmentId])}
+            formKey={htmlRenderFormKey(props.environmentId, attachmentId)}
             onContentHeight={(displayHeight, measured) => {
               // Older published pages only send a height.
               rememberRenderHeight(

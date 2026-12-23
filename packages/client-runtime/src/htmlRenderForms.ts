@@ -5,7 +5,7 @@ import {
   type HtmlRenderFormField,
 } from "@t3tools/shared/htmlRender";
 
-// What readers entered into renders whose WebView has since been destroyed, for as long as the app
+// What readers entered into renders whose page has since been destroyed, for as long as the app
 // runs. A page can send any fields it likes, so both the renders and each render's text are capped.
 const MAX_RENDERS = 20;
 const MAX_RENDER_SIZE = 200_000;
@@ -21,12 +21,17 @@ export function htmlRenderFormKey(environmentId: string, attachmentId: string): 
   return JSON.stringify([environmentId, attachmentId]);
 }
 
-/** The script to inject into the render's WebView; it puts back what was saved under `key`. */
-export function htmlRenderFormScript(key: string): string {
-  return htmlRenderNativeFormScript([...(forms.get(key)?.fields.values() ?? [])]);
+/** What the reader entered into the render saved under `key`. */
+export function savedHtmlRenderForm(key: string): ReadonlyArray<HtmlRenderFormField> {
+  return [...(forms.get(key)?.fields.values() ?? [])];
 }
 
-/** Saves the fields in a WebView message. False when the message is not a form report. */
+/** The script to inject into the render's WebView; it puts back what was saved under `key`. */
+export function htmlRenderFormScript(key: string): string {
+  return htmlRenderNativeFormScript(savedHtmlRenderForm(key));
+}
+
+/** Saves the fields in a message from the page. False when the message is not a form report. */
 export function saveHtmlRenderFormMessage(key: string, message: unknown): boolean {
   const fields = readHtmlRenderFormFields(message);
   if (fields === undefined) return false;

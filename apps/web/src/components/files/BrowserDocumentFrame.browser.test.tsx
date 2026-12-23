@@ -540,13 +540,15 @@ describe("native form script", () => {
 
     const first = await load();
     const fields = page.frameLocator(page.getByTitle("Native form"));
-    await fields.getByLabelText("Note").fill("My answer");
+    await fields.getByLabelText("Secret").fill("hunter2");
     await fields.getByRole("checkbox").click();
     await fields.getByRole("combobox").selectOptions("High");
-    await fields.getByLabelText("Secret").fill("hunter2");
-    await vi.waitFor(() => expect(htmlRenderFormScript(key)).toContain('"High"'));
-    expect(htmlRenderFormScript(key)).not.toContain("hunter2");
+    await fields.getByLabelText("Note").fill("Draft");
+    await fields.getByLabelText("Note").fill("My answer");
+    // The row can go the moment the reader stops typing: nothing may still be waiting in the page.
     first.remove();
+    await vi.waitFor(() => expect(htmlRenderFormScript(key)).toContain('"My answer"'));
+    expect(htmlRenderFormScript(key)).not.toContain("hunter2");
 
     const second = await load();
     using _frame = { [Symbol.dispose]: () => second.remove() };
