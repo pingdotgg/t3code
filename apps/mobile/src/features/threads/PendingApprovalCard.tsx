@@ -10,6 +10,7 @@ import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  isPrimaryApprovalOption,
   PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
@@ -18,7 +19,10 @@ import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
+import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useEnvironmentScope } from "../../state/session";
@@ -32,6 +36,12 @@ export interface PendingApprovalCardProps {
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
   ) => Promise<unknown>;
+  /**
+   * For a card whose height its parent limits: the request scrolls inside the card, and the
+   * warning and the answers stay below it, with decline and approve side by side and the other
+   * answers in a menu.
+   */
+  readonly pinsAnswers?: boolean;
 }
 
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
@@ -49,14 +59,25 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
-  const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
+  const disabled =
+    !canRespond ||
+    props.respondingApprovalId === props.approval.requestId ||
+    !props.canOperateThread;
+  const shownOptions = options
+    .filter((option) => option.scope !== "project" || canRememberApproval)
+    .map((option) => ({
+      ...option,
+      label: option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label,
+    }));
+  const respond = (decision: ProviderApprovalDecision) =>
+    void props.onRespond(props.approval.requestId, decision);
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
-  return (
-    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
+  const request = (
+    <>
       <Text className="font-t3-bold text-2xs tracking-[1.1px] text-foreground-secondary">
         {gt`Approval needed`.toUpperCase()}
       </Text>
@@ -80,7 +101,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </View>
       ) : detail ? (
         <>
-          <ApprovalTextScroll parts={detail.parts} />
+          {props.pinsAnswers && detail.hiddenLength === 0 ? (
+            // The card's own scroller shows the whole text; a box inside it would be a second one.
+            <ApprovalTextParts parts={detail.parts} />
+          ) : (
+            <ApprovalTextScroll parts={detail.parts} />
+          )}
           {detail.hiddenLength > 0 ? (
             <>
               <Text className="font-sans text-xs leading-normal text-warning-foreground">
@@ -126,29 +152,97 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </T>
         </Text>
       ) : null}
+    </>
+  );
+  const answerButton = (option: ProviderApprovalOption) => (
+    <Button
+      key={option.decision}
+      label={option.label}
+      tone={
+        option.decision === "accept"
+          ? "primary"
+          : option.decision === "decline"
+            ? "danger"
+            : "secondary"
+      }
+      disabled={disabled}
+      onPress={() => respond(option.decision)}
+      fullWidth
+    />
+  );
+  const menuOptions = shownOptions.filter((option) => !isPrimaryApprovalOption(option));
+  const menuTrigger = (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className={cn(
+        "size-[44px] items-center justify-center rounded-full bg-secondary android:size-[48px]",
+        disabled && "opacity-50",
+      )}
+    >
+      <SymbolView
+        name="ellipsis"
+        size={18}
+        tintColorClassName="accent-secondary-foreground"
+        type="monochrome"
+      />
+    </View>
+  );
+  return (
+    <View
+      className={cn(
+        "gap-2.5 rounded-[20px] border border-border bg-card-alt p-4",
+        props.pinsAnswers && "shrink",
+      )}
+    >
+      {props.pinsAnswers ? (
+        <ScrollView
+          className="shrink grow-0"
+          contentContainerClassName="gap-2.5"
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
+          alwaysBounceVertical={false}
+        >
+          {request}
+        </ScrollView>
+      ) : (
+        request
+      )}
       {warning ? (
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
-      <View className="gap-2">
-        {options
-          .filter((option) => option.scope !== "project" || canRememberApproval)
-          .map((option) => (
-            <Button
-              key={option.decision}
-              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-              tone={
-                option.decision === "accept"
-                  ? "primary"
-                  : option.decision === "decline"
-                    ? "danger"
-                    : "secondary"
-              }
-              disabled={disabled || !props.canOperateThread}
-              onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
-              fullWidth
-            />
+      {props.pinsAnswers ? (
+        <View className="flex-row items-center gap-2">
+          {shownOptions.filter(isPrimaryApprovalOption).map((option) => (
+            <View key={option.decision} className="min-w-0 flex-1">
+              {answerButton(option)}
+            </View>
           ))}
-      </View>
+          {menuOptions.length === 0 ? null : disabled ? (
+            menuTrigger
+          ) : (
+            <Menu
+              accessible
+              accessibilityLabel={gt`More approval options`}
+              accessibilityRole="button"
+              actions={menuOptions.map((option) => ({
+                id: option.decision,
+                title: option.label,
+                // The warning goes with its answer, which is chosen here and not from a button.
+                ...(option.warning ? { subtitle: option.warning } : {}),
+              }))}
+              onPressAction={({ nativeEvent }) => {
+                const chosen = menuOptions.find((option) => option.decision === nativeEvent.event);
+                if (chosen) respond(chosen.decision);
+              }}
+            >
+              {menuTrigger}
+            </Menu>
+          )}
+        </View>
+      ) : (
+        <View className="gap-2">{shownOptions.map(answerButton)}</View>
+      )}
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">
           <T>This connection cannot respond to approvals.</T>

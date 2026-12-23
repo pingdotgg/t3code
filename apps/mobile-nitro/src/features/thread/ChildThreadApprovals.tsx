@@ -11,17 +11,22 @@ import { childThreadApprovalsAtom } from "../../state/threads.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 
-function ChildApproval(props: { readonly entry: ChildThreadApproval }) {
+const LIST_HEIGHT = 280;
+// Each card of several fits the list whole, so its answers show without scrolling inside it.
+const CARD_HEIGHT_IN_LIST = 220;
+
+function ChildApproval(props: { readonly entry: ChildThreadApproval; readonly maxHeight: number }) {
   const theme = useTheme();
   const m = useMessages();
   const { entry } = props;
   const canOperate = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   return (
-    <View layout={{ gap: 6 }}>
+    <View layout={{ gap: 6, maxHeight: props.maxHeight }}>
       <Text fontSize={13} fontWeight="bold" color={theme.foreground} layout={{ paddingLeft: 4 }}>
         {m(msg`Approval from ${{ title: entry.title }}`)}
       </Text>
       <PendingApprovalCard
+        pinsAnswers
         threadRef={entry.thread}
         approval={entry.approval}
         canOperate={canOperate}
@@ -39,19 +44,21 @@ export function ChildThreadApprovals(props: { readonly threadRef: ScopedThreadRe
   if (approvals.length === 0) return null;
   if (approvals.length === 1) {
     const only = approvals[0]!;
-    return <ChildApproval entry={only} />;
+    return <ChildApproval entry={only} maxHeight={LIST_HEIGHT} />;
   }
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="never"
       isNestedScrollingEnabled
-      layout={{ maxHeight: 280 }}
+      // A scroll view fills its parent by default, which here has no height to give.
+      layout={{ flex: undefined, maxHeight: LIST_HEIGHT }}
     >
       <ScrollViewContent layout={{ gap: 10 }}>
         {approvals.map((entry) => (
           <ChildApproval
             key={`${entry.thread.environmentId}:${entry.thread.threadId}:${entry.approval.requestId}`}
             entry={entry}
+            maxHeight={CARD_HEIGHT_IN_LIST}
           />
         ))}
       </ScrollViewContent>

@@ -289,6 +289,11 @@ export function approvalTextParts(
   };
 }
 
+/** Decline and approve are an approval's buttons on every client; its other answers go in a menu. */
+export function isPrimaryApprovalOption(option: ProviderApprovalOption): boolean {
+  return option.decision === "decline" || option.decision === "accept";
+}
+
 export const PUSH_HOOKS_APPROVAL_LABEL = msg("Push hooks approval");
 export const PROJECT_APPROVAL_LABEL = msg("Always allow in this project");
 export const PUSH_HOOKS_APPROVAL_QUESTION = msg("Run this repository's push hooks?");
