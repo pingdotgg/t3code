@@ -8813,7 +8813,6 @@
   "6a328224de0502b9": "par défaut",
   "3a6db4ed8fb7bb53": "Rechercher des polices…",
   "ea08337bcadd35b4": "Aucune police trouvée.",
-  "552e844450a93349": "Aucune donnée de profil de navigateur à effacer.",
   "80015361e96c9fa9": "Système",
   "a5e20701f9d2dcdd": "Clair",
   "af215abfc06b0968": "Sombre",
@@ -12843,5 +12842,28 @@
   "c92bbabf1eecd3d7": "Demandes d’accès à T3 Connect",
   "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
   "01a419e11bbdf6df": "Ajouter une machine",
-  "db97f5806fa2df30": "Nom déclaré"
+  "db97f5806fa2df30": "Nom déclaré",
+  "b4f9f143138dc20f": ["Impossible de supprimer ses données sur ", ["environments"], "."],
+  "66530f7f50333506": ["Impossible de joindre ", ["environments"], "."],
+  "f278a5dceb56b6ad": [
+    "Impossible de supprimer ses données sur ",
+    ["environments"],
+    ". Réessayez."
+  ],
+  "05f2ddb1aacbc3b4": [
+    "Impossible de joindre ",
+    ["environments"],
+    ", ses données n’y ont donc pas été supprimées. Choisissez « Supprimer quand même » pour les y laisser."
+  ],
+  "6834025c038f028b": "Supprimer quand même",
+  "071d7c6a39a1c08f": [
+    "Non connecté : ",
+    ["environments"],
+    ". Les données de ce profil n’y seront pas supprimées."
+  ],
+  "7c44e9bd580e3bc5": [
+    "Non connecté : ",
+    ["environments"],
+    ". Les données de ce profil n’y ont pas été effacées."
+  ]
 }

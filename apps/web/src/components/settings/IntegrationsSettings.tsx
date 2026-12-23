@@ -1,4 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  browserProfileSkippedServers,
+  clearBrowserProfileData,
+} from "@t3tools/client-runtime/state/preview";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -39,10 +44,10 @@ import {
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
-import { MoreVertical, Plus as PlusIcon } from "lucide-react";
+import { MoreVertical, Plus as PlusIcon, TriangleAlertIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
-import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { type MessageResolver } from "../../i18n/messages";
 
 import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
@@ -55,8 +60,8 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { previewEnvironment } from "~/state/preview";
+import { environmentSummaries } from "~/state/presentation";
 import { useServerConfigs } from "~/state/entities";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AgentDeviceSetupStatus,
   DeviceHubSetupStatus,
@@ -64,6 +69,7 @@ import {
 } from "~/components/device/DeviceSetup";
 import { isElectron } from "../../env";
 
+import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import {
   Menu,
@@ -130,28 +136,14 @@ type BrowserProfileDataBridge = Pick<
   "clearCookies" | "clearCache"
 >;
 
-export interface ServerProfileData {
-  readonly environmentIds: ReadonlyArray<EnvironmentId>;
-  readonly clear: (environmentId: EnvironmentId, profileId: string) => Promise<void>;
-}
-
-export async function clearBrowserProfileData(
-  bridge: BrowserProfileDataBridge | null,
-  environmentIds: ReadonlyArray<EnvironmentId>,
+async function clearLocalProfileData(
+  bridge: BrowserProfileDataBridge,
+  environmentId: EnvironmentId,
   profileId: string,
-  server?: ServerProfileData,
 ): Promise<void> {
-  const desktopEnvironmentIds = bridge === null ? [] : environmentIds;
-  const serverEnvironmentIds = server?.environmentIds ?? [];
-  if (desktopEnvironmentIds.length === 0 && serverEnvironmentIds.length === 0) {
-    throw new Error((await getMessages())(msg("Browser profile data is not available to clear.")));
-  }
   await Promise.all([
-    ...desktopEnvironmentIds.flatMap((environmentId) => [
-      bridge!.clearCookies(environmentId, profileId),
-      bridge!.clearCache(environmentId, profileId),
-    ]),
-    ...serverEnvironmentIds.map((environmentId) => server!.clear(environmentId, profileId)),
+    bridge.clearCookies(environmentId, profileId),
+    bridge.clearCache(environmentId, profileId),
   ]);
 }
 
@@ -262,7 +254,7 @@ async function importBrowserCookiesIntoTarget(
         } catch (cause) {
           // Clear the new target's partition on registration failure so imported cookies cannot outlive its
           // profile.
-          await clearBrowserProfileData(bridge, [environmentId], input.target.profileId).catch(
+          await clearLocalProfileData(bridge, environmentId, input.target.profileId).catch(
             () => undefined,
           );
           const reason = isProfileLimitReachedError(cause)
@@ -1206,29 +1198,51 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   } | null>(null);
   const [profilePendingRemoval, setProfilePendingRemoval] = useState<BrowserProfile | null>(null);
   const [profilePendingClear, setProfilePendingClear] = useState<BrowserProfile | null>(null);
-  const [profileRemovalError, setProfileRemovalError] = useState<string | null>(null);
+  const [profileRemovalError, setProfileRemovalError] = useState<{
+    readonly message: string;
+    readonly canRemoveAnyway: boolean;
+  } | null>(null);
   const [profileRemovalInFlight, setProfileRemovalInFlight] = useState(false);
+  const removeAnyway = profileRemovalError?.canRemoveAnyway === true;
   const serverConfigs = useServerConfigs();
   const runClearServerProfile = useAtomCommand(previewEnvironment.clearProfile, {
     reportFailure: false,
   });
-  const serverProfileData: ServerProfileData = {
-    environmentIds: environments
-      .map((environment) => environment.environmentId)
-      .filter(
-        (environmentId) =>
-          serverConfigs.get(environmentId)?.environment.capabilities.serverBrowser === true,
-      ),
-    clear: async (environmentId, profileId) => {
-      const result = await runClearServerProfile({ environmentId, input: { profileId } });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-    },
-  };
+  const workspaceEnvironments = useAtomValue(environmentSummaries.environmentsAtom);
+  const serverBrowserEnvironmentIds = environments
+    .map((environment) => environment.environmentId)
+    .filter(
+      (environmentId) =>
+        serverConfigs.get(environmentId)?.environment.capabilities.serverBrowser === true,
+    );
+  const disconnectedServerEnvironmentIds = browserProfileSkippedServers(
+    "remove",
+    workspaceEnvironments,
+    serverBrowserEnvironmentIds,
+  );
+  const clearProfileCopies = (profileId: string, purpose: "remove" | "clear") =>
+    clearBrowserProfileData({
+      profileId,
+      local: previewBridge && {
+        environmentIds: environments.map((environment) => environment.environmentId),
+        clear: (environmentId, id) => clearLocalProfileData(previewBridge!, environmentId, id),
+      },
+      server: {
+        environmentIds: serverBrowserEnvironmentIds,
+        skip: browserProfileSkippedServers(
+          purpose,
+          workspaceEnvironments,
+          serverBrowserEnvironmentIds,
+        ),
+        clear: (environmentId, id) =>
+          runClearServerProfile({ environmentId, input: { profileId: id } }),
+      },
+    });
   const removalAvailable = browserProfileRemovalAvailable(
     previewBridge !== null,
     environmentsReady,
     environments.length,
-    serverProfileData.environmentIds.length,
+    serverBrowserEnvironmentIds.length,
   );
   const importInFlightRef = useRef(false);
   const [importInFlight, setImportInFlight] = useState(false);
@@ -1265,6 +1279,15 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     });
   };
 
+  const environmentNames = (environmentIds: ReadonlyArray<EnvironmentId>) =>
+    environmentIds
+      .map(
+        (environmentId) =>
+          environments.find((environment) => environment.environmentId === environmentId)?.label ??
+          environmentId,
+      )
+      .join(", ");
+
   const clearProfileData = (id: string, name: string) => {
     if (!settingsHydrated || importInFlightRef.current) return;
     if (!removalAvailable) {
@@ -1275,16 +1298,34 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       });
       return;
     }
-    void clearBrowserProfileData(
-      previewBridge,
-      environments.map((environment) => environment.environmentId),
-      id,
-      serverProfileData,
-    )
-      .then(() => {
+    void clearProfileCopies(id, "clear")
+      .then(({ failed, unreachable, skipped }) => {
+        const skippedLine =
+          skipped.length > 0
+            ? gt`Not connected: ${{ environments: environmentNames(skipped) }}. This profile's data there was not cleared.`
+            : null;
+        if (failed.length === 0 && unreachable.length === 0) {
+          toastManager.add({
+            type: skippedLine === null ? "success" : "warning",
+            title: gt`Cleared ${{ name }}'s cookies and cache`,
+            ...(skippedLine === null ? {} : { description: skippedLine }),
+          });
+          return;
+        }
         toastManager.add({
-          type: "success",
-          title: gt`Cleared ${{ name }}'s cookies and cache`,
+          type: "error",
+          title: gt`Could not clear ${{ name }}'s data`,
+          description: [
+            failed.length > 0
+              ? gt`Its data on ${{ environments: environmentNames(failed) }} could not be deleted.`
+              : null,
+            unreachable.length > 0
+              ? gt`Couldn't reach ${{ environments: environmentNames(unreachable) }}.`
+              : null,
+            skippedLine,
+          ]
+            .filter((line) => line !== null)
+            .join(" "),
         });
       })
       .catch(() => {
@@ -1292,26 +1333,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       });
   };
 
-  const removeProfile = async (id: string) => {
-    if (!settingsHydrated || importInFlightRef.current) return;
-    if (!removalAvailable) {
-      setProfileRemovalError(gt`Connect to an environment before removing this profile.`);
-      return;
-    }
-    setProfileRemovalError(null);
-    setProfileRemovalInFlight(true);
-    try {
-      await clearBrowserProfileData(
-        previewBridge,
-        environmentsReady ? environments.map((environment) => environment.environmentId) : [],
-        id,
-        serverProfileData,
-      );
-    } catch {
-      setProfileRemovalError(gt`Profile data could not be deleted. Try again.`);
-      setProfileRemovalInFlight(false);
-      return;
-    }
+  const forgetProfile = (id: string) => {
     const currentSettings = getClientSettings();
     updateSettings({
       browserProfiles: currentSettings.browserProfiles.filter((profile) => profile.id !== id),
@@ -1320,7 +1342,55 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
         : {}),
     });
     setProfileRemovalInFlight(false);
+    setProfileRemovalError(null);
     setProfilePendingRemoval(null);
+  };
+
+  const removeProfile = async (id: string) => {
+    if (!settingsHydrated || importInFlightRef.current) return;
+    if (!removalAvailable) {
+      setProfileRemovalError({
+        message: gt`Connect to an environment before removing this profile.`,
+        canRemoveAnyway: false,
+      });
+      return;
+    }
+    if (
+      previewBridge === null &&
+      serverBrowserEnvironmentIds.length === disconnectedServerEnvironmentIds.length
+    ) {
+      forgetProfile(id);
+      return;
+    }
+    setProfileRemovalError(null);
+    setProfileRemovalInFlight(true);
+    try {
+      const { failed, unreachable } = await clearProfileCopies(id, "remove");
+      if (failed.length > 0) {
+        setProfileRemovalError({
+          message: gt`Its data on ${{ environments: environmentNames(failed) }} could not be deleted. Try again.`,
+          canRemoveAnyway: false,
+        });
+        setProfileRemovalInFlight(false);
+        return;
+      }
+      if (unreachable.length > 0) {
+        setProfileRemovalError({
+          message: gt`Couldn't reach ${{ environments: environmentNames(unreachable) }}, so its data there was not deleted. Remove anyway to leave that data in place.`,
+          canRemoveAnyway: true,
+        });
+        setProfileRemovalInFlight(false);
+        return;
+      }
+    } catch {
+      setProfileRemovalError({
+        message: gt`Profile data could not be deleted. Try again.`,
+        canRemoveAnyway: false,
+      });
+      setProfileRemovalInFlight(false);
+      return;
+    }
+    forgetProfile(id);
   };
 
   const importableSources = (sources ?? []).filter(
@@ -1527,7 +1597,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                   <MenuItem
                     disabled={!settingsHydrated || !removalAvailable}
                     onClick={() => {
-                      if (serverProfileData.environmentIds.length > 0) {
+                      if (serverBrowserEnvironmentIds.length > 0) {
                         setProfilePendingClear(profile);
                       } else clearProfileData(profile.id, profile.name);
                     }}
@@ -1585,8 +1655,16 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
             </AlertDialogDescription>
             {profileRemovalError ? (
               <p aria-live="polite" className="text-sm text-destructive">
-                {profileRemovalError}
+                {profileRemovalError.message}
               </p>
+            ) : null}
+            {disconnectedServerEnvironmentIds.length > 0 ? (
+              <Alert variant="warning">
+                <TriangleAlertIcon />
+                <AlertDescription>
+                  {gt`Not connected: ${{ environments: environmentNames(disconnectedServerEnvironmentIds) }}. This profile's data there won't be deleted.`}
+                </AlertDescription>
+              </Alert>
             ) : null}
             {!removalAvailable ? (
               <p className="text-sm text-muted-foreground">
@@ -1603,14 +1681,21 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
             </AlertDialogClose>
             <Button
               variant="destructive"
-              disabled={profileRemovalInFlight || !settingsHydrated || !removalAvailable}
+              disabled={
+                profileRemovalInFlight || !settingsHydrated || (!removeAnyway && !removalAvailable)
+              }
               onClick={() => {
-                if (profilePendingRemoval && settingsHydrated && removalAvailable) {
-                  void removeProfile(profilePendingRemoval.id);
-                }
+                if (!profilePendingRemoval || !settingsHydrated || importInFlightRef.current)
+                  return;
+                if (removeAnyway) forgetProfile(profilePendingRemoval.id);
+                else if (removalAvailable) void removeProfile(profilePendingRemoval.id);
               }}
             >
-              {profileRemovalInFlight ? gt`Removing…` : gt`Remove profile`}
+              {profileRemovalInFlight
+                ? gt`Removing…`
+                : removeAnyway || disconnectedServerEnvironmentIds.length > 0
+                  ? gt`Remove anyway`
+                  : gt`Remove profile`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
