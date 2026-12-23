@@ -3,12 +3,11 @@ import {
   CheckpointId,
   CheckpointScopeId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -359,6 +358,13 @@ describe("tool text output formatting", () => {
       expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
     },
   );
+
+  it.each([
+    ['{"a":1}\n\n{"b":2}', '{\n  "a": 1\n}\n\n{\n  "b": 2\n}'],
+    ['{"a":1}\nnot json\n{"b":2}', '{"a":1}\nnot json\n{"b":2}'],
+  ])("formats %j line by line only when every line is JSON", (text, expected) => {
+    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(expected);
+  });
 });
 
 describe("ACP tool call content output", () => {

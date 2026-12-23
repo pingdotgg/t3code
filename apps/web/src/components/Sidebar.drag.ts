@@ -241,7 +241,7 @@ export function createSidebarSortingStrategy(input: {
         active.kind === "thread" &&
         active.group === item.group &&
         active.section === item.section &&
-        target.group !== item.group &&
+        (target.section !== item.section || target.group !== item.group) &&
         !items.some(
           (other) =>
             other.kind === "thread" &&
