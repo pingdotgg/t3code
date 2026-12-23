@@ -1111,12 +1111,23 @@ function providerSession(input: {
 }
 
 /** Codex names an expired sign-in, but a missing one only in text that says to run `codex mcp login`. */
-const codexMcpStartupNeedsSignIn = (payload: {
+const codexMcpStartupFailure = (payload: {
   readonly failureReason?: string | null;
   readonly error?: string | null;
-}) =>
-  payload.failureReason === "reauthenticationRequired" ||
-  (payload.error ?? "").includes("mcp login");
+}) => {
+  const error = payload.error ?? "";
+  if (payload.failureReason === "reauthenticationRequired" || error.includes("mcp login"))
+    return "auth";
+  if (
+    /mcp_upstream_unreachable|error sending request|timed out after|connection closed: initialize response|discover and legacy initialize both failed/i.test(
+      error,
+    )
+  )
+    return "transport";
+  return "failed";
+};
+
+type McpStartupResult = ReturnType<typeof codexMcpStartupFailure> | null;
 
 /** A sign-in Codex started, waiting for its callback page on this machine to be opened. */
 interface CodexMcpSignIn {
@@ -2769,7 +2780,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         // Codex reports MCP startup on thread start, usually before the turn context exists.
-        const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
+        const pendingMcpStartup = new Map<string, Map<string, McpStartupResult>>();
         // By server name: the shared app-server signs a server in for every thread at once.
         const mcpSignIns = new Map<string, CodexMcpSignIn>();
         const turnTokenUsageByThread = new Map<string, CodexTurnTokenUsageState>();
@@ -3273,6 +3284,47 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           yield* emitGoalUpdate(nativeThreadId);
         });
 
+        // A reload affects every loaded thread. Share one recovery window across the
+        // app-server, wait for idle, and never treat the reload acknowledgement as ready.
+        const internetAddress = yield* HostProcess.InternetAddress;
+        const windows = yield* HostProcess.isWindows;
+        const recovering = new Map<
+          string,
+          { threadId: ThreadId; name: string; owner: string | undefined }
+        >();
+        // A slow timeout from the last reload must not start another reload loop.
+        const exhausted = new Set<string>();
+        let recoveryRunning = false;
+        const recoverMcp = Effect.fn("CodexAdapter.recoverMcp")(function* () {
+          let attempts = 0;
+          for (let tick = 1; tick <= 120; tick++) {
+            yield* Effect.sleep("5 seconds");
+            if (!recovering.size) break;
+            if (!windows && (yield* internetAddress) === undefined) continue;
+            if ((yield* Ref.get(activeTurns)).size || mcpSignIns.size) continue;
+            if (!recovering.size) break;
+            yield* client
+              .request("config/mcpServer/reload", undefined)
+              .pipe(Effect.timeoutOption("10 seconds"), Effect.ignore);
+            attempts++;
+            // Give startup notifications time to arrive before the next attempt.
+            yield* Effect.sleep(attempts === 1 ? "15 seconds" : "30 seconds");
+            if (attempts === 2) break;
+          }
+          for (const [key, entry] of recovering) {
+            const { threadId, name, owner } = entry;
+            const current = yield* mcpSessions.read(threadId);
+            if (recovering.get(key) !== entry) continue;
+            recovering.delete(key);
+            if (current?.providerSessionId !== owner) continue;
+            exhausted.add(key);
+            yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, {
+              canDisable: !name.includes("."),
+            });
+          }
+          recoveryRunning = false;
+        });
+
         const reportMcpStartup = Effect.fn("CodexAdapter.reportMcpStartup")(function* (
           nativeThreadId: string,
         ) {
@@ -3282,12 +3334,28 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
           if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
-          for (const [name, needsAuth] of failures) {
-            if (needsAuth === null) {
+          for (const [name, result] of failures) {
+            const key = `${nativeThreadId}\0${name}`;
+            if (result === null) {
+              exhausted.delete(key);
+              recovering.delete(key);
               yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null);
               continue;
             }
-            const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
+            const signIn = result === "auth" || (yield* gatewaySignInRequired(threadId, name));
+            if (!signIn && result === "transport" && !exhausted.has(key)) {
+              recovering.set(key, {
+                threadId,
+                name,
+                owner: (yield* mcpSessions.read(threadId))?.providerSessionId,
+              });
+              if (!recoveryRunning) {
+                recoveryRunning = true;
+                yield* recoverMcp().pipe(Effect.forkIn(scope));
+              }
+              continue;
+            }
+            recovering.delete(key);
             const providerThreadId =
               root?.id ??
               idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
@@ -6343,7 +6411,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             yield* reportStartupPhase();
             if (CODEX_T3_MCP_SERVERS.has(payload.name)) return;
             const pending =
-              pendingMcpStartup.get(payload.threadId) ?? new Map<string, boolean | null>();
+              pendingMcpStartup.get(payload.threadId) ?? new Map<string, McpStartupResult>();
             if (payload.status !== "failed" && payload.status !== "ready") {
               pending.delete(payload.name);
               if (!pending.size) pendingMcpStartup.delete(payload.threadId);
@@ -6351,7 +6419,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             pending.set(
               payload.name,
-              payload.status === "failed" ? codexMcpStartupNeedsSignIn(payload) : null,
+              payload.status === "ready" ? null : codexMcpStartupFailure(payload),
             );
             pendingMcpStartup.set(payload.threadId, pending);
             yield* reportMcpStartup(payload.threadId);

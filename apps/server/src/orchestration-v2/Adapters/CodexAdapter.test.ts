@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
@@ -2409,6 +2410,60 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         callbackUrl: "127.0.0.1:50123/callback/abc?code=c1&state=s1",
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "waits for a route, reloads once for the outage and only clears recovered MCP servers",
+    () =>
+      Effect.gen(function* () {
+        let online = false;
+        const { controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "mcp-offline",
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "config/mcpServer/reload" ? Effect.succeed({}) : fallback(),
+          },
+        }).pipe(
+          Effect.provideService(
+            HostProcess.InternetAddress,
+            Effect.sync(() => (online ? "192.0.2.2" : undefined)),
+          ),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+        );
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const emit = (name: string, status: "failed" | "ready") =>
+          controller.emitNotification("mcpServer/startupStatus/updated", {
+            threadId: nativeThreadId(),
+            name,
+            status,
+            failureReason: null,
+            error: status === "failed" ? "error sending request" : null,
+          });
+        const reloads = () =>
+          controller.requests().filter((r) => r.method === "config/mcpServer/reload").length;
+        yield* emit("one", "failed");
+        yield* emit("two", "failed");
+        yield* TestClock.adjust("6 minutes");
+        assert.equal(reloads(), 0);
+        assert.deepEqual(yield* sessions.startupFailures, []);
+        online = true;
+        yield* TestClock.adjust("6 seconds");
+        assert.equal(reloads(), 1);
+        yield* emit("one", "ready");
+        yield* emit("two", "failed");
+        yield* TestClock.adjust("2 minutes");
+        assert.equal(reloads(), 2);
+        assert.deepEqual(
+          (yield* sessions.startupFailures).map((row) => row.name),
+          ["two"],
+        );
+        yield* emit("two", "failed");
+        yield* TestClock.adjust("1 minute");
+        assert.equal(reloads(), 2);
+        yield* emit("two", "ready");
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(yield* sessions.startupFailures, []);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["before", "during"] as const)(
