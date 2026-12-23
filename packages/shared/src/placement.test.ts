@@ -547,9 +547,17 @@ describe("placementBankedReset", () => {
     resetCredits: UsageLimitSourceAccount["usageLimits"]["resetCredits"],
   ) => {
     const base = account("david", david.model, limits);
-    const sources = hub([{ ...base, usageLimits: { ...base.usageLimits, resetCredits } }]);
-    const input = placementBankedReset(david, [provider], sources, now)?.input;
-    return input && "creditId" in input ? input.creditId : null;
+    const sources = hub([{ ...base, usageLimits: { ...base.usageLimits, resetCredits } }]).map(
+      (source) => ({ ...source, origin: "http://hub" }),
+    );
+    const through = (endpoint: string) => {
+      const instance = { ...provider, auth: { ...provider.auth, endpoint } };
+      const input = placementBankedReset(david, [instance], sources, now)?.input;
+      return input && "creditId" in input ? input.creditId : null;
+    };
+    // A hub the instance does not send to can list the same model for someone else's account.
+    expect(through("http://other")).toBeNull();
+    return through("http://hub");
   };
   const claudeCredits = (...refills: Parameters<typeof option>[0][]) => ({
     availableCount: refills.length,

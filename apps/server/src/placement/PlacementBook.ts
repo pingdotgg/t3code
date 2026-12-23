@@ -76,10 +76,13 @@ export interface PlacementBook {
   /** When a reading last ended a refusal early; the sweep must not record an older one again. */
   readonly limitReleasedAtByAccount: Map<string, number>;
   /**
-   * Accounts a banked reset refilled here, by `placementAccountKey`: when, and the latest reset
-   * the spent windows had. A peer that still reports that reset has not read the refill yet.
+   * Accounts a banked reset refilled here, by `placementAccountKey`: until when a refusal still
+   * counts as from before it, and the cooldown ends a peer that has not read it yet reports.
    */
-  readonly refilledAccounts: Map<string, { readonly at: number; readonly until: number }>;
+  readonly refilledAccounts: Map<
+    string,
+    { readonly at: number; readonly staleEnds: ReadonlyArray<number> }
+  >;
   /** Accounts this server's usage readings show spent, until their reset; replaced every sweep. */
   spentUntilByAccount: Map<string, number>;
   /** Entries whose provider could not route the model on a run here, until they are tried again. */
@@ -314,21 +317,35 @@ function releasePlacementLimit(book: PlacementBook, selection: ModelSelection, a
 }
 
 /**
- * A banked reset was used on the account of `selection`; `selections` are all the entries. Until
- * it is `confirmed`, a refusal there ends only on a later reading that shows room.
+ * A banked reset was used on the account of `selection`; `selections` are all the entries, and
+ * `resets` when the spent windows would have reset. Until it is `confirmed`, a refusal there ends
+ * only on a later reading that shows room.
  */
 export function recordPlacementRefill(
   book: PlacementBook,
   selection: ModelSelection,
   selections: Iterable<ModelSelection>,
-  refill: { readonly at: number; readonly until: number; readonly confirmed: boolean },
+  refill: {
+    readonly at: number;
+    readonly resets: ReadonlyArray<number>;
+    readonly confirmed: boolean;
+  },
 ) {
   const account = placementAccountKey(selection);
-  book.refilledAccounts.set(account, { at: refill.at, until: refill.until });
-  if (!refill.confirmed) return;
-  for (const other of selections) {
-    if (placementAccountKey(other) === account) releasePlacementLimit(book, other, refill.at);
+  if (!refill.confirmed) {
+    book.refilledAccounts.set(account, { at: refill.at, staleEnds: [] });
+    return;
   }
+  const staleEnds = [...refill.resets];
+  for (const other of selections) {
+    if (placementAccountKey(other) !== account) continue;
+    releasePlacementLimit(book, other, refill.at);
+    for (const peer of book.peerCooldownsBySource.values()) {
+      const cooldown = peer.byAccount.get(placementCooldownKey(other));
+      if (cooldown !== undefined) staleEnds.push(cooldown.until);
+    }
+  }
+  book.refilledAccounts.set(account, { at: refill.at, staleEnds });
 }
 
 /** Whether a banked reset refilled the selection's account after a run failed there. */
@@ -380,14 +397,18 @@ function laterCooldown(a: PeerCooldown | undefined, b: PeerCooldown): PeerCooldo
   return b.until === a.until && !b.guessed ? b : a;
 }
 
-function peerLimitedUntil(book: PlacementBook, selection: ModelSelection, now: number) {
+/** Two readings of one window can name its reset a few seconds apart. */
+const SAME_RESET_MS = 60_000;
+
+export function peerLimitedUntil(book: PlacementBook, selection: ModelSelection, now: number) {
   const key = placementCooldownKey(selection);
-  const refilledUntil = book.refilledAccounts.get(placementAccountKey(selection))?.until ?? 0;
+  const staleEnds = book.refilledAccounts.get(placementAccountKey(selection))?.staleEnds ?? [];
   let latest: PeerCooldown | undefined;
   for (const peer of book.peerCooldownsBySource.values()) {
     if (now - peer.receivedAt > PEER_COOLDOWN_STALE_MS) continue;
     const cooldown = peer.byAccount.get(key);
-    if (cooldown === undefined || cooldown.until <= Math.max(now, refilledUntil)) continue;
+    if (cooldown === undefined || cooldown.until <= now) continue;
+    if (staleEnds.some((end) => Math.abs(end - cooldown.until) < SAME_RESET_MS)) continue;
     latest = laterCooldown(latest, cooldown);
   }
   return latest ?? null;

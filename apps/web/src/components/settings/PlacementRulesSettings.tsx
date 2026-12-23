@@ -173,7 +173,7 @@ function MinimumField({
     <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
       {label}
       <NumberField
-        className="w-36 sm:w-28"
+        className="w-36 sm:w-32"
         size="sm"
         min={0}
         max={MAX_PLACEMENT_MINIMUM_PERCENT}
