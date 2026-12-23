@@ -442,6 +442,8 @@ export interface ThreadSubagentOverviewRow {
   readonly depth: number;
   readonly parentThreadId: ThreadId;
   readonly childThreadId: ThreadId | null;
+  /** The linked environment that holds `childThreadId`, or null for the overview's own. */
+  readonly linkedEnvironmentId: EnvironmentId | null;
   readonly subagent: Subagent | null;
   readonly rawSubagent: Subagent | null;
   readonly childShell: OrchestrationV2ThreadShell | null;
@@ -860,8 +862,10 @@ export function deriveThreadSubagentsOverview(input: {
     readonly projected: Subagent | null;
     readonly workflowGroup?: SubagentWorkflowGroup | null;
     readonly launcherId?: NodeId | null;
+    readonly linkedEnvironmentId?: EnvironmentId | null;
   }): OverviewTreeNode => {
-    const { childThreadId, projected } = params;
+    const { childThreadId, projected, linkedEnvironmentId = null } = params;
+    const remoteChild = projected?.remoteChild;
     if (childThreadId !== null) visited.add(childThreadId);
     const childShell = childThreadId === null ? null : (shellsById.get(childThreadId) ?? null);
     const workflowGroup =
@@ -905,16 +909,18 @@ export function deriveThreadSubagentsOverview(input: {
       const node = buildLocalNode(nested, params.depth + 1);
       if (node !== null) childNodes.push(node);
     }
-    if (childThreadId !== null) {
-      for (const nestedShell of childSubagentsByParentId.get(childThreadId) ?? []) {
+    const shellParentId = childThreadId ?? remoteChild?.threadId ?? null;
+    if (shellParentId !== null) {
+      for (const nestedShell of childSubagentsByParentId.get(shellParentId) ?? []) {
         if (!visited.has(nestedShell.id)) {
           childNodes.push(
             buildNode({
               key: `thread:${nestedShell.id}`,
               depth: params.depth + 1,
-              parentThreadId: childThreadId,
+              parentThreadId: shellParentId,
               childThreadId: nestedShell.id,
               projected: null,
+              linkedEnvironmentId: remoteChild?.environmentId ?? linkedEnvironmentId,
             }),
           );
         }
@@ -928,6 +934,7 @@ export function deriveThreadSubagentsOverview(input: {
         depth: params.depth,
         parentThreadId: params.parentThreadId,
         childThreadId,
+        linkedEnvironmentId,
         subagent: reconciled,
         rawSubagent: projected,
         childShell,
@@ -1102,7 +1109,10 @@ export function deriveThreadSubagentsOverview(input: {
     });
   }
   for (const [remoteKey, remoteSubagent] of latestByRemoteKey.entries()) {
-    const active = isOrchestrationV2WorkActive(normalizeSubagentStatus(remoteSubagent.status));
+    const remoteThreadId = remoteSubagent.remoteChild?.threadId;
+    const active =
+      isOrchestrationV2WorkActive(normalizeSubagentStatus(remoteSubagent.status)) ||
+      (remoteThreadId !== undefined && activeSubtreeThreadIds.has(remoteThreadId));
     rootCandidates.push({
       kind: "remote",
       key: `remote:${remoteKey}`,
@@ -1321,6 +1331,10 @@ export function deriveThreadSubagentsOverview(input: {
       if (candidate.kind === "remote") {
         unmaterializedEarlierCount += 1;
         countStatus(normalizeSubagentStatus(candidate.subagent.status));
+        const remoteThreadId = candidate.subagent.remoteChild?.threadId;
+        if (remoteThreadId !== undefined) {
+          countUnmaterializedShellDescendants(remoteThreadId, seenThreads, true);
+        }
       } else {
         countUnmaterializedLocal(candidate.entry, seenEntries, seenThreads);
       }

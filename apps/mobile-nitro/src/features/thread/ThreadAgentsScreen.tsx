@@ -45,6 +45,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  subagentOverviewShells,
   threadFamilies,
 } from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -331,7 +332,7 @@ function StoppableAgentRow(props: {
 }) {
   const { row, tree } = props;
   const stop = useSubagentStop({
-    environmentId: tree.environmentId,
+    environmentId: row.linkedEnvironmentId ?? tree.environmentId,
     subagent: row.rawSubagent ?? row.subagent,
     childThreadId: row.childThreadId,
     childShell: row.childShell,
@@ -352,7 +353,7 @@ function AgentRowBody(props: {
   const theme = useTheme();
   const m = useMessages();
   const { row, tree } = props;
-  const { environmentId, reach } = tree;
+  const environmentId = row.linkedEnvironmentId ?? tree.environmentId;
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -372,7 +373,12 @@ function AgentRowBody(props: {
 
   const target: SubagentThreadTarget | null =
     row.subagent !== null
-      ? subagentThreadTarget(row.subagent, environmentId, reach.ownConnection, reach.isLinked)
+      ? subagentThreadTarget(
+          row.subagent,
+          tree.environmentId,
+          tree.reach.ownConnection,
+          tree.reach.isLinked,
+        )
       : row.childThreadId !== null
         ? { environmentId, threadId: row.childThreadId }
         : null;
@@ -407,12 +413,17 @@ function AgentRowBody(props: {
           <SubagentMetadataSegments
             environmentId={environmentId}
             subagent={displaySubagent}
-            hoisted={{
-              providerLookup: tree.providerLookup,
-              parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
-              childShell: row.childShell,
-              projectsById: tree.projectsById,
-            }}
+            // The hoisted lookups hold only the screen's own environment.
+            {...(row.linkedEnvironmentId === null
+              ? {
+                  hoisted: {
+                    providerLookup: tree.providerLookup,
+                    parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
+                    childShell: row.childShell,
+                    projectsById: tree.projectsById,
+                  },
+                }
+              : {})}
           />
         </>
       }
@@ -460,7 +471,8 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   );
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
-  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
+  useAtomMount(subagentOverviewShells.mountLinkedFamiliesAtom(threadRef));
+  const descendantShells = useAtomValue(subagentOverviewShells.shellsAtom(threadRef));
   const parentShell =
     useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef))?.source ?? null;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));

@@ -27,6 +27,7 @@ import {
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
+  type EnvironmentId,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
@@ -57,13 +58,13 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import {
   readThreadShell,
-  useDescendantSubagentShells,
   useHiddenThreadKeys,
   useProjects,
   useQuietThreadProjection,
   useQuietThreadShell,
   useReopenedRemoteTasks,
   useServerConfigs,
+  useSubagentOverviewShells,
 } from "~/state/entities";
 import {
   useEnvironmentConnected,
@@ -125,11 +126,14 @@ interface PanelCtxValue {
   readonly openPhases: ReadonlyMap<string, ReadonlyMap<number, boolean>>;
   readonly setWorkflowExpanded: (rowKey: string, expanded: boolean) => void;
   readonly setPhaseOpen: (rowKey: string, phaseIndex: number, open: boolean) => void;
-  readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
-  readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
-  readonly openInMain: (threadId: ThreadId) => void;
-  readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
+  readonly openSideThread: (childRef: ScopedThreadRef, intent: SideThreadOpenIntent) => void;
+  readonly openInMain: (childRef: ScopedThreadRef) => void;
+  readonly stopTarget: (
+    stopKey: string,
+    environmentId: EnvironmentId,
+    target: PanelSubagentStopTarget,
+  ) => void;
 }
 
 const PanelCtx = createContext<PanelCtxValue | null>(null);
@@ -353,6 +357,16 @@ function SubagentRowLayout(props: {
   );
 }
 
+function ChildCountBadge(props: { readonly count: number }) {
+  if (props.count === 0) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground">
+      <GitForkIcon aria-hidden className="size-3" />
+      <span className="tabular-nums">{props.count}</span>
+    </span>
+  );
+}
+
 function RemoteSubagentRow(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly subagent: OrchestrationV2Subagent & {
@@ -403,11 +417,14 @@ function RemoteSubagentRow(props: {
         }
         title={title}
         titleBadge={
-          <span className="shrink-0 text-2xs text-muted-foreground">
-            <T>
-              on <Var>{remoteChild.label}</Var>
-            </T>
-          </span>
+          <>
+            <span className="shrink-0 text-2xs text-muted-foreground">
+              <T>
+                on <Var>{remoteChild.label}</Var>
+              </T>
+            </span>
+            <ChildCountBadge count={row.childCount} />
+          </>
         }
         trailing={
           <SubagentRowTrailing
@@ -460,6 +477,8 @@ function SubagentRowItem(props: {
   const workflowExpanded =
     ctx.expandedWorkflows.get(row.key) ?? (workflowGroup !== null && row.subtreeActive);
   const phaseOpen = ctx.openPhases.get(row.key);
+  const environmentId = row.linkedEnvironmentId ?? ctx.threadRef.environmentId;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
   if (subagent?.remoteChild !== undefined) {
     return (
@@ -479,9 +498,13 @@ function SubagentRowItem(props: {
   const providerInstanceId =
     childSelection?.instanceId ?? subagent?.providerInstanceId ?? childShell?.providerInstanceId;
   const provider =
-    providerInstanceId !== undefined
-      ? ctx.providersByInstanceId.get(providerInstanceId)
-      : undefined;
+    providerInstanceId === undefined
+      ? undefined
+      : row.linkedEnvironmentId === null
+        ? ctx.providersByInstanceId.get(providerInstanceId)
+        : ctx.providersByEnvironment
+            .get(row.linkedEnvironmentId)
+            ?.find((entry) => entry.instanceId === providerInstanceId);
   const driver = provider?.driver ?? subagent?.driver;
   const childProject =
     childShell?.projectId !== undefined ? ctx.projectsById.get(childShell.projectId) : undefined;
@@ -525,7 +548,7 @@ function SubagentRowItem(props: {
     childThreadId,
     childThread: childShell,
     active,
-    canOperate: ctx.canOperate,
+    canOperate,
     canOperateWorkflow: ctx.canOperateWorkflow,
   });
   const stopKey =
@@ -533,7 +556,13 @@ function SubagentRowItem(props: {
       ? stopTarget.input.subagentId
       : (childThreadId ?? subagent?.id ?? row.key);
   const openTrigger = (id: ThreadId | null) =>
-    id !== null ? trigger((intent) => ctx.openSideThread(id, intent)) : null;
+    id !== null
+      ? trigger(
+          (intent) => ctx.openSideThread(scopeThreadRef(environmentId, id), intent),
+          // The right panel only shows threads of its own environment.
+          { panel: row.linkedEnvironmentId === null },
+        )
+      : null;
   const openDot = (id: ThreadId | null) =>
     id !== null && ctx.openSurfaceIds.has(`thread:${id}`) ? (
       <span className="size-1.5 shrink-0 rounded-full bg-primary/70" />
@@ -642,7 +671,7 @@ function SubagentRowItem(props: {
         avatar={
           providerInstanceId ? (
             <EnvironmentSubagentAvatar
-              environmentId={ctx.threadRef.environmentId}
+              environmentId={environmentId}
               providerInstanceId={providerInstanceId}
               driver={driver}
               status={status}
@@ -662,12 +691,7 @@ function SubagentRowItem(props: {
         titleBadge={
           <>
             {openDot(childThreadId)}
-            {row.childCount > 0 ? (
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground">
-                <GitForkIcon aria-hidden className="size-3" />
-                <span className="tabular-nums">{row.childCount}</span>
-              </span>
-            ) : null}
+            <ChildCountBadge count={row.childCount} />
           </>
         }
         trailing={
@@ -773,7 +797,7 @@ function SubagentRowItem(props: {
                     )
                   }
                   disabled={ctx.stoppingId !== null}
-                  onClick={() => ctx.stopTarget(stopKey, stopTarget)}
+                  onClick={() => ctx.stopTarget(stopKey, environmentId, stopTarget)}
                 >
                   {ctx.stoppingId === stopKey ? (
                     <Spinner size="xs" />
@@ -785,7 +809,7 @@ function SubagentRowItem(props: {
               {childThreadId !== null ? (
                 <RowActionButton
                   label={gt`Open in main view`}
-                  onClick={() => ctx.openInMain(childThreadId)}
+                  onClick={() => ctx.openInMain(scopeThreadRef(environmentId, childThreadId))}
                 >
                   <ArrowUpRightIcon aria-hidden className="size-3.5" />
                 </RowActionButton>
@@ -859,7 +883,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
   const currentShell = useQuietThreadShell(threadRef);
-  const descendantShells = useDescendantSubagentShells(threadRef);
+  const descendantShells = useSubagentOverviewShells(threadRef);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const hiddenKeys = useHiddenThreadKeys();
   const allProjects = useProjects();
@@ -869,7 +893,6 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
@@ -884,12 +907,20 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
+  const shellEnvironmentIds = new Set([environmentId]);
+  for (const { remoteChild } of projection?.subagents ?? []) {
+    if (remoteChild !== undefined) shellEnvironmentIds.add(remoteChild.environmentId);
+  }
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
     shells: descendantShells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
-    isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+    isThreadHidden: (targetId) =>
+      hiddenKeys.size > 0 &&
+      [...shellEnvironmentIds].some((id) =>
+        hiddenKeys.has(threadKey({ environmentId: id, threadId: targetId })),
+      ),
     childShellsComplete: familyReadState === "settled",
     resolve: m,
   });
@@ -914,20 +945,24 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   for (const provider of providers ?? []) {
     providersByInstanceId.set(provider.instanceId, provider);
   }
-  const openInMain = (targetThreadId: ThreadId) => {
-    if (targetThreadId === threadId) return;
+  const openInMain = (childRef: ScopedThreadRef) => {
+    if (childRef.threadId === threadId) return;
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(environmentId, targetThreadId)),
+      params: buildThreadRouteParams(childRef),
     });
   };
-  const stopTarget = async (stopKey: string, target: PanelSubagentStopTarget) => {
+  const stopTarget = async (
+    stopKey: string,
+    targetEnvironmentId: EnvironmentId,
+    target: PanelSubagentStopTarget,
+  ) => {
     if (stoppingId !== null) return;
     setStoppingId(stopKey);
     const result =
       target.kind === "workflow"
-        ? await stopWorkflowCommand({ environmentId, input: target.input })
-        : await interruptTurn({ environmentId, input: target.input });
+        ? await stopWorkflowCommand({ environmentId: targetEnvironmentId, input: target.input })
+        : await interruptTurn({ environmentId: targetEnvironmentId, input: target.input });
     setStoppingId(null);
     if (result._tag === "Failure") {
       toastManager.add({
@@ -1004,11 +1039,10 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             setOpenPhases((current) =>
               new Map(current).set(rowKey, new Map(current.get(rowKey)).set(phaseIndex, open)),
             ),
-          canOperate,
           canOperateWorkflow,
-          openSideThread: (targetThreadId, intent) => {
+          openSideThread: (childRef, intent) => {
             const target = openSideThread({
-              threadRef: scopeThreadRef(environmentId, targetThreadId),
+              threadRef: childRef,
               panelRef: threadRef,
               intent,
               navigate: (ref) =>
@@ -1017,10 +1051,11 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                   params: buildThreadRouteParams(ref),
                 }),
             });
-            if (target === "panel") focusOpenedPanelThread(threadRef, targetThreadId);
+            if (target === "panel") focusOpenedPanelThread(threadRef, childRef.threadId);
           },
           openInMain,
-          stopTarget: (stopKey, target) => void stopTarget(stopKey, target),
+          stopTarget: (stopKey, targetEnvironmentId, target) =>
+            void stopTarget(stopKey, targetEnvironmentId, target),
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">

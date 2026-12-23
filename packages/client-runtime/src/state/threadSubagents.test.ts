@@ -401,7 +401,7 @@ describe("deriveThreadSubagentsOverview", () => {
         updatedAt: at("2026-06-20T00:00:03.000Z"),
       }) as unknown as OrchestrationV2ThreadShell;
 
-    const overview = deriveThreadSubagentsOverview({
+    const input = {
       currentThreadId: ThreadId.make("thread-1"),
       projection: {
         runs: [finishedRun],
@@ -419,12 +419,28 @@ describe("deriveThreadSubagentsOverview", () => {
         ],
       },
       shells: [grandchild("thread-grandchild-1"), grandchild("thread-grandchild-2")],
-    });
+    };
+    const overview = deriveThreadSubagentsOverview(input);
 
     const remoteRow = overview.rows.find((row) => row.key.startsWith("remote:"));
     expect(remoteRow?.childCount).toBe(2);
     expect(overview.rows.map((row) => row.depth)).toEqual([0, 1, 1]);
     expect(overview.totalCount).toBe(3);
+    expect(overview.rows.map((row) => row.linkedEnvironmentId)).toEqual([
+      null,
+      "environment-b",
+      "environment-b",
+    ]);
+
+    // The counts stay the same while the remote row is collapsed into the earlier ones.
+    const collapsed = deriveThreadSubagentsOverview({
+      ...input,
+      includeEarlier: false,
+      focusedSettledLimit: 0,
+    });
+    expect(collapsed.rows).toEqual([]);
+    expect(collapsed.earlierCount).toBe(3);
+    expect(collapsed.totalCount).toBe(3);
   });
 
   const parentId = ThreadId.make("thread-1");

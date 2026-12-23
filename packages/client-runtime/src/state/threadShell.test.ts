@@ -5,6 +5,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -26,6 +27,7 @@ import { resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
+  createSubagentOverviewShellAtoms,
   quietThreadShellList,
 } from "./threadShell.ts";
 
@@ -1382,6 +1384,59 @@ describe("runningSubagentCount", () => {
 
     disposeQuiet();
     disposeLive();
+    registry.dispose();
+  });
+});
+
+describe("createSubagentOverviewShellAtoms", () => {
+  it("loads a linked task's own subagents when it starts while the overview is open", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const remoteChildId = ThreadId.make("thread-remote-child");
+    const grandchild: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-grandchild"),
+      lineage: {
+        ...v2ThreadShell.lineage,
+        rootThreadId: remoteChildId,
+        parentThreadId: remoteChildId,
+        relationshipToParent: "subagent",
+      },
+    };
+    const remoteSnapshotAtom = snapshotAtom(remoteEnvironmentId);
+    const snapshotOf = (listed: ReadonlyArray<OrchestrationV2ThreadShell>) => ({
+      ...v2ShellSnapshot,
+      threads: listed,
+    });
+    registry.set(snapshotAtom(environmentId), snapshotOf([]));
+    registry.set(remoteSnapshotAtom, snapshotOf([]));
+
+    // Like the real mount, this adds the idle rows that the shell omits.
+    const mountFamilyAtom = Atom.family((key: string) =>
+      Atom.make((get) => {
+        expect(key).toBe(`${remoteEnvironmentId}:${remoteChildId}`);
+        get.registry.set(remoteSnapshotAtom, snapshotOf([grandchild]));
+        return null;
+      }).pipe(Atom.setIdleTTL(0)),
+    );
+    const source = Atom.make<{ readonly subagents: ReadonlyArray<OrchestrationV2Subagent> }>({
+      subagents: [],
+    });
+    const overview = createSubagentOverviewShellAtoms({
+      subagentsSourceAtom: () => source,
+      descendantSubagentsAtom: threads.descendantSubagentsAtom,
+      mountFamilyAtom: (id, threadId) => mountFamilyAtom(`${id}:${threadId}`),
+    });
+    const ref = { environmentId, threadId: v2ThreadShell.id };
+    const ids = () => registry.get(overview.shellsAtom(ref)).map(({ id }) => id);
+    registry.mount(overview.shellsAtom(ref));
+    registry.mount(overview.mountLinkedFamiliesAtom(ref));
+    expect(ids()).toEqual([]);
+
+    const remoteTask = {
+      remoteChild: { environmentId: remoteEnvironmentId, threadId: remoteChildId, label: "There" },
+    } as OrchestrationV2Subagent;
+    registry.set(source, { subagents: [remoteTask, remoteTask] });
+    expect(ids()).toEqual(["thread-grandchild"]);
     registry.dispose();
   });
 });

@@ -49,7 +49,12 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  subagentOverviewShells,
+  threadFamilies,
+} from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import {
@@ -675,6 +680,14 @@ export function useDescendantSubagentShells(
       ? EMPTY_SUBAGENT_SHELLS_ATOM
       : environmentThreadShells.descendantSubagentsAtom(ref),
   );
+}
+
+/** Descendant shells for the Subagents panel, with those under tasks on linked environments. */
+export function useSubagentOverviewShells(
+  ref: ScopedThreadRef,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  useAtomMount(subagentOverviewShells.mountLinkedFamiliesAtom(ref));
+  return useAtomValue(subagentOverviewShells.shellsAtom(ref));
 }
 
 const NO_SUBAGENTS_ATOM = Atom.make(false);
