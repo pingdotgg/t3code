@@ -4718,10 +4718,40 @@ export const make = Effect.gen(function* () {
           .pipe(Effect.map((result) => result.onTarget));
       });
 
+      // Git keeps a branch reserved for a worktree whose folder was deleted by hand. Only that entry
+      // goes: `git worktree prune` also drops worktrees that were moved or are on an unmounted drive.
+      const releaseDeletedWorktree = Effect.fn("releaseDeletedWorktree")(function* () {
+        const { stdout } = yield* gitCore.execute({
+          operation: "GitManager.preparePullRequestThread.reservedWorktree",
+          cwd: input.cwd,
+          args: [
+            "for-each-ref",
+            "--format=%(worktreepath)",
+            `refs/heads/${localPullRequestBranch}`,
+          ],
+          timeoutMs: 5_000,
+        });
+        const reservedPath = stdout.replace(/\n$/, "");
+        if (
+          reservedPath === "" ||
+          (yield* fileSystem.exists(reservedPath).pipe(Effect.orElseSucceed(() => true)))
+        ) {
+          return false;
+        }
+        // Not `removeWorktree`: it prunes every missing worktree when another checkout got here first.
+        yield* gitCore.execute({
+          operation: "GitManager.preparePullRequestThread.releaseWorktree",
+          cwd: input.cwd,
+          args: ["worktree", "remove", "--", reservedPath],
+          timeoutMs: 15_000,
+        });
+        return true;
+      });
+
       const createPullRequestWorktree = Effect.fn("createPullRequestWorktree")(function* (
         onWorktreeClaimed?: (path: string) => Effect.Effect<void>,
       ) {
-        return yield* gitCore.createWorktree(
+        const create = gitCore.createWorktree(
           {
             cwd: input.cwd,
             refName: localPullRequestBranch,
@@ -4735,6 +4765,17 @@ export const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => null),
             ),
           },
+        );
+        return yield* create.pipe(
+          Effect.catchTags({
+            // Git words the refusal differently when the new worktree gets the deleted one's path,
+            // so the entry decides, not the reason. A locked entry stays and the refusal is reported.
+            GitCommandError: (error) =>
+              releaseDeletedWorktree().pipe(
+                Effect.orElseSucceed(() => false),
+                Effect.flatMap((released) => (released ? create : Effect.fail(error))),
+              ),
+          }),
         );
       });
 

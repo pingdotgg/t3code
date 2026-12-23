@@ -103,6 +103,7 @@ import {
   resolveClaudeModelCatalog,
   withClaudeCodeModelRoutes,
 } from "../../provider/ClaudeModelCatalog.ts";
+import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeSkills.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
@@ -478,66 +479,6 @@ const makeMcpSession = (
   ...overrides,
 });
 
-it.effect("keeps MCP command arguments out of Claude’s argv and expanded values off disk", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* fs.makeTempDirectoryScoped();
-    const directory = path.join(cwd, "lists");
-    const args = ["--header", "Authorization: Bearer literal"];
-    yield* fs.writeFileString(
-      path.join(cwd, ".claude.json"),
-      JSON.stringify({
-        mcpServers: {
-          api: { command: "server", args },
-          other: { command: "other", args: ["${TOKEN}"] },
-        },
-      }),
-    );
-    const prepared = yield* prepareClaudeStdio({
-      session: makeMcpSession(ThreadId.make("thread-settings"), {
-        tools: {
-          servers: [],
-          disabledSkills: [],
-          disabledAgentMcpServers: ["disabled"],
-          fingerprint: "test",
-        },
-      }),
-      options: {
-        cwd,
-        env: { HOME: cwd, TOKEN: "expanded" },
-        sessionId: "test-session",
-        model: "test",
-        tools: [],
-        permissionMode: "default",
-        mcpServers: {},
-        settings: { deniedMcpServers: [{ serverName: "disabled" }] },
-      },
-      directory,
-      routes: new StdioRoutes(),
-      eager: [],
-      unit: undefined,
-      spawn: undefined,
-      pid: () => undefined,
-    });
-    assert.isDefined(prepared);
-    yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
-    const file = prepared.settings;
-    if (typeof file !== "string") return assert.fail("Expected a private settings file");
-    assert.notInclude(file, "literal");
-    if ((yield* HostProcess.Platform) !== "win32") {
-      assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
-      assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
-    }
-    assert.equal(
-      yield* fs.readFileString(file),
-      encodeJsonString({
-        deniedMcpServers: [{ serverName: "disabled" }, { serverCommand: ["server", ...args] }],
-      }),
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
 it.effect("keeps the newer MCP catalog across sessions and excludes echoed credentials", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -597,7 +538,6 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         pid: () => undefined,
       });
       assert.isDefined(prepared);
-      assert.isUndefined(prepared.settings);
       yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
       const [route] = routes.values();
       assert.isDefined(route);
@@ -1303,7 +1243,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     ],
     [
       `--settings '{"env":{"ANTHROPIC_API_KEY":"secret-settings-key"},'`,
-      () => new ClaudeAdapter.ClaudeSettingsLaunchArgError({}).message,
+      () => new ClaudeSettingsLaunchArgError({}).message,
     ],
   ] as const)("fails before opening Claude for %s", ([launchArgs, expectedMessage]) =>
     Effect.gen(function* () {
@@ -12115,6 +12055,31 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      { taskType: "local_bash", status: "active" },
+      { taskType: "mcp_task", status: "complete" },
+    ] as const)("leaves /goal $status when a $taskType outlives the turn", ({ taskType, status }) =>
+      Effect.gen(function* () {
+        const condition = "The export has started";
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn(`/goal ${condition}`);
+        yield* h.claude.emitAll([
+          syntheticFrame(`Goal set: ${condition}`),
+          F.taskStarted({
+            taskId: "export-task",
+            toolUseId: "toolu_export",
+            description: "files/export",
+            taskType,
+          }),
+          F.assistantText("The export has started."),
+          F.result({ result: "The export has started." }),
+        ]);
+        yield* h.awaitTerminal(1);
+        const updates = h.harness.eventsOf("provider_thread.updated");
+        assert.equal(updates.at(-1)?.providerThread.goal?.status, status);
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
 
     it.effect("keeps /goal active when Claude's Stop-hook block cap ends the turn", () =>

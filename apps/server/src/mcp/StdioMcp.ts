@@ -169,7 +169,6 @@ type Connect = (push: (message: Message) => void) => ReturnType<typeof connectSt
 export interface StdioServer {
   name: string;
   transport: McpStdioTransport;
-  fromClaude: boolean;
 }
 
 export class StdioRoutes extends Map<string, StdioRoute> {
