@@ -585,7 +585,6 @@ export function AddProviderInstanceDialog({
                               definition={driverOption}
                               value={configDraft}
                               idPrefix="add-provider-acpRegistry-manual"
-                              variant="settings"
                               onChange={setConfigDraft}
                               environmentId={environmentId}
                             />
@@ -753,7 +752,6 @@ export function AddProviderInstanceDialog({
                     definition={driverOption}
                     value={configDraft}
                     idPrefix={`add-provider-${driver}`}
-                    variant="settings"
                     onChange={setConfigDraft}
                     managed={
                       driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }

@@ -107,8 +107,13 @@ import {
   useDestinationThreadShells,
   useProjects,
   useQuietThreadShellSelector,
+  useThreadModelSelection,
 } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { linkedThreadRouteParams } from "../../linkedThreadSurface";
+import { useLinkedThreadOpen } from "../../state/linkedThreadView";
+import { useThreadTitle } from "../../state/threadTitles";
+import { threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
@@ -120,7 +125,11 @@ import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
-import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  clampManagedRuntimeMode,
+  type OrchestrationV2ThreadReference,
+} from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
@@ -1033,7 +1042,23 @@ function ScheduledTaskRow({
             </Badge>
           ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
-            <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
+            <ScheduledTaskThreadLink
+              environmentId={environmentId}
+              reference={{ threadId: task.threadId }}
+            />
+          ) : null}
+          {task.createdFrom && task.createdFrom.threadId !== task.threadId ? (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <T>
+                Scheduled by{" "}
+                <Var>
+                  <ScheduledTaskThreadLink
+                    environmentId={environmentId}
+                    reference={task.createdFrom}
+                  />
+                </Var>
+              </T>
+            </span>
           ) : null}
           {task.lastRunError ? <span className="text-destructive">{task.lastRunError}</span> : null}
         </div>
@@ -1097,28 +1122,33 @@ function ScheduledTaskRow({
 
 const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.title.trim();
-const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.modelSelection.instanceId;
-const selectShellModel = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.modelSelection.model;
 
 function ScheduledTaskThreadLink({
   environmentId,
-  threadId,
+  reference,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly reference: OrchestrationV2ThreadReference;
 }) {
   const gt = useGT();
-  const ref = scopeThreadRef(environmentId, threadId);
-  const title = useQuietThreadShellSelector(ref, selectShellTitle);
-  return (
+  const ref = threadReferenceRef(reference, environmentId);
+  const title = useThreadTitle(ref, environmentId) || reference.title?.trim() || gt`Open thread`;
+  const open = useLinkedThreadOpen(environmentId, ref.environmentId);
+  const linkProps = {
+    className: "max-w-64 truncate underline underline-offset-2 hover:text-foreground",
+    dir: textDirection(title),
+  };
+  return open === "direct" ? (
+    <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} {...linkProps}>
+      {title}
+    </Link>
+  ) : (
     <Link
-      to="/$environmentId/$threadId"
-      params={buildThreadRouteParams(ref)}
-      className="max-w-64 truncate underline underline-offset-2 hover:text-foreground"
+      to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
+      params={linkedThreadRouteParams({ viaEnvironmentId: environmentId, ...ref })}
+      {...linkProps}
     >
-      {title || gt`Open thread`}
+      {title}
     </Link>
   );
 }
@@ -1485,25 +1515,6 @@ function useScheduledTaskThreadTitle(
   );
 }
 
-function useScheduledTaskThreadModelSelection(
-  environmentId: EnvironmentId,
-  threadId: ThreadId | null,
-): { readonly instanceId: ProviderInstanceId; readonly model: string } | null {
-  const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
-  const shellInstanceId = useQuietThreadShellSelector(ref, selectShellModelInstanceId);
-  const shellModel = useQuietThreadShellSelector(ref, selectShellModel);
-  // The shell can omit older settled threads; their family read still carries the row.
-  const family = useEnvironmentQuery(
-    ref !== null && shellInstanceId === null
-      ? threadFamilies.familyAtom(environmentId, ref.threadId)
-      : null,
-  );
-  if (shellInstanceId !== null && shellModel !== null) {
-    return { instanceId: shellInstanceId, model: shellModel };
-  }
-  return family.data?.threads.find((row) => row.id === threadId)?.modelSelection ?? null;
-}
-
 function ScheduledTaskDestination({
   environmentId,
   projectId,
@@ -1758,9 +1769,8 @@ function ScheduledTaskEditorForm({
   const activeInstanceId =
     activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = activeSelection?.model ?? "";
-  const boundModelSelection = useScheduledTaskThreadModelSelection(
-    environmentId,
-    draft.threadId ? (draft.threadId as ThreadId) : null,
+  const boundModelSelection = useThreadModelSelection(
+    draft.threadId ? scopeThreadRef(environmentId, draft.threadId as ThreadId) : null,
   );
   // Bound runs use the thread's current model, so the locked picker shows that one.
   const shownSelection = draft.threadId
