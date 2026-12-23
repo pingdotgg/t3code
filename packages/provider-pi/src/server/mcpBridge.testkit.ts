@@ -65,6 +65,8 @@ export async function loadMcpBridge(
     readonly result?: unknown;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
+    // Optional T3 tools that no guidance names.
+    readonly unnamedTools?: ReadonlyArray<string>;
     // Pi activates direct and model-only tools when they are registered.
     readonly activatesOnRegistration?: boolean;
     readonly allowsTool?: (name: string) => boolean;
@@ -96,6 +98,7 @@ export async function loadMcpBridge(
       annotations: { readOnlyHint: false },
     },
     { name: "preview_snapshot", description: "Inspect the collaborative browser." },
+    ...(options.unnamedTools ?? []).map((name) => ({ name, description: "Fixture tool." })),
   ].map((tool) => ({
     ...tool,
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },

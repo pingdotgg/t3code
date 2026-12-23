@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  T3_LATE_TOOLS_INSTRUCTION,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -108,6 +109,9 @@ export const piMcpConfig = {
   BROWSER_INSTRUCTIONS: T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
   ORCHESTRATION_INSTRUCTIONS: T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
   DELEGATE_ONLY_INSTRUCTIONS: t3CodeOrchestrationSections(false).join("\n\n"),
+  LATE_TOOLS_INSTRUCTION: T3_LATE_TOOLS_INSTRUCTION,
+  GATEWAY_TOOLS_INSTRUCTION:
+    "- A T3 tool that is not in your tool list: load it with `tool_search` first. Never call it before that: the call is lost and your turn ends.",
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SERVICE_TIER_COMMAND: PI_T3_SERVICE_TIER_COMMAND,
   PREPARED_COMPACTION_COMMAND: PI_T3_PREPARED_COMPACTION_COMMAND,

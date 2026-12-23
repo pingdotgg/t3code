@@ -735,6 +735,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
                 text: "MCP tool t3-code/" + name + " returned an error",
               });
             }
+            if (!isAlias) {
+              declareToolsNamedIn(
+                content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+              );
+            }
             return {
               content,
               ...(result === undefined ? {} : { structuredContent: mcpScriptResult(result) }),
@@ -767,6 +772,66 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
 
+  // A completion gateway can silently drop a call to an undeclared tool, so there a T3 tool is
+  // declared before the model reads its name. Finds the tools a text names, in its order;
+  // `preview_*` names every tool with that prefix.
+  const T3_TOOL_NAME =
+    /(?<![A-Za-z0-9_])(?:mcp__t3[-_]code__)?([a-z][a-z0-9_]*?)(_\*|(?![a-z0-9_]))/g;
+  let catalogNames: { catalog: typeof catalog; names: ReadonlySet<string> } | undefined;
+  const toolsNamedIn = (text: string) => {
+    if (catalogNames?.catalog !== catalog) {
+      catalogNames = { catalog, names: new Set(catalog.map((tool) => tool.name)) };
+    }
+    const named = new Set<string>();
+    for (const [, word, wildcard] of text.matchAll(T3_TOOL_NAME)) {
+      if (!wildcard) {
+        if (catalogNames.names.has(word!)) named.add("mcp__t3-code__" + word);
+        continue;
+      }
+      for (const name of catalogNames.names) {
+        if (name.startsWith(word + "_")) named.add("mcp__t3-code__" + name);
+      }
+    }
+    return [...named];
+  };
+  // What the model reads before its first call: T3's guidance and the direct tools'
+  // descriptions, then the descriptions of the tools those name.
+  let guidanceTools: { catalog: typeof catalog; names: ReadonlyArray<string> } | undefined;
+  const toolsNamedInGuidance = () => {
+    if (guidanceTools?.catalog === catalog) return guidanceTools.names;
+    const descriptions = new Map(
+      catalog.map((tool) => ["mcp__t3-code__" + tool.name, tool.description ?? ""]),
+    );
+    const names = new Set(
+      toolsNamedIn(
+        [
+          piMcpConfig.ORCHESTRATION_INSTRUCTIONS,
+          piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS,
+          piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS,
+          piMcpConfig.BROWSER_INSTRUCTIONS,
+          ...[...directTools].map((name) => descriptions.get("mcp__t3-code__" + name) ?? ""),
+        ].join("\n"),
+      ),
+    );
+    for (const name of names) {
+      for (const next of toolsNamedIn(descriptions.get(name) ?? "")) names.add(next);
+    }
+    guidanceTools = { catalog, names: [...names] };
+    return guidanceTools.names;
+  };
+  // Whether a completion gateway's unnamed tools wait for tool_search instead of being declared.
+  let searchLoadsGatewayTools = false;
+  const MAX_TOOLS_DECLARED_PER_RESULT = 8;
+  // A result may list the whole catalog: keep the first names it gives, as tool_search does.
+  const declareToolsNamedIn = (result: string) => {
+    if (!searchLoadsGatewayTools) return;
+    const active = pi.getActiveTools();
+    const named = toolsNamedIn(result)
+      .filter((name) => !active.includes(name))
+      .slice(0, MAX_TOOLS_DECLARED_PER_RESULT);
+    if (named.length > 0) pi.setActiveTools([...active, ...named]);
+  };
+
   const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
@@ -774,16 +839,21 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const exposureChanged = deferOptionalTools !== hasToolSearch;
     deferOptionalTools = hasToolSearch;
     if (exposureChanged) registerTools();
-    // Completion gateways can silently drop calls to undeclared tools named
-    // in history or guidance. Eagerly load T3 schemas, including after tree
-    // restores, while retaining deferred exposure for Pi's allowlist rules.
+    let current = pi.getActiveTools();
+    if (hasToolSearch && !current.includes("tool_search")) {
+      pi.setActiveTools([...current, "tool_search"]);
+      current = pi.getActiveTools();
+    }
+    // Declare the tools the guidance names, including after tree restores. tool_search declares
+    // the rest before the model can call them; without it, declare every T3 tool.
     // Pi still applies --tools/--exclude-tools to this active loadout.
-    const eagerSchemas = ctx?.model?.api === "openai-completions";
-    const required = [
-      ...(hasToolSearch ? ["tool_search"] : []),
-      ...(eagerSchemas ? catalog.map((tool) => "mcp__t3-code__" + tool.name) : []),
-    ];
-    const current = pi.getActiveTools();
+    const isGateway = ctx?.model?.api === "openai-completions";
+    searchLoadsGatewayTools = isGateway && current.includes("tool_search");
+    const required = !isGateway
+      ? []
+      : searchLoadsGatewayTools
+        ? toolsNamedInGuidance()
+        : catalog.map((tool) => "mcp__t3-code__" + tool.name);
     const missing = required.filter((name) => !current.includes(name));
     if (missing.length > 0) pi.setActiveTools([...current, ...missing]);
     // Pi records even hidden active aliases in the transcript. Keep aliases loaded
@@ -797,7 +867,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
           registered.has(ALIAS_PREFIX + tool.name) &&
           followsPublicTool(tool.name, registered, loaded) &&
           (!loaded.includes("mcp__t3-code__" + tool.name) ||
-            (!eagerSchemas && isDeferred(tool.name) && loaded.includes(ALIAS_PREFIX + tool.name))),
+            (!isGateway && isDeferred(tool.name) && loaded.includes(ALIAS_PREFIX + tool.name))),
       )
       .map((tool) => ALIAS_PREFIX + tool.name);
     const kept = loaded.filter((name) => !name.startsWith(ALIAS_PREFIX) || aliases.includes(name));
@@ -822,6 +892,16 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     return renamed ? { message: { ...message, content } } : undefined;
   });
 
+  // A script that looked T3 tools up shows the model their names, as a T3 tool's result can.
+  pi.on("tool_result", (event) => {
+    if (event.toolName !== "codemode" || !searchLoadsGatewayTools) return;
+    declareToolsNamedIn(
+      [event.input.code, ...event.content.map((part) => (part.type === "text" ? part.text : ""))]
+        .filter((text) => typeof text === "string")
+        .join("\n"),
+    );
+  });
+
   // Tree navigation restores its saved loadout after session_start.
   pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
@@ -837,14 +917,34 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
+  // The project's instructions and skill list rarely change between turns.
+  let systemPromptTools: { prompt: string; names: ReadonlyArray<string> } | undefined;
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
+    if (searchLoadsGatewayTools) {
+      // The user, a scheduled task or the project's instructions may name any tool.
+      if (systemPromptTools?.prompt !== event.systemPrompt) {
+        systemPromptTools = { prompt: event.systemPrompt, names: toolsNamedIn(event.systemPrompt) };
+      }
+      const active = pi.getActiveTools();
+      const named = [
+        ...systemPromptTools.names,
+        ...("prompt" in event ? toolsNamedIn(event.prompt) : []),
+      ].filter((name) => !active.includes(name));
+      if (named.length > 0) pi.setActiveTools([...active, ...named]);
+    }
     const orchestration = pi.getActiveTools().includes("subagent")
       ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS
       : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;
     const instructions =
-      orchestration +
+      // "Try the name once" loses the call, and the turn, on a gateway that drops undeclared calls.
+      (searchLoadsGatewayTools
+        ? orchestration.replace(
+            piMcpConfig.LATE_TOOLS_INSTRUCTION,
+            piMcpConfig.GATEWAY_TOOLS_INSTRUCTION,
+          )
+        : orchestration) +
       "\n\n" +
       piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS +
       (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1" ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS : "");

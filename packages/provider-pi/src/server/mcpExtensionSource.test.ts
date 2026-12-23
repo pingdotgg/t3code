@@ -5,7 +5,10 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
-import { t3CodeOrchestrationSections } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_LATE_TOOLS_INSTRUCTION,
+  t3CodeOrchestrationSections,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -325,6 +328,72 @@ describe("Pi MCP tool exposure", () => {
       "deferred",
     );
     assert.include(bridge.getActiveTools(), "mcp__t3-code__preview_snapshot");
+  });
+
+  it("declares on completion gateways only the T3 tools the model has read the name of", async () => {
+    const unnamedTools = Array.from({ length: 9 }, (_, index) => `fixture_tool_${index + 1}`);
+    const publicName = (name: string) => "mcp__t3-code__" + name;
+    const listing = unnamedTools.map(publicName).join("\n");
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+      unnamedTools,
+      result: { content: [{ type: "text", text: listing }] },
+    });
+    const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    const undeclared = () =>
+      unnamedTools.filter((name) => !bridge.declaredTools().includes(publicName(name)));
+    const start = (prompt: string, ctx = gatewayContext) =>
+      bridge.handlers.get("before_agent_start")!({ systemPrompt: "", prompt } as never, ctx);
+
+    await bridge.handlers.get("model_select")!({ systemPrompt: "" }, gatewayContext);
+    // The guidance names `preview_*`, and no fixture tool.
+    assert.include(bridge.declaredTools(), "mcp__t3-code__preview_snapshot");
+    assert.deepEqual(undeclared(), unnamedTools);
+
+    // "Try the name once" loses the call on a gateway that drops undeclared calls.
+    const gatewayPrompt = (await start("hello"))!.systemPrompt;
+    assert.notInclude(gatewayPrompt, T3_LATE_TOOLS_INSTRUCTION);
+    assert.include(gatewayPrompt, "`tool_search` first");
+    assert.deepEqual(undeclared(), unnamedTools);
+
+    // A result that lists the catalog declares the first names it gives, not none of them.
+    const codemodeResult = bridge.handlers.get("tool_result") as unknown as (event: {
+      toolName: string;
+      input: { code: string };
+      content: ReadonlyArray<{ type: string; text: string }>;
+    }) => void;
+    codemodeResult({
+      toolName: "codemode",
+      input: { code: "return ALL_TOOLS.map((tool) => tool.name)" },
+      content: [{ type: "text", text: [...unnamedTools].reverse().map(publicName).join("\n") }],
+    });
+    assert.deepEqual(undeclared(), ["fixture_tool_1"]);
+    await bridge.tools
+      .find((tool) => tool.name === "mcp__t3-code__preview_snapshot")!
+      .execute("call-1", {});
+    assert.deepEqual(undeclared(), []);
+
+    bridge.restoreActiveTools(["read", "tool_search"]);
+    await start("Finish with fixture_tool_9.");
+    assert.deepEqual(undeclared(), unnamedTools.slice(0, 8));
+
+    // Other transports answer an undeclared call with an error the model can act on.
+    bridge.restoreActiveTools(["read", "tool_search"]);
+    const discoveryPrompt = (await start("Finish with fixture_tool_9.", discoveryContext as never))!
+      .systemPrompt;
+    assert.include(discoveryPrompt, T3_LATE_TOOLS_INSTRUCTION);
+    assert.deepEqual(undeclared(), unnamedTools);
+
+    // Nothing can load an unnamed tool once the search is gone, so the gateway gets them all.
+    const withoutSearch = await loadMcpBridge({
+      modern: true,
+      activatesOnRegistration: true,
+      unnamedTools,
+    });
+    await withoutSearch.handlers.get("model_select")!({ systemPrompt: "" }, gatewayContext);
+    assert.includeMembers(withoutSearch.declaredTools(), unnamedTools.map(publicName));
   });
 
   it("keeps Pi's canonical MCP tool names callable by the model without declaring them twice", async () => {
