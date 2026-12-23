@@ -44,6 +44,9 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
 
+// Carry an explicit preview_open reveal through navigation only on the in-process host.
+export const explicitReveal = Symbol("explicitReveal");
+
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
   readonly operation: PreviewAutomationOperation;
