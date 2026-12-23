@@ -14637,7 +14637,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
         )?.id === queuedRun.id;
-      if (!stops && alreadyFirst) {
+      if (!stops && alreadyFirst && queuedRun.queueHeld !== true) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -14653,7 +14653,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: queuedRootNode.id,
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: { ...queuedRun, queuePosition: 1 },
+        payload: { ...queuedRun, queuePosition: 1, queueHeld: false },
       });
       return yield* stopRunForQueuedCommand({
         command,
@@ -20237,17 +20237,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active");
     if (startsOrQueuesMessage) yield* ensureLaunchWorktree(command);
-    // The restart worker needs the same lock. Let it restore the hold before a send
-    // or a recovered delegated completion can supersede the cancelled run.
+    // The restart worker needs the same lock. Let it restore the hold before a message, an
+    // answered card or a wake can start a run that supersedes the cancelled one.
     if (
       command.type === "queued-run.start" ||
       command.type === "queue.resume" ||
+      command.type === "runtime-request.respond" ||
+      ("wake" in command && command.wake !== undefined) ||
       (startsOrQueuesMessage &&
         command.steerFollowUpOfRunId === undefined &&
-        command.restartContinuationOfRunId === undefined &&
-        (command.delegatedCompletion !== undefined ||
-          (command.createdBy === "user" &&
-            (command.creationSource === "web" || command.creationSource === "mobile"))))
+        command.restartContinuationOfRunId === undefined)
     ) {
       const { runs } = yield* projectionStore
         .getThreadRecords(command.threadId, ["runs"], {
