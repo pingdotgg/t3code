@@ -40,6 +40,7 @@ import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
 import {
   antigravityModelOptions,
+  antigravityModelSupportsAudioInput,
   antigravityServesT3Code,
   antigravitySessionMode,
   antigravityThinkingConfig,
@@ -456,6 +457,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     attachment: NonNullable<ProviderSendTurnInput["attachments"]>[number],
   ) => string | null;
   readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
+  readonly model?: string | undefined;
 }): Effect.fn.Return<
   ReadonlyArray<EffectAcpSchema.ContentBlock>,
   EffectAcpErrors.AcpError,
@@ -466,6 +468,8 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   const blocks: Array<EffectAcpSchema.ContentBlock> = [];
   const text = input.input?.trim();
   if (text) blocks.push({ type: "text", text });
+  const supportsAudio =
+    input.promptCapabilities?.audio === true && antigravityModelSupportsAudioInput(input.model);
   let totalBytes = 0;
   let inlineMediaBytes = 0;
 
@@ -489,7 +493,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       (attachment.type === "file" &&
         (isPastedText ||
           (audio
-            ? input.promptCapabilities?.audio !== true
+            ? !supportsAudio
             : !(pdf || textFile) || input.promptCapabilities?.embeddedContext !== true)));
     const attachmentPath = input.resolveAttachmentPath(attachment);
     if (!attachmentPath) {

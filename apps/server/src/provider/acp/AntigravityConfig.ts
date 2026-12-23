@@ -60,6 +60,12 @@ export function antigravityThinkingConfig(
   return option?.type === "select" ? option : undefined;
 }
 
+// ACP advertises promptCapabilities.audio for the harness, but agy only accepts audio on Gemini models.
+export function antigravityModelSupportsAudioInput(model: string | null | undefined): boolean {
+  const normalized = model?.trim().toLowerCase();
+  return normalized !== undefined && normalized.startsWith("gemini-");
+}
+
 /**
  * The listed model a runtime 1.3 ID belongs to: 1.4 lists `gemini-3.8-flash` where 1.3 listed
  * `gemini-3.8-flash-high`. The agent still accepts a saved old ID, so pass it through; the

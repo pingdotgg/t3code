@@ -1,4 +1,5 @@
 import {
+  ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
@@ -10,6 +11,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { antigravityModelSupportsAudioInput } from "./acp/AntigravityConfig.ts";
+
+const ANTIGRAVITY_DRIVER = ProviderDriverKind.make("antigravity");
 
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
@@ -77,8 +81,18 @@ export const hydrateCachedProvider = (input: {
     return input.fallbackProvider;
   }
 
+  const cachedModels =
+    input.cachedProvider.driver === ANTIGRAVITY_DRIVER
+      ? input.cachedProvider.models.map((model) => {
+          if (model.supportsAudioInput !== true || antigravityModelSupportsAudioInput(model.slug)) {
+            return model;
+          }
+          const { supportsAudioInput: _unsupported, ...rest } = model;
+          return rest;
+        })
+      : input.cachedProvider.models;
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
-  const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
+  const models = mergeProviderModels(input.fallbackProvider.models, cachedModels);
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
     models: input.fallbackProvider.auth.subscriptionSharing
