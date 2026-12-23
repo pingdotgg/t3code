@@ -535,22 +535,30 @@ function collectDefinedRefLabels(scan: string): ReadonlySet<string> {
   const labels = new Set<string>();
   let skipUntil = 0;
   let afterRefDef = false;
-  visitMarkdownLines(scan, (line, start, code, boundary) => {
+  let inComment = false;
+  visitMarkdownLines(scan, (line, start, code, boundary, _containerLine, blockComment) => {
+    if (code || boundary !== undefined) inComment = false;
     if (code) {
       afterRefDef = false;
-      return;
+      return false;
     }
-    if (skipUntil >= start + line.length) return;
+    if (inComment || blockComment) {
+      afterRefDef = false;
+      inComment = line.indexOf("-->", inComment ? 0 : line.indexOf("<!--") + 2) < 0;
+      return inComment;
+    }
+    if (skipUntil >= start + line.length) return false;
     if (skipUntil <= start && (boundary === "start" || afterRefDef)) {
       const def = refLinkDefinitionAt(scan, start, line);
       if (def !== null) {
         labels.add(normalizeRefLabel(def.label));
         skipUntil = def.end;
         afterRefDef = true;
-        return;
+        return false;
       }
     }
     afterRefDef = false;
+    return false;
   });
   return labels;
 }

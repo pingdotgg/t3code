@@ -141,6 +141,9 @@ describe("markdownWithHtmlScriptNumbers", () => {
       "- <!--\n-->\n\n    10<sup>6</sup>",
     );
     expect(markdownWithHtmlScriptNumbers("> <!--\n10<sup>6</sup>")).toBe("> <!--\n10⁶");
+    expect(
+      markdownWithHtmlScriptNumbers("[10<sup>6</sup>]\n\n<!--\n\n[10<sup>6</sup>]: /hidden\n-->"),
+    ).toBe("[10⁶]\n\n<!--\n\n[10<sup>6</sup>]: /hidden\n-->");
     expect(markdownWithHtmlScriptNumbers("- text <!--\n10<sup>6</sup> -->")).toBe(
       "- text <!--\n10<sup>6</sup> -->",
     );
