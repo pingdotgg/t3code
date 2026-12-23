@@ -276,9 +276,9 @@ describe("CommandPalette open intents", () => {
     expect(entities.preloadThreadPullRequestsPanel).toHaveBeenCalled();
   });
 
-  it("moves the highlight without filtering the results again", async () => {
-    setup({ threads: makeSearchableThreads(12) });
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  it("moves the highlight without filtering again, and Enter opens the row it reached", async () => {
+    setup({ threads: makeSearchableThreads(20) });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     // Typing would leave a debounced message search to land among the moves.
     openCommandPalette({ query: "alpha" });
@@ -289,21 +289,6 @@ describe("CommandPalette open intents", () => {
 
     const filterPasses = vi.mocked(filterCommandPaletteGroups);
     filterPasses.mockClear();
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}");
-    await expect.element(rows.nth(2)).toHaveAttribute("data-active");
-    await rows.nth(4).hover();
-    await expect.element(rows.nth(4)).toHaveAttribute("data-active");
-
-    expect(filterPasses.mock.calls.length, "redundant palette filter passes").toBe(0);
-  });
-
-  it("opens the row the keyboard reached after hover and scrolling", async () => {
-    setup({ threads: makeSearchableThreads(20) });
-    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({});
-    await userEvent.fill(page.getByRole("combobox"), "alpha");
-    const rows = page.getByRole("option", { name: /alpha/ });
     await rows.nth(2).hover();
     await expect.element(rows.nth(2)).toHaveAttribute("data-active");
     await userEvent.keyboard("{ArrowDown>15/}");
@@ -312,8 +297,9 @@ describe("CommandPalette open intents", () => {
     await expect.element(active).toHaveAttribute("data-active");
     await expect.element(active).toBeInViewport();
     expect(document.querySelectorAll('[role="option"][data-active]')).toHaveLength(1);
-    await userEvent.keyboard("{Enter}");
+    expect(filterPasses.mock.calls.length, "redundant palette filter passes").toBe(0);
 
+    await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-17"));
   });
 });
