@@ -4181,6 +4181,8 @@
   "d413fdd7f41e0e04": [["provider"], " não está instalado em ", ["environments"], ". Você pode instalá-lo lá ao entrar."],
   "3be8ce79df0ae6b8": [["provider"], " não está instalado em ", ["environments"], ". Você pode adicioná-lo agora, e ele funcionará lá quando estiver."],
   "aa30d8b44a042e51": ["O T3 Code verifica se ", ["provider"], " está instalado quando você o adiciona."],
+  "1fb72ef67210fc7b": "Informe um nome para esta conta.",
+  "d9fa5c9ce5143da4": ["O T3 Code usa o nome ", ["name"], " para o próprio provedor. Escolha outro para esta conta."],
   "d6e51caf0bf1df54": "Salvo",
   "964bf1f1730cb384": [["provider"], " não está instalado"],
   "32fc030f2962f0cf": "Conecte-se a este servidor para verificar as versões.",

@@ -3123,6 +3123,8 @@
   "d413fdd7f41e0e04": [["provider"], " não está instalado em ", ["environments"], ". Você pode instalá-lo lá ao entrar."],
   "3be8ce79df0ae6b8": [["provider"], " não está instalado em ", ["environments"], ". Você pode adicioná-lo agora, e ele funcionará lá quando estiver."],
   "aa30d8b44a042e51": ["O T3 Code verifica se ", ["provider"], " está instalado quando você o adiciona."],
+  "1fb72ef67210fc7b": "Informe um nome para esta conta.",
+  "d9fa5c9ce5143da4": ["O T3 Code usa o nome ", ["name"], " para o próprio provedor. Escolha outro para esta conta."],
   "964bf1f1730cb384": [["provider"], " não está instalado"],
   "a4656c0da1840e7b": ["Usar ", ["names"], " requer ", ["providerName"], " ", ["version"], " ou mais recente, mas o cask claude-code do Homebrew só tem ", ["latestVersion"], ". Mude para o cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [

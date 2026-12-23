@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
@@ -9,7 +10,6 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
-import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import { type M, mSource, msg, type Msg } from "gt-i18n";
 
@@ -25,6 +25,7 @@ import { providerClients } from "./providerClients.ts";
 import {
   applyProviderDraft,
   EMPTY_PROVIDER_DRAFT,
+  hasProviderDraft,
   providerDraftProblems,
   type ProviderInstanceDraft,
   type ProviderTextId,
@@ -36,15 +37,26 @@ import {
   describeProviderInstance,
   managedInstanceLocks,
   managedProviderEnableDenial,
+  type ProviderInstanceDescription,
 } from "./providerInstanceSettings.ts";
-import { providerSecretSettings } from "./providerSecretForms.ts";
+import {
+  providerSecretDraft,
+  type ProviderSecretSetting,
+  providerSecretSettings,
+  settleProviderSecret,
+} from "./providerSecretForms.ts";
 import { getProviderSummary } from "./providerStatus.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
-import { settingSecretSources } from "./secretRequest.ts";
+import {
+  isBlankSecretDraft,
+  type SecretSettingDraft,
+  settingSecretSources,
+} from "./secretRequest.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 import {
   isProviderCheckPending,
   normalizeProviderAccentColor,
+  resolveProviderInstanceDisplayName,
 } from "./state/providerInstanceDisplay.ts";
 
 const ACP_REGISTRY_DRIVER = "acpRegistry";
@@ -288,7 +300,7 @@ function newProviderTargets(
   choice: NewProviderChoice,
 ) {
   const { attempt } = choice;
-  return environmentFormTargets({
+  const targets = environmentFormTargets({
     environments,
     choice,
     landed: (attempt?.outcome.failed ?? []).flatMap(({ environment: { environmentId } }) => {
@@ -303,6 +315,17 @@ function newProviderTargets(
     lock: (environment) => newProviderLock(environment, option),
     lists: () => true,
   });
+  const { listed } = targets;
+  return {
+    ...targets,
+    // The ones that can take it come first.
+    listed: [
+      ...listed.filter(({ blocked }) => blocked === null),
+      ...listed.filter(({ blocked }) => blocked !== null),
+    ],
+    /** Something is chosen, but nothing can be sent there now. */
+    stuck: targets.chosen.length === 0 && targets.waiting.length > 0,
+  };
 }
 
 /** Adds the instance to each environment with a write of its own. */
@@ -444,6 +467,10 @@ interface NewProviderEntry {
   readonly draft: NewProviderDraft;
   /** The provider's own text settings as typed, valid or not. */
   readonly texts: ProviderInstanceDraft;
+  /** Whether the user typed a name. Until then it follows what the environments have. */
+  readonly named: boolean;
+  /** Secrets as typed, by setting. */
+  readonly secrets: Readonly<Record<string, SecretSettingDraft>>;
 }
 
 /** Starts on the only environment there is. With several the user picks: an account is a choice. */
@@ -474,6 +501,8 @@ export function chooseNewProvider(
       [key]: form.drafts[key] ?? {
         draft: newProviderDraft(option, uuid, resolve),
         texts: EMPTY_PROVIDER_DRAFT,
+        named: false,
+        secrets: {},
       },
     },
     choice: environmentFormChoice([...form.choice.picked]),
@@ -481,16 +510,11 @@ export function chooseNewProvider(
   };
 }
 
-const withoutReferences = ({ draft, texts }: NewProviderEntry): NewProviderEntry => ({
-  draft: {
-    ...draft,
-    config:
-      draft.config &&
-      Object.fromEntries(
-        Object.entries(draft.config).filter(([, value]) => !isSecretReference(value)),
-      ),
-  },
-  texts,
+const withoutReferences = (entry: NewProviderEntry): NewProviderEntry => ({
+  ...entry,
+  secrets: Object.fromEntries(
+    Object.entries(entry.secrets).filter(([, { sourceId }]) => sourceId === null),
+  ),
 });
 
 /** Picks an environment or lets it go. A secret reference names one environment's own, so it goes. */
@@ -519,7 +543,11 @@ function updateEntry(
 export const updateNewProvider = (
   form: NewProviderForm,
   patch: Partial<Omit<NewProviderDraft, "driver">>,
-): NewProviderForm => updateEntry(form, ({ draft }) => ({ draft: { ...draft, ...patch } }));
+): NewProviderForm =>
+  updateEntry(form, ({ draft, named }) => ({
+    draft: { ...draft, ...patch },
+    named: named || patch.label !== undefined,
+  }));
 
 export const updateNewProviderText = (
   form: NewProviderForm,
@@ -536,31 +564,109 @@ export const applyNewProviderInstance = (
 ): NewProviderForm =>
   updateNewProvider(form, { config: config as Record<string, unknown> | undefined });
 
+/** Keeps a secret as typed, valid or not, so leaving its page loses nothing. */
+export const updateNewProviderSecret = (
+  form: NewProviderForm,
+  id: string,
+  secret: SecretSettingDraft,
+): NewProviderForm =>
+  updateEntry(form, ({ secrets }) => ({ secrets: { ...secrets, [id]: secret } }));
+
+/** Where a secret can come from. A reference names one environment's own, so several take none. */
+function newProviderSources(
+  picked: ReadonlyArray<ProvidersEnvironment>,
+  setting: ProviderSecretSetting,
+  resolve: M,
+) {
+  const config = picked.length === 1 ? picked[0]!.config : null;
+  return setting.acceptsReference && config !== null
+    ? settingSecretSources(config, setting.saved, resolve)
+    : [];
+}
+
+/** Whether closing the form would lose something: a chosen environment or anything entered. */
+export const hasNewProviderInput = (
+  form: NewProviderForm,
+  environments: ReadonlyArray<ProvidersEnvironment>,
+): boolean =>
+  (environments.length > 1 && form.choice.picked.size > 0) ||
+  Object.values(form.drafts).some(
+    ({ draft, texts, named, secrets }) =>
+      named ||
+      draft.accentColor !== "" ||
+      draft.instanceIdOverride !== null ||
+      draft.config !== undefined ||
+      hasProviderDraft(texts) ||
+      Object.values(secrets).some((secret) => !isBlankSecretDraft(secret)),
+  );
+
+export type NewProviderProblem = "name" | "id" | ProviderTextId;
+
 /**
- * One of the new provider's secrets, for its own page, with where its value can come from. A
- * reference names a secret of one environment, so several take only a typed value.
+ * The provider's own name is ignored for another account, which then goes by its ID. So the form
+ * asks for one that the lists show as it is.
  */
+function newProviderNameProblem(
+  { driver, label, chatGptId }: Pick<NewProviderDraft, "driver" | "label" | "chatGptId">,
+  instanceId: ProviderInstanceId,
+  resolve: M,
+): string | null {
+  const name = label.trim();
+  if (instanceId === defaultInstanceIdForDriver(driver)) return null;
+  if (name === "") return resolve(msg("Enter a name for this account."));
+  // A ChatGPT account's name is added to "ChatGPT", so any will do.
+  if (chatGptId !== undefined) return null;
+  return resolveProviderInstanceDisplayName({ instanceId, driver, displayName: name }) === name
+    ? null
+    : resolve(
+        msg`T3 Code uses the name ${{ name }} for the provider itself. Choose another one for this account.`,
+      );
+}
+
+/** Puts the typed secrets into the draft, and tells which ones can't be saved as they are. */
+function applySecrets(
+  draft: NewProviderDraft,
+  secrets: NewProviderEntry["secrets"],
+  describe: (draft: NewProviderDraft) => ProviderInstanceDescription | undefined,
+  picked: ReadonlyArray<ProvidersEnvironment>,
+  resolve: M,
+) {
+  let { config } = draft;
+  const secretProblems: ProviderTextId[] = [];
+  for (const [id, typed] of Object.entries(secrets)) {
+    const description = describe({ ...draft, config });
+    const setting = description && providerSecretSettings(description).find((s) => s.id === id);
+    if (setting === undefined) continue;
+    const settled = settleProviderSecret(
+      setting,
+      typed,
+      newProviderSources(picked, setting, resolve),
+      resolve,
+    );
+    if ("problem" in settled) secretProblems.push(id as ProviderTextId);
+    else if (settled.next !== null) {
+      config = settled.next.config as NewProviderDraft["config"];
+    }
+  }
+  return { withSecrets: { ...draft, config }, secretProblems };
+}
+
+/** One of the new provider's secrets, for its own page: as typed, and what is wrong with it. */
 export function newProviderSecret(
-  { description, picked, targets }: NewProviderView,
+  { secretForms, secrets, picked, targets }: NewProviderView,
   id: string,
   resolve: M = mSource,
 ) {
   const setting =
-    description === undefined || targets.fixed
+    secretForms === undefined || targets.fixed
       ? undefined
-      : providerSecretSettings(description).find((entry) => entry.id === id);
+      : providerSecretSettings(secretForms).find((entry) => entry.id === id);
   if (setting === undefined) return null;
-  const config = picked.length === 1 ? picked[0]!.config : null;
-  return {
-    setting,
-    sources:
-      setting.acceptsReference && config !== null
-        ? settingSecretSources(config, setting.saved, resolve)
-        : [],
-  };
+  const draft = secrets[id] ?? providerSecretDraft(setting);
+  const sources = newProviderSources(picked, setting, resolve);
+  const settled = settleProviderSecret(setting, draft, sources, resolve);
+  return { setting, draft, sources, problem: "problem" in settled ? settled.problem : undefined };
 }
-
-export type NewProviderProblem = "name" | "id" | ProviderTextId;
 
 /** What the form's pages show, from the environments as they are now. */
 export function newProviderView(
@@ -571,25 +677,42 @@ export function newProviderView(
   const { option } = form;
   const entry = option === null ? undefined : form.drafts[option.key];
   if (option === null || entry === undefined) return null;
-  const { draft, texts } = entry;
-  const chatGpt = draft.chatGptId !== undefined;
+  const { texts, secrets } = entry;
+  const { driver } = entry.draft;
+  const chatGpt = entry.draft.chatGptId !== undefined;
   const targets = newProviderTargets(environments, option, form.choice);
   const { attempt } = form.choice;
   const picked = targets.listed.flatMap((item) => (item.picked ? [item.environment] : []));
   const ready = picked.filter(isReady);
-  // An environment that is away doesn't take the details with it.
-  const description = describeNewProvider(
-    ready.length > 0 ? ready : environments.filter(isReady),
-    draft,
-    resolve,
-  );
   // Once an environment has it, or may, the others get the very same one.
   const sentBefore = targets.fixed && attempt !== null ? attempt.draft : null;
   const taken = takenProviderInstanceIds(...ready.map(({ config }) => config.settings));
+  // Only the provider's first account goes by the provider's own name.
+  const suggestedName =
+    !chatGpt && taken.has(defaultInstanceIdForDriver(driver)) ? "" : entry.draft.label;
+  const draft: NewProviderDraft = {
+    ...entry.draft,
+    label:
+      sentBefore !== null && !chatGpt
+        ? (sentBefore.instance.displayName ?? "")
+        : entry.named
+          ? entry.draft.label
+          : suggestedName,
+  };
+  const describe = (edited: NewProviderDraft) =>
+    // An environment that is away doesn't take the details with it.
+    describeNewProvider(ready.length > 0 ? ready : environments.filter(isReady), edited, resolve);
+  const secretForms = describe(draft);
+  const { withSecrets, secretProblems } = applySecrets(draft, secrets, describe, picked, resolve);
+  const description = describe(withSecrets);
   const instanceId =
     sentBefore?.instanceId ?? draft.chatGptId ?? newProviderInstanceId(draft, taken);
   const idProblem =
     sentBefore === null ? newProviderInstanceIdProblem(instanceId, taken, resolve) : null;
+  const nameProblem =
+    sentBefore === null && idProblem === null
+      ? newProviderNameProblem(draft, ProviderInstanceId.make(instanceId), resolve)
+      : null;
   const badColor =
     draft.accentColor.trim() !== "" &&
     normalizeProviderAccentColor(draft.accentColor) === undefined;
@@ -597,10 +720,11 @@ export function newProviderView(
     sentBefore !== null || description === undefined
       ? []
       : [
-          ...(chatGpt && draft.label.trim() === "" ? (["name"] as const) : []),
+          ...(nameProblem === null ? [] : (["name"] as const)),
           ...(badColor ? (["accentColor"] as const) : []),
           ...(idProblem === null ? [] : (["id"] as const)),
           ...providerDraftProblems(texts, description),
+          ...secretProblems,
         ];
   const sent: SentProvider | null =
     sentBefore ??
@@ -617,7 +741,13 @@ export function newProviderView(
     /** Takes a name and nothing else. */
     chatGpt,
     draft,
+    /** Changes when the name does without being typed. */
+    suggestedName,
+    nameProblem,
     texts,
+    secrets,
+    /** The settings before any secret was typed, which the secrets' own pages start from. */
+    secretForms,
     targets,
     /** Whether the user picks environments at all. */
     several: environments.length > 1,

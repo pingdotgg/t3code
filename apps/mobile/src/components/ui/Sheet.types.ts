@@ -23,6 +23,11 @@ export interface SheetProps {
   readonly onShown?: (() => void) | undefined;
   /** Blocks the close button and the swipe, such as while a submit is in flight. */
   readonly dismissDisabled?: boolean;
+  /**
+   * Takes over the close button, the swipe and Android's Back, such as to ask before what was
+   * entered is lost. The caller then closes the sheet with `open`.
+   */
+  readonly onCloseRequest?: (() => void) | undefined;
   /** The trailing action of a form, such as Save. The close button then leads and cancels. */
   readonly confirm?: AppBarConfirm;
   /** Opens at full height, for a long form. */
