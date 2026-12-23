@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
@@ -34,7 +34,7 @@ import * as Stream from "effect/Stream";
 
 import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { isAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
@@ -80,6 +80,7 @@ const MAX_CODEX_SESSION_INDEX_BYTES = 1024 * 1024;
 const MAX_CODEX_PROJECT_ROOT_ROWS = 100_000;
 
 const MAX_TRANSCRIPTS_PER_SOURCE = 5000;
+const SOURCE_CONCURRENCY = 3;
 
 const MAX_DISCOVERY_OPERATIONS_PER_SOURCE = MAX_TRANSCRIPTS_PER_SOURCE * 4;
 const MAX_METADATA_BYTES_PER_SOURCE = 64 * 1024 * 1024;
@@ -145,6 +146,7 @@ const TranscriptRecord = Schema.Struct({
       type: Schema.optional(Schema.String),
       prompt: TranscriptMessage.fields.content,
       commandMode: Schema.optional(Schema.String),
+      isMeta: Schema.optional(Schema.Boolean),
     }),
   ),
   payload: Schema.optional(
@@ -204,6 +206,15 @@ const decodeCodexHistoryBase = Schema.decodeUnknownOption(
 // Original rollouts end in their thread ID, rewound ones in `<thread ID>_<rollout ID>`.
 const CODEX_ROLLOUT_ID_PATTERN =
   /-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?\.jsonl(?:\.zst)?$/i;
+const codexThreadId = (filePath: string) => CODEX_ROLLOUT_ID_PATTERN.exec(filePath)?.[1];
+// Newest first. On an mtime tie the later path wins: Codex rollout paths sort by their
+// start time, and a rewound rollout's `_<rollout ID>` sorts after its original's `.jsonl`.
+const compareTranscriptsNewestFirst = (
+  left: { readonly mtimeMs: number; readonly filePath: string },
+  right: { readonly mtimeMs: number; readonly filePath: string },
+) =>
+  right.mtimeMs - left.mtimeMs ||
+  (left.filePath < right.filePath ? 1 : left.filePath > right.filePath ? -1 : 0);
 // Codex zstd-compresses older rollouts; their byte limits and offsets count decompressed bytes.
 const COMPRESSED_TRANSCRIPT_SUFFIX = ".jsonl.zst";
 const isCompressedTranscript = (filePath: string) =>
@@ -365,7 +376,13 @@ function codexTurnId(metadata: unknown): string | null {
 }
 
 function isHiddenClaudeRecord(record: DecodedTranscriptRecord): boolean {
-  return record.isSidechain === true || record.isMeta === true || record.isCompactSummary === true;
+  return (
+    record.isSidechain === true ||
+    record.isMeta === true ||
+    record.isCompactSummary === true ||
+    // Claude flags a message another agent sent mid-turn on the attachment, not the record.
+    record.attachment?.isMeta === true
+  );
 }
 
 // Claude repeats session fields on records that need not be retained.
@@ -402,11 +419,11 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
   };
 }
 
-// Codex records setup context, attached image tags and the outcome of `/review`
-// as user text ahead of the real request. Skip these leading blocks when deriving
-// a title; imported messages keep them.
+// Codex records setup context, attached image tags (or the error for an image it
+// could not read) and the outcome of `/review` as user text ahead of the real
+// request. Skip these leading blocks when deriving a title; imported messages keep them.
 const CODEX_TITLE_PREAMBLE =
-  /^(?:\s*(?:<(recommended_plugins|environment_context|user_instructions|INSTRUCTIONS|in-app-browser-context|external_codex_apps_open_page|image|user_action)(?:\s[^>]*)?>[\s\S]*?<\/\1>|# AGENTS\.md instructions\b[^\n]*|## My request for Codex:))+/;
+  /^(?:\s*(?:<(recommended_plugins|environment_context|user_instructions|INSTRUCTIONS|in-app-browser-context|external_codex_apps_open_page|image|user_action)(?:\s[^>]*)?>[\s\S]*?<\/\1>|# AGENTS\.md instructions\b[^\n]*|## My request for Codex:|Codex could not read the local image at `[^`\n]*`:[^\n]*))+/;
 
 // Codex appends an entry per rename; like Codex, the newest nonempty name wins.
 function parseCodexThreadNames(contents: string): ReadonlyMap<string, string> {
@@ -550,9 +567,25 @@ const CLAUDE_TITLE_PREAMBLE =
 const PI_SKILL_BLOCK =
   /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 
+// Pi expands `@file` arguments ahead of the request: text as `<file name="/abs">\n…\n</file>\n`,
+// images with an empty body or `[Image …]` hints. Contents are unescaped, so a text file
+// ends at its first line that is exactly `</file>`.
+const PI_FILE_BLOCK = /<file name="([^"\n]+)">(?:\n[\s\S]*?\n|\[Image[^<]*)?<\/file>(?:\n|$)/y;
+
+function piFilesEnd(text: string): number {
+  let end = 0;
+  while (true) {
+    PI_FILE_BLOCK.lastIndex = end;
+    const path = PI_FILE_BLOCK.exec(text)?.[1];
+    if (!path || !isAbsolutePath(path)) return end;
+    end = PI_FILE_BLOCK.lastIndex;
+  }
+}
+
 function piRequestText(text: string): string {
-  const skill = PI_SKILL_BLOCK.exec(text);
-  return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : text;
+  const request = text.slice(piFilesEnd(text));
+  const skill = PI_SKILL_BLOCK.exec(request);
+  return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : request;
 }
 
 // Codex records each `!` shell run as a whole user message in this envelope, and
@@ -568,15 +601,8 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
         ? text.replace(CLAUDE_TITLE_PREAMBLE, "")
         : piRequestText(text)
   ).replace(WAKE_ENVELOPE, "$1");
-  const line = request.trim().split("\n")[0] ?? "";
-  if (line.length <= 100) return line.trim() || undefined;
-  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
-  let title = "";
-  for (const { segment } of graphemeSegmenter().segment(line)) {
-    if (title.length + segment.length > 100) break;
-    title += segment;
-  }
-  return title.trim() || undefined;
+  const line = request.trim().split("\n", 1)[0] ?? "";
+  return graphemePrefix(line, 100).trim() || undefined;
 }
 
 // Pi keeps abandoned branches in the file; its active branch runs from the last entry to the root.
@@ -953,6 +979,40 @@ function isT3ManagedWorktree(
     normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
     normalized.includes("/.t3/worktrees/")
   );
+}
+
+const MAX_NATIVE_METADATA_RECORD_BYTES = 4 * 1024;
+// Below the streaming reader's depth limit, so a record it rejects never reaches JSON.parse.
+const MAX_NATIVE_METADATA_RECORD_CONTAINERS = 128;
+const metadataRecordDecoder = new TextDecoder();
+
+/**
+ * Parses a short complete metadata record natively when the streaming reader would see the
+ * same value, or returns undefined to defer to it. Escapes, a repeated cwd key and
+ * `__proto__` are the cases where the two can disagree.
+ */
+function parseShortMetadataRecord(bytes: Uint8Array): { readonly value: unknown } | undefined {
+  if (bytes.byteLength > MAX_NATIVE_METADATA_RECORD_BYTES) return undefined;
+  let containers = 0;
+  for (const byte of bytes) {
+    if ((byte === 0x7b || byte === 0x5b) && ++containers > MAX_NATIVE_METADATA_RECORD_CONTAINERS) {
+      return undefined;
+    }
+  }
+  const text = metadataRecordDecoder.decode(bytes);
+  const cwdKey = text.indexOf('"cwd"');
+  if (
+    text.includes("\\u") ||
+    text.includes('"__proto__"') ||
+    (cwdKey !== -1 && text.includes('"cwd"', cwdKey + 1))
+  ) {
+    return undefined;
+  }
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return undefined;
+  }
 }
 
 // false stops metadata scanning for an excluded rollout, even if later records contain a cwd.
@@ -1384,8 +1444,12 @@ export const make = Effect.gen(function* () {
                   }
                 },
               });
-            let reader = createReader();
-            let decoder = new TextDecoder();
+            const createRecordReader = () => ({
+              reader: createReader(),
+              decoder: new TextDecoder(),
+            });
+            // Built on demand: short complete records parse natively and never need one.
+            let record: ReturnType<typeof createRecordReader> | undefined;
             let recordStarted = false;
             const reserveRecord = () => {
               if (
@@ -1400,10 +1464,12 @@ export const make = Effect.gen(function* () {
               return true;
             };
             const finishRecord = () => {
-              reader.write(decoder.decode());
-              const value = reader.finish();
-              reader = createReader();
-              decoder = new TextDecoder();
+              let value: unknown;
+              if (record !== undefined) {
+                record.reader.write(record.decoder.decode());
+                value = record.reader.finish();
+              }
+              record = undefined;
               recordStarted = false;
               selectedBytes = 0;
               return extractCwd(value, source);
@@ -1413,9 +1479,22 @@ export const make = Effect.gen(function* () {
               while (start < chunk.byteLength) {
                 const newline = chunk.indexOf(10, start);
                 const end = newline === -1 ? chunk.byteLength : newline;
+                if (!recordStarted && newline !== -1 && end > start) {
+                  const parsed = parseShortMetadataRecord(chunk.subarray(start, end));
+                  if (parsed !== undefined) {
+                    if (!reserveRecord()) return null;
+                    const cwd = extractCwd(parsed.value, source);
+                    if (cwd !== null) return cwd;
+                    start = newline + 1;
+                    continue;
+                  }
+                }
                 if (end > start) {
                   recordStarted = true;
-                  reader.write(decoder.decode(chunk.subarray(start, end), { stream: true }));
+                  record ??= createRecordReader();
+                  record.reader.write(
+                    record.decoder.decode(chunk.subarray(start, end), { stream: true }),
+                  );
                   if (topLevelCwd !== null) return reserveRecord() ? topLevelCwd : null;
                 }
                 if (newline === -1) return undefined;
@@ -1851,7 +1930,7 @@ export const make = Effect.gen(function* () {
       const projectRoots = yield* readCodexProjectRoots(homePath);
       return {
         transcripts: transcripts.map((transcript) => {
-          const threadId = CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath)?.[1];
+          const threadId = codexThreadId(transcript.filePath);
           const roots = threadId === undefined ? undefined : projectRoots.get(threadId);
           return roots === undefined ? transcript : { ...transcript, projectRoots: roots };
         }),
@@ -1971,7 +2050,11 @@ export const make = Effect.gen(function* () {
       source,
       providerInstanceId: group.providerInstanceId,
       homePath: group.homePath,
-      threadCount: group.transcripts.length,
+      threadCount:
+        source === "codex"
+          ? new Set(group.transcripts.map(({ filePath }) => codexThreadId(filePath) ?? filePath))
+              .size
+          : group.transcripts.length,
       lastActiveAtMs: group.lastActiveAtMs,
       transcripts: group.transcripts,
     }));
@@ -2088,11 +2171,12 @@ export const make = Effect.gen(function* () {
       }),
       ({ source }) => `${source.providerInstanceId}\0${source.filePath}`,
     );
-    const raw: Array<RawCandidate> = [];
-    let truncated = false;
-    let metadataTruncated = false;
-
-    for (const [source, homes] of homesBySource) {
+    // Sources share no budget or state, so their file I/O overlaps; results keep source order.
+    const collectSource = Effect.fnUntraced(function* (
+      source: AgentSessionSource,
+      homes: ReadonlyArray<{ homePath: string; providerInstanceId: ProviderInstanceId }>,
+    ) {
+      let truncated = false;
       const transcriptCandidates: Array<TranscriptCandidate> = [];
       const discover =
         source === "claudeAgent"
@@ -2138,10 +2222,7 @@ export const make = Effect.gen(function* () {
         transcriptCandidates.push(...result.transcripts);
       }
 
-      transcriptCandidates.sort(
-        (left, right) =>
-          right.mtimeMs - left.mtimeMs || left.filePath.localeCompare(right.filePath),
-      );
+      transcriptCandidates.sort(compareTranscriptsNewestFirst);
       if (transcriptCandidates.length > MAX_TRANSCRIPTS_PER_SOURCE) {
         truncated = true;
       }
@@ -2152,16 +2233,22 @@ export const make = Effect.gen(function* () {
         recordsRemaining: MAX_METADATA_RECORDS_PER_SOURCE,
         truncated: false,
       };
-      raw.push(
-        ...(yield* groupTranscriptsByCwd(
-          source,
-          selectedTranscripts,
-          metadataBudget,
-          importedByFile,
-        )),
+      const candidates = yield* groupTranscriptsByCwd(
+        source,
+        selectedTranscripts,
+        metadataBudget,
+        importedByFile,
       );
-      metadataTruncated ||= metadataBudget.truncated;
-    }
+      return { candidates, truncated, metadataTruncated: metadataBudget.truncated };
+    });
+    const results = yield* Effect.forEach(
+      homesBySource,
+      ([source, homes]) => collectSource(source, homes),
+      { concurrency: SOURCE_CONCURRENCY },
+    );
+    const raw = results.flatMap((result) => result.candidates);
+    const truncated = results.some((result) => result.truncated);
+    const metadataTruncated = results.some((result) => result.metadataTruncated);
 
     return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
   });
@@ -2383,12 +2470,9 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    eligibleTranscripts.sort((left, right) => {
-      if (left.transcript.mtimeMs !== right.transcript.mtimeMs) {
-        return right.transcript.mtimeMs - left.transcript.mtimeMs;
-      }
-      return left.transcript.filePath.localeCompare(right.transcript.filePath);
-    });
+    eligibleTranscripts.sort((left, right) =>
+      compareTranscriptsNewestFirst(left.transcript, right.transcript),
+    );
 
     const completedByFile = Map.groupBy(
       completedSources,
@@ -2483,6 +2567,14 @@ export const make = Effect.gen(function* () {
     return Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
       Stream.mapEffect(({ candidate, transcript }) =>
         Effect.gen(function* () {
+          // A rewind leaves the older rollouts on disk. Keep them for history_base,
+          // but don't spend another import slot on a thread we've already read.
+          if (candidate.source === "codex") {
+            const id = codexThreadId(transcript.filePath);
+            if (id && importedSessions.has(`${candidate.providerInstanceId}\0${id}`)) {
+              return Option.none<AgentSessionRecentThread>();
+            }
+          }
           const completed = completedByFile.get(
             `${candidate.providerInstanceId}\0${transcript.filePath}`,
           );

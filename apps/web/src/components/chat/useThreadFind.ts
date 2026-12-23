@@ -5,6 +5,8 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { noneSelectedLabel } from "@t3tools/client-runtime/work-log/user-input";
+import { useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -278,8 +280,7 @@ export function useThreadFind({
       onQueryChange: (query: string) => {
         if (threadKey !== null) setThreadFindQuery(threadKey, query);
       },
-      onNext: () => step(1),
-      onPrevious: () => step(-1),
+      onStep: step,
       onClose: () => {
         if (threadKey !== null) closeThreadFindIn(threadKey);
       },
@@ -339,6 +340,7 @@ function useServerResults(
   progressive: boolean,
   theme: ThemeAppearance,
 ) {
+  const answerLabel = noneSelectedLabel(useMessages());
   const skillLabels = serverSkills
     ? null
     : skills.map(({ name, displayName }) => ({ name, displayName }));
@@ -359,6 +361,7 @@ function useServerResults(
             skills: skillLabels ?? EMPTY_SKILLS,
             serverSkills,
             providerInstanceId,
+            noneSelectedLabel: answerLabel,
           }),
         }
       : null;
@@ -380,6 +383,7 @@ function useServerResults(
         normalizedQuery,
         serverSkills ? providerInstanceId : skillLabels,
         theme,
+        answerLabel,
       ])
     : null;
   const [previous, setPrevious] = useState({

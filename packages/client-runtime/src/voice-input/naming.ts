@@ -59,7 +59,7 @@ export function pendingVoiceRecordings(attachments: ReadonlyArray<ChatAttachment
   return [
     ...new Set(
       attachments.flatMap((file) => {
-        if (file.type !== "file" || file.mimeType !== "audio/wav") return [];
+        if (file.type !== "file") return [];
         const entry = recordings.get(file.name);
         return entry && entry.sizeBytes === file.sizeBytes ? [entry] : [];
       }),
