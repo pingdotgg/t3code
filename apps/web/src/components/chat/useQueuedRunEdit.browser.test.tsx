@@ -1,4 +1,3 @@
-import * as DateTime from "effect/DateTime";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -128,28 +127,12 @@ const RUN = RunId.make("run-1");
 
 type HookResult = ReturnType<typeof useQueuedRunEdit>;
 
-function projection(
-  runs: ReadonlyArray<RunStatus>,
-  messages: ReadonlyArray<unknown>,
-  questionPending: boolean,
-) {
+function projection(runs: ReadonlyArray<RunStatus>, messages: ReadonlyArray<unknown>) {
   return {
     runs,
     messages,
-    runtimeRequests: questionPending
-      ? [
-          {
-            id: "theme",
-            kind: "user_input",
-            status: "pending",
-            responseCapability: { type: "live" },
-            createdAt: DateTime.makeUnsafe(0),
-          },
-        ]
-      : [],
-    turnItems: questionPending
-      ? [{ type: "user_input_request", requestId: "theme", questions: [] }]
-      : [],
+    runtimeRequests: [],
+    turnItems: [],
     thread: {
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "current-model" },
     },
@@ -168,7 +151,7 @@ interface ComposerRefs {
 function Harness(props: {
   readonly threadRef: ScopedThreadRef;
   readonly runStatus: string;
-  readonly questionPending: boolean;
+  readonly question: "live" | "message" | undefined;
   readonly hookRef: RefObject<HookResult | null>;
   readonly messages: ReadonlyArray<unknown>;
   readonly composer?: ComposerRefs | undefined;
@@ -197,8 +180,8 @@ function Harness(props: {
         },
       ],
       props.messages,
-      props.questionPending,
     ),
+    openQuestions: props.question ? [{ responseCapability: props.question }] : [],
     promptRef: props.composer?.promptRef ?? { current: "" },
     composerRef: props.composer?.composerRef ?? { current: null },
   });
@@ -236,7 +219,7 @@ function view(
   hook: { current: HookResult | null },
   messages: ReadonlyArray<unknown> = [],
   composer?: ComposerRefs,
-  questionPending = false,
+  question?: "live" | "message",
 ) {
   return (
     <AppAtomRegistryProvider>
@@ -246,7 +229,7 @@ function view(
         hookRef={hook}
         messages={messages}
         composer={composer}
-        questionPending={questionPending}
+        question={question}
       />
     </AppAtomRegistryProvider>
   );
@@ -591,14 +574,16 @@ describe("useQueuedRunEdit", () => {
     );
   });
 
-  it("keeps a queued edit across navigation and pauses it while a question is open", async () => {
+  it("keeps a queued edit across navigation and pauses it only for a live question", async () => {
     const { hook } = setup();
     await using screen = await render(view(THREAD_A, "queued", hook));
     await beginChangedEdit(hook);
 
     await screen.rerender(view(THREAD_B, "queued", hook));
     expect(requireHook(hook).isEditing).toBe(false);
-    await screen.rerender(view(THREAD_A, "queued", hook, [], undefined, true));
+    await screen.rerender(view(THREAD_A, "queued", hook, [], undefined, "message"));
+    expect(requireHook(hook).editingRunId).toBe(RUN);
+    await screen.rerender(view(THREAD_A, "queued", hook, [], undefined, "live"));
     expect(requireHook(hook).draftTarget).toEqual(THREAD_A);
     await screen.rerender(view(THREAD_A, "queued", hook));
 

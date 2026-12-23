@@ -8,9 +8,9 @@ import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
-import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -235,7 +235,8 @@ export function useQueuedRunEdit(input: {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly threadDraftTarget: ComposerThreadTarget;
   readonly activeThreadId: ThreadId | null;
-  readonly serverProjection: ThreadStructure | null;
+  readonly serverProjection: Pick<ThreadStructure, "thread" | "runs" | "messages"> | null;
+  readonly openQuestions: ReadonlyArray<Pick<ThreadPendingUserInput, "responseCapability">>;
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<ChatComposerHandle | null>;
 }) {
@@ -247,6 +248,7 @@ export function useQueuedRunEdit(input: {
     threadDraftTarget,
     activeThreadId,
     serverProjection,
+    openQuestions,
     promptRef,
     composerRef,
   } = input;
@@ -257,11 +259,7 @@ export function useQueuedRunEdit(input: {
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   // A queued draft has its own provider pick. Keep it aside while the thread needs an answer.
   const answeringQuestion =
-    storedEdit !== null &&
-    serverProjection !== null &&
-    derivePendingThreadRequests(serverProjection).userInputs.some(
-      (request) => request.responseCapability === "live",
-    );
+    storedEdit !== null && openQuestions.some((request) => request.responseCapability === "live");
   const editing = activeThreadId === null || answeringQuestion ? null : storedEdit;
   const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
   const draftTarget =
@@ -486,9 +484,7 @@ export function useQueuedRunEdit(input: {
   const resumeBlocked =
     savedEditRun !== undefined &&
     serverProjection !== null &&
-    queuedRunEditBlockedReason({
-      openQuestionCount: derivePendingThreadRequests(serverProjection).userInputs.length,
-    }) !== null;
+    queuedRunEditBlockedReason({ openQuestionCount: openQuestions.length }) !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the saved draft and its message load from outside React
   useEffect(() => {
     if (savedEditRun === undefined || savedEditMessage === undefined) return;
