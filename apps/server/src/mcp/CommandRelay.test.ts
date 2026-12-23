@@ -194,6 +194,17 @@ it.effect("stops the server of a client that left without ending its session", (
     yield* route.handle("POST", first, rpc("tools/call"));
     assert.deepEqual([...running], [2, 3]);
     // Switched off while it starts, it stops too, and starts again on the next call.
+    // Closing its event stream shows that a client left, so its server stops within a minute.
+    const events = HttpServerResponse.toWeb(yield* route.handle("GET", first, undefined));
+    const reader = events.body!.getReader();
+    const reading = reader.read();
+    yield* TestClock.adjust("25 minutes");
+    assert.include([...running], 3);
+    yield* Effect.promise(() => reader.cancel());
+    yield* Effect.promise(() => reading);
+    yield* TestClock.adjust("1 minute");
+    assert.notInclude([...running], 3);
+
     yield* route.reset;
     const launching = Promise.withResolvers<void>();
     launched = launching.promise;

@@ -88,8 +88,8 @@ to get a new list. Each session has its own process, so the server can ask for c
 when it starts. If a connected server exits, the next call starts a new process. If startup
 fails, open the command palette and select **Restart agent session**, or start a new thread.
 
-A server that nobody uses for ten minutes stops once the agent that used it has disconnected, and
-starts again on the next call. Changing or switching off a server stops it in open sessions too;
+A server stops soon after the agent that used it disconnects, or after about ten minutes if T3 Code
+can't tell, and starts again on the next call. Changing or switching off a server stops it in open sessions too;
 restart the agent session to use a changed one.
 An OpenCode 2 server set by URL starts command servers itself, with every session, and Codex starts
 them itself when an administrator manages its settings.

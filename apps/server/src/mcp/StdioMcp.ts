@@ -682,7 +682,9 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
 
 export type SharedStdioRoute = Effect.Success<ReturnType<typeof makeSharedStdioRoute>>;
 
-const CLIENT_IDLE = "10 minutes";
+const CLIENT_CHECK = "30 seconds";
+/** Ten minutes. */
+const CLIENT_IDLE_CHECKS = 20;
 
 /**
  * One address several clients connect to, each with a route and process of its own: an agent's
@@ -711,13 +713,17 @@ export const makeSharedStdioRoute = Effect.fn("McpGateway.makeSharedStdioRoute")
     for (const { route } of clients.values()) route.rest();
   });
   // Many clients disconnect without ending their session, so a server would outlive the turn that
-  // used it. One that never listened may only be quiet, so its server waits for a newer client.
+  // used it. One that never listened may only be quiet, so its server waits longer, and for a newer
+  // client.
   const restWhenAbandoned = Effect.fn("McpGateway.restWhenAbandoned")(function* (id: string) {
+    let idle = 0;
     for (let client = clients.get(id); client; client = clients.get(id)) {
       const { route, uses } = client;
-      yield* Effect.sleep(CLIENT_IDLE);
-      if (uses !== client.uses || route.busy() || route.listening()) continue;
-      if (route.listened() || newest !== id) route.rest();
+      yield* Effect.sleep(CLIENT_CHECK);
+      idle = uses !== client.uses || route.busy() || route.listening() ? 0 : idle + 1;
+      // Two checks, so a client that is only reconnecting its stream keeps its server.
+      if (idle > 1 && (route.listened() || (idle >= CLIENT_IDLE_CHECKS && newest !== id)))
+        route.rest();
     }
   });
   const handle = Effect.fn("McpGateway.sharedStdioRequest")(function* (
