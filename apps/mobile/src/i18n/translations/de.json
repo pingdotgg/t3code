@@ -7042,6 +7042,7 @@
   "d4c37d2d4ca7393d": "Nicht verfügbar",
   "228a4d50a9bcd113": ["Aus Favoriten entfernen: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Zu Favoriten hinzufügen: ", ["provider"], ", ", ["model"]],
+  "42093d73bd4d337e": "Du kannst den Anbieter wechseln, sobald der Worktree eingerichtet ist.",
   "fefa1d0b02f85541": [["provider"], ", ", ["count", "plural", { "one": [["count"], " Modell"], "other": [["count"], " Modelle"] }]],
   "de533f3b7a625f7b": "Modell nicht verfügbar",
   "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",

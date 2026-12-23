@@ -163,16 +163,30 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
   if (session !== null) {
     return session.capabilities.sessions.supportsProviderSwitchingViaHandoff;
   }
+  if (resolveActiveThreadRun(projection) !== null) return false;
   if (projection.thread.historyOrigin === "v1_import" || projection.runs.length === 0) return true;
 
-  // No session is attached before a run's provider starts or after it stops. The server
-  // still hands off from saved app history, which needs the source provider thread but
+  // Detaching a stopped session removes it from the projection. The server still
+  // hands off from saved app history, which needs the source provider thread but
   // not its native ref. The saved selection may already name another provider
   // (a pending handoff), which must stay switchable before its first turn.
   return projection.providerThreads.some(
     (thread) =>
       thread.id === projection.thread.activeProviderThreadId &&
       thread.appThreadId === projection.thread.id,
+  );
+}
+
+/** The provider lock is temporary: it lifts when the first run's session attaches after setup. */
+export function threadProviderSwitchAwaitsWorktree(
+  projection: Projection | null | undefined,
+): boolean {
+  if (projection == null) return false;
+  const activeRun = resolveActiveThreadRun(projection);
+  return (
+    activeRun?.workspacePreparation?.type === "worktree" &&
+    activeRun.startedAt === null &&
+    resolveThreadProviderSession(projection, activeRun) === null
   );
 }
 

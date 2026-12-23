@@ -1010,12 +1010,13 @@ export function getStartedThreadModelChangeBlockReason(
   input: {
     hasStartedSession: boolean;
     supportsProviderSwitchingViaHandoff?: boolean;
+    providerSwitchAwaitsWorktree?: boolean;
     currentModelSelection: ModelSelection;
     currentProviderInstanceId?: ModelSelection["instanceId"] | null | undefined;
     nextModelSelection: ModelSelection;
   },
   resolve: MessageResolver = mSource,
-): { title: string; description: string } | null {
+): { title: string; description?: string } | null {
   if (!input.hasStartedSession) {
     return null;
   }
@@ -1028,6 +1029,9 @@ export function getStartedThreadModelChangeBlockReason(
     input.supportsProviderSwitchingViaHandoff === true
   ) {
     return null;
+  }
+  if (input.providerSwitchAwaitsWorktree === true) {
+    return { title: resolve(msg("Available once the thread's worktree is set up.")) };
   }
   return {
     title: resolve(msg("Start a new chat to switch providers")),
@@ -1473,9 +1477,10 @@ export function makeModelDisabledReason(
       { ...context, nextModelSelection: { instanceId, model } },
       resolve,
     );
-    return reason
-      ? resolve(msg`${{ reason: reason.description }} Start a new thread to use this model.`)
-      : null;
+    if (!reason) return null;
+    return reason.description === undefined
+      ? reason.title
+      : resolve(msg`${{ reason: reason.description }} Start a new thread to use this model.`);
   };
 }
 

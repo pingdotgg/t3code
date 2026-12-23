@@ -96,6 +96,7 @@ import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
+import { threadProviderSwitchAwaitsWorktree } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -296,6 +297,7 @@ type ThreadSettingsSessionProps = {
   readonly projectId: ProjectId | null;
   readonly cwd: string | null;
   readonly lockedProviderInstanceId?: ProviderInstanceId;
+  readonly providerSwitchAwaitsWorktree?: boolean;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly selectedModel: ModelSelection | null;
   readonly prompt: string;
@@ -319,6 +321,7 @@ export type ExistingThreadSettingsRouteParams = {
 type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
+  readonly providerSwitchAwaitsWorktree: boolean;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
@@ -585,6 +588,7 @@ function ThreadSettingsSessionProvider(
   const value = {
     environmentId,
     ...(providerInstanceId ? { providerInstanceId } : {}),
+    providerSwitchAwaitsWorktree: props.providerSwitchAwaitsWorktree === true,
     providerGroups,
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
@@ -664,6 +668,10 @@ type ThreadSettingsCatalogItem =
       readonly kind: "notice";
       readonly key: string;
       readonly text: string;
+    }
+  | {
+      readonly kind: "switchNotice";
+      readonly key: "switchNotice";
     }
   | {
       readonly kind: "empty";
@@ -812,8 +820,10 @@ function buildThreadSettingsCatalogItems(
       if (text) items.push({ kind: "notice", key: `notice:${group.providerKey}`, text });
     }
   }
-  if (!items.some((item) => item.kind !== "header"))
-    return [...items, { kind: "empty", key: "empty" }];
+  if (!items.some((item) => item.kind !== "header")) items.push({ kind: "empty", key: "empty" });
+  if (session.providerSwitchAwaitsWorktree) {
+    items.splice(searching ? 0 : 1, 0, { kind: "switchNotice", key: "switchNotice" });
+  }
   return items;
 }
 
@@ -1160,6 +1170,13 @@ function ThreadSettingsMainContent(props: {
     if (item.kind === "notice") {
       return <Text className="mx-8 mt-2 text-xs text-foreground-muted">{item.text}</Text>;
     }
+    if (item.kind === "switchNotice") {
+      return (
+        <Text className="px-[14px] pb-[8px] text-xs text-foreground-muted">
+          {gt`Switch providers once the worktree is set up.`}
+        </Text>
+      );
+    }
     if (item.kind === "empty") {
       return (
         <Text className="p-4 text-[15px] text-foreground-muted">
@@ -1332,6 +1349,10 @@ export function ExistingThreadSettingsRouteScreen({
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
+      providerSwitchAwaitsWorktree={
+        lockedProviderInstanceId !== undefined &&
+        threadProviderSwitchAwaitsWorktree(structure?.projection)
+      }
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
       prompt={prompt}

@@ -573,6 +573,7 @@ export interface ChatComposerProps {
   defaultRuntimeMode?: RuntimeMode;
 
   lockedProvider: ProviderDriverKind | null;
+  providerSwitchAwaitsWorktree: boolean;
   providerStatuses: ServerProvider[];
   providerCatalogKnown: boolean;
   activeProjectDefaultModelSelection: ModelSelection | null | undefined;
@@ -3468,6 +3469,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeThreadModelSelection={activeThreadModelSelection}
         selectedModelForPickerWithCustomFallback={selectedModelForPickerWithCustomFallback}
         lockedProvider={lockedProvider}
+        providerSwitchAwaitsWorktree={props.providerSwitchAwaitsWorktree}
         lockedContinuationGroupKey={lockedContinuationGroupKey}
         providerInstanceEntries={providerInstanceEntries}
         keybindings={keybindings}
