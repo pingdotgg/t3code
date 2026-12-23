@@ -1,33 +1,38 @@
-import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   draftProblem,
   draftProblemCopy,
   draftProblemSection,
-  initialDraft,
   isBlankVariable,
   keepsSavedValue,
   newVariableDraft,
-  saveServerDraft,
-  STARTUP_HINT,
-  STARTUP_LABEL,
   takenServerNames,
   VARIABLE_REFERENCE_HINT,
+  STARTUP_HINT,
+  STARTUP_LABEL,
+  transportHasStoredSecrets,
   type McpServerDraft,
   type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
 import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { mcpStartupChoice } from "@t3tools/client-runtime/tools-settings";
-import type { McpServerConfig } from "@t3tools/contracts/agentTools";
+  saveServerDraftTo,
+  settleToolFormSave,
+  startToolFormSave,
+  toggleToolFormEnvironment,
+  toolFormChoice,
+  toolFormEnvironmentProblem,
+  toolFormFixedNote,
+  toolFormDraft,
+  toolFormTargets,
+  toolNames,
+} from "@t3tools/client-runtime/tools-matrix";
+import { configOf } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Keyboard, View, type ScrollViewInstance } from "react-native";
 
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
@@ -39,39 +44,40 @@ import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { SHEET_BAR_OVERLAP } from "../../components/ui/useBarInset";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { toolCommands, useAllToolsEnvironments } from "./tools";
 
-type FormSection = ReturnType<typeof draftProblemSection>;
+type FormSection = ReturnType<typeof draftProblemSection> | "environments";
 
-/** Adds, edits or imports one of an environment's MCP servers, which every agent there gets. */
-export function McpServerSheet(props: {
-  readonly environmentId: EnvironmentId;
+export interface McpServerForm {
   readonly mode: McpServerFormMode;
-  /** After a server is added, by hand or from an agent's config. */
-  readonly onAdded: (name: string, config: McpServerConfig) => void;
+  /** The environments it saves to until the user picks others. An edit stays within them. */
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+}
+
+/** Adds, edits or imports an MCP server on the chosen environments. */
+export function McpServerSheet(props: {
+  readonly form: McpServerForm;
+  /** After a server was added everywhere it was meant to go. */
+  readonly onAdded: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { environmentId, mode } = props;
-  // A failure's cause can hold what was typed, so it's shown here and not logged.
-  const quiet = { reportFailure: false, reportDefect: false };
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, quiet);
-  const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, quiet);
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const names = Object.keys(settings?.mcpServers ?? {});
-  const startup = mcpStartupChoice(
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.managedPolicy,
-  );
-  const [draft, setDraft] = useState(() => initialDraft(mode, settings?.eagerMcpServers ?? []));
+  const { mode, environmentIds } = props.form;
+  const environments = useAllToolsEnvironments();
+  const [choice, setChoice] = useState(() => toolFormChoice(environmentIds));
+  const [draft, setDraft] = useState(() => toolFormDraft(mode, environments, environmentIds));
+  const saving = choice.saving.size > 0;
+  const targets = toolFormTargets(mode, environments, environmentIds, draft, choice);
+  const { listed, chosen, waiting, startup, fixed } = targets;
+  const fixedNote = toolFormFixedNote(targets);
   const [attempted, setAttempted] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const taken = takenServerNames(mode, names);
+  const environmentProblem = toolFormEnvironmentProblem(targets, attempted && !saving, m);
+  const taken = takenServerNames(mode, toolNames(chosen));
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
   const [removed, setRemoved] = useState(false);
-  if (!removed && mode.kind === "edit" && !names.includes(mode.name)) setRemoved(true);
+  if (!removed && targets.removed) setRemoved(true);
   const problem = attempted ? draftProblem(draft, taken) : undefined;
   const [variableId, setVariableId] = useState<number | null>(null);
   const variable = draft.variables.find(({ id }) => id === variableId);
@@ -92,46 +98,49 @@ export function McpServerSheet(props: {
       ),
     }));
 
+  // The sheet leaves first: what follows may present another, which iOS drops until this is gone.
+  const [finished, finish] = useState<ReadonlySet<EnvironmentId> | null>(null);
+  const closed = () => {
+    props.onClose();
+    if (finished !== null && mode.kind !== "edit") {
+      props.onAdded(draft.name.trim(), [...finished]);
+    }
+  };
+  // A save whose reply was lost completes when its environment reconnects and reports the server.
+  if (finished === null && targets.complete && targets.landed) finish(targets.reached);
+
   const submit = async () => {
     setAttempted(true);
     Keyboard.dismiss();
-    if (saving || removed) return;
+    if (saving || removed || finished !== null) return;
+    if (targets.complete) {
+      finish(targets.reached);
+      return;
+    }
+    const environmentSection = listed.length > 1 ? "environments" : "server";
+    if (chosen.length === 0) {
+      showSection(environmentSection);
+      return;
+    }
     const found = draftProblem(draft, taken);
     if (found !== undefined) {
       showSection(draftProblemSection(found));
       return;
     }
-    setSaving(true);
-    setFailure(null);
-    const { name, config, result } = await saveServerDraft(mode, draft, {
-      signOut: (input) => signOut({ environmentId, input }),
-      save: (patch) => updateSettings({ environmentId, input: { patch } }),
-      hasServer: (server) =>
-        Object.hasOwn(
-          appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
-          server,
-        ),
-      canSetStartup: startup === "editable",
-    });
-    if (result === null) {
-      setSaving(false);
-      setRemoved(true);
-      showSection("server");
-      return;
-    }
-    if (result._tag === "Success") {
-      props.onClose();
-      if (mode.kind !== "edit") props.onAdded(name, config);
-      return;
-    }
-    setSaving(false);
-    showSection("server");
-    setFailure(
-      isAtomCommandInterrupted(result)
-        ? gt`The connection dropped before this finished.`
-        : (errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-            gt`The environment request failed.`),
+    setChoice(startToolFormSave(choice, chosen));
+    const outcome = await saveServerDraftTo(chosen, mode, draft, toolCommands, (id, name) =>
+      configOf(
+        appAtomRegistry.get(serverEnvironment.settingsValueAtom(id))?.mcpServers ?? {},
+        name,
+      ),
     );
+    const next = settleToolFormSave(choice, draft, targets.reached, outcome);
+    if (outcome.failed.length === 0 && waiting.length === 0) {
+      finish(next.saved);
+      return;
+    }
+    setChoice(next);
+    showSection(environmentSection);
   };
 
   const http = draft.kind === "http";
@@ -156,10 +165,11 @@ export function McpServerSheet(props: {
             : gt`Add ${{ server: mode.name }} to T3 Code`
       }
       fullHeight
-      dismissDisabled={saving}
+      open={finished === null}
+      dismissDisabled={saving && finished === null}
       confirm={{
         label: mode.kind === "edit" ? gt`Save` : gt`Add server`,
-        disabled: removed,
+        disabled: removed || (chosen.length === 0 && waiting.length > 0),
         loading: saving,
         onPress: () => void submit(),
       }}
@@ -185,7 +195,7 @@ export function McpServerSheet(props: {
           ),
         }
       }
-      onClose={props.onClose}
+      onClose={closed}
     >
       <SheetFormScrollView ref={scroll}>
         {mode.kind === "add" ? (
@@ -193,13 +203,13 @@ export function McpServerSheet(props: {
             <ListChoiceRow
               label={gt`Command`}
               selected={!http}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => update({ kind: "stdio" })}
             />
             <ListChoiceRow
               label={gt`URL`}
               selected={http}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => update({ kind: "http" })}
             />
           </ListSection>
@@ -214,12 +224,19 @@ export function McpServerSheet(props: {
             problem={
               removed
                 ? gt`This MCP server no longer exists.`
-                : (problemIn("server") ?? failure ?? undefined)
+                : (problemIn("server") ?? (listed.length > 1 ? undefined : environmentProblem))
             }
             footer={[
               mode.kind === "import"
                 ? gt`Every agent gets it from T3 Code. The agent's own config stays as it is.`
-                : gt`Every agent in this environment gets it.`,
+                : listed.length > 1
+                  ? gt`Every agent on the environments you choose gets it.`
+                  : gt`Every agent in this environment gets it.`,
+              ...(mode.kind === "copy" && transportHasStoredSecrets(mode.transport)
+                ? [
+                    gt`Secrets stay on the environment that has them, so enter them again for this one.`,
+                  ]
+                : []),
               ...(mode.kind === "import" && mode.server.dropped.length > 0
                 ? [
                     gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`,
@@ -232,7 +249,7 @@ export function McpServerSheet(props: {
               value={draft.name}
               keyboard="verbatim"
               placeholder="my-server"
-              disabled={saving || mode.kind === "edit"}
+              disabled={fixed || mode.kind === "edit"}
               onChangeText={(name) => update({ name })}
             />
             {http ? (
@@ -241,7 +258,7 @@ export function McpServerSheet(props: {
                 label={gt`URL`}
                 value={draft.url}
                 keyboard="url"
-                disabled={saving}
+                disabled={fixed}
                 placeholder="https://"
                 onChangeText={(url) => update({ url })}
               />
@@ -251,20 +268,63 @@ export function McpServerSheet(props: {
                 label={gt`Command`}
                 value={draft.command}
                 keyboard="verbatim"
-                disabled={saving}
+                disabled={fixed}
                 placeholder="npx"
                 onChangeText={(command) => update({ command })}
               />
             )}
           </ListSection>
         </View>
+        {listed.length > 1 ? (
+          <View
+            onLayout={({ nativeEvent }) => {
+              sectionTops.current.set("environments", nativeEvent.layout.y);
+            }}
+          >
+            <ListSection
+              title={gt`Environments`}
+              separated
+              problem={environmentProblem}
+              {...(fixedNote === null ? {} : { footer: m(fixedNote) })}
+            >
+              {listed.map(({ environment, picked, saved, blocked }) => (
+                <ListChoiceRow
+                  key={environment.environmentId}
+                  multiple
+                  label={environment.label}
+                  leading={
+                    <EnvironmentMachineSymbol
+                      kind={environment.machine}
+                      size={22}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  }
+                  {...(saved
+                    ? {
+                        description: gt({
+                          context: "an environment a form was saved on",
+                        })`Saved`,
+                      }
+                    : blocked === null
+                      ? {}
+                      : { description: m(blocked), dimmed: true })}
+                  selected={saved || picked}
+                  disabled={saving || saved}
+                  onPress={() =>
+                    setChoice(toggleToolFormEnvironment(choice, environment.environmentId))
+                  }
+                />
+              ))}
+            </ListSection>
+          </View>
+        ) : null}
         {http ? null : (
           <ListSection title={gt`Arguments`} footer={gt`One per line`}>
             <ListInputRow
               accessibilityLabel={gt`Arguments`}
               value={draft.args}
               keyboard="verbatim"
-              disabled={saving}
+              disabled={fixed}
               multiline
               onChangeText={(args) => update({ args })}
             />
@@ -289,14 +349,14 @@ export function McpServerSheet(props: {
                 tone={
                   problem?.field === "variable" && problem.id === entry.id ? "danger" : "default"
                 }
-                disabled={saving}
+                disabled={fixed}
                 onPress={() => setVariableId(entry.id)}
               />
             ))}
             <ListActionRow
               icon="plus"
               label={http ? gt`Add header` : gt`Add variable`}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => {
                 const added = newVariableDraft();
                 update({ variables: [...draft.variables, added] });
@@ -310,7 +370,7 @@ export function McpServerSheet(props: {
             <ListToggleRow
               label={m(STARTUP_LABEL)}
               value={draft.eager}
-              disabled={saving || startup === "locked"}
+              disabled={fixed || startup === "locked"}
               onValueChange={(eager) => update({ eager })}
             />
           </ListSection>
@@ -337,13 +397,13 @@ export function McpServerSheet(props: {
               <ListChoiceRow
                 label={gt`Automatic`}
                 selected={!draft.oauth.manual}
-                disabled={saving}
+                disabled={fixed}
                 onPress={() => updateOauth({ manual: false })}
               />
               <ListChoiceRow
                 label={gt`Manual`}
                 selected={draft.oauth.manual}
-                disabled={saving}
+                disabled={fixed}
                 onPress={() => updateOauth({ manual: true })}
               />
               {draft.oauth.manual
@@ -353,7 +413,7 @@ export function McpServerSheet(props: {
                       label={gt`Client ID`}
                       value={draft.oauth.clientId}
                       keyboard="verbatim"
-                      disabled={saving}
+                      disabled={fixed}
                       onChangeText={(clientId) => updateOauth({ clientId })}
                     />,
                     <ListInputRow
@@ -361,10 +421,10 @@ export function McpServerSheet(props: {
                       label={gt`Client secret`}
                       secret
                       stored={draft.oauth.secretSaved}
-                      placeholder={gt`Only if the client has one`}
+                      placeholder={draft.oauth.secretRequired ? "" : gt`Only if the client has one`}
                       value={draft.oauth.clientSecret}
                       saving={saving}
-                      disabled={saving}
+                      disabled={fixed}
                       onChangeText={(clientSecret) => updateOauth({ clientSecret })}
                     />,
                     <ListInputRow
@@ -372,7 +432,7 @@ export function McpServerSheet(props: {
                       label={gt`Issuer`}
                       value={draft.oauth.issuer}
                       keyboard="url"
-                      disabled={saving}
+                      disabled={fixed}
                       placeholder="https://"
                       onChangeText={(issuer) => updateOauth({ issuer })}
                     />,
@@ -381,7 +441,7 @@ export function McpServerSheet(props: {
                       label={gt`Token endpoint`}
                       value={draft.oauth.tokenEndpoint}
                       keyboard="url"
-                      disabled={saving}
+                      disabled={fixed}
                       placeholder="https://"
                       onChangeText={(tokenEndpoint) => updateOauth({ tokenEndpoint })}
                     />,
