@@ -140,7 +140,7 @@ export function useAssetUrls(
       isAssetUrlRefused(state, connectionPhase, result.waiting),
     );
   });
-  if (next.length !== shown.length || next.some((entry, index) => entry !== shown[index])) {
+  if (shown.length > next.length || next.some((entry, index) => entry !== (shown[index] ?? null))) {
     setShown(next);
   }
   return next.map((entry) => entry?.state.url ?? null);

@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ReactNode, useState } from "react";
 
-import { useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrlState, useShownImageAssetUrlState } from "~/assets/assetUrls";
 import { observeIntersection } from "~/lib/observeIntersection";
 
 export function ProjectFaviconThumbnail(props: {
@@ -14,9 +14,13 @@ export function ProjectFaviconThumbnail(props: {
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
-  const state = useAssetUrlState(
+  const resource = inView
+    ? ({ _tag: "draft-workspace-file", cwd: props.cwd, path: props.path } as const)
+    : null;
+  const state = useShownImageAssetUrlState(
     props.environmentId,
-    inView ? { _tag: "draft-workspace-file", cwd: props.cwd, path: props.path } : null,
+    resource,
+    useAssetUrlState(props.environmentId, resource),
   );
   const url = state._tag === "Success" ? state.url : null;
 

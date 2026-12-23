@@ -103,7 +103,7 @@ function MarkdownImage(props: {
   readonly alt: string | null;
   readonly onPreview: (source: FilePreviewSource) => void;
 }) {
-  const media = usePullRequestMediaUrl(props.href);
+  const media = usePullRequestMediaUrl(props.href, "image");
   const context = useContext(PullRequestMediaContext);
   const withGallery = useFilePreviewGallery();
   return (
