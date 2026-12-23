@@ -375,7 +375,9 @@ const automaticPairing = (input: LinkPairingInput): LinkPairing => {
         ? "approval"
         : connection.phase === "connecting"
           ? "connecting"
-          : connection.phase === "error" || connection.phase === "unsupported"
+          : connection.phase === "error" ||
+              connection.phase === "unsupported" ||
+              connection.signInMissing
             ? "failed"
             : "offline",
     };
