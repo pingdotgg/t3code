@@ -3666,13 +3666,14 @@ export const layerWithOptions = (
             const event = tracked.event;
             const armRetryStall = retryStalls.update(tracked);
             const releaseLiveOutput =
-              event.type === "turn_item.updated" &&
-              !isOrchestrationV2WorkActive(event.turnItem.status)
-                ? commandOutput.finish({
-                    threadId: event.turnItem.threadId,
-                    itemId: event.turnItem.id,
-                  })
-                : Effect.void;
+              event.type !== "turn_item.updated"
+                ? Effect.void
+                : isOrchestrationV2WorkActive(event.turnItem.status)
+                  ? commandOutput.storedRunningItem(event.turnItem)
+                  : commandOutput.finish({
+                      threadId: event.turnItem.threadId,
+                      itemId: event.turnItem.id,
+                    });
             // Metadata can change while idle without extending the runtime's lifetime.
             const metadataOnly =
               event.type === "provider_session.updated" &&

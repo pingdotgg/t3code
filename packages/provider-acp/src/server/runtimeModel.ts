@@ -907,6 +907,21 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
 }
 
+// `detail` is left out: a tool with no command or title takes it from its output text.
+/** What a tool call shows besides its output changed: its kind, command, paths or arguments. */
+export function toolCallIdentityChanged(
+  previous: AcpToolCallState,
+  next: AcpToolCallState,
+): boolean {
+  return (
+    previous.kind !== next.kind ||
+    previous.command !== next.command ||
+    toolCallLocationsChanged(previous, next) ||
+    (previous.data.rawInput !== next.data.rawInput &&
+      JSON.stringify(previous.data.rawInput) !== JSON.stringify(next.data.rawInput))
+  );
+}
+
 export function toolCallVisibleOutputChanged(
   previous: AcpToolCallState,
   next: AcpToolCallState,

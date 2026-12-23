@@ -118,6 +118,7 @@ import {
   parsePermissionRequest,
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
+  toolCallIdentityChanged,
   toolCallVisibleOutputChanged,
   unreadToolCallUpdate,
   withTrackedChangedPaths,
@@ -2065,8 +2066,6 @@ interface ActiveAcpTurn {
   readonly toolUpdatesSkipped: Map<string, number>;
   /** Output size of each tool call's last stored row. */
   readonly toolOutputStored: Map<string, number>;
-  /** Output each running command has sent to the live channel. */
-  readonly liveCommands: Map<string, string>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
@@ -2649,45 +2648,68 @@ const emptySnapshotState = (): SnapshotMessageState => ({
 const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
 
-/** Characters of output a tool call shows, or 1 for output that has no text to count. */
-function toolOutputSize(state: AcpToolCallState): number {
-  const output = state.data.rawOutput ?? state.data.content;
-  return output == null ? 0 : Math.max(1, textFromUnknown(output)?.length ?? 0);
-}
-
 // Agents can resend whole calls while streaming arguments, and the whole output on every chunk.
-// "live" is new output that is shown without a stored row: a row per chunk grows with the square
-// of the output, so output alone is stored when it first appears and each time it has doubled.
+// "output" means new output is the only thing the update changes.
 function toolUpdatePersistence(
-  context: Pick<ActiveAcpTurn, "toolUpdatesSkipped" | "toolOutputStored">,
+  context: Pick<ActiveAcpTurn, "toolUpdatesSkipped">,
   key: string,
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState,
   reportedStatus: AcpToolCallState["status"],
-): "skip" | "live" | "store" {
+): "skip" | "output" | "store" {
   const skipped = context.toolUpdatesSkipped.get(key) ?? 0;
-  const changed =
+  const persistence =
     reportedStatus === "completed" ||
     reportedStatus === "failed" ||
     previous === undefined ||
     previous.status !== next.status ||
-    previous.title !== next.title;
-  const outputChanged = !changed && toolCallVisibleOutputChanged(previous, next);
-  if (!changed && !outputChanged && skipped + 1 < TOOL_UPDATE_PERSIST_EVERY) {
-    context.toolUpdatesSkipped.set(key, skipped + 1);
-    return "skip";
+    previous.title !== next.title
+      ? "store"
+      : toolCallVisibleOutputChanged(previous, next)
+        ? toolCallIdentityChanged(previous, next)
+          ? "store"
+          : "output"
+        : skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY
+          ? "store"
+          : "skip";
+  context.toolUpdatesSkipped.set(key, persistence === "skip" ? skipped + 1 : 0);
+  return persistence;
+}
+
+/** Characters in an output value, counted without building its text. */
+function outputChars(value: unknown): number {
+  if (typeof value === "string") return value.length;
+  if (value === null || value === undefined) return 0;
+  if (typeof value !== "object") return 1;
+  let chars = 0;
+  for (const entry of Array.isArray(value) ? value : Object.values(value)) {
+    chars += outputChars(entry);
   }
-  context.toolUpdatesSkipped.set(key, 0);
-  const outputSize = toolOutputSize(next);
-  if (
-    outputChanged &&
-    outputSize > 0 &&
-    outputSize < 2 * (context.toolOutputStored.get(key) ?? 0)
-  ) {
-    return "live";
+  return chars;
+}
+
+// A row per output chunk grows with the square of the output, so new output alone is stored when
+// it first appears and each time it has doubled. Reads of the item get the unstored state from
+// `turn_item.live`; other item types show their results from the stored row, so they always store.
+function storesToolItem(
+  context: Pick<ActiveAcpTurn, "toolOutputStored">,
+  key: string,
+  persistence: "output" | "store",
+  item: OrchestrationV2TurnItem,
+): boolean {
+  const size =
+    item.type === "command_execution"
+      ? item.output?.trim()
+        ? item.output.length
+        : 0
+      : item.type === "dynamic_tool"
+        ? outputChars(item.output)
+        : 0;
+  if (persistence === "output" && size > 0 && size < 2 * (context.toolOutputStored.get(key) ?? 0)) {
+    return false;
   }
-  context.toolOutputStored.set(key, outputSize);
-  return "store";
+  context.toolOutputStored.set(key, size);
+  return true;
 }
 
 export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: AcpAdapterOptions) {
@@ -4686,44 +4708,47 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
+          const turnItem: OrchestrationV2TurnItem = {
+            id: providerTurnItemId(key),
+            threadId: subagent.childThreadId,
+            runId: null,
+            nodeId: subagent.childRootNodeId,
+            providerThreadId: subagent.task.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: { driver, nativeId: key, strength: "strong" },
+            parentItemId: null,
+            ordinal,
+            status,
+            title: merged.title ?? merged.kind ?? "Tool",
+            startedAt,
+            completedAt: completedAtForStatus(status, now),
+            updatedAt: now,
+            type: "dynamic_tool",
+            ...(mcpIdentity === undefined
+              ? {}
+              : mcpToolPresentation({
+                  serverName: mcpIdentity.server,
+                  toolName: mcpIdentity.tool,
+                  source: unknownRecord(
+                    (
+                      unknownRecord(unknownRecord(merged.data.rawOutput)?.result) ??
+                      unknownRecord(merged.data.rawOutput)
+                    )?._meta,
+                  )?.source,
+                })),
+            toolName:
+              mcpIdentity === undefined
+                ? (merged.title ?? merged.kind ?? "Tool")
+                : `${mcpIdentity.server}.${mcpIdentity.tool}`,
+            input: merged.data.rawInput ?? null,
+            output: merged.data.rawOutput ?? merged.data.content ?? null,
+          };
           yield* emitProviderEvent({
-            type: persistence === "live" ? "turn_item.live" : "turn_item.updated",
+            type: storesToolItem(context, key, persistence, turnItem)
+              ? "turn_item.updated"
+              : "turn_item.live",
             driver,
-            turnItem: {
-              id: providerTurnItemId(key),
-              threadId: subagent.childThreadId,
-              runId: null,
-              nodeId: subagent.childRootNodeId,
-              providerThreadId: subagent.task.providerThreadId,
-              providerTurnId: null,
-              nativeItemRef: { driver, nativeId: key, strength: "strong" },
-              parentItemId: null,
-              ordinal,
-              status,
-              title: merged.title ?? merged.kind ?? "Tool",
-              startedAt,
-              completedAt: completedAtForStatus(status, now),
-              updatedAt: now,
-              type: "dynamic_tool",
-              ...(mcpIdentity === undefined
-                ? {}
-                : mcpToolPresentation({
-                    serverName: mcpIdentity.server,
-                    toolName: mcpIdentity.tool,
-                    source: unknownRecord(
-                      (
-                        unknownRecord(unknownRecord(merged.data.rawOutput)?.result) ??
-                        unknownRecord(merged.data.rawOutput)
-                      )?._meta,
-                    )?.source,
-                  })),
-              toolName:
-                mcpIdentity === undefined
-                  ? (merged.title ?? merged.kind ?? "Tool")
-                  : `${mcpIdentity.server}.${mcpIdentity.tool}`,
-              input: merged.data.rawInput ?? null,
-              output: merged.data.rawOutput ?? merged.data.content ?? null,
-            },
+            turnItem,
           });
         });
 
@@ -6509,12 +6534,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* rearmDeferredFinalize(context);
             return;
           }
-          const emitItem = (turnItem: OrchestrationV2TurnItem) =>
-            emitProviderEvent({
-              type: persistence === "live" ? "turn_item.live" : "turn_item.updated",
-              driver,
-              turnItem,
-            });
           const status =
             stoppedStatus ??
             (flavor.isCancelledToolCall === undefined
@@ -6538,29 +6557,37 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.toolStartedAt.set(toolCall.toolCallId, startedAt);
           const completedAt = completedAtForStatus(status, now);
           const title = toolCall.title ?? null;
-          // A live update leaves the node as it was stored.
-          if (persistence !== "live")
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver,
-              node: {
-                id: nodeId,
-                threadId: context.input.threadId,
-                runId: context.input.runId,
-                parentNodeId: context.input.rootNodeId,
-                rootNodeId: context.input.rootNodeId,
-                kind: "tool_call",
-                status: nodeStatus(status),
-                countsForRun: true,
-                providerThreadId: context.input.providerThread.id,
-                providerTurnId: context.providerTurnId,
-                nativeItemRef,
-                runtimeRequestId: null,
-                checkpointScopeId: null,
-                startedAt,
-                completedAt,
-              },
-            });
+          const emitNode = emitProviderEvent({
+            type: "node.updated",
+            driver,
+            node: {
+              id: nodeId,
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              parentNodeId: context.input.rootNodeId,
+              rootNodeId: context.input.rootNodeId,
+              kind: "tool_call",
+              status: nodeStatus(status),
+              countsForRun: true,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt,
+              completedAt,
+            },
+          });
+          // An update that only brings output leaves the node as it was stored.
+          if (persistence === "store") yield* emitNode;
+          const emitItem = Effect.fnUntraced(function* (turnItem: OrchestrationV2TurnItem) {
+            if (!storesToolItem(context, toolCall.toolCallId, persistence, turnItem)) {
+              yield* emitProviderEvent({ type: "turn_item.live", driver, turnItem });
+              return;
+            }
+            if (persistence === "output") yield* emitNode;
+            yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+          });
 
           const base = {
             id: turnItemId,
@@ -6783,25 +6810,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 context.input.runtimePolicy.cwd ?? process.cwd(),
               ),
             });
-          }
-          if (turnItem.type === "command_execution" && turnItem.status === "running") {
-            const output = turnItem.output ?? "";
-            const sent = context.liveCommands.get(toolCall.toolCallId) ?? "";
-            if (output !== sent) {
-              // ACP updates replace the content, so an agent may also rewrite what it sent.
-              const appended = output.startsWith(sent);
-              yield* emitProviderEvent({
-                type: "command_output.delta",
-                driver,
-                threadId: turnItem.threadId,
-                itemId: turnItem.id,
-                chunk: appended ? output.slice(sent.length) : output,
-                ...(appended ? {} : { replace: true }),
-              });
-            }
-            context.liveCommands.set(toolCall.toolCallId, output);
-          } else {
-            context.liveCommands.delete(toolCall.toolCallId);
           }
           yield* emitItem(turnItem);
           if (
@@ -11928,7 +11936,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stoppedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolOutputStored: new Map(),
-              liveCommands: new Map(),
               toolStartedAt: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),

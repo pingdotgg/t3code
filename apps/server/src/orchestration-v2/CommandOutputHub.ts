@@ -17,7 +17,6 @@ import {
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -49,6 +48,8 @@ interface Subscriber {
   /** `needsReplace` was caused by the subscriber falling behind. */
   overflowed: boolean;
   readonly wake: Queue.Queue<void>;
+  /** Shows a running item that was not stored. */
+  observe: (item: OrchestrationV2TurnItem) => Effect.Effect<void>;
 }
 
 export type CommandOutputTarget = OrchestrationV2SubscribeCommandOutputInput;
@@ -61,6 +62,8 @@ export interface CommandOutputHubShape {
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
   /** Keeps the latest state of a running item whose update was not stored. */
   readonly setLiveItem: (item: OrchestrationV2TurnItem) => Effect.Effect<void>;
+  /** A running item was stored: it replaces the unstored state it follows, if one is kept. */
+  readonly storedRunningItem: (item: OrchestrationV2TurnItem) => Effect.Effect<void>;
   /** Running rows are stored less often than they change, so reads take the live item and tail. */
   readonly withLiveOutput: (
     item: OrchestrationV2TurnItem,
@@ -176,14 +179,20 @@ export const make = Effect.gen(function* () {
       setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
     });
 
+  // Entries follow provider event order, so the kept item is never older than a stored row.
   const setLiveItem: CommandOutputHubShape["setLiveItem"] = (item) =>
+    Effect.suspend(() => {
+      const key = commandKey({ threadId: item.threadId, itemId: item.id });
+      setBounded(liveItems, key, item, MAX_LIVE_COMMANDS);
+      return Effect.forEach(subscribers.get(key) ?? [], (subscriber) => subscriber.observe(item), {
+        discard: true,
+      });
+    });
+
+  const storedRunningItem: CommandOutputHubShape["storedRunningItem"] = (item) =>
     Effect.sync(() => {
-      setBounded(
-        liveItems,
-        commandKey({ threadId: item.threadId, itemId: item.id }),
-        item,
-        MAX_LIVE_COMMANDS,
-      );
+      const key = commandKey({ threadId: item.threadId, itemId: item.id });
+      if (liveItems.has(key)) liveItems.set(key, item);
     });
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
@@ -196,6 +205,7 @@ export const make = Effect.gen(function* () {
           needsReplace: true,
           overflowed: false,
           wake,
+          observe: () => Effect.void,
         };
         // Subscribe before reading to avoid losing intervening chunks.
         const keySubscribers = subscribers.get(key) ?? new Set<Subscriber>();
@@ -215,8 +225,13 @@ export const make = Effect.gen(function* () {
         let lost: Cause.Cause<unknown> | undefined;
         let settled: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> | undefined;
         let streamObserved = false;
-        const observe = (item: OrchestrationV2TurnItem | undefined, fromStream = false) =>
+        const observe = (stored: OrchestrationV2TurnItem | undefined, fromStream = false) =>
           Effect.suspend(() => {
+            // A stored running row can arrive after newer unstored output.
+            const item =
+              stored !== undefined && isOrchestrationV2WorkActive(stored.status)
+                ? (liveItems.get(key) ?? stored)
+                : stored;
             if (item === undefined || item.type !== "command_execution") return Effect.void;
             if (!isOrchestrationV2WorkActive(item.status)) {
               settled = item;
@@ -230,6 +245,7 @@ export const make = Effect.gen(function* () {
             subscriber.needsReplace = true;
             return Queue.offer(wake, undefined);
           });
+        subscriber.observe = observe;
         const fromSequence = yield* eventSink.latestSequence({ threadId: target.threadId });
         yield* eventSink
           .stream({
@@ -342,16 +358,20 @@ export const make = Effect.gen(function* () {
     Effect.sync(() => {
       if (!isOrchestrationV2WorkActive(item.status)) return item;
       const key = commandKey({ threadId: item.threadId, itemId: item.id });
-      const live = liveItems.get(key);
-      // A row stored after the live item was set is the newer of the two.
-      const current =
-        live !== undefined && DateTime.isGreaterThan(live.updatedAt, item.updatedAt) ? live : item;
+      const current = liveItems.get(key) ?? item;
       if (current.type !== "command_execution") return current;
       const tail = tails.get(key) ?? finished.get(key);
       return tail === undefined ? current : { ...current, output: formatTerminalOutput(tail).text };
     });
 
-  return CommandOutputHub.of({ append, finish, setLiveItem, subscribe, withLiveOutput });
+  return CommandOutputHub.of({
+    append,
+    finish,
+    setLiveItem,
+    storedRunningItem,
+    subscribe,
+    withLiveOutput,
+  });
 });
 
 export const layer: Layer.Layer<

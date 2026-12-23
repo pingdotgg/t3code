@@ -3104,6 +3104,8 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
     const commandOutputLayer = Layer.succeed(CommandOutputHub.CommandOutputHub, {
       append: ({ chunk }) => Queue.offer(appended, chunk).pipe(Effect.asVoid),
       finish: () => Effect.void,
+      setLiveItem: () => Effect.void,
+      storedRunningItem: () => Effect.void,
       subscribe: () => Stream.empty,
       withLiveOutput: Effect.succeed,
     });

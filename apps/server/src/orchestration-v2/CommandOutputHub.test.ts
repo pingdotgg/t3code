@@ -309,17 +309,24 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
-  it.effect("an item read gets a running item's unstored state until a later row is stored", () =>
+  it.effect("reads and subscribers get a running item's latest state, stored or not", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;
       const threadId = yield* seedThread;
-      const stored = yield* writeCommandItem(threadId, { status: "running", output: "first\n" });
-      const later = (seconds: number) => DateTime.add(stored.updatedAt, { seconds });
-      const live = { ...stored, title: "unstored", output: "first\nmore\n", updatedAt: later(1) };
+      const stored = yield* writeCommandItem(threadId, { status: "running", output: "old\n" });
+      const frames = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(frames)).text, "old\n");
+
+      // Updates in one clock tick share a timestamp; event order decides which is latest.
+      const live = { ...stored, title: "unstored", output: "new\n" };
       yield* hub.setLiveItem(live);
       assert.equal(yield* hub.withLiveOutput(stored), live);
-      const newer = { ...stored, updatedAt: later(2) };
-      assert.equal(yield* hub.withLiveOutput(newer), newer);
+      yield* TestClock.adjust("1 second");
+      assert.deepInclude(yield* takeFrame(frames), { kind: "replace", text: "new\n" });
+
+      const restored = { ...stored, title: "stored again" };
+      yield* hub.storedRunningItem(restored);
+      assert.equal(yield* hub.withLiveOutput(stored), restored);
       yield* hub.finish({ threadId, itemId: ITEM_ID });
       assert.equal(yield* hub.withLiveOutput(stored), stored);
     }),

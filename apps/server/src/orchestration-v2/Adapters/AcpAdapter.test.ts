@@ -2012,19 +2012,14 @@ describe("AcpAdapter", () => {
         ["ticker", "tick"],
         ["text-ticker", "tock"],
       ] as const) {
-        // The first output is stored; each later rewrite is sent live, replacing the last.
+        // The first output is stored; rewrites of the same size are live, each replacing the last.
         const ticks = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
         assert.include(encodeJson(ticks[0]), `${word} 1`);
-        assert.deepEqual(
-          acp.harness
-            .eventsOf("command_output.delta")
-            .filter((e) => e.itemId === ticks[0]?.id)
-            .map((e) => ({ chunk: e.chunk, replace: e.replace })),
-          Array.from({ length: 5 }, (_, i) => ({
-            chunk: `${word} ${i + 1}`,
-            replace: i === 0 ? undefined : true,
-          })),
-        );
+        const live = acp.harness
+          .eventsOf("turn_item.live")
+          .filter((e) => e.turnItem.id === ticks[0]?.id);
+        assert.lengthOf(live, 4);
+        live.forEach((e, i) => assert.include(encodeJson(e.turnItem), `${word} ${i + 2}`));
       }
     }).pipe(Effect.provide(layerTest)),
   );
@@ -2100,15 +2095,53 @@ describe("AcpAdapter", () => {
         assert.equal(running.length + live.length, chunks + 1, id);
         assert.include(encodeJson(live.at(-1)?.turnItem), `line ${chunks}\\n`, id);
       }
-      const shell = acp.items().find((i) => i.nativeItemRef?.nativeId?.endsWith("root-cmd"));
-      assert.equal(
-        acp.harness
-          .eventsOf("command_output.delta")
-          .filter((e) => e.itemId === shell?.id)
-          .map((e) => e.chunk)
-          .join(""),
-        full,
-      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("stores a running tool's update when it changes more than the output", () =>
+    Effect.gen(function* () {
+      const text = (value: string) => [
+        { type: "content" as const, content: { type: "text" as const, text: value } },
+      ];
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("storedUpdates.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              // The command line arrives after the first output.
+              u.tc("late-command", "Run", "execute", "in_progress", {
+                content: text("Starting..."),
+              }),
+              u.tcu("late-command", {
+                rawInput: { command: "npm test" },
+                content: text("Starting...."),
+              }),
+              // The raw output holds no text; the command shows its content.
+              u.tc("empty-raw", "Run", "execute", "in_progress", { rawOutput: {} }),
+              u.tcu("empty-raw", { content: text("line 1") }),
+              u.tcu("empty-raw", { content: text("line 1\nline 2") }),
+              // A fetch shows its result from the stored row.
+              u.tc("fetch", "Fetch", "fetch", "in_progress", {
+                rawInput: { url: "https://example.com" },
+                content: text("Loading page"),
+              }),
+              u.tcu("fetch", { content: text("Page ready") }),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const running = (id: string) =>
+        acp
+          .items()
+          .filter((i) => i.nativeItemRef?.nativeId?.endsWith(id) && i.status === "running");
+      assert.deepInclude(running("late-command").at(-1), {
+        input: "npm test",
+        output: "Starting....",
+      });
+      assert.deepInclude(running("empty-raw")[1], { output: "line 1" });
+      assert.include(encodeJson(running("fetch").at(-1)), "Page ready");
     }).pipe(Effect.provide(layerTest)),
   );
 
