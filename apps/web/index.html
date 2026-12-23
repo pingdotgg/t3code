@@ -697,25 +697,43 @@
       <div id="boot-shell">
         <div id="boot-shell-card" aria-label="AgentVela splash screen">
           <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="AgentVela" />
-          <p id="boot-shell-progress" role="status" aria-live="polite"></p>
+          <p id="boot-shell-progress">
+            <span id="boot-shell-progress-text" role="status" aria-live="polite"></span>
+            <span id="boot-shell-progress-elapsed"></span>
+          </p>
         </div>
       </div>
     </div>
     <script>
-      const migrationLabel = document.getElementById("boot-shell-progress");
+      const bootProgress = document.getElementById("boot-shell-progress");
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
-      if (readMigrationProgress && migrationLabel) {
-        const updateMigrationProgress = async () => {
-          if (!migrationLabel.isConnected) return;
-          try {
-            const progress = await readMigrationProgress();
-            migrationLabel.textContent = progress
-              ? `Upgrading database (${progress.current} of ${progress.total})`
+      if (readMigrationProgress && bootProgress) {
+        const text = document.getElementById("boot-shell-progress-text");
+        const elapsed = document.getElementById("boot-shell-progress-elapsed");
+        const render = (progress) => {
+          // appInit writes this label once the app's language is ready.
+          const connecting = bootProgress.dataset.connecting;
+          const seconds = Math.floor(performance.now() / 1000);
+          const waiting = !progress && connecting && seconds >= 5;
+          const label = progress
+            ? `Upgrading database (${progress.current} of ${progress.total})`
+            : waiting
+              ? connecting
               : "";
+          // Only the label is live; announcing the clock would interrupt every second.
+          if (text.textContent !== label) text.textContent = label;
+          elapsed.textContent = waiting
+            ? `· ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
+            : "";
+        };
+        const updateMigrationProgress = async () => {
+          if (!bootProgress.isConnected) return;
+          try {
+            render(await readMigrationProgress());
           } catch {
-            migrationLabel.textContent = "";
+            render(null);
           }
-          if (migrationLabel.isConnected) setTimeout(updateMigrationProgress, 1000);
+          if (bootProgress.isConnected) setTimeout(updateMigrationProgress, 1000);
         };
         void updateMigrationProgress();
       }
