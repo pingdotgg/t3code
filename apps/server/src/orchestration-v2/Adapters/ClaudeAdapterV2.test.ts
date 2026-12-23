@@ -7942,7 +7942,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         items.map((item) => item.status),
         ["running", "running", isError ? "failed" : "completed"],
       );
-      assert.isNull(items[0]?.title);
+      assert.equal(items[0]?.title, "get weather");
       for (const item of items.slice(1)) {
         assert.equal(item.title, title ?? "get weather");
         assert.deepEqual(item.toolIcon, {
