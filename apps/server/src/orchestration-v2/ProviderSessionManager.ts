@@ -740,6 +740,19 @@ export const layerWithOptions = (
         const loaded = entry.loadedProviderThreadKeyByThread.get(pending.threadId);
         return loaded !== undefined && isLoadKeyFor(loaded, pending.providerThread);
       };
+      const owesWake = (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) =>
+        (runtime.releaseOnNetworkChange ?? Effect.succeed(true)).pipe(
+          Effect.map((releasable) => !releasable),
+        );
+      const losesWorkOnRelease = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+      ) {
+        if (yield* owesWake(runtime)) return true;
+        if (runtime.backgroundTasksEndWithProcess !== true) return false;
+        return yield* (runtime.hasPendingBackgroundWork ?? Effect.succeed(false)).pipe(
+          Effect.catchCause(() => Effect.succeed(false)),
+        );
+      });
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         check: Effect.Effect<void | "retry">,
@@ -785,8 +798,13 @@ export const layerWithOptions = (
                 );
           if (!ready) return;
           // Keep listening across timer retries, but consume the update only once while pinned.
-          if (ready === "update") update = undefined;
-        } while ((yield* check) === "retry");
+          if (ready === "update") {
+            update = undefined;
+            // Finished work may still have to wake the agent. The timer leaves time for that.
+            if (yield* owesWake(runtime)) continue;
+          }
+          if ((yield* check) !== "retry") return;
+        } while (true);
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
@@ -3844,7 +3862,9 @@ export const layerWithOptions = (
                 (workspaceChanged ||
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
-                // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
+                const { runtime } = existing;
+                // Pins such as a listening dev server must not keep a new turn on a stale catalog or
+                // directory. A stale catalog alone must not end work that dies with the process.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
@@ -3852,6 +3872,7 @@ export const layerWithOptions = (
                     ? "The thread's working directory changed."
                     : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                  ...(!workspaceChanged && { keepIf: losesWorkOnRelease(runtime) }),
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
                 if (workspaceChanged && existing !== undefined) {

@@ -897,6 +897,7 @@ export interface ProviderAdapterSessionRuntime {
    * Whether a network change may now end an idle session before its timeout, or unload the idle
    * thread of a shared one. Set it only if that closes the connection to the model, the agent can
    * resume the conversation, and T3 sees the background work and dev servers it started.
+   * False also keeps a superseded session, so a result the agent has not heard of still reaches it.
    */
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
   readonly getModelContextWindow?: (
