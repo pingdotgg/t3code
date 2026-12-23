@@ -43,8 +43,10 @@ function getFillerPattern(baseLanguage: string | undefined, cuePattern: string |
     const filler = `(?!${cue})(?:${words.map(escapeRegex).join("|")})(?!\\.?${WORD_CHARACTER})`;
     const notCue = `(?!(?<!${WORD_CHARACTER})${cue})`;
     const comma = `${notCue}[${COMMA}]`;
+    // An ASCII mark glued to what follows starts the next token: !important, :root, !=, :).
+    const nextToken = `(?![!?:;]+\\.*[^\\s${COMMA}\\p{Terminal_Punctuation}\\p{Pe}\\p{Pf}"'“‘«…\\u2013\\u2014]|[:;]\\))`;
     // One full stop, or several marks such as "?!" and "...". French puts a space before "?".
-    const ending = `(?:${SPACE}+(?!\\.))?(?:${notCue}(?![${COMMA}])[\\p{Terminal_Punctuation}…])+`;
+    const ending = `(?:${SPACE}+(?!\\.))?(?:${notCue}${nextToken}(?![${COMMA}])[\\p{Terminal_Punctuation}…])+`;
     pattern = new RegExp(
       `(?<!${WORD_CHARACTER})(${cue})|(?<!${SPACE})((?:${SPACE}*${comma}){0,3}${SPACE}*)(?<!${WORD_CHARACTER})${filler}(?:(?:${comma}|${SPACE})+${filler})*(?:${comma})?(${ending}|\\s*$)?`,
       "giu",
