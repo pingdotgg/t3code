@@ -91,6 +91,10 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   if (entry === undefined) return null;
   const routes = connectionRoutes(entry);
   const ids = routes.map((route) => connectionRouteId(route.target));
+  const armedRoute = routes.find((route) => connectionRouteId(route.target) === armed);
+  if (armed !== null && (armedRoute === undefined || !canRemoveRoute(routes, armedRoute))) {
+    setArmed(null);
+  }
   const activeId =
     connected && Option.isSome(prepared) ? connectionRouteId(prepared.value.target) : null;
   const refused = new Set(refusedRouteIds);

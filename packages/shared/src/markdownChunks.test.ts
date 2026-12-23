@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { toHtml } from "hast-util-to-html";
 import remarkGfm from "remark-gfm";
@@ -86,6 +86,40 @@ describe("splitMarkdown", () => {
       "<div>",
       "# heading",
     ]);
+  });
+
+  it("scans prose lines without retrying every block opener", () => {
+    const section = [
+      "## Section",
+      "",
+      "Wrapped prose with a [link](https://example.com) and $x^2$ math that",
+      "continues over a few lines, like most of a large handbook does.",
+      "",
+      "- an item",
+      "  continued",
+      "",
+      "```sh",
+      "echo hi",
+      "```",
+      "",
+      "> a quote",
+      "",
+      "| a | b |",
+      "| - | - |",
+      "| 1 | 2 |",
+      "",
+    ];
+    const text = Array.from({ length: 200 }, () => section)
+      .flat()
+      .join("\n");
+    const exec = vi.spyOn(RegExp.prototype, "exec");
+    try {
+      splitMarkdown(text, undefined, { math: true, mathHtmlBlocks: true });
+      const perLine = exec.mock.calls.length / (section.length * 200);
+      expect(perLine, "regex executions per source line").toBeLessThan(16);
+    } finally {
+      exec.mockRestore();
+    }
   });
 
   it("keeps raw HTML after quoted display math in one chunk when math HTML blocks are on", () => {
@@ -191,6 +225,25 @@ describe("splitMarkdown", () => {
       "<details>",
       "```json",
     ]);
+    const list = ["- a", "  <details>", "- b", "", "inside", ""];
+    // The item's wrapper is gone, the one around the list still holds its cut.
+    expect(starts(["<details>", "", ...list, "</details>", "", "after"].join("\n"))).toEqual([
+      "<details>",
+      "after",
+    ]);
+    expect(starts([...list, "after"].join("\n"))).toEqual(["- a", "inside", "after"]);
+    // On a marker line too, closed after a blank line or left open.
+    const marker = ["- <details>", "", "  </details>", "- <details>", "", "inside", ""];
+    expect(starts(["<details>", "", ...marker, "</details>", "", "after"].join("\n"))).toEqual([
+      "<details>",
+      "after",
+    ]);
+    expect(starts([...marker, "after"].join("\n"))).toEqual(["- <details>", "inside", "after"]);
+    const inner = ["- a", "  <div>x</div>", "- <details>", "", "  inner", "", "  </details>", ""];
+    const outer = ["<details>", "", ...inner, "x".repeat(5000), "", "inside", "", "</details>"];
+    expect(
+      splitLargeMarkdown([...outer, "", "after"].join("\n")).map((chunk) => chunk.text.slice(0, 5)),
+    ).toEqual(["<deta", "after"]);
   });
 
   it("waits for the target size before cutting", () => {
@@ -632,7 +685,34 @@ describe("chunked Markdown footnotes", () => {
       "| a | b |\n| --- | --- |\n| $$$ x|y$$$ | [^1] |",
       [],
     ],
-  ])("matches inline math footnote boundaries: %s", (_name, body, refs) => {
+    ["image alt text", "![a [^2]](i.png) ![^2](i.png) [![b [^2]](i.png) [^1]](u)", ["1"]],
+    [
+      "quoted image whose label and destination wrap",
+      "> ![a [^2]][my\n> img] ![b [^2]](\n> i.png) [^1]\n\n[my img]: i.png",
+      ["1"],
+    ],
+    ["quoted image cut off by a nested quote", "> ![a [^2]\n> > b](i.png) [^1]", ["2", "1"]],
+    ["quoted image cut off by a list item", "> ![a [^2]\n> - b](i.png) [^1]", ["2", "1"]],
+    ["list and definition markers inside a paragraph", "text\n2. [^1]: more", ["1"]],
+    ["image syntax that stays literal", "![a [^1]][missing] \\![b [^1]](u)", ["1", "1"]],
+    ["code span opening in an undefined caret label", "[^x`a](u`[^1])", ["1"]],
+    ["list item after an HTML block in the item before", "- a\n  <div>x</div>\n- b [^1]", ["1"]],
+    [
+      "list item after an image tag in the item before",
+      '- a\n\n  <img src="i.png">\n- b [^1]',
+      ["1"],
+    ],
+    [
+      "HTML block on the marker line after an HTML block in the item before",
+      "- a\n  <div>x</div>\n- <div>\n  hidden [^2]\n  </div>\n\n[^1]",
+      ["1"],
+    ],
+    [
+      "HTML block that stays in its list item",
+      "- a\n\n  <div>\n  [^2]\n  </div>\n\n  b [^1]",
+      ["1"],
+    ],
+  ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: hidden\n`;
     const parser = unified()

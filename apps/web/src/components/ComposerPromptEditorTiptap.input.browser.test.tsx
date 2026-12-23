@@ -21,7 +21,7 @@ import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -30,6 +30,7 @@ import { act, fakeTimers, render } from "../../test/render";
 import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import { useDictationShortcut } from "~/speech/useDictationShortcut";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
@@ -357,6 +358,55 @@ it("leaves an Escape to the input method while the editor is composing", async (
   });
   expect(composerCalls).toBe(0);
   expect(reached.every((claimed) => claimed)).toBe(true);
+});
+
+function RecordingComposer({ cancel }: { cancel: () => void }) {
+  useDictationShortcut({
+    keybindings: [],
+    speech: {
+      available: true,
+      state: { phase: "recording", error: null, errorAction: null },
+      start: async () => {},
+      stop: async () => {},
+      bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
+      cancel,
+    },
+    disabled: false,
+    terminalOpen: false,
+    modelPickerOpen: false,
+  });
+  return composer("");
+}
+
+it("keeps dictation recording on an Escape the composing editor holds", async () => {
+  const cancel = vi.fn();
+  await using screen = await render(<RecordingComposer cancel={cancel} />);
+  const editor = editorIn(screen.container);
+  const pressEscape = () =>
+    act(async () => {
+      editor.view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          code: "Escape",
+          keyCode: 27,
+          isComposing: false,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  await act(async () => {
+    editor.view.focus();
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
+  });
+  expect(editor.view.composing).toBe(true);
+  await pressEscape();
+  expect(cancel).not.toHaveBeenCalled();
+  await act(async () => {
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionend"));
+  });
+  await pressEscape();
+  expect(cancel).toHaveBeenCalledOnce();
 });
 
 it.each([true])(
@@ -1025,6 +1075,27 @@ it.each([true])(
     await vi.waitFor(() => expect(editor.getText()).toBe("DrXaft"));
   },
 );
+
+it("syncs the code block language picker with the composer editable state", async () => {
+  const ui = (disabled: boolean) => (
+    <Composer value={"```ts\nconst x = 1\n```"} richTextEnabled skills={[]} disabled={disabled} />
+  );
+  await using screen = await render(ui(true));
+  const editor = editorIn(screen.container);
+  const picker = screen.getByRole("combobox", { name: /Code language:/ });
+  await expect.element(picker).toBeDisabled();
+  await screen.rerender(ui(false));
+  await expect.element(picker).toBeEnabled();
+  await screen.rerender(ui(true));
+  await expect.element(picker).toBeDisabled();
+  await screen.rerender(ui(false));
+  await picker.click();
+  const python = page.getByRole("option", { name: "Python" });
+  await expect.element(python).toBeVisible();
+  await screen.rerender(ui(true));
+  await python.click();
+  expect(editor.state.doc.firstChild?.attrs.language).toBe("ts");
+});
 
 // regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
 it.each([
