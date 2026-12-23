@@ -4401,6 +4401,12 @@
   "0c4ec0d50bf9f420": [["level"], " genehmigen"],
   "64a47e3d433dc74c": "Wird abgelehnt…",
   "1017e5f07acb58b8": "Schließe diese Seite und starte die Anmeldung erneut über deinen Agenten.",
+  "6bb3737f6cec520c": [
+    "Öffne auf einem Gerät, das bereits mit dieser Umgebung verbunden ist, Einstellungen → Freigabe & Zugriff und genehmige den Code. Oder führe",
+    " ",
+    { "t": "code", "i": 1, "c": ["t3 auth connect-device approve ", { "i": 2, "v": "v" }] },
+    " auf dem Rechner der Umgebung aus. Lade danach diese Seite neu."
+  ],
   "dfcb681be96b3254": ["Dieser Agent möchte die Threads in allen Projekten auf", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "(", { "i": 3, "v": "v" }, ") verwenden."],
   "d630952bc31a3244": ["Dieser Agent möchte die Threads in allen Projekten auf", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " verwenden."],
   "06c894eff8be1d35": "App",

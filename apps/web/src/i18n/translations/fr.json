@@ -4267,6 +4267,7 @@
   "0c4ec0d50bf9f420": ["Approuver ", ["level"]],
   "64a47e3d433dc74c": "Refus…",
   "1017e5f07acb58b8": "Fermez cette page et relancez la connexion depuis votre agent.",
+  "6bb3737f6cec520c": ["Sur un appareil déjà connecté à cet environnement, ouvrez Paramètres → Partage et accès et approuvez le code. Ou exécutez", " ", { "t": "code", "i": 1, "c": ["t3 auth connect-device approve ", { "i": 2, "v": "v" }] }, " sur la machine de l’environnement. Rechargez ensuite cette page."],
   "dfcb681be96b3254": ["Cet agent veut utiliser les fils de tous les projets sur", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "(", { "i": 3, "v": "v" }, ")."],
   "d630952bc31a3244": ["Cet agent veut utiliser les fils de tous les projets sur", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "06c894eff8be1d35": "App",

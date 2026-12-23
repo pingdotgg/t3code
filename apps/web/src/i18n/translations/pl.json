@@ -4734,6 +4734,7 @@
   "0c4ec0d50bf9f420": ["Zatwierdź ", ["level"]],
   "64a47e3d433dc74c": "Odrzucanie…",
   "1017e5f07acb58b8": "Zamknij tę stronę i rozpocznij logowanie ponownie ze swojego agenta.",
+  "6bb3737f6cec520c": ["Na urządzeniu już połączonym z tym środowiskiem otwórz Ustawienia → Udostępnianie i dostęp i zatwierdź kod. Albo uruchom", " ", { "t": "code", "i": 1, "c": ["t3 auth connect-device approve ", { "i": 2, "v": "v" }] }, " na komputerze tego środowiska. Następnie odśwież tę stronę."],
   "dfcb681be96b3254": ["Ten agent chce używać wątków w każdym projekcie na", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "(", { "i": 3, "v": "v" }, ")."],
   "d630952bc31a3244": ["Ten agent chce używać wątków w każdym projekcie na", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "06c894eff8be1d35": "Aplikacja",
