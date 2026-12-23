@@ -11,8 +11,6 @@ import {
   gatewayOffEnvironments,
   isToolWriteAction,
   refreshToolsEnvironment,
-  switchAgentCopy,
-  switchCopyStartup,
   type ToolAction,
   toolActionLabel,
   toolAddSource,
@@ -21,8 +19,10 @@ import {
   toolCellActions,
   toolCellLock,
   toolCellNote,
-  toolCopies,
-  type ToolCopy,
+  toolAgents,
+  toolAgentsCopy,
+  toolAgentWhere,
+  toolCopySource,
   toolDefinitions,
   toolRemoval,
   toolRemovalCopy,
@@ -188,6 +188,11 @@ function ServerPage(props: {
       case "add":
         add([environment]);
         return;
+      case "add-copy": {
+        const source = toolCopySource(cell);
+        if (source !== null) openForm(source, [environmentId]);
+        return;
+      }
       case "edit":
         if (cell.config) {
           openForm({ kind: "edit", name: row.name, config: cell.config }, [environmentId]);
@@ -197,7 +202,7 @@ function ServerPage(props: {
 
   const definitions = toolDefinitions(row);
   const addTargets = toolAddTargets(row, environments, projectSelected);
-  const copies = toolCopies(row, projectSelected);
+  const agents = toolAgents(row);
   const removal = toolRemoval(row, projectSelected);
   const shownEnvironments = sortMatrixEnvironments(row, environments).filter(
     (environment) =>
@@ -230,7 +235,7 @@ function ServerPage(props: {
             toolCommands,
           ),
         () => {
-          if (removal.kept.length === 0 && copies.length === 0 && navigation.isFocused()) {
+          if (removal.clearsRow && navigation.isFocused()) {
             navigation.goBack();
           }
         },
@@ -366,53 +371,28 @@ function ServerPage(props: {
           ))}
         </GroupedSection>
       ) : null}
-      {copies.length > 0 ? (
+      {agents.length > 0 ? (
         <GroupedSection
-          key="copies"
+          key="agents"
           separated
           title={m(msg("Found in your agents"))}
-          footer={[
-            m(msg("These are in the agents' own configs, which T3 Code never changes.")),
-            ...(copies.some((copy) => copy.action !== null)
-              ? [
-                  m(
-                    msg(
-                      "Turning one off stops Claude and Codex from loading it on that environment. Other agents still do.",
-                    ),
-                  ),
-                ]
-              : []),
-          ].join("\n")}
+          footer={toolAgentsCopy(row, projectSelected)
+            .map((line) => m(line))
+            .join("\n")}
         >
-          {copies.map((copy) => {
-            const { environment } = copy;
-            const run = (write: Parameters<typeof runToolWrite>[1]) =>
-              void whileBusy([environment], () => runToolWrite([environment], write));
-            return (
-              <CopyRow
-                key={copy.key}
-                copy={copy}
-                named={!single}
-                busy={busy.has(environment.environmentId)}
-                onSwitch={() =>
-                  run(() =>
-                    switchAgentCopy(
-                      environment,
-                      copy.copy.name,
-                      copy.action === "turn-off",
-                      toolCommands,
-                    ),
-                  )
-                }
-                onStartup={() =>
-                  run(() => switchCopyStartup(environment, copy.copy.name, toolCommands))
-                }
-                onAdd={(name) =>
-                  openForm({ kind: "import", name, server: copy.copy }, [environment.environmentId])
-                }
-              />
-            );
-          })}
+          {agents.map((agent) => (
+            <MatrixListRow
+              key={agent.driver}
+              leading={<ProviderIcon driver={agent.driver} size={22} />}
+              title={agent.label}
+              note={
+                agent.unsupported
+                  ? { tone: "muted", text: msg("Uses SSE, which T3 Code doesn't support.") }
+                  : null
+              }
+              {...(single ? {} : { value: m(toolAgentWhere(agent)) })}
+            />
+          ))}
         </GroupedSection>
       ) : null}
       {removal.cells.length > 0 ? (
@@ -443,8 +423,7 @@ function CellRow(props: {
   const { cell, busy, onAction } = props;
   const { state } = cell;
   const { primary, menu, startup } = toolCellActions(props.row, cell, props.projectSelected);
-  const label = (action: ToolAction) =>
-    m(toolActionLabel(action, props.named ? cell.environment.label : null));
+  const label = (action: ToolAction) => m(toolActionLabel(action, cell, props.named));
   const stateText = m(matrixStateLabel(state));
   const detail = toolCellNote(cell);
   const inNote = needsAttention(state) || state.kind === "found";
@@ -485,59 +464,6 @@ function CellRow(props: {
               onSelect: (id) => {
                 const action = menu.find((entry) => entry === id);
                 if (action) onAction(action);
-              },
-            },
-          })}
-    />
-  );
-}
-
-function CopyRow(props: {
-  readonly copy: ToolCopy;
-  readonly named: boolean;
-  readonly busy: boolean;
-  readonly onSwitch: () => void;
-  readonly onStartup: () => void;
-  readonly onAdd: (name: string) => void;
-}) {
-  const m = useMessages();
-  const { copy, busy } = props;
-  const { action, addAs, startup } = copy;
-  const status =
-    copy.state === "off"
-      ? m(matrixStateLabel({ kind: "off" }))
-      : copy.state === "added"
-        ? m(msg({ context: "agent MCP server already added to T3 Code" })`Added`)
-        : copy.state === "unsupported"
-          ? m(msg("Uses SSE, which T3 Code doesn't support."))
-          : null;
-  const items = [
-    ...(addAs === null
-      ? []
-      : [{ id: "add", title: m(msg`Add as ${{ name: addAs }}`), group: "", on: false }]),
-    ...(action === null
-      ? []
-      : [{ id: "switch", title: m(toolActionLabel(action, null)), group: "", on: false }]),
-    ...(startup === null
-      ? []
-      : [{ id: "startup", title: m(toolActionLabel("startup", null)), group: "", on: startup }]),
-  ];
-  return (
-    <MatrixListRow
-      leading={<ProviderIcon driver={copy.driver} size={22} />}
-      title={copy.label}
-      note={status === null ? null : { tone: "muted", text: status }}
-      disabled={busy}
-      {...(props.named ? { value: copy.environment.label } : {})}
-      {...(items.length === 0
-        ? {}
-        : {
-            menu: {
-              items: items.map((item) => ({ ...item, disabled: busy })),
-              onSelect: (id) => {
-                if (id === "add" && addAs !== null) props.onAdd(addAs);
-                else if (id === "switch") props.onSwitch();
-                else if (id === "startup") props.onStartup();
               },
             },
           })}
