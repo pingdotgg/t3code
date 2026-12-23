@@ -53,42 +53,44 @@ it("says why the # list is empty when the project has no readable pull requests,
   );
 });
 
-it("matches slash command descriptions whose accents are decomposed, as apps/web", () => {
-  const text = "/Re\u0301sume\u0301";
-  const menu = buildMenuItems(activeTrigger(text, text.length, null), {
-    fileResults: [],
-    threadResults: [],
-    projectResults: [],
-    environmentResults: [],
-    pullRequestResults: [],
-    modelOptions: [],
-    currentThreadId: undefined,
-    sideChatAvailable: false,
-    sideChatDisabledReason: null,
-    provider: {
-      instanceId: ProviderInstanceId.make("codex"),
-      driver: "codex",
-      displayName: "Codex",
-      supportedRuntimeModes: [],
-      showInteractionModeToggle: false,
-      models: [],
-      skills: [],
-      slashCommands: [{ name: "recap", description: "R\u00e9sum\u00e9 de la session" }],
-      enabled: true,
-      pickerReady: true,
-      offersSetup: false,
-      statusMessage: "",
-    },
-    settings: DEFAULT_COMPOSER_SETTINGS,
-    freshContextAvailable: false,
-    forkAvailable: false,
-    compactAvailable: false,
-    slashCommandAtPromptStart: true,
-  });
-  assert.deepStrictEqual(
-    menu.map((item) => item.id),
-    ["provider-command:recap"],
-  );
+it("matches slash command descriptions whose accents are decomposed or left out, as apps/web (#63227)", () => {
+  const menuFor = (text: string) =>
+    buildMenuItems(activeTrigger(text, text.length, null), {
+      fileResults: [],
+      threadResults: [],
+      projectResults: [],
+      environmentResults: [],
+      pullRequestResults: [],
+      modelOptions: [],
+      currentThreadId: undefined,
+      sideChatAvailable: false,
+      sideChatDisabledReason: null,
+      provider: {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: "codex",
+        displayName: "Codex",
+        supportedRuntimeModes: [],
+        showInteractionModeToggle: false,
+        models: [],
+        skills: [],
+        slashCommands: [{ name: "recap", description: "R\u00e9sum\u00e9 de la session" }],
+        enabled: true,
+        pickerReady: true,
+        offersSetup: false,
+        statusMessage: "",
+      },
+      settings: DEFAULT_COMPOSER_SETTINGS,
+      freshContextAvailable: false,
+      forkAvailable: false,
+      compactAvailable: false,
+      slashCommandAtPromptStart: true,
+    });
+  for (const text of ["/Re\u0301sume\u0301", "/resume"]) {
+    assert.deepStrictEqual(
+      menuFor(text).map((item) => item.id),
+      ["provider-command:recap"],
+    );
+  }
 });
 
 it("matches skill names across decomposed and composed spellings, as apps/web (#51972)", () => {
