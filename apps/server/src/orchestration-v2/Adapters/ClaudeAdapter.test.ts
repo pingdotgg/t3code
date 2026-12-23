@@ -2698,20 +2698,24 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       yield* h.claude.emitAndWait(F.result({ isError: true }));
       yield* h.awaitTerminal(2);
 
-      // Real replies often leave the speed out.
+      // Real replies often leave the speed out. The cooldown here belongs to another turn's wake.
       yield* h.startTurn("Third.");
-      yield* h.claude.emitAll([F.init(), reply(), F.raw({ ...F.result(), ...cooldown })]);
+      const off = { fast_mode_state: "off", fast_mode_disabled_reason: "sdk_opt_in_required" };
+      yield* h.claude.emitAll([F.init(cooldown), F.result({ userMessageUuid: "other-turn" })]);
+      yield* h.claude.emitAll([F.init(off), reply(), F.raw({ ...F.result(), ...off })]);
       yield* h.awaitTerminal(3);
+
+      yield* h.startTurn("Fourth.");
+      yield* h.claude.emitAll([F.init(), reply("fast"), reply()]);
+      yield* h.claude.emitAndWait(F.raw({ ...F.result(), ...cooldown }));
+      yield* h.awaitTerminal(4);
       const notices = h.harness
         .eventsOf("turn_item.updated")
         .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.message] : []));
       const cooling =
         "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.";
-      assert.deepEqual(notices, [
-        "No credits",
-        "Fast mode was not applied. Claude is answering at standard speed.",
-        cooling,
-      ]);
+      const notApplied = "Fast mode was not applied. Claude is answering at standard speed.";
+      assert.deepEqual(notices, ["No credits", notApplied, notApplied, cooling]);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

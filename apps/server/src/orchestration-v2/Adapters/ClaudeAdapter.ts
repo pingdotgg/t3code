@@ -4483,7 +4483,10 @@ const CLAUDE_FAST_MODE_OFF_REASONS: Partial<Record<string, string>> = {
   model_not_allowed: "this model cannot use it",
 };
 
-/** The specific reason a frame gives for running a Fast request at standard speed. */
+const CLAUDE_FAST_MODE_NOT_APPLIED =
+  "Fast mode was not applied. Claude is answering at standard speed.";
+
+/** The reason a frame gives for running a Fast request at standard speed. */
 function claudeFastModeReason(message: SDKMessage): string | undefined {
   // The state stays "on" when the API refuses the overage; only this frame gives the reason.
   if (message.type === "system" && message.subtype === "notification") {
@@ -4497,11 +4500,12 @@ function claudeFastModeReason(message: SDKMessage): string | undefined {
   if (message.fast_mode_state === "cooldown") {
     return "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.";
   }
-  const detail =
-    message.fast_mode_state === "off"
-      ? CLAUDE_FAST_MODE_OFF_REASONS[message.fast_mode_disabled_reason ?? ""]
-      : undefined;
-  return detail && `Fast mode is off: ${detail}. Claude is answering at standard speed.`;
+  if (message.fast_mode_state !== "off") return undefined;
+  const detail = CLAUDE_FAST_MODE_OFF_REASONS[message.fast_mode_disabled_reason ?? ""];
+  if (detail) return `Fast mode is off: ${detail}. Claude is answering at standard speed.`;
+  return answered && message.fast_mode_disabled_reason !== "pending"
+    ? CLAUDE_FAST_MODE_NOT_APPLIED
+    : undefined;
 }
 
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
@@ -7356,7 +7360,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A wake replays later and may have run before Fast was turned on.
           if (isClaudeProviderContinuationTurn(turn.input)) return;
           const reason = claudeFastModeReason(message);
-          turn.fastModeReason = reason ?? turn.fastModeReason;
+          if (reason !== CLAUDE_FAST_MODE_NOT_APPLIED) {
+            turn.fastModeReason = reason ?? turn.fastModeReason;
+          }
           const reply =
             message.type === "assistant" &&
             message.parent_tool_use_id === null &&
@@ -7377,10 +7383,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             reply !== undefined || (message.type === "result" && reason !== undefined);
           if (!settled || announcedFastModeNotices.has(live.nativeThreadId)) return;
           const notice =
-            turn.fastModeReason ??
-            (speed === "standard"
-              ? "Fast mode was not applied. Claude is answering at standard speed."
-              : undefined);
+            turn.fastModeReason ?? (speed === "standard" ? CLAUDE_FAST_MODE_NOT_APPLIED : reason);
           if (notice === undefined || turn.fastModeReplyId === undefined) return;
           announcedFastModeNotices.add(live.nativeThreadId);
           if (announcedFastModeNotices.size > 1000) {
@@ -15256,6 +15259,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             const held = context.heldRootFrames.splice(0);
             context.gatedFramesBeforeEcho = 0;
+            // Its init frame was not held, so this turn may have taken its reason.
+            context.fastModeReason = undefined;
             if (message.num_turns === 0) {
               context.heldRootFrames.push(...held);
               yield* Effect.logDebug("orchestration-v2.claude-result-for-other-turn-dropped", {
