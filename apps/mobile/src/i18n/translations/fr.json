@@ -2566,6 +2566,8 @@
   "98766e54ad2d4470": "Aucune sortie.",
   "e49f3905197ce71b": "Impossible de charger la sortie.",
   "cebc83d08a9ca1ac": "La sortie n’est plus disponible.",
+  "40adb5cd08074f76": "Sortie tronquée",
+  "08f051faff6541de": "Copier le chemin du journal",
   "2a114c4f5385d50d": "Chargement de la sortie…",
   "6c7a46304d5a10a9": ["Limite d’utilisation atteinte. Réessayez après ", ["resetTime"], "."],
   "1879b8ed43369156": "Limite d’utilisation atteinte.",
