@@ -47,6 +47,11 @@ export interface QueuedThreadRun {
    * It may still skip compaction.
    */
   readonly startsOwnTurn: boolean;
+  /**
+   * Send now applies to this row: it resumes an idle queue, joins the running turn, or skips a
+   * compaction. Clients hide the action otherwise; Stop and their own busy states only disable it.
+   */
+  readonly offersSend: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -215,13 +220,20 @@ export function deriveThreadQueueWorkflowState(
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
   const runningProviderTurn =
-    activeRun === null || activeRun.activeAttemptId === null
-      ? undefined
-      : projection.providerTurns.find(
+    activeRun?.status === "running" && activeRun.activeAttemptId !== null
+      ? projection.providerTurns.find(
           (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
-        );
-  const hasSteerableProviderTurn =
-    activeRun?.status === "running" && runningProviderTurn !== undefined;
+        )
+      : undefined;
+  const canSendNow =
+    activeRun === null &&
+    projection.thread.archivedAt == null &&
+    projection.thread.deletedAt == null;
+  const canPromoteToSteer =
+    promoteSkipsCompaction ||
+    ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
+      (capabilities === undefined || canSteer)) ||
+    (runningProviderTurn !== undefined && canSteer);
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
@@ -234,9 +246,11 @@ export function deriveThreadQueueWorkflowState(
     // the queue. A goal command is left out: promoting one can stop the turn instead.
     const runsNext =
       index === 0 &&
+      canPromoteToSteer &&
       ((run.steerDeclinedByProviderTurnId !== undefined &&
         run.steerDeclinedByProviderTurnId === runningProviderTurn?.id) ||
         (message !== undefined && isSlashCommand(message) && parseGoalCommand(message) === null));
+    const startsOwnTurn = run.freshContext === true || run.outputSchema !== undefined || runsNext;
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
@@ -244,7 +258,8 @@ export function deriveThreadQueueWorkflowState(
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined || runsNext,
+      startsOwnTurn,
+      offersSend: canSendNow || (canPromoteToSteer && (!startsOwnTurn || promoteSkipsCompaction)),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -254,15 +269,8 @@ export function deriveThreadQueueWorkflowState(
     activeRun,
     queuedRuns,
     isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
-    canSendNow:
-      activeRun === null &&
-      projection.thread.archivedAt == null &&
-      projection.thread.deletedAt == null,
-    canPromoteToSteer:
-      promoteSkipsCompaction ||
-      ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
-        (capabilities === undefined || canSteer)) ||
-      (hasSteerableProviderTurn && canSteer),
+    canSendNow,
+    canPromoteToSteer,
     promoteSkipsCompaction,
   };
 }

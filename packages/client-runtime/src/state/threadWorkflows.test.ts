@@ -314,6 +314,9 @@ describe("thread workflows", () => {
 
       expect(state.canPromoteToSteer).toBe(true);
       expect(state.queuedRuns.map(({ startsOwnTurn }) => startsOwnTurn)).toEqual(expected);
+      expect(state.queuedRuns.map(({ offersSend }) => offersSend)).toEqual(
+        expected.map((startsOwnTurn) => !startsOwnTurn),
+      );
     },
   );
 

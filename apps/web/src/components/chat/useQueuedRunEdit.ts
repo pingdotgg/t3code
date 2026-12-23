@@ -587,9 +587,8 @@ export function useQueuedRunEdit(input: {
     if (
       queued === undefined ||
       workflow.activeRun === null ||
-      !workflow.canPromoteToSteer ||
-      queued.stopBlocksPromotion ||
-      (queued.startsOwnTurn && !workflow.promoteSkipsCompaction)
+      !queued.offersSend ||
+      queued.stopBlocksPromotion
     ) {
       return;
     }

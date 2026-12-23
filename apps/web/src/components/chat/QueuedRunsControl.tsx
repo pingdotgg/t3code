@@ -146,12 +146,8 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
-  const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
-    !props.workspaceMissing &&
-    (workflow?.canSendNow === true ||
-      (workflow?.canPromoteToSteer === true &&
-        !stopBlocksPromotion &&
-        (!startsOwnTurn || workflow.promoteSkipsCompaction === true)));
+  const canSendRun = (offersSend: boolean, stopBlocksPromotion = false) =>
+    !props.workspaceMissing && offersSend && !stopBlocksPromotion;
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -167,7 +163,7 @@ export function QueuedRunsControl({
       message,
       runId: run.id,
       messageId: run.userMessageId,
-      startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
+      offersSend: queued[serverIndex]!.offersSend,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
       text,
@@ -189,7 +185,7 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: null,
-      startsOwnTurn: false,
+      offersSend: workflow?.canSendNow === true || workflow?.canPromoteToSteer === true,
       stopBlocksPromotion: false,
       serverIndex: null,
       text: message.text,
@@ -201,10 +197,8 @@ export function QueuedRunsControl({
   ];
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const startsOwnTurn = queued.some(
-      (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
-    );
-    if (!canSendRun(startsOwnTurn) || steerInFlightRef.current) return;
+    const offersSend = queued.some((entry) => entry.run.id === queuedRunId && entry.offersSend);
+    if (!canSendRun(offersSend) || steerInFlightRef.current) return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
@@ -241,7 +235,7 @@ export function QueuedRunsControl({
       // so it cannot fall through to submit the composer draft or insert a line break.
       if (
         next.run.id === props.editingRunId ||
-        !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
+        !canSendRun(next.offersSend, next.stopBlocksPromotion)
       ) {
         return true;
       }
@@ -394,7 +388,7 @@ export function QueuedRunsControl({
                     )}
                   </span>
                 ) : null}
-                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(item.offersSend, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}

@@ -327,20 +327,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
-        // A row the server would refuse to send has no Send now at all, as on web.
-        const offersSend =
-          workflow?.canSendNow === true ||
-          (workflow?.canPromoteToSteer === true &&
-            (!startsOwnTurn || workflow.promoteSkipsCompaction === true));
+      {queuedRuns.map((queued, index) => {
+        const { run, text, attachments, context, message, offersSend } = queued;
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
-          canPromoteToSteer:
-            !workspaceMissing &&
-            (workflow?.canPromoteToSteer ?? false) &&
-            !queuedRuns[index]!.stopBlocksPromotion &&
-            (!startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
+          sendAvailable: !workspaceMissing && offersSend && !queued.stopBlocksPromotion,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isSavingEdit,

@@ -20,8 +20,8 @@ export interface ThreadQueueRowControls {
 
 export function resolveThreadQueueRowControls(input: {
   readonly busy: boolean;
-  readonly canPromoteToSteer: boolean;
-  readonly canSendNow: boolean;
+  /** Send now applies to the row and nothing outside the queue blocks it. */
+  readonly sendAvailable: boolean;
   /** Something else holds the composer, such as an open question. */
   readonly editBlocked?: boolean;
   readonly isEditing?: boolean;
@@ -44,7 +44,7 @@ export function resolveThreadQueueRowControls(input: {
       input.isSavingEdit !== true &&
       input.isGuestMessage !== true &&
       input.editBlocked !== true,
-    canSend: mutationEnabled && (input.canPromoteToSteer || input.canSendNow) && !isEditing,
+    canSend: mutationEnabled && input.sendAvailable && !isEditing,
     dismissAccessibilityLabel: REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
     // Editing and sending keep the original text so quoted citations stay linked.
     displayText: isAttachmentOnlyBootstrapPrompt(input.text)

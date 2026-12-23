@@ -245,15 +245,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((queued, index) => {
+        const { run, text, attachments, context, message, offersSend } = queued;
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
-        // A row the server would refuse to send has no Send now at all, as on web.
-        const offersSend =
-          workflow?.canSendNow === true ||
-          (workflow?.canPromoteToSteer === true &&
-            (!startsOwnTurn || workflow.promoteSkipsCompaction === true));
-        const canSend = !busy && !workspaceMissing && offersSend && !isEditing;
+        const canSend =
+          !busy && !workspaceMissing && offersSend && !queued.stopBlocksPromotion && !isEditing;
         const canEdit =
           !busy &&
           !savingEdit &&
