@@ -1,8 +1,4 @@
 import {
-  type EnvironmentWriteOutcome,
-  environmentWriteFailure,
-} from "@t3tools/client-runtime/environment-matrix";
-import {
   draftProblem,
   draftProblemCopy,
   draftProblemSection,
@@ -20,8 +16,9 @@ import {
 } from "@t3tools/client-runtime/mcp-server-form";
 import {
   saveServerDraftTo,
-  type ToolsEnvironment,
   toggleToolFormEnvironment,
+  toolFormChoice,
+  toolFormEnvironmentProblem,
   toolFormDraft,
   toolFormTargets,
   toolNames,
@@ -29,7 +26,7 @@ import {
 import { configOf } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Keyboard, View, type ScrollViewInstance } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -65,27 +62,13 @@ export function McpServerSheet(props: {
   const m = useMessages();
   const { mode, environmentIds } = props.form;
   const environments = useAllToolsEnvironments();
-  const [picked, setPicked] = useState<ReadonlySet<EnvironmentId>>(() => new Set(environmentIds));
-  const [saved, setSaved] = useState<ReadonlySet<EnvironmentId>>(new Set());
-  const [sending, setSending] = useState<ReadonlySet<EnvironmentId>>(new Set());
-  const saving = sending.size > 0;
-  const targets = toolFormTargets(mode, environments, environmentIds, {
-    picked,
-    saved,
-    saving: sending,
-  });
-  const { listed, chosen, startup } = targets;
+  const [choice, setChoice] = useState(() => toolFormChoice(environmentIds));
   const [draft, setDraft] = useState(() => toolFormDraft(mode, environments, environmentIds));
+  const saving = choice.saving.size > 0;
+  const targets = toolFormTargets(mode, environments, environmentIds, draft, choice);
+  const { listed, chosen, waiting, startup } = targets;
   const [attempted, setAttempted] = useState(false);
-  const [outcome, setOutcome] = useState<EnvironmentWriteOutcome<ToolsEnvironment> | null>(null);
-  const failed = outcome === null ? null : environmentWriteFailure(outcome, m);
-  // With several environments, the title counts the ones that are missing.
-  const failure =
-    failed === null
-      ? undefined
-      : listed.length > 1
-        ? `${failed.title}\n${failed.message}`
-        : failed.message;
+  const environmentProblem = toolFormEnvironmentProblem(targets, attempted && !saving, m);
   const taken = takenServerNames(mode, toolNames(chosen));
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
@@ -111,12 +94,28 @@ export function McpServerSheet(props: {
       ),
     }));
 
+  const finish = (reached: ReadonlySet<EnvironmentId>) => {
+    props.onClose();
+    if (mode.kind !== "edit") props.onAdded(draft.name.trim(), [...reached]);
+  };
+  const finishLanded = useEffectEvent(() => finish(targets.reached));
+  const landed = targets.complete && targets.landed;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a save whose reply was lost completes when its environment reconnects and reports the server
+  useEffect(() => {
+    if (landed) finishLanded();
+  }, [landed]);
+
   const submit = async () => {
     setAttempted(true);
     Keyboard.dismiss();
     if (saving || removed) return;
+    if (targets.complete) {
+      finish(targets.reached);
+      return;
+    }
+    const environmentSection = listed.length > 1 ? "environments" : "server";
     if (chosen.length === 0) {
-      showSection(listed.length > 1 ? "environments" : "server");
+      showSection(environmentSection);
       return;
     }
     const found = draftProblem(draft, taken);
@@ -124,24 +123,27 @@ export function McpServerSheet(props: {
       showSection(draftProblemSection(found));
       return;
     }
-    setSending(new Set(chosen.map(({ environmentId }) => environmentId)));
-    setOutcome(null);
-    const next = await saveServerDraftTo(chosen, mode, draft, toolCommands, (id, name) =>
+    setChoice({
+      ...choice,
+      saving: new Set(chosen.map(({ environmentId }) => environmentId)),
+      attempt: null,
+    });
+    const outcome = await saveServerDraftTo(chosen, mode, draft, toolCommands, (id, name) =>
       configOf(
         appAtomRegistry.get(serverEnvironment.settingsValueAtom(id))?.mcpServers ?? {},
         name,
       ),
     );
-    const reached = new Set([...saved, ...next.saved.map(({ environmentId }) => environmentId)]);
-    if (next.failed.length === 0) {
-      props.onClose();
-      if (mode.kind !== "edit") props.onAdded(draft.name.trim(), [...reached]);
+    const saved = new Set([
+      ...targets.reached,
+      ...outcome.saved.map(({ environmentId }) => environmentId),
+    ]);
+    if (outcome.failed.length === 0 && waiting.length === 0) {
+      finish(saved);
       return;
     }
-    setSending(new Set());
-    setSaved(reached);
-    setOutcome(next);
-    showSection(listed.length > 1 ? "environments" : "server");
+    setChoice({ ...choice, saved, saving: new Set(), attempt: { draft, outcome } });
+    showSection(environmentSection);
   };
 
   const http = draft.kind === "http";
@@ -169,7 +171,7 @@ export function McpServerSheet(props: {
       dismissDisabled={saving}
       confirm={{
         label: mode.kind === "edit" ? gt`Save` : gt`Add server`,
-        disabled: removed,
+        disabled: removed || (chosen.length === 0 && waiting.length > 0),
         loading: saving,
         onPress: () => void submit(),
       }}
@@ -224,13 +226,7 @@ export function McpServerSheet(props: {
             problem={
               removed
                 ? gt`This MCP server no longer exists.`
-                : (problemIn("server") ??
-                  (listed.length > 1
-                    ? undefined
-                    : (failure ??
-                      (attempted && !saving && chosen.length === 0
-                        ? gt`The environment is not connected.`
-                        : undefined))))
+                : (problemIn("server") ?? (listed.length > 1 ? undefined : environmentProblem))
             }
             footer={[
               mode.kind === "import"
@@ -287,44 +283,35 @@ export function McpServerSheet(props: {
               sectionTops.current.set("environments", nativeEvent.layout.y);
             }}
           >
-            <ListSection
-              title={gt`Environments`}
-              separated
-              problem={
-                failure ??
-                (attempted && !saving && chosen.length === 0
-                  ? gt`Choose at least one environment.`
-                  : undefined)
-              }
-            >
-              {listed.map((environment) => {
-                const { environmentId } = environment;
-                const done = saved.has(environmentId);
-                return (
-                  <ListChoiceRow
-                    key={environmentId}
-                    multiple
-                    label={environment.label}
-                    leading={
-                      <EnvironmentMachineSymbol
-                        kind={environment.machine}
-                        size={22}
-                        tintColorClassName="accent-icon-muted"
-                      />
-                    }
-                    {...(done
-                      ? {
-                          description: gt({
-                            context: "an environment a form was saved on",
-                          })`Saved`,
-                        }
-                      : {})}
-                    selected={done || picked.has(environmentId)}
-                    disabled={saving || done}
-                    onPress={() => setPicked(toggleToolFormEnvironment(picked, environmentId))}
-                  />
-                );
-              })}
+            <ListSection title={gt`Environments`} separated problem={environmentProblem}>
+              {listed.map(({ environment, picked, saved, blocked }) => (
+                <ListChoiceRow
+                  key={environment.environmentId}
+                  multiple
+                  label={environment.label}
+                  leading={
+                    <EnvironmentMachineSymbol
+                      kind={environment.machine}
+                      size={22}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  }
+                  {...(saved
+                    ? {
+                        description: gt({
+                          context: "an environment a form was saved on",
+                        })`Saved`,
+                      }
+                    : blocked === null
+                      ? {}
+                      : { description: m(blocked), dimmed: true })}
+                  selected={saved || picked}
+                  disabled={saving || saved}
+                  onPress={() =>
+                    setChoice(toggleToolFormEnvironment(choice, environment.environmentId))
+                  }
+                />
+              ))}
             </ListSection>
           </View>
         ) : null}

@@ -22,11 +22,12 @@ import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { msg, part, plural, type Msg } from "gt-i18n";
+import { type M, msg, part, plural, type Msg } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import {
   type EnvironmentWriteOutcome,
+  environmentWriteFailure,
   type MatrixEnvironment,
   type MatrixRow,
   type MatrixState,
@@ -36,6 +37,7 @@ import {
   writeToEnvironments,
 } from "./environmentMatrix.ts";
 import {
+  draftConfig,
   initialDraft,
   type McpServerDraft,
   type McpServerFormMode,
@@ -1080,38 +1082,64 @@ export function toolAddTargets(
     : null;
 }
 
-/** The environments a form can save to. An edit reaches only the ones that have the server. */
-function toolFormEnvironments(
-  mode: McpServerFormMode,
-  environments: ReadonlyArray<ToolsEnvironment>,
-): ReadonlyArray<ToolsEnvironment> {
-  return environments.filter((environment) => {
-    if (!environment.online || toolAddLock(environment, false) !== null) return false;
-    const has =
-      mode.kind !== "add" &&
-      configOf(environment.settings?.mcpServers ?? {}, mode.name) !== undefined;
-    return mode.kind === "edit"
-      ? has && managedLock(environment, `mcpServers.${mode.name}`) === null
-      : !has;
-  });
-}
-
-/** Which environments a form is about, by id. */
+/** Which environments a form is about, by id, and how its last save went. */
 export interface ToolFormChoice {
   readonly picked: ReadonlySet<EnvironmentId>;
   /** Reached by an earlier try, so a retry leaves them alone. */
   readonly saved: ReadonlySet<EnvironmentId>;
   readonly saving: ReadonlySet<EnvironmentId>;
+  readonly attempt: {
+    readonly draft: McpServerDraft;
+    readonly outcome: EnvironmentWriteOutcome<ToolsEnvironment>;
+  } | null;
 }
 
+export const toolFormChoice = (opened: ReadonlyArray<EnvironmentId>): ToolFormChoice => ({
+  picked: new Set(opened),
+  saved: new Set(),
+  saving: new Set(),
+  attempt: null,
+});
+
 export const toggleToolFormEnvironment = (
-  picked: ReadonlySet<EnvironmentId>,
+  choice: ToolFormChoice,
   environmentId: EnvironmentId,
-): ReadonlySet<EnvironmentId> => {
-  const next = new Set(picked);
-  if (!next.delete(environmentId)) next.add(environmentId);
-  return next;
+): ToolFormChoice => {
+  const picked = new Set(choice.picked);
+  if (!picked.delete(environmentId)) picked.add(environmentId);
+  return { ...choice, picked };
 };
+
+const sameSave = (left: McpServerDraft, right: McpServerDraft) =>
+  left.name.trim() === right.name.trim() &&
+  JSON.stringify(draftConfig(left)) === JSON.stringify(draftConfig(right));
+
+/**
+ * Failed environments that turn out to have the server just as it was sent: the connection can drop
+ * after a write lands. A draft changed since then hasn't been saved, so it doesn't count.
+ */
+function landedAnyway(
+  mode: McpServerFormMode,
+  environments: ReadonlyArray<ToolsEnvironment>,
+  draft: McpServerDraft,
+  attempt: ToolFormChoice["attempt"],
+): EnvironmentId[] {
+  if (mode.kind === "edit" || attempt === null || !sameSave(draft, attempt.draft)) return [];
+  const sent = definitionKey(draftConfig(draft).transport);
+  return attempt.outcome.failed.flatMap(({ environment: { environmentId } }) => {
+    const now = environments.find((entry) => entry.environmentId === environmentId);
+    const config = configOf(now?.settings?.mcpServers ?? {}, draft.name.trim());
+    return config !== undefined && definitionKey(config.transport) === sent ? [environmentId] : [];
+  });
+}
+
+export interface ToolFormEnvironment {
+  readonly environment: ToolsEnvironment;
+  readonly picked: boolean;
+  readonly saved: boolean;
+  /** Why a save can't go there now. It stays listed, so what's missing is never hidden. */
+  readonly blocked: ToolLock | null;
+}
 
 /**
  * The environments a form lists, and the ones its next save goes to. `opened` holds the ones it was
@@ -1121,23 +1149,58 @@ export function toolFormTargets(
   mode: McpServerFormMode,
   environments: ReadonlyArray<ToolsEnvironment>,
   opened: ReadonlyArray<EnvironmentId>,
-  { picked, saved, saving }: ToolFormChoice,
+  draft: McpServerDraft,
+  choice: ToolFormChoice,
 ) {
-  const eligible = toolFormEnvironments(mode, environments).filter(
-    ({ environmentId }) =>
-      !saved.has(environmentId) &&
-      !saving.has(environmentId) &&
-      (mode.kind !== "edit" || opened.includes(environmentId)),
+  const { picked, saving, attempt } = choice;
+  const landed = landedAnyway(mode, environments, draft, attempt);
+  const reached: ReadonlySet<EnvironmentId> = new Set([...choice.saved, ...landed]);
+  const has = ({ settings }: ToolsEnvironment) =>
+    mode.kind !== "add" && configOf(settings?.mcpServers ?? {}, mode.name) !== undefined;
+  const blockedBy = (environment: ToolsEnvironment): ToolLock | null =>
+    environment.settings === null
+      ? msg("Not connected")
+      : (toolAddLock(environment, false) ??
+        (mode.kind === "edit" ? managedLock(environment, `mcpServers.${mode.name}`) : null));
+  const listed = environments.flatMap((environment): ToolFormEnvironment[] => {
+    const id = environment.environmentId;
+    const saved = reached.has(id);
+    const blocked = saved || saving.has(id) ? null : blockedBy(environment);
+    const belongs =
+      mode.kind === "edit"
+        ? opened.includes(id) && (environment.settings === null || has(environment))
+        : opened.includes(id) || picked.has(id) || (blocked === null && !has(environment));
+    return saved || saving.has(id) || belongs
+      ? [{ environment, picked: picked.has(id), saved, blocked }]
+      : [];
+  });
+  const missing = listed.filter(
+    (entry) => entry.picked && !entry.saved && !saving.has(entry.environment.environmentId),
   );
-  const chosen = eligible.filter(({ environmentId }) => picked.has(environmentId));
+  const chosen = missing.flatMap(({ blocked, environment }) =>
+    blocked === null ? [environment] : [],
+  );
+  const failed = (attempt?.outcome.failed ?? []).filter(
+    ({ environment: { environmentId } }) =>
+      picked.has(environmentId) && !reached.has(environmentId),
+  );
   return {
-    listed: environments.filter(
-      (environment) =>
-        eligible.includes(environment) ||
-        saved.has(environment.environmentId) ||
-        saving.has(environment.environmentId),
-    ),
+    listed,
     chosen,
+    reached,
+    /** Chosen, but nothing can be sent there now. */
+    waiting: missing.filter(({ blocked }) => blocked !== null),
+    /** An earlier save reached every environment that is still chosen. */
+    complete: attempt !== null && saving.size === 0 && missing.length === 0 && reached.size > 0,
+    /** The last one arrived without another save, so the form can close by itself. */
+    landed: landed.length > 0,
+    failure:
+      failed.length === 0
+        ? null
+        : {
+            failed,
+            saved: listed.flatMap(({ saved, environment }) => (saved ? [environment] : [])),
+          },
     /** Null while no chosen environment lets the user pick how a command starts. */
     startup: chosen.every(({ policy }) => mcpStartupChoice(policy) === null)
       ? null
@@ -1147,16 +1210,42 @@ export function toolFormTargets(
     // An environment that is only disconnected may still have the server.
     removed:
       mode.kind === "edit" &&
-      saved.size === 0 &&
+      reached.size === 0 &&
       opened.every((id) => {
         const environment = environments.find(({ environmentId }) => environmentId === id);
-        return (
-          environment === undefined ||
-          (environment.settings !== null &&
-            configOf(environment.settings.mcpServers, mode.name) === undefined)
-        );
+        return environment === undefined || (environment.settings !== null && !has(environment));
       }),
   };
+}
+
+export type ToolFormTargets = ReturnType<typeof toolFormTargets>;
+
+/** What keeps the form from saving where it was meant to, or what the last save missed. */
+export function toolFormEnvironmentProblem(
+  { listed, chosen, waiting, complete, failure }: ToolFormTargets,
+  attempted: boolean,
+  resolve: M,
+): string | undefined {
+  const several = listed.length > 1;
+  if (chosen.length === 0 && waiting.length > 0) {
+    return resolve(
+      several
+        ? msg`Can't save yet on: ${{
+            environments: labels(waiting.map(({ environment }) => environment)),
+          }}`
+        : waiting[0]!.environment.settings === null
+          ? msg("The environment is not connected.")
+          : waiting[0]!.blocked!,
+    );
+  }
+  if (failure !== null) {
+    const copy = environmentWriteFailure(failure, resolve)!;
+    return several ? `${copy.title}\n${copy.message}` : copy.message;
+  }
+  if (!attempted || chosen.length > 0 || complete) return undefined;
+  return resolve(
+    several ? msg("Choose at least one environment.") : msg("The environment is not connected."),
+  );
 }
 
 /** The draft a form opens with. A startup switch reads on only when every environment has it on. */

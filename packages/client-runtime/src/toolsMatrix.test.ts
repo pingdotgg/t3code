@@ -18,6 +18,8 @@ import {
   buildToolRows,
   saveServerDraftTo,
   toolAddSource,
+  toolFormChoice,
+  toolFormTargets,
   type ToolsEnvironment,
 } from "./toolsMatrix.ts";
 
@@ -148,5 +150,37 @@ describe("tools matrix", () => {
       title: "Not saved on 1 environment",
       message: "b: disk full\nSaved on: a",
     });
+  });
+
+  it("counts a write that landed before the connection dropped as saved", () => {
+    const id = EnvironmentId.make("a");
+    const server = http("https://docs.example");
+    const draft = {
+      ...initialDraft({ kind: "add" }, []),
+      name: "docs",
+      kind: "http" as const,
+      url: "https://docs.example",
+    };
+    const offline = environment("a", {}, { online: false, settings: null });
+    const choice = {
+      ...toolFormChoice([id]),
+      attempt: {
+        draft,
+        outcome: { saved: [], failed: [{ environment: offline, reason: () => "dropped" }] },
+      },
+    };
+    const targets = (now: ToolsEnvironment, typed = draft) =>
+      toolFormTargets({ kind: "add" }, [now], [id], typed, choice);
+
+    const dropped = targets(offline);
+    expect(dropped.waiting.map(({ picked }) => picked)).toEqual([true]);
+    expect(dropped.complete).toBe(false);
+
+    const back = environment("a", { mcpServers: { docs: server } });
+    expect(targets(back)).toMatchObject({ complete: true, landed: true, failure: null });
+    // Another server by that name, or a draft changed since, isn't what was sent.
+    const other = environment("a", { mcpServers: { docs: http("https://other.example") } });
+    expect(targets(other).complete).toBe(false);
+    expect(targets(back, { ...draft, url: "https://new.example" }).complete).toBe(false);
   });
 });
