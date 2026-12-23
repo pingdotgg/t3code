@@ -74,6 +74,14 @@ function metadataCommand(input: {
         threadId: input.threadId,
         title: firstLineTitle(input.update.title) ?? input.update.title!,
       };
+    case "disable_prompt_suggestions":
+    case "enable_prompt_suggestions":
+      return {
+        type: "thread.metadata.update",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        promptSuggestionsDisabled: input.update.action === "disable_prompt_suggestions",
+      };
     case "regenerate_title":
       return {
         type: "thread.metadata.update",

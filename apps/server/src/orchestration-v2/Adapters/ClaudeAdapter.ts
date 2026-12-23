@@ -7170,7 +7170,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }),
     openSession: Effect.fn("ClaudeAdapter.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterOpenSessionInput) {
-        const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        const promptSuggestionsEnabled = input.promptSuggestions ?? (() => Effect.succeed(false));
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
@@ -13047,7 +13047,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               settled === undefined ||
               !liveQuery.options.promptSuggestions ||
               !canSuggestPrompt(settled.input) ||
-              !(yield* promptSuggestionsEnabled) ||
+              !(yield* promptSuggestionsEnabled(settled.input.threadId)) ||
               (yield* Ref.get(activeTurn)) !== null
             ) {
               return;
@@ -16191,7 +16191,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
-          const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
+          const promptSuggestionsSetting = yield* promptSuggestionsEnabled(turnInput.threadId);
           const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
           let replaceIdleProcess = false;
           if (

@@ -597,14 +597,21 @@ export const layerWithOptions = (
               .hasAgentServerForThreads(threadIds)
               .pipe(Effect.catchCause(() => Effect.succeed(false)));
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
-      // Unreadable settings keep it off.
-      const promptSuggestionsEnabled = Option.isNone(serverSettings)
-        ? Effect.succeed(false)
-        : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.promptSuggestionsEnabled),
-            Effect.orElseSucceed(() => false),
-          );
+      const promptSuggestionsEnabled = Effect.fn(
+        "ProviderSessionManagerV2.promptSuggestionsEnabled",
+      )(
+        function* (threadId: ThreadId) {
+          if (
+            Option.isNone(serverSettings) ||
+            !(yield* serverSettings.value.getSettings).promptSuggestionsEnabled
+          ) {
+            return false;
+          }
+          const thread = yield* projectionStore.getThread(threadId);
+          return thread.deletedAt === null && !thread.promptSuggestionsDisabled;
+        },
+        Effect.orElseSucceed(() => false),
+      );
       // Labs flag, read live: Codex picks it up when a thread loads, the others at once.
       const backgroundCompactionEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
@@ -4551,7 +4558,7 @@ export const layerWithOptions = (
             loadedProviderThreadKeyByThread.delete(input.threadId);
             return new Map(current).set(key, { ...entry, loadedProviderThreadKeyByThread });
           }),
-        // Stored suggestions can outlive a deleted thread, so check the thread before serving one.
+        // A stored suggestion can outlive the thread or its opt-in.
         subscribePromptSuggestion: (threadId) =>
           SubscriptionRef.changes(promptSuggestionStore).pipe(
             Stream.map((suggestions) => suggestions.get(threadId) ?? null),
@@ -4559,9 +4566,8 @@ export const layerWithOptions = (
             Stream.mapEffect((suggestion) =>
               suggestion === null
                 ? Effect.succeed(null)
-                : projectionStore.getThread(threadId).pipe(
-                    Effect.map((thread) => (thread.deletedAt === null ? suggestion : null)),
-                    Effect.orElseSucceed(() => null),
+                : promptSuggestionsEnabled(threadId).pipe(
+                    Effect.map((enabled) => (enabled ? suggestion : null)),
                   ),
             ),
             Stream.changes,

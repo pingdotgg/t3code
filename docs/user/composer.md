@@ -85,7 +85,11 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 ## Suggested next prompt
 
-After a turn completes, the empty composer shows a predicted next message (tab complete) for providers that support it. It is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Each environment keeps its own setting.
+After a turn completes, the empty composer shows a predicted next message (tab complete) for providers that support it. Suggestions are on by default.
+
+To turn suggestions off for one conversation, open the menu beside the thread title and uncheck **Suggest next prompt**. On mobile, long-press the thread in the list. Use the same menu to turn suggestions back on. The choice follows the thread across devices.
+
+**Settings → Threads → Suggest next prompt** controls the whole environment. When it’s off, the thread menu hides the option and remembers which threads you turned off.
 
 - Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss. On mobile, type a space in the empty composer to accept.
 - Each suggestion uses one cached request against your plan's usage. Predictions never run tools.

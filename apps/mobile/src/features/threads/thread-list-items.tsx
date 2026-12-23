@@ -2,6 +2,8 @@ import {
   threadGroupRowLayout,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
+import { canTogglePromptSuggestions } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -1661,6 +1663,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       : `${baseAccessibilityLabel}, ${hostPressure.title}`;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
+  const showPromptSuggestions = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    canTogglePromptSuggestions(configs.get(thread.environmentId)),
+  );
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const handleAcknowledgeWoke = useCallback(() => {
     if (selectionMode) {
@@ -2005,7 +2011,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const promptSuggestions: MenuAction[] =
+      showPromptSuggestions && canOperateThread
+        ? [
+            {
+              id: "prompt-suggestions",
+              title: gt`Suggest next prompt`,
+              state: thread.promptSuggestionsDisabled ? "off" : "on",
+            },
+          ]
+        : [];
+    const trailingWithArchive = [
+      ...copyActions,
+      ...promptSuggestions,
+      ...autoSettleMenuItems,
+      archiveAction,
+    ];
     if (snoozedRow) {
       return layoutThreadListRowMenuActions(
         {
@@ -2073,6 +2094,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     );
   }, [
     autoSettleMenuItems,
+    canOperateThread,
+    showPromptSuggestions,
+    thread.promptSuggestionsDisabled,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -2110,6 +2134,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unsnooze") handleUnsnooze();
       if (nativeEvent.event === "pin") handlePin();
       if (nativeEvent.event === "unpin") handleUnpin();
+      if (nativeEvent.event === "prompt-suggestions") {
+        void updateMetadata({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            promptSuggestionsDisabled: !thread.promptSuggestionsDisabled,
+          },
+        });
+      }
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
@@ -2207,6 +2240,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,
+      updateMetadata,
       markThreadUnread,
       setCustomSnoozeOpen,
       snoozePresets,

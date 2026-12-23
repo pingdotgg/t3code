@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { offeredPromptSuggestion } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import {
+  offeredPromptSuggestion,
+  promptSuggestionsEnabled,
+} from "@t3tools/client-runtime/state/thread-activity-announcement";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -23,10 +26,8 @@ export function usePromptSuggestion(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2PromptSuggestion | null {
   // Older servers decode the missing setting as false, so true also proves the method exists.
-  const enabled = useAtomValue(
-    environmentPresentations.presentationsAtom,
-    (presentations) =>
-      presentations.get(environmentId)?.serverConfig?.settings.promptSuggestionsEnabled === true,
+  const enabled = useAtomValue(environmentPresentations.presentationsAtom, (presentations) =>
+    promptSuggestionsEnabled(presentations.get(environmentId)?.serverConfig, shell),
   );
   const result = useAtomValue(
     enabled && shell?.latestRun
