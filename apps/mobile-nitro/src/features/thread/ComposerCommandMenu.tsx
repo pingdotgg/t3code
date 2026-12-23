@@ -74,7 +74,6 @@ import { LiquidGlassView } from "nitro-ui-glass";
 import {
   List,
   ListDataSource,
-  type ListItem,
   type ListRenderers,
   ScrollView,
   ScrollViewContent,
@@ -771,29 +770,15 @@ const WINDOWED_RENDERERS: ListRenderers<WindowedRows> = {
   row: ({ item }) => <WindowedMenuRow {...item.data} />,
 };
 
-function windowedRows(rows: ReadonlyArray<MenuRowData>): ListItem<WindowedRows>[] {
-  // The native list throws on a repeated key, and a provider may list a command twice.
-  const seen = new Set<string>();
-  return rows.map((data, index) => {
-    const key = seen.has(data.item.id) ? `${data.item.id}#${index}` : data.item.id;
-    seen.add(key);
-    return { type: "row", key, data };
-  });
-}
-
 function WindowedMenuRows(props: {
   readonly rows: ReadonlyArray<MenuRowData>;
   readonly onSelect: (item: CommandItem) => void;
 }) {
   const { rows } = props;
-  const [dataSource] = useState(() => {
-    const source = new ListDataSource<WindowedRows>();
-    source.replaceData(windowedRows(rows));
-    return source;
-  });
+  const [dataSource] = useState(() => new ListDataSource<WindowedRows>());
   // The native List owns its rows outside React.
   useLayoutEffect(() => {
-    dataSource.replaceData(windowedRows(rows));
+    dataSource.replaceData(rows.map((data) => ({ type: "row", key: data.item.id, data })));
   }, [dataSource, rows]);
   return (
     <SelectItemContext.Provider value={props.onSelect}>

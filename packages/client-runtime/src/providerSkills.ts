@@ -95,20 +95,29 @@ export function getProviderSlashCommandsForSlashMenu(
   return slashCommands.filter((command) => !skillNames.has(skillNameKey(command)));
 }
 
+/**
+ * Drops skills a same-named native command replaces. A provider may list one command name twice
+ * (Pi: an extension's and a prompt's); both stay, but clients key rows by id, so the repeat gets its own.
+ */
 export function dedupeSlashMenuItems<
   T extends {
+    readonly id: string;
     readonly type: string;
     readonly command?: string | ServerProviderSlashCommand;
     readonly skill?: ServerProviderSkill;
   },
 >(items: T[]): T[] {
   const commands = new Set<string>();
-  for (const item of items) {
-    if (item.type === "provider-slash-command" && typeof item.command === "object") {
-      commands.add(skillNameKey(item.command));
-    }
-  }
-  return items.filter((item) => !item.skill || !commands.has(skillNameKey(item.skill)));
+  const commandIds = new Set<string>();
+  const uniqueItems = items.map((item) => {
+    if (item.type !== "provider-slash-command" || typeof item.command !== "object") return item;
+    commands.add(skillNameKey(item.command));
+    let id = item.id;
+    for (let repeat = 2; commandIds.has(id); repeat += 1) id = `${item.id}#${repeat}`;
+    commandIds.add(id);
+    return id === item.id ? item : { ...item, id };
+  });
+  return uniqueItems.filter((item) => !item.skill || !commands.has(skillNameKey(item.skill)));
 }
 
 export function resolveProviderSkillSourceKind(

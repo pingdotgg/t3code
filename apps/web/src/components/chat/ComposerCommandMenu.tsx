@@ -33,6 +33,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -116,6 +117,8 @@ export type ComposerCommandItem =
       description: string;
     };
 
+// Setting up a windowed list costs about as much as mounting this many rows.
+const MAX_UNWINDOWED_ROWS = 60;
 // The scroll area's max-h-72.
 const ESTIMATED_LIST_SIZE = { height: 288, width: 640 } as const;
 // Clears the scroll area's fades, like its own scroll padding.
@@ -147,7 +150,6 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const m = useMessages();
   const listRef = useRef<HTMLDivElement>(null);
   const virtualListRef = useRef<LegendListRef>(null);
-  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
   const pointerHighlightedItemIdRef = useRef<string | null>(null);
   const previousActiveItemIdRef = useRef(props.activeItemId);
@@ -167,15 +169,14 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
 
   const scrollItemIntoView = useEffectEvent(
     (itemId: string, row: HTMLElement | null, viewport: HTMLElement) => {
-      const index = props.items.findIndex((item) => item.id === itemId);
-      // After filtering, a mounted row still sits at its old position here, so the first row
+      // After filtering, a windowed row still sits at its old position here, so the first row
       // cannot be scrolled to by its element.
-      if (index === 0) viewport.scrollTop = 0;
-      else if (index === props.items.length - 1) viewport.scrollTop = viewport.scrollHeight;
+      if (props.items[0]?.id === itemId) viewport.scrollTop = 0;
+      else if (props.items.at(-1)?.id === itemId) viewport.scrollTop = viewport.scrollHeight;
       else if (row) row.scrollIntoView({ block: "nearest" });
-      else if (index > 0) {
+      else {
         void virtualListRef.current?.scrollIndexIntoView({
-          index,
+          index: props.items.findIndex((item) => item.id === itemId),
           animated: false,
           viewportMargin: HIGHLIGHT_SCROLL_MARGIN,
         });
@@ -255,11 +256,28 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     };
   }, [props.listId]);
 
+  const windowed = props.items.length > MAX_UNWINDOWED_ROWS;
+  const renderRow = (item: ComposerCommandItem, index?: number) => (
+    <ComposerCommandMenuItem
+      key={item.id}
+      optionId={composerSuggestionOptionId(props.listId, item.id)}
+      {...(index === undefined ? {} : { windowPosition: index, itemCount: props.items.length })}
+      item={item}
+      triggerKind={props.triggerKind}
+      resolvedTheme={props.resolvedTheme}
+      isActive={props.activeItemId === item.id}
+      descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+      onDescriptionDismissedChange={setDescriptionDismissed}
+      onPointerHighlight={onPointerHighlight}
+      onSelect={props.onSelect}
+    />
+  );
+
   return (
     <Command
       autoHighlight={false}
       mode="none"
-      virtualized
+      virtualized={windowed}
       onItemHighlighted={(highlightedValue, { reason }) => {
         const itemId = typeof highlightedValue === "string" ? highlightedValue : null;
         if (reason === "pointer" && itemId !== null && itemId !== props.activeItemId) {
@@ -294,42 +312,17 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup
-              ref={(node) =>
-                setScrollElement(
-                  node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null,
-                )
-              }
-            >
-              <LegendList<ComposerCommandItem>
-                ref={virtualListRef}
-                scrollElement={scrollElement}
-                data={props.items}
-                keyExtractor={(item) => item.id}
-                getItemType={(item) => item.type}
-                // The editor's aria-activedescendant needs the highlighted row in the DOM.
-                alwaysRender={{ keys: props.activeItemId ? [props.activeItemId] : [] }}
-                extraData={{ props, descriptionDismissed }}
-                renderItem={({ item, index }) => (
-                  <ComposerCommandMenuItem
-                    optionId={composerSuggestionOptionId(props.listId, item.id)}
-                    index={index}
-                    itemCount={props.items.length}
-                    item={item}
-                    triggerKind={props.triggerKind}
-                    resolvedTheme={props.resolvedTheme}
-                    isActive={props.activeItemId === item.id}
-                    descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                    onDescriptionDismissedChange={setDescriptionDismissed}
-                    onPointerHighlight={onPointerHighlight}
-                    onSelect={props.onSelect}
-                  />
-                )}
-                estimatedItemSize={30}
-                // Fills the first frame; without a size the list mounts a few rows, measures, then adds the rest.
-                showImmediately
-                estimatedListSize={ESTIMATED_LIST_SIZE}
-              />
+            <CommandGroup>
+              {windowed ? (
+                <WindowedRows
+                  listRef={virtualListRef}
+                  items={props.items}
+                  activeItemId={props.activeItemId}
+                  renderRow={renderRow}
+                />
+              ) : (
+                props.items.map((item) => renderRow(item))
+              )}
             </CommandGroup>
           </CommandList>
         ) : (
@@ -355,10 +348,45 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   );
 });
 
+/** Mounts only the rows near the visible part of the surrounding scroll area. */
+function WindowedRows(props: {
+  listRef: RefObject<LegendListRef | null>;
+  items: ComposerCommandItem[];
+  activeItemId: string | null;
+  renderRow: (item: ComposerCommandItem, index: number) => ReactNode;
+}) {
+  const { renderRow } = props;
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
+  return (
+    <div
+      ref={(node) =>
+        setScrollElement(node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null)
+      }
+    >
+      <LegendList<ComposerCommandItem>
+        ref={props.listRef}
+        scrollElement={scrollElement}
+        data={props.items}
+        keyExtractor={(item) => item.id}
+        getItemType={(item) => item.type}
+        // The editor's aria-activedescendant needs the highlighted row in the DOM.
+        alwaysRender={{ keys: props.activeItemId ? [props.activeItemId] : [] }}
+        extraData={renderRow}
+        renderItem={({ item, index }) => renderRow(item, index)}
+        estimatedItemSize={30}
+        // Fills the first frame; without a size the list mounts a few rows, measures, then adds the rest.
+        showImmediately
+        estimatedListSize={ESTIMATED_LIST_SIZE}
+      />
+    </div>
+  );
+}
+
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   optionId: string;
-  index: number;
-  itemCount: number;
+  /** Set only while the list is windowed: the mounted rows alone cannot tell position or count. */
+  windowPosition?: number;
+  itemCount?: number;
   item: ComposerCommandItem;
   triggerKind: ComposerTriggerKind | null;
   resolvedTheme: "light" | "dark";
@@ -393,10 +421,13 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   return (
     <CommandItem
       render={<div id={props.optionId} />}
-      index={props.index}
-      // Only nearby options are mounted, so the browser cannot count the set itself.
-      aria-posinset={props.index + 1}
-      aria-setsize={props.itemCount}
+      {...(props.windowPosition === undefined
+        ? {}
+        : {
+            index: props.windowPosition,
+            "aria-posinset": props.windowPosition + 1,
+            "aria-setsize": props.itemCount,
+          })}
       aria-selected={props.isActive}
       value={props.item.id}
       data-composer-item-id={props.item.id}

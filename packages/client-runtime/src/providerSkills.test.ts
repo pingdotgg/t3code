@@ -105,13 +105,25 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
     const driver = ProviderDriverKind.make("antigravity");
     const skill = { name: "review", path: "/review/SKILL.md", enabled: true };
     const command = { name: "Review" };
-    const skillItem = { type: "skill", skill };
-    const commandItem = { type: "provider-slash-command", command };
+    const skillItem = { id: "skill:review", type: "skill", skill };
+    const commandItem = { id: "command:Review", type: "provider-slash-command", command };
 
     expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver)).toEqual([command]);
     expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
     expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
     expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
+  });
+
+  it("keeps both commands of one name, each with its own id", () => {
+    const command = (description: string) => ({
+      id: "command:review",
+      type: "provider-slash-command",
+      command: { name: "review", description },
+    });
+
+    const items = dedupeSlashMenuItems([command("extension"), command("prompt")]);
+    expect(items.map((item) => item.command.description)).toEqual(["extension", "prompt"]);
+    expect(new Set(items.map((item) => item.id)).size).toBe(2);
   });
 });
 
