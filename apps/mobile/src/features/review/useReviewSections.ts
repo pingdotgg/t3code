@@ -53,6 +53,8 @@ export function useReviewSections(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
   readonly reviewCache: ReviewCacheForThread;
+  /** A repository checkout to review instead of the thread's own folder. */
+  readonly cwd?: string | null;
 }) {
   const { environmentId, reviewCache, threadId } = input;
   const messages = useMessages();
@@ -78,18 +80,19 @@ export function useReviewSections(input: {
   const { canReadFiles } = fileAccess;
   const selectedThread = useSelectedThreadProjection();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const reviewCwd = input.cwd ?? selectedThreadCwd;
   const { selectedThreadProject } = useThreadSelection();
   const atomRegistry = useContext(RegistryContext);
   const diffPreviewQuery = (sourceKind: ReviewGitSectionKind) =>
-    canReadFiles && enabled && environmentId !== undefined && selectedThreadCwd !== null
+    canReadFiles && enabled && environmentId !== undefined && reviewCwd !== null
       ? reviewEnvironment.diffPreview({
           environmentId,
-          input: { cwd: selectedThreadCwd, sourceKind },
+          input: { cwd: reviewCwd, sourceKind },
         })
       : null;
   const gitStatus = useEnvironmentQuery(
-    enabled && environmentId !== undefined && selectedThreadCwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
+    enabled && environmentId !== undefined && reviewCwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd: reviewCwd } })
       : null,
   );
   const statusRevisionedPreview = (kind: ReviewGitSectionKind) => {
@@ -103,8 +106,8 @@ export function useReviewSections(input: {
   const workingTreePreview = useEnvironmentQuery(statusRevisionedPreview("working-tree"));
   const branchPreview = useEnvironmentQuery(statusRevisionedPreview("branch-range"));
   const lastGitSections = useAtomValue(
-    environmentId !== undefined && selectedThreadCwd !== null
-      ? lastReviewGitSectionsAtom(environmentId, selectedThreadCwd)
+    environmentId !== undefined && reviewCwd !== null
+      ? lastReviewGitSectionsAtom(environmentId, reviewCwd)
       : NO_GIT_SECTIONS_ATOM,
   );
 
@@ -202,7 +205,7 @@ export function useReviewSections(input: {
       activeTurnDiff.refresh();
       return;
     }
-    if (environmentId !== undefined && selectedThreadCwd !== null) {
+    if (environmentId !== undefined && reviewCwd !== null) {
       const refreshedKinds =
         selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
           ? [selectedSection.kind]
@@ -210,7 +213,7 @@ export function useReviewSections(input: {
       for (const sourceKind of refreshedKinds) {
         reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
           environmentId,
-          input: { cwd: selectedThreadCwd, sourceKind },
+          input: { cwd: reviewCwd, sourceKind },
         });
       }
     }

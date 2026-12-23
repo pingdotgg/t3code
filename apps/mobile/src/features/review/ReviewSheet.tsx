@@ -487,6 +487,8 @@ type ReviewSheetProps = StaticScreenProps<{
   /** A turn's changed file to open at, from a chat file link's Open diff. */
   readonly turnCount?: number;
   readonly path?: string;
+  /** A repository checkout to review instead of the thread's own folder. */
+  readonly repositoryCwd?: string;
 }>;
 
 export function ReviewSheet(props: ReviewSheetProps) {
@@ -503,6 +505,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     threadId,
     turnCount: initialTurnCount,
     path: initialPath,
+    repositoryCwd,
   } = props.route.params;
   const environment = useEnvironmentPresentation(environmentId);
   const retryEnvironment = useRetryEnvironment();
@@ -510,6 +513,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const { draftMessage, draftContext } = useThreadDraftForThread({ environmentId, threadId });
   const reviewCache = useReviewCacheForThread({ environmentId, threadId });
   const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const reviewCwd = repositoryCwd ?? selectedThreadCwd;
   const topContentInset = useContentTopInset();
   const bottomContentInset = useSheetContentBottomInset();
 
@@ -525,6 +529,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     environmentId,
     threadId,
     reviewCache,
+    cwd: reviewCwd,
   });
   useReviewDiffPrewarming({
     threadKey: reviewCache.threadKey,
@@ -560,7 +565,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   } = useReviewDiffData({
     threadKey: reviewCache.threadKey,
     environmentId,
-    cwd: selectedThreadCwd,
+    cwd: reviewCwd,
     selectedSection,
     draftMessage,
     draftContext,
@@ -845,7 +850,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         title={headerTitleText}
         subtitle={headerSubtitle}
         androidSubtitle={androidHeaderSubtitle}
-        selectedThreadCwd={selectedThreadCwd}
+        selectedThreadCwd={reviewCwd}
         sectionMenu={sectionMenu}
         selectedSection={selectedSection}
         showSectionToolbar={showSectionToolbar}
