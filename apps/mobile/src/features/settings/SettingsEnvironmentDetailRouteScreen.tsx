@@ -32,6 +32,7 @@ import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -246,6 +247,14 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 navigation.navigate("SettingsEnvironmentNew", { routeFor: environmentId })
               }
             />
+            <SettingsSection>
+              <ListRow
+                icon="person.2"
+                label={gt`Sharing & access`}
+                description={gt`Pairing links and the clients that can connect.`}
+                onPress={() => navigation.navigate("SettingsAccess", { environmentId })}
+              />
+            </SettingsSection>
             {outdated ? (
               <OutdatedServerUpdateSection
                 environmentId={environmentId}

@@ -1203,7 +1203,9 @@
   "b657e8b493467eb8": ["Reconnecting to ", ["environment"]],
   "d4efac8239be04b7": [["count", "plural", { "one": ["Reconnecting ", ["count"], " environment"], "other": ["Reconnecting ", ["count"], " environments"] }]],
   "db330a304b3c7a17": "Not connected",
+  "c8b24d4dfd6623cf": "Not connected. The last save may have reached it.",
   "846d77f0e8c8d837": "The details stay the same until every chosen environment has them. Edit them afterwards.",
+  "c68c3eb6b02115cb": "The last save may have reached an environment that isn't connected. Untick it to change the details.",
   "76533165ad41b82e": ["Can't save yet on: ", ["environments"]],
   "5bd53cc3c8ecec50": "Loading environments",
   "06a6837ef2355d03": "Checking saved environments on this device.",
@@ -7524,7 +7526,6 @@
   "f65d50129cd76fd7": "Limit what the paired client can do.",
   "4e3d361728cb9b37": "Read only",
   "e9b142be5c4b1e9a": "Select at least one permission.",
-  "3ac47fc45cfe7327": "This client can create or revoke access for other devices.",
   "d7b3a54919b1e460": "No pairing links or client sessions.",
   "cbff27b770de81c2": "Setup required",
   "1c5879d287821457": "Set as default",
@@ -12291,5 +12292,13 @@
   "a51bc05af73b61af": ["Enter the ", ["provider"], " config folder this account is signed in with."],
   "64de83dfff7365ff": "Its saved settings, including any custom binary path, will be removed. It will also be turned off.",
   "9b48dee535176302": ["The selected project has no checkout on ", ["environment"], "."],
-  "80fc2800a419891f": "On in some of this project's checkouts, off in others."
+  "80fc2800a419891f": "On in some of this project's checkouts, off in others.",
+  "bf60cc833b8ad1a8": "Used or revoked",
+  "a23b92692940232f": "It disconnects now and needs a new pairing link to connect again.",
+  "ba804d5da65a41af": "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
+  "d94faa282a751961": "This client can create or revoke access for other devices.",
+  "8dd67277f2d1cd24": "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
+  "2a2edb6abfed5ac8": "Connect this environment to manage who can access it.",
+  "084c575a3deafc62": "This connection does not have permission to manage access.",
+  "05eafb32f5469017": "Revoked access for all other devices"
 }

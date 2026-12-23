@@ -23,6 +23,7 @@ import {
   LicenseDetailScreen,
   LicensesScreen,
 } from "./AboutScreens.tsx";
+import { AccessScreen } from "./AccessScreen.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
@@ -33,6 +34,7 @@ import { LabsScreen } from "./LabsScreen.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
+import { PairingLinkScreen } from "./PairingLinkScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ClaudeAccountScreen } from "./ClaudeAccounts.tsx";
@@ -73,6 +75,7 @@ function standardSettings<P extends object>(Component: ComponentType<P>): Compon
 }
 
 const StandardEnvironmentScreen = standardSettings(EnvironmentScreen);
+const StandardAccessScreen = standardSettings(AccessScreen);
 const StandardNotificationsScreen = standardSettings(NotificationsScreen);
 const StandardGeneralScreen = standardSettings(GeneralScreen);
 const StandardLanguageScreen = standardSettings(LanguageScreen);
@@ -123,6 +126,16 @@ export function SettingsTab() {
         name="Environment"
         component={StandardEnvironmentScreen}
         options={{ title: m(msg("Environment")) }}
+      />
+      <SettingsStack.Screen
+        name="Access"
+        component={StandardAccessScreen}
+        options={{ title: m(msg("Sharing & access")) }}
+      />
+      <SettingsStack.Screen
+        name="PairingLink"
+        component={PairingLinkScreen}
+        options={{ title: m(msg("New pairing link")) }}
       />
       <SettingsStack.Screen
         name="AddEnvironment"

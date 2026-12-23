@@ -1232,7 +1232,9 @@
   "b657e8b493467eb8": ["Reconnexion à ", ["environment"]],
   "d4efac8239be04b7": [["count", "plural", { "one": ["Reconnexion de ", ["count"], " environnement"], "other": ["Reconnexion de ", ["count"], " environnements"] }]],
   "db330a304b3c7a17": "Non connecté",
+  "c8b24d4dfd6623cf": "Non connecté. Le dernier enregistrement a pu l’atteindre.",
   "846d77f0e8c8d837": "Les détails restent identiques jusqu’à ce que tous les environnements choisis les aient. Modifiez-les ensuite.",
+  "c68c3eb6b02115cb": "Le dernier enregistrement a pu atteindre un environnement non connecté. Décochez-le pour modifier les détails.",
   "76533165ad41b82e": ["Enregistrement impossible pour l’instant sur : ", ["environments"]],
   "5bd53cc3c8ecec50": "Chargement des environnements",
   "06a6837ef2355d03": "Vérification des environnements enregistrés sur cet appareil.",
@@ -8107,7 +8109,6 @@
   "f65d50129cd76fd7": "Limitez ce que le client appairé peut faire.",
   "4e3d361728cb9b37": "Lecture seule",
   "e9b142be5c4b1e9a": "Sélectionnez au moins une autorisation.",
-  "3ac47fc45cfe7327": "Ce client peut créer ou révoquer l’accès d’autres appareils.",
   "d7b3a54919b1e460": "Aucun lien d’appairage ni aucune session client.",
   "cbff27b770de81c2": "Configuration requise",
   "1c5879d287821457": "Définir par défaut",
@@ -12884,5 +12885,13 @@
   "a51bc05af73b61af": ["Saisissez le dossier de configuration ", ["provider"], " avec lequel ce compte est connecté."],
   "64de83dfff7365ff": "Ses paramètres enregistrés, y compris un éventuel chemin de binaire personnalisé, seront supprimés. Il sera aussi désactivé.",
   "9b48dee535176302": ["Le projet sélectionné n’a aucun checkout sur ", ["environment"], "."],
-  "80fc2800a419891f": "Activé dans certains checkouts de ce projet, désactivé dans d’autres."
+  "80fc2800a419891f": "Activé dans certains checkouts de ce projet, désactivé dans d’autres.",
+  "bf60cc833b8ad1a8": "Utilisé ou révoqué",
+  "a23b92692940232f": "Il est déconnecté immédiatement et aura besoin d’un nouveau lien d’appairage pour se reconnecter.",
+  "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter.",
+  "d94faa282a751961": "Ce client peut créer ou révoquer l’accès d’autres appareils.",
+  "8dd67277f2d1cd24": "L’approbation des nouveaux appareils est désactivée : un appareil révoqué connecté à votre compte T3 Connect peut donc se reconnecter de lui-même.",
+  "2a2edb6abfed5ac8": "Connectez cet environnement pour gérer qui peut y accéder.",
+  "084c575a3deafc62": "Cette connexion n’est pas autorisée à gérer les accès.",
+  "05eafb32f5469017": "Accès révoqué pour tous les autres appareils"
 }

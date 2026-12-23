@@ -64,6 +64,8 @@
     "./secret-request": "./src/secretRequest.ts",
     "./feedback-request": "./src/feedbackRequest.ts",
     "./handoff-request": "./src/handoffRequest.ts",
+    "./environment-access": "./src/environmentAccess.ts",
+    "./qr-code-path": "./src/qrCodePath.ts",
     "./environments-map": "./src/environmentsMap.ts",
     "./link-batch": "./src/linkBatch.ts",
     "./link-request": "./src/linkRequest.ts",

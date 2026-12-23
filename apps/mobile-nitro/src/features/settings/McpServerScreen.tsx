@@ -48,7 +48,8 @@ type FormSection = ReturnType<typeof draftProblemSection> | "environments";
 
 const useMcpServerEditor = () => useAtomValue(mcpServerEditorAtom);
 
-// UIKit can't present the sign-in sheet while this one slides away.
+// Lets this sheet slide away before a server's page is pushed under it. A sign-in sheet waits for
+// the end of that by itself.
 const SHEET_CLOSE_MS = 600;
 
 /** apps/mobile's McpServerSheet: adds, edits or imports an MCP server on the chosen environments. */

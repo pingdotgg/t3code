@@ -123,6 +123,7 @@ export function useAddedServerSignIn(
   formOpen: boolean,
   openServer: (key: string, everywhere: boolean) => void,
 ) {
+  const navigation = useNavigation();
   const focused = useIsFocused();
   const [added, setAdded] = useState<{
     readonly name: string;
@@ -131,15 +132,22 @@ export function useAddedServerSignIn(
   const [signingIn, setSigningIn] = useState<{
     readonly environmentId: EnvironmentId;
     readonly target: McpSignInTarget;
+    /** A new sheet for each request, so one that never appeared can't hold up the next. */
+    readonly request: number;
+    readonly shown: boolean;
   } | null>(null);
   const environment = useToolsEnvironment(added?.environmentId ?? null);
   const report = added === null ? "waiting" : addedServerReport(environment, added.name);
-  if (added !== null && report !== "waiting") {
+  // Kept until the form has left the screen, and until an opening sign-in turns out to be there.
+  const settled = !formOpen && (signingIn === null || signingIn.shown);
+  if (added !== null && (report === "none" || (report === "sign-in" && settled))) {
     setAdded(null);
-    if (report === "sign-in" && signingIn === null && !formOpen && focused) {
+    if (report === "sign-in" && signingIn === null && focused) {
       setSigningIn({
         environmentId: added.environmentId,
         target: { gateway: true, server: added.name },
+        request: 0,
+        shown: false,
       });
     }
   }
@@ -149,26 +157,41 @@ export function useAddedServerSignIn(
     const timer = setTimeout(() => setAdded(null), ADDED_SIGN_IN_LIMIT_MS);
     return () => clearTimeout(timer);
   }, [added]);
+  const unshown = signingIn !== null && !signingIn.shown ? signingIn.request : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a sheet the system never presented reports nothing, so a timer gives up on it
+  useEffect(() => {
+    if (unshown === null) return;
+    const timer = setTimeout(() => setSigningIn(null), ADDED_SIGN_IN_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [unshown]);
   return {
     added: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => {
       if (environmentIds.length === 1) {
         setAdded({ name, environmentId: environmentIds[0]! });
         return;
       }
+      // Read now: a save can finish long after the render it started in.
+      if (!navigation.isFocused()) return;
       openServer(
         name,
         environmentIds.some((id) => !shown.some(({ environmentId }) => environmentId === id)),
       );
     },
     start: (environmentId: EnvironmentId, target: McpSignInTarget) =>
-      setSigningIn({ environmentId, target }),
+      setSigningIn((current) => ({
+        environmentId,
+        target,
+        request: (current?.request ?? 0) + 1,
+        shown: false,
+      })),
     sheet:
-      signingIn === null ? null : (
+      signingIn === null || formOpen ? null : (
         <McpSignInSheet
           // Its page and pasted address belong to one environment's sign-in.
-          key={`${signingIn.environmentId}:${signingIn.target.server}`}
+          key={signingIn.request}
           environmentId={signingIn.environmentId}
           target={signingIn.target}
+          onShown={() => setSigningIn((current) => current && { ...current, shown: true })}
           onClose={() => setSigningIn(null)}
         />
       ),

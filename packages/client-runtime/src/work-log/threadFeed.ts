@@ -1727,10 +1727,37 @@ function deriveFeedFoldRetainedAssistantIds(
 }
 
 /** A note the agent sent alongside its turn, which is never the turn's answer. */
-export function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
+function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
   return (
     message.projectedItem?.item.type === "assistant_message" &&
     message.projectedItem.item.delivery === "async"
+  );
+}
+
+/** The last reply of each response. Replies with no run, as in imported threads, answer the prompt above them. */
+export function terminalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
+  const lastAnswerByResponse = new Map<string, MessageId>();
+  let runlessKey = "runless";
+  for (const entry of feed) {
+    if (entry.type !== "message") continue;
+    const { message } = entry;
+    if (message.role === "user") {
+      runlessKey = `runless:${message.id}`;
+    } else if (!isAsyncFeedMessage(message)) {
+      lastAnswerByResponse.set(message.runId ?? runlessKey, message.id);
+    }
+  }
+  return new Set(lastAnswerByResponse.values());
+}
+
+/** Whether a reply's response is still being written, so its footer has to wait. */
+export function feedReplyIsInProgress(
+  message: Pick<ThreadFeedMessage, "runId" | "streaming">,
+  active: { readonly unsettledRunId: RunId | null; readonly runlessWorkActive: boolean },
+): boolean {
+  return (
+    message.streaming ||
+    (message.runId === null ? active.runlessWorkActive : message.runId === active.unsettledRunId)
   );
 }
 

@@ -1248,7 +1248,9 @@
   "b657e8b493467eb8": ["Verbindung zu ", ["environment"], " wird wiederhergestellt"],
   "d4efac8239be04b7": [["count", "plural", { "one": ["Verbindung zu ", ["count"], " Umgebung wird wiederhergestellt"], "other": ["Verbindung zu ", ["count"], " Umgebungen wird wiederhergestellt"] }]],
   "db330a304b3c7a17": "Nicht verbunden",
+  "c8b24d4dfd6623cf": "Nicht verbunden. Das letzte Speichern hat sie möglicherweise erreicht.",
   "846d77f0e8c8d837": "Die Angaben bleiben gleich, bis alle ausgewählten Umgebungen sie haben. Bearbeite sie danach.",
+  "c68c3eb6b02115cb": "Das letzte Speichern hat möglicherweise eine nicht verbundene Umgebung erreicht. Wähle sie ab, um die Angaben zu ändern.",
   "76533165ad41b82e": ["Speichern noch nicht möglich auf: ", ["environments"]],
   "5bd53cc3c8ecec50": "Umgebungen werden geladen",
   "06a6837ef2355d03": "Gespeicherte Umgebungen auf diesem Gerät werden geprüft.",
@@ -8296,7 +8298,6 @@
   "f65d50129cd76fd7": "Einschränken, was der gekoppelte Client tun darf.",
   "4e3d361728cb9b37": "Nur lesen",
   "e9b142be5c4b1e9a": "Wähle mindestens eine Berechtigung.",
-  "3ac47fc45cfe7327": "Dieser Client kann Zugriff für andere Geräte erstellen oder widerrufen.",
   "d7b3a54919b1e460": "Keine Kopplungslinks oder Client-Sitzungen.",
   "cbff27b770de81c2": "Einrichtung erforderlich",
   "1c5879d287821457": "Als Standard festlegen",
@@ -13079,5 +13080,13 @@
   "a51bc05af73b61af": ["Gib den ", ["provider"], "-Konfigurationsordner ein, mit dem dieses Konto angemeldet ist."],
   "64de83dfff7365ff": "Seine gespeicherten Einstellungen, einschließlich eines benutzerdefinierten Binärpfads, werden entfernt. Er wird außerdem ausgeschaltet.",
   "9b48dee535176302": ["Das ausgewählte Projekt hat keinen Checkout auf ", ["environment"], "."],
-  "80fc2800a419891f": "In einigen Checkouts dieses Projekts an, in anderen aus."
+  "80fc2800a419891f": "In einigen Checkouts dieses Projekts an, in anderen aus.",
+  "bf60cc833b8ad1a8": "Verwendet oder widerrufen",
+  "a23b92692940232f": "Er wird jetzt getrennt und braucht einen neuen Kopplungslink, um sich wieder zu verbinden.",
+  "ba804d5da65a41af": "Er wird jetzt getrennt. Ist es ein anderes Gerät, muss es hier genehmigt werden, bevor es sich erneut verbinden kann.",
+  "d94faa282a751961": "Dieser Client kann Zugriff für andere Geräte erstellen oder widerrufen.",
+  "8dd67277f2d1cd24": "Die Genehmigung neuer Geräte ist aus, daher kann sich ein widerrufenes Gerät, das bei deinem T3-Connect-Konto angemeldet ist, von selbst wieder verbinden.",
+  "2a2edb6abfed5ac8": "Verbinde diese Umgebung, um zu verwalten, wer darauf zugreifen kann.",
+  "084c575a3deafc62": "Diese Verbindung hat keine Berechtigung, den Zugriff zu verwalten.",
+  "05eafb32f5469017": "Zugriff für alle anderen Geräte widerrufen"
 }

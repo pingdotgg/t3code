@@ -500,3 +500,54 @@ export function TextBlock(props: {
     </View>
   );
 }
+
+/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
+export function ValueRow(props: {
+  readonly label: string;
+  readonly value: string;
+  readonly chevron: "down" | "right";
+  readonly onPress?: () => void;
+  readonly menu?: ReactNode;
+  readonly disabled?: boolean;
+}) {
+  const theme = useTheme();
+  const disabled = props.disabled === true;
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 52,
+        paddingLeft: 18,
+        paddingRight: 18,
+      }}
+      style={{ opacity: disabled ? 0.5 : 1 }}
+    >
+      <Text fontSize={17} color={theme.foreground}>
+        {props.label}
+      </Text>
+      <Text
+        fontSize={15}
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+        textAlign="end"
+        layout={{ flex: 1 }}
+      >
+        {props.value}
+      </Text>
+      <Icon
+        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
+        size={14}
+        color={theme.tertiary}
+      />
+      {disabled ? null : props.menu}
+    </View>
+  );
+  return props.onPress === undefined || disabled ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
+  );
+}

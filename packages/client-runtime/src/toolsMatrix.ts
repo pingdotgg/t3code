@@ -1085,6 +1085,8 @@ export interface ToolFormChoice {
   /** Reached by an earlier try, so a retry leaves them alone. */
   readonly saved: ReadonlySet<EnvironmentId>;
   readonly saving: ReadonlySet<EnvironmentId>;
+  /** Not reached as far as anyone knows, though a write whose reply was lost may have landed. */
+  readonly doubted: ReadonlySet<EnvironmentId>;
   readonly attempt: {
     readonly draft: McpServerDraft;
     readonly outcome: EnvironmentWriteOutcome<ToolsEnvironment>;
@@ -1095,6 +1097,7 @@ export const toolFormChoice = (opened: ReadonlyArray<EnvironmentId>): ToolFormCh
   picked: new Set(opened),
   saved: new Set(),
   saving: new Set(),
+  doubted: new Set(),
   attempt: null,
 });
 
@@ -1135,6 +1138,7 @@ export function settleToolFormSave(
     ...choice,
     saved,
     saving: new Set(),
+    doubted: new Set([...choice.doubted, ...failed].filter((id) => !saved.has(id))),
     attempt: {
       draft,
       outcome: { saved: outcome.saved, failed: [...outcome.failed, ...earlier] },
@@ -1165,6 +1169,8 @@ function landedAnyway(
   });
 }
 
+const NOT_CONNECTED = msg("Not connected");
+
 export interface ToolFormEnvironment {
   readonly environment: ToolsEnvironment;
   readonly picked: boolean;
@@ -1189,9 +1195,14 @@ export function toolFormTargets(
   const reached: ReadonlySet<EnvironmentId> = new Set([...choice.saved, ...landed]);
   const has = ({ settings }: ToolsEnvironment) =>
     mode.kind !== "add" && configOf(settings?.mcpServers ?? {}, mode.name) !== undefined;
+  // Connected again, its settings tell whether the write landed.
+  const inDoubt = ({ environmentId, settings }: ToolsEnvironment) =>
+    settings === null && choice.doubted.has(environmentId);
   const blockedBy = (environment: ToolsEnvironment): ToolLock | null =>
     environment.settings === null
-      ? msg("Not connected")
+      ? inDoubt(environment)
+        ? msg("Not connected. The last save may have reached it.")
+        : NOT_CONNECTED
       : (toolAddLock(environment, false) ??
         (mode.kind === "edit" ? managedLock(environment, `mcpServers.${mode.name}`) : null));
   const listed = environments.flatMap((environment): ToolFormEnvironment[] => {
@@ -1201,7 +1212,10 @@ export function toolFormTargets(
     const belongs =
       mode.kind === "edit"
         ? opened.includes(id) && (environment.settings === null || has(environment))
-        : opened.includes(id) || picked.has(id) || (blocked === null && !has(environment));
+        : opened.includes(id) ||
+          picked.has(id) ||
+          inDoubt(environment) ||
+          (blocked === null && !has(environment));
     return saved || saving.has(id) || belongs
       ? [{ environment, picked: picked.has(id), saved, blocked }]
       : [];
@@ -1219,18 +1233,20 @@ export function toolFormTargets(
     ({ environment: { environmentId } }) =>
       picked.has(environmentId) && !reached.has(environmentId),
   );
+  const doubtful = missing.some(({ environment }) => inDoubt(environment));
   return {
     listed,
     chosen,
     reached,
+    doubtful,
     /** Chosen, but nothing can be sent there now. */
     waiting: missing.filter(({ blocked }) => blocked !== null),
     /** An earlier save reached every environment that is still chosen. */
     complete: attempt !== null && saving.size === 0 && missing.length === 0 && reached.size > 0,
     /** The last one arrived without another save, so the form can close by itself. */
     landed: landed.length > 0,
-    /** Some environments have this draft, so a changed one would leave them different. */
-    fixed: saving.size > 0 || reached.size > 0,
+    /** Some environments have this draft, or may, so a changed one would leave them different. */
+    fixed: saving.size > 0 || reached.size > 0 || doubtful,
     failure:
       failed.length === 0 || saving.size > 0
         ? null
@@ -1258,12 +1274,18 @@ export function toolFormTargets(
 export type ToolFormTargets = ReturnType<typeof toolFormTargets>;
 
 /** Why the form's fields no longer change, once an environment has what they say. */
-export const toolFormFixedNote = ({ reached, listed }: ToolFormTargets): string | null =>
-  reached.size > 0 && listed.length > 1
-    ? msg(
-        "The details stay the same until every chosen environment has them. Edit them afterwards.",
-      )
-    : null;
+export const toolFormFixedNote = ({ reached, listed, doubtful }: ToolFormTargets): string | null =>
+  listed.length < 2
+    ? null
+    : reached.size > 0
+      ? msg(
+          "The details stay the same until every chosen environment has them. Edit them afterwards.",
+        )
+      : doubtful
+        ? msg(
+            "The last save may have reached an environment that isn't connected. Untick it to change the details.",
+          )
+        : null;
 
 /** What keeps the form from saving where it was meant to, or what the last save missed. */
 export function toolFormEnvironmentProblem(
@@ -1278,7 +1300,7 @@ export function toolFormEnvironmentProblem(
         ? msg`Can't save yet on: ${{
             environments: labels(waiting.map(({ environment }) => environment)),
           }}`
-        : waiting[0]!.environment.settings === null
+        : waiting[0]!.blocked === NOT_CONNECTED
           ? msg("The environment is not connected.")
           : waiting[0]!.blocked!,
     );
