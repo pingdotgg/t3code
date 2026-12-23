@@ -29,7 +29,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { View } from "nitro-ui-renderer";
 import { type ReactNode, useState } from "react";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -173,6 +173,43 @@ function ValueRow(props: {
   );
 }
 
+/** Where a secret comes from and its value. Sections are direct children of a page. */
+export function secretValueSections(
+  m: MessageResolver,
+  props: {
+    readonly setting: ProviderSecretSetting;
+    readonly draft: SecretSettingDraft;
+    readonly sources: ReadonlyArray<SecretRequestSource>;
+    readonly problem: string | undefined;
+    readonly saving: boolean;
+    readonly onChange: (draft: SecretSettingDraft) => void;
+  },
+): ReadonlyArray<ReactNode> {
+  const { setting, draft, sources, saving, onChange } = props;
+  return [
+    sources.length === 0 ? null : (
+      <SourceSection
+        key="source"
+        draft={draft}
+        sources={sources}
+        disabled={saving}
+        onChange={onChange}
+      />
+    ),
+    <GroupedSection key="value" problem={props.problem} {...footerOf(setting.description)}>
+      <ValueRow
+        draft={draft}
+        sources={sources}
+        secret={setting.secret}
+        stored={setting.stored}
+        placeholder={setting.placeholder}
+        saving={saving}
+        onChange={onChange}
+      />
+    </GroupedSection>,
+  ];
+}
+
 /** Asks the server to resolve the saved reference, so a typo shows here and not at provider start. */
 function SecretCheckSection(props: {
   readonly environmentId: EnvironmentId;
@@ -283,26 +320,7 @@ function SecretForm(props: {
         void submit(settle((latest) => settleProviderSecret(latest, draft, sources, m)))
       }
     >
-      {sources.length === 0 ? null : (
-        <SourceSection
-          key="source"
-          draft={draft}
-          sources={sources}
-          disabled={saving}
-          onChange={change}
-        />
-      )}
-      <GroupedSection key="value" problem={problem} {...footerOf(setting.description)}>
-        <ValueRow
-          draft={draft}
-          sources={sources}
-          secret={setting.secret}
-          stored={setting.stored}
-          placeholder={setting.placeholder}
-          saving={saving}
-          onChange={change}
-        />
-      </GroupedSection>
+      {secretValueSections(m, { setting, draft, sources, problem, saving, onChange: change })}
       {isSecretReference(saved) && canCheckSecrets(environment) ? (
         <SecretCheckSection
           key="check"

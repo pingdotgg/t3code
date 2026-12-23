@@ -9,18 +9,37 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import { type M, mSource, msg, type Msg } from "gt-i18n";
 
-import { type EnvironmentFormChoice, environmentFormTargets } from "./environmentForm.ts";
+import {
+  type EnvironmentFormChoice,
+  environmentFormChoice,
+  environmentFormTargets,
+  type FormEnvironment,
+  toggleFormEnvironment,
+} from "./environmentForm.ts";
 import { type EnvironmentWriteOutcome, writeToEnvironments } from "./environmentMatrix.ts";
 import { providerClients } from "./providerClients.ts";
+import {
+  applyProviderDraft,
+  EMPTY_PROVIDER_DRAFT,
+  providerDraftProblems,
+  type ProviderInstanceDraft,
+  type ProviderTextId,
+  withProviderDraftText,
+} from "./providerInstanceDraft.ts";
 import { deriveAvailableInstanceId, deriveInstanceId } from "./providerInstanceIds.ts";
 import {
+  canManageProviderAccount,
   describeProviderInstance,
   managedProviderEnableDenial,
 } from "./providerInstanceSettings.ts";
+import { providerSecretSettings } from "./providerSecretForms.ts";
+import { getProviderSummary } from "./providerStatus.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
+import { settingSecretSources } from "./secretRequest.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 import {
   isProviderCheckPending,
@@ -28,6 +47,8 @@ import {
 } from "./state/providerInstanceDisplay.ts";
 
 const ACP_REGISTRY_DRIVER = "acpRegistry";
+
+export type NewProviderDefinition = ProviderClientDefinition;
 
 /** The providers Add provider offers by name; ACP Registry agents are found by searching. */
 export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
@@ -45,7 +66,7 @@ export interface NewProviderDraft {
   readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined;
 }
 
-export const newProviderDraft = (
+const newProviderDraft = (
   definition: Pick<ProviderClientDefinition, "driverKind" | "label">,
 ): NewProviderDraft => ({
   driver: definition.driverKind,
@@ -163,7 +184,7 @@ function newProviderLock(environment: ProvidersEnvironment, driver: ProviderDriv
  * Whether the provider's own program is on an environment, as far as an instance there that uses
  * the usual one has checked. Null when nothing has: one that is off reports "not installed" unasked.
  */
-export function providerProgramFound(
+function providerProgramFound(
   { providers, config }: Pick<ProvidersEnvironment, "providers" | "config">,
   driver: ProviderDriverKind,
 ): boolean | null {
@@ -202,7 +223,7 @@ export const sameSentProvider = (left: SentProvider, right: SentProvider) =>
  * The environments Add provider lists, and the ones its next save goes to. One whose reply was lost
  * counts as saved once it reports the instance: its ID was free when it was sent.
  */
-export function newProviderTargets(
+function newProviderTargets(
   environments: ReadonlyArray<ProvidersEnvironment>,
   driver: ProviderDriverKind,
   choice: NewProviderChoice,
@@ -251,7 +272,7 @@ export function addProviderTo(
 }
 
 /** Where the provider is known to be missing, and where nothing has looked yet. */
-export function missingProviderPrograms(
+function missingProviderPrograms(
   environments: ReadonlyArray<ProvidersEnvironment>,
   draft: Pick<NewProviderDraft, "driver" | "config">,
 ) {
@@ -267,7 +288,7 @@ export function missingProviderPrograms(
 }
 
 /** Says a chosen environment lacks the provider's program before it is added there. */
-export function missingProviderProgramsNote(
+function missingProviderProgramsNote(
   environments: ReadonlyArray<ProvidersEnvironment>,
   draft: Pick<NewProviderDraft, "driver" | "config">,
 ): string | Msg | null {
@@ -289,7 +310,7 @@ export function missingProviderProgramsNote(
  * Describes a draft as if it were added, for the forms of an instance's own page. A field pinned on
  * any of the environments is locked: they all get the same instance.
  */
-export function describeNewProvider(
+function describeNewProvider(
   environments: ReadonlyArray<ProvidersEnvironment>,
   draft: NewProviderDraft,
   resolve: M = mSource,
@@ -324,6 +345,9 @@ export function describeNewProvider(
       };
 }
 
+export const MULTIPLE_ACCOUNTS_FAQ_URL =
+  "https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
+
 /** Whether an environment already has a signed-in account of a provider that discourages several. */
 export const hasSignedInAccount = (
   environments: ReadonlyArray<Pick<ProvidersEnvironment, "providers">>,
@@ -335,3 +359,231 @@ export const hasSignedInAccount = (
       (provider) => provider.driver === driver && provider.auth.status === "authenticated",
     ),
   );
+
+/** The Add provider form. Each provider keeps what was entered for it, so Back loses nothing. */
+export interface NewProviderForm {
+  readonly driver: ProviderDriverKind | null;
+  readonly drafts: Readonly<Record<string, NewProviderEntry>>;
+  readonly choice: NewProviderChoice;
+  /** Whether a save was tried, after which problems show. */
+  readonly attempted: boolean;
+}
+
+interface NewProviderEntry {
+  readonly draft: NewProviderDraft;
+  /** The provider's own text settings as typed, valid or not. */
+  readonly texts: ProviderInstanceDraft;
+}
+
+/** Starts on the only environment there is. With several the user picks: an account is a choice. */
+export const newProviderForm = (
+  environments: ReadonlyArray<ProvidersEnvironment>,
+): NewProviderForm => ({
+  driver: null,
+  drafts: {},
+  choice: environmentFormChoice(
+    environments.length === 1 ? environments.map(({ environmentId }) => environmentId) : [],
+  ),
+  attempted: false,
+});
+
+/** Picks a provider. One that was already saved somewhere doesn't carry over to the next. */
+export function chooseNewProvider(
+  form: NewProviderForm,
+  definition: Pick<ProviderClientDefinition, "driverKind" | "label">,
+): NewProviderForm {
+  const driver = definition.driverKind;
+  if (form.driver === driver) return form;
+  return {
+    driver,
+    drafts: {
+      ...form.drafts,
+      [driver]: form.drafts[driver] ?? {
+        draft: newProviderDraft(definition),
+        texts: EMPTY_PROVIDER_DRAFT,
+      },
+    },
+    choice: environmentFormChoice([...form.choice.picked]),
+    attempted: false,
+  };
+}
+
+const withoutReferences = ({ draft, texts }: NewProviderEntry): NewProviderEntry => ({
+  draft: {
+    ...draft,
+    config:
+      draft.config &&
+      Object.fromEntries(
+        Object.entries(draft.config).filter(([, value]) => !isSecretReference(value)),
+      ),
+  },
+  texts,
+});
+
+/** Picks an environment or lets it go. A secret reference names one environment's own, so it goes. */
+export const toggleNewProviderEnvironment = (
+  form: NewProviderForm,
+  environmentId: EnvironmentId,
+): NewProviderForm => ({
+  ...form,
+  drafts: Object.fromEntries(
+    Object.entries(form.drafts).map(([driver, entry]) => [driver, withoutReferences(entry)]),
+  ),
+  choice: toggleFormEnvironment(form.choice, environmentId),
+});
+
+function updateEntry(
+  form: NewProviderForm,
+  update: (entry: NewProviderEntry) => Partial<NewProviderEntry>,
+): NewProviderForm {
+  const entry = form.driver === null ? undefined : form.drafts[form.driver];
+  return entry === undefined
+    ? form
+    : { ...form, drafts: { ...form.drafts, [entry.draft.driver]: { ...entry, ...update(entry) } } };
+}
+
+export const updateNewProvider = (
+  form: NewProviderForm,
+  patch: Partial<Omit<NewProviderDraft, "driver">>,
+): NewProviderForm => updateEntry(form, ({ draft }) => ({ draft: { ...draft, ...patch } }));
+
+export const updateNewProviderText = (
+  form: NewProviderForm,
+  instance: ProviderInstanceConfig,
+  id: ProviderTextId,
+  text: string,
+): NewProviderForm =>
+  updateEntry(form, ({ texts }) => ({ texts: withProviderDraftText(texts, instance, id, text) }));
+
+/** Takes the settings of an instance edited by the forms of an instance's own page. */
+export const applyNewProviderInstance = (
+  form: NewProviderForm,
+  { config }: ProviderInstanceConfig,
+): NewProviderForm =>
+  updateNewProvider(form, { config: config as Record<string, unknown> | undefined });
+
+/**
+ * One of the new provider's secrets, for its own page, with where its value can come from. A
+ * reference names a secret of one environment, so several take only a typed value.
+ */
+export function newProviderSecret(
+  { description, picked, targets }: NewProviderView,
+  id: string,
+  resolve: M = mSource,
+) {
+  const setting =
+    description === undefined || targets.fixed
+      ? undefined
+      : providerSecretSettings(description).find((entry) => entry.id === id);
+  if (setting === undefined) return null;
+  const config = picked.length === 1 ? picked[0]!.config : null;
+  return {
+    setting,
+    sources:
+      setting.acceptsReference && config !== null
+        ? settingSecretSources(config, setting.saved, resolve)
+        : [],
+  };
+}
+
+export type NewProviderProblem = "id" | ProviderTextId;
+
+/** What the form's pages show, from the environments as they are now. */
+export function newProviderView(
+  form: NewProviderForm,
+  environments: ReadonlyArray<ProvidersEnvironment>,
+  resolve: M = mSource,
+) {
+  const entry = form.driver === null ? undefined : form.drafts[form.driver];
+  if (entry === undefined) return null;
+  const { draft, texts } = entry;
+  const targets = newProviderTargets(environments, draft.driver, form.choice);
+  const { attempt } = form.choice;
+  const picked = targets.listed.flatMap((item) => (item.picked ? [item.environment] : []));
+  const ready = picked.filter(isReady);
+  // An environment that is away doesn't take the details with it.
+  const description = describeNewProvider(
+    ready.length > 0 ? ready : environments.filter(isReady),
+    draft,
+    resolve,
+  );
+  // Once an environment has it, or may, the others get the very same one.
+  const sentBefore = targets.fixed && attempt !== null ? attempt.draft : null;
+  const taken = takenProviderInstanceIds(...ready.map(({ config }) => config.settings));
+  const instanceId = sentBefore?.instanceId ?? newProviderInstanceId(draft, taken);
+  const idProblem =
+    sentBefore === null ? newProviderInstanceIdProblem(instanceId, taken, resolve) : null;
+  const badColor =
+    draft.accentColor.trim() !== "" &&
+    normalizeProviderAccentColor(draft.accentColor) === undefined;
+  const problems: ReadonlyArray<NewProviderProblem> =
+    sentBefore !== null || description === undefined
+      ? []
+      : [
+          ...(badColor ? (["accentColor"] as const) : []),
+          ...(idProblem === null ? [] : (["id"] as const)),
+          ...providerDraftProblems(texts, description),
+        ];
+  const sent: SentProvider | null =
+    sentBefore ??
+    (description === undefined || problems.length > 0
+      ? null
+      : {
+          instanceId: ProviderInstanceId.make(instanceId),
+          instance: applyProviderDraft(texts, description),
+        });
+  return {
+    definition: providerClients.get(draft.driver)!,
+    draft,
+    texts,
+    targets,
+    /** Whether the user picks environments at all. */
+    several: environments.length > 1,
+    picked,
+    description,
+    instanceId,
+    idProblem,
+    problems,
+    sent,
+    programNote: targets.fixed ? null : missingProviderProgramsNote(ready, draft),
+    /** The environments that have it now. */
+    added: environments.filter(({ environmentId }) => targets.reached.has(environmentId)),
+  };
+}
+
+export type NewProviderView = NonNullable<ReturnType<typeof newProviderView>>;
+
+/** An environment's row while choosing: why it can't be picked, or that the program is missing. */
+export function newProviderEnvironmentNote(
+  { definition, draft }: Pick<NewProviderView, "definition" | "draft">,
+  { environment, saved, blocked }: FormEnvironment<ProvidersEnvironment>,
+): string | Msg | null {
+  if (saved) return msg({ context: "an environment a form was saved on" })`Saved`;
+  if (blocked !== null) return blocked;
+  return missingProviderPrograms([environment], draft).missing.length > 0
+    ? msg`${{ provider: definition.label }} isn't installed`
+    : null;
+}
+
+/**
+ * What the sign-in step shows for an environment the provider was just added to: its account, once
+ * the environment has looked at it, or how it is doing when T3 Code can't sign it in.
+ */
+export function newProviderSignIn(
+  { providers }: Pick<ProvidersEnvironment, "providers">,
+  { instanceId }: SentProvider,
+  resolve: M = mSource,
+):
+  | { readonly kind: "account"; readonly provider: ServerProvider }
+  | { readonly kind: "status"; readonly title: string; readonly detail: string | null } {
+  const provider = providers.find((entry) => entry.instanceId === instanceId);
+  if (
+    provider !== undefined &&
+    !isProviderCheckPending(provider) &&
+    canManageProviderAccount(provider)
+  ) {
+    return { kind: "account", provider };
+  }
+  const { headline, detail } = getProviderSummary(provider, resolve);
+  return { kind: "status", title: headline, detail };
+}

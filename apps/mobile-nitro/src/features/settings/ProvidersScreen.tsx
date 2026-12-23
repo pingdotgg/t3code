@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
 import {
-  claudeAccountEnvironments,
   type ProviderAccountRow,
+  providerCellKey,
   providerRowNote,
   providersReadOnlyNote,
 } from "@t3tools/client-runtime/providers-matrix";
@@ -35,7 +36,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { AddClaudeAccount } from "./ClaudeAccounts.tsx";
+import { startAddProvider } from "./addProviderEditor.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
@@ -47,8 +48,8 @@ export function ProvidersScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { scopeConfigPending } = useSettingsScopeFilter();
-  const { online, rows, projectSelected } = useProviderAccounts();
-  const claudeEnvironments = claudeAccountEnvironments(online, projectSelected);
+  const { environments, online, rows, projectSelected } = useProviderAccounts();
+  const { featured, more } = newProviderOptions(newProviderEnvironments(online, projectSelected));
   const readOnly = providersReadOnlyNote(online);
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
@@ -59,6 +60,17 @@ export function ProvidersScreen() {
       });
     } else {
       navigation.push("ProviderEnvironments", { accountKeys: row.keys });
+    }
+  };
+  const openAdded: Parameters<typeof startAddProvider>[1] = (instanceId, environmentIds) => {
+    const [environmentId, ...others] = environmentIds;
+    if (environmentId === undefined || !navigation.isFocused()) return;
+    if (others.length === 0) {
+      navigation.push("Provider", { environmentId, instanceId });
+    } else {
+      navigation.push("ProviderEnvironments", {
+        accountKeys: environmentIds.map((id) => providerCellKey(id, instanceId)),
+      });
     }
   };
   return (
@@ -98,7 +110,17 @@ export function ProvidersScreen() {
                 }
               />
             )}
-            {claudeEnvironments.length > 0 ? <AddClaudeAccount key="add-claude" /> : null}
+            {featured.length + more.length > 0 ? (
+              <ActionRow
+                key="add"
+                icon="plus"
+                title={m(msg({ context: "verb, adds a provider" })`Add provider`)}
+                onPress={() => {
+                  startAddProvider(environments, openAdded);
+                  navigation.navigate("AddProvider");
+                }}
+              />
+            ) : null}
           </EnvironmentMatrix>
         )}
       </SettingsPage>
@@ -124,6 +146,8 @@ function ProviderAccountIcon({ row }: { readonly row: ProviderAccountRow }) {
 export function ProviderAccount(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** Replaces "Account", such as where several environments each have one. */
+  readonly title?: string;
   readonly provider: ServerProvider;
 }) {
   const { environmentId, provider } = props;
@@ -270,7 +294,7 @@ export function ProviderAccount(props: {
 
   return (
     <GroupedSection
-      title={m(msg("Account"))}
+      title={props.title ?? m(msg("Account"))}
       separated
       problem={error ?? authError ?? undefined}
       {...(showCallback && !callbackIsCode

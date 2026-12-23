@@ -1,0 +1,101 @@
+import { settleFormSave, startFormSave } from "@t3tools/client-runtime/environment-form";
+import {
+  addProviderTo,
+  type NewProviderForm,
+  newProviderForm,
+  type NewProviderView,
+  sameSentProvider,
+} from "@t3tools/client-runtime/new-provider";
+import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Atom from "effect/reactivity/Atom";
+
+import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
+
+/** Opens the new account once the sheet that added it has gone. */
+type OnAdded = (
+  instanceId: ProviderInstanceId,
+  environmentIds: ReadonlyArray<EnvironmentId>,
+) => void;
+
+interface AddProviderEditor {
+  /** Tells a save that finishes late from the form opened after it. */
+  readonly id: number;
+  readonly form: NewProviderForm;
+  readonly onAdded: OnAdded;
+}
+
+/** What is entered for a new provider, which each page of the Add provider sheet edits. */
+export const addProviderEditorAtom = Atom.make<AddProviderEditor | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:add-provider-editor"),
+);
+
+let editors = 0;
+
+/** Starts a form; the caller then opens the AddProvider route. */
+export function startAddProvider(
+  environments: ReadonlyArray<ProvidersEnvironment>,
+  onAdded: OnAdded,
+): void {
+  appAtomRegistry.set(addProviderEditorAtom, {
+    id: ++editors,
+    form: newProviderForm(environments),
+    onAdded,
+  });
+}
+
+const read = (id: number) => {
+  const editor = appAtomRegistry.get(addProviderEditorAtom);
+  return editor?.id === id ? editor : null;
+};
+
+export function updateAddProvider(
+  id: number,
+  update: (form: NewProviderForm) => NewProviderForm,
+): void {
+  const editor = read(id);
+  if (editor !== null) {
+    appAtomRegistry.set(addProviderEditorAtom, { ...editor, form: update(editor.form) });
+  }
+}
+
+/** Drops the form, and any secret typed into it, once its sheet has closed. */
+export function closeAddProvider(id: number): void {
+  if (read(id) !== null) appAtomRegistry.set(addProviderEditorAtom, null);
+}
+
+/** Adds the provider where it is still missing. True once every chosen environment has it. */
+export async function saveAddProvider(
+  id: number,
+  sent: NonNullable<NewProviderView["sent"]>,
+  { chosen, reached, waiting }: NewProviderView["targets"],
+): Promise<boolean> {
+  updateAddProvider(id, (form) => ({
+    ...form,
+    attempted: true,
+    choice: startFormSave(form.choice, chosen),
+  }));
+  const outcome = await addProviderTo(
+    chosen,
+    sent,
+    (environmentId) =>
+      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.providerInstances,
+    (environmentId, providerInstanceMutation) =>
+      runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.mutateProviderInstance,
+        { environmentId, input: { patch: {}, providerInstanceMutation } },
+        // A failure's cause can hold what was typed, so it's shown and not logged.
+        { reportFailure: false, reportDefect: false },
+      ),
+  );
+  updateAddProvider(id, (form) => ({
+    ...form,
+    choice: settleFormSave(form.choice, sent, reached, outcome, sameSentProvider),
+  }));
+  return outcome.failed.length === 0 && waiting.length === 0;
+}

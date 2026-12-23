@@ -177,31 +177,36 @@ export function McpServerSheet(props: {
         loading: saving,
         onPress: () => void submit(),
       }}
-      page={
-        variable && {
-          title: http ? gt`Header` : gt`Environment variable`,
-          onBack: () => leaveVariable(variable.id),
-          children: (
-            <VariablePage
-              variable={variable}
-              http={http}
-              fixed={fixed}
-              fixedNote={
-                fixed ? (fixedNote === null ? environmentProblem : m(fixedNote)) : undefined
-              }
-              problem={
-                problem?.field === "variable" && problem.id === variable.id
-                  ? m(draftProblemCopy(problem))
-                  : undefined
-              }
-              onChange={(patch) => updateVariable(variable.id, patch)}
-              onRemove={() => {
-                setVariableId(null);
-                update({ variables: draft.variables.filter(({ id }) => id !== variable.id) });
-              }}
-            />
-          ),
-        }
+      pages={
+        variable === undefined
+          ? []
+          : [
+              {
+                key: "variable",
+                title: http ? gt`Header` : gt`Environment variable`,
+                onBack: () => leaveVariable(variable.id),
+                children: (
+                  <VariablePage
+                    variable={variable}
+                    http={http}
+                    fixed={fixed}
+                    fixedNote={
+                      fixed ? (fixedNote === null ? environmentProblem : m(fixedNote)) : undefined
+                    }
+                    problem={
+                      problem?.field === "variable" && problem.id === variable.id
+                        ? m(draftProblemCopy(problem))
+                        : undefined
+                    }
+                    onChange={(patch) => updateVariable(variable.id, patch)}
+                    onRemove={() => {
+                      setVariableId(null);
+                      update({ variables: draft.variables.filter(({ id }) => id !== variable.id) });
+                    }}
+                  />
+                ),
+              },
+            ]
       }
       onClose={closed}
     >

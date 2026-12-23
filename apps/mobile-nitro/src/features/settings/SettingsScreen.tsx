@@ -111,7 +111,11 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Provider":
     case "ProviderSecret":
     case "ProviderVariable":
-    case "ClaudeAccount":
+    case "AddProvider":
+    case "AddProviderEnvironments":
+    case "AddProviderDetails":
+    case "AddProviderSecret":
+    case "AddProviderSignIn":
       return "providers";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;

@@ -7,6 +7,7 @@ import { useResolveClassNames } from "uniwind";
 import { nativeHeaderScrollEdgeEffects } from "../../native/StackHeader";
 import { formSheetDetents } from "../../native/sheet-surface";
 import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
+import type { AppBarConfirm } from "./AppBar.types";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SheetOpenContext } from "./SheetOpenContext";
 
@@ -38,7 +39,22 @@ export function Sheet(props: SheetProps) {
     if (!props.dismissDisabled) setKept(false);
   };
 
-  const { confirm, page } = props;
+  const { confirm, pages = [] } = props;
+  const confirmItems = (action: AppBarConfirm, id: string) =>
+    action.loading
+      ? undefined
+      : [
+          {
+            type: "button" as const,
+            icon: { name: "checkmark" as const, type: "sfSymbol" as const },
+            variant: "prominent" as const,
+            tintColor: colors["--color-prominent-action"],
+            accessibilityLabel: action.label,
+            identifier: `app-sheet-confirm-${id}`,
+            disabled: action.disabled,
+            onPress: action.onPress,
+          },
+        ];
   const closeItem = {
     type: "button" as const,
     icon: { name: "xmark" as const, type: "sfSymbol" as const },
@@ -78,55 +94,54 @@ export function Sheet(props: SheetProps) {
               hideBackButton
               title={props.title}
               headerLeftBarButtonItems={confirm ? [closeItem] : undefined}
-              headerRightBarButtonItems={
-                !confirm
-                  ? [closeItem]
-                  : confirm.loading
-                    ? undefined
-                    : [
-                        {
-                          type: "button",
-                          icon: { name: "checkmark", type: "sfSymbol" },
-                          variant: "prominent",
-                          tintColor: colors["--color-prominent-action"],
-                          accessibilityLabel: confirm.label,
-                          identifier: `app-sheet-confirm-${screenId}`,
-                          disabled: confirm.disabled,
-                          onPress: confirm.onPress,
-                        },
-                      ]
-              }
+              headerRightBarButtonItems={confirm ? confirmItems(confirm, screenId) : [closeItem]}
             >
-              {confirm?.loading ? (
-                <ScreenStackHeaderRightView>
-                  <View
-                    className="size-11 items-center justify-center"
-                    accessible
-                    accessibilityLabel={confirm.label}
-                    accessibilityState={{ busy: true }}
-                  >
-                    <AppActivityIndicator colorClassName="accent-prominent-action" />
-                  </View>
-                </ScreenStackHeaderRightView>
-              ) : null}
+              <ConfirmProgress confirm={confirm} />
             </NativeHeader>
           </NativeScreen>
-          {page ? (
+          {pages.map((page) => (
             <NativeScreen
+              key={page.key}
               activityState={2}
               enabled
               isNativeStack
-              screenId={`app-sheet-page-${screenId}`}
+              screenId={`app-sheet-page-${screenId}-${page.key}`}
               scrollEdgeEffects={HEADER_SCROLL_EDGE_EFFECTS}
               className="absolute inset-0 bg-sheet"
               onDismissed={page.onBack}
             >
               <SheetOpenContext value={isOpen}>{page.children}</SheetOpenContext>
-              <NativeHeader {...HEADER_PROPS} title={page.title} backButtonDisplayMode="minimal" />
+              <NativeHeader
+                {...HEADER_PROPS}
+                title={page.title}
+                backButtonDisplayMode="minimal"
+                headerRightBarButtonItems={
+                  page.confirm ? confirmItems(page.confirm, `${screenId}-${page.key}`) : undefined
+                }
+              >
+                <ConfirmProgress confirm={page.confirm} />
+              </NativeHeader>
             </NativeScreen>
-          ) : null}
+          ))}
         </ScreenStack>
       </View>
     </FormSheet>
+  );
+}
+
+/** Takes the confirm button's place while its action runs. */
+function ConfirmProgress({ confirm }: { readonly confirm: AppBarConfirm | undefined }) {
+  if (!confirm?.loading) return null;
+  return (
+    <ScreenStackHeaderRightView>
+      <View
+        className="size-11 items-center justify-center"
+        accessible
+        accessibilityLabel={confirm.label}
+        accessibilityState={{ busy: true }}
+      >
+        <AppActivityIndicator colorClassName="accent-prominent-action" />
+      </View>
+    </ScreenStackHeaderRightView>
   );
 }

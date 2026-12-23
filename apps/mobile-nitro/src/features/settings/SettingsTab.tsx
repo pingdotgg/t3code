@@ -37,7 +37,13 @@ import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { PairingLinkScreen } from "./PairingLinkScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
-import { ClaudeAccountScreen } from "./ClaudeAccounts.tsx";
+import {
+  AddProviderScreen,
+  AddProviderEnvironmentsScreen,
+  AddProviderDetailsScreen,
+  AddProviderSecretScreen,
+  AddProviderSignInScreen,
+} from "./AddProviderScreens.tsx";
 import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
 import { ProviderEnvironmentsScreen } from "./ProviderEnvironmentsScreen.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
@@ -243,9 +249,33 @@ export function SettingsTab() {
         options={{ title: m(msg("Environment variable")) }}
       />
       <SettingsStack.Screen
-        name="ClaudeAccount"
-        component={ClaudeAccountScreen}
-        options={{ title: m(msg`Add ${{ provider: "Claude" }} account`) }}
+        name="AddProvider"
+        component={AddProviderScreen}
+        options={{ title: m(msg({ context: "verb, adds a provider" })`Add provider`) }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderEnvironments"
+        component={AddProviderEnvironmentsScreen}
+        options={{ title: m(msg("Where to add it")) }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderDetails"
+        component={AddProviderDetailsScreen}
+        options={{
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+        }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderSecret"
+        component={AddProviderSecretScreen}
+        options={{
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+        }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderSignIn"
+        component={AddProviderSignInScreen}
+        options={{ title: m(msg("Sign in")) }}
       />
       <SettingsStack.Screen
         name="ServerSettings"

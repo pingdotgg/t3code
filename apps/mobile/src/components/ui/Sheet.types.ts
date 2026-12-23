@@ -4,9 +4,12 @@ import type { AppBarConfirm } from "./AppBar.types";
 
 /** A page pushed over a sheet's content, with its own title and a back button. */
 export interface SheetPage {
+  readonly key: string;
   readonly title: string;
   readonly children: ReactNode;
   readonly onBack: () => void;
+  /** The trailing action of this page, such as Next. */
+  readonly confirm?: AppBarConfirm | undefined;
 }
 
 export interface SheetProps {
@@ -24,5 +27,6 @@ export interface SheetProps {
   readonly confirm?: AppBarConfirm;
   /** Opens at full height, for a long form. */
   readonly fullHeight?: boolean;
-  readonly page?: SheetPage | undefined;
+  /** From the first pushed to the one on top. */
+  readonly pages?: ReadonlyArray<SheetPage>;
 }
