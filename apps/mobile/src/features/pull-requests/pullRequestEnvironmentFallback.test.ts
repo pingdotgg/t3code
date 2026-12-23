@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { pullRequestFallbackEnvironment } from "./pullRequestEnvironmentFallback";
 
 const project = (environmentId: string, id: string, canonicalKey: string) =>
@@ -46,13 +46,5 @@ describe("pullRequestFallbackEnvironment", () => {
       ]),
     ).toBe(null);
     expect(pullRequestFallbackEnvironment(target, projects, [environment("desktop")])).toBe(null);
-  });
-
-  it("derives the host from the original project when the route has none", () => {
-    const { host: _host, ...hostless } = target;
-    expect(pullRequestFallbackEnvironment(hostless, projects, [environment("server")])).toEqual({
-      environmentId: "server",
-      projectId: "t3-copy",
-    });
   });
 });

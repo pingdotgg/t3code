@@ -1,0 +1,76 @@
+---
+import { Image } from "astro:assets";
+import review from "../../assets/home/phone-review.webp";
+import terminal from "../../assets/home/phone-terminal.webp";
+import thread from "../../assets/home/phone-thread.webp";
+import threads from "../../assets/home/phone-threads.webp";
+
+const SCREENS = { threads, thread, review, terminal };
+
+interface Props {
+  screen: keyof typeof SCREENS;
+  alt: string;
+  /** CSS `sizes` for the screen image. */
+  sizes: string;
+  eager?: boolean;
+}
+
+const { screen, alt, sizes, eager = false } = Astro.props;
+---
+
+<div class="phone">
+  <div class="phone-body">
+    <div class="phone-screen">
+      <Image
+        src={SCREENS[screen]}
+        alt={alt}
+        widths={[320, 480, 640, 960, 1206]}
+        sizes={sizes}
+        format="webp"
+        quality={88}
+        loading={eager ? "eager" : "lazy"}
+        decoding="async"
+      />
+      <span class="phone-island"></span>
+    </div>
+  </div>
+</div>
+
+<style>
+  .phone {
+    container-type: inline-size;
+    width: 100%;
+  }
+
+  .phone-body {
+    padding: 3.2cqw;
+    border-radius: 17.5cqw;
+    background: #000;
+    box-shadow:
+      inset 0 0 0 0.9cqw #3d3d40,
+      inset 0 0 0 1.4cqw #161617,
+      0 24px 60px -12px rgba(0, 0, 0, 0.9);
+  }
+
+  .phone-screen {
+    position: relative;
+    overflow: hidden;
+    border-radius: 14.3cqw;
+  }
+
+  .phone-screen img {
+    width: 100%;
+    height: auto;
+  }
+
+  .phone-island {
+    position: absolute;
+    top: 3.2cqw;
+    left: 50%;
+    width: 28cqw;
+    height: 8.2cqw;
+    margin-left: -14cqw;
+    border-radius: 99px;
+    background: #000;
+  }
+</style>

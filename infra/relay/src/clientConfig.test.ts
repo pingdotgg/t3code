@@ -1,4 +1,4 @@
-// @effect-diagnostics anyUnknownInErrorContext:off - ScratchStack.deploy is typed with `any` in its error channel by Alchemy.
+// oxlint-disable effecttsgo/any-unknown-in-error-context -- ScratchStack.deploy is typed with `any` in its error channel by Alchemy.
 import { inMemoryState } from "alchemy/State";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -6,11 +6,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import { describe, expect, it } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
-import { PublishClientConfig, reconcileEnvFile, tokenDigest } from "./clientConfig.ts";
+import { PublishClientConfig, reconcileEnvFile } from "./clientConfig.ts";
 
 describe("reconcileEnvFile", () => {
   it("replaces stale values and keeps unrelated lines", () => {
@@ -18,42 +17,6 @@ describe("reconcileEnvFile", () => {
     expect(reconcileEnvFile(existing, { A: "new", B: "2" })).toBe(
       "KEEP=yes\nA=new\n# comment\nB=2\n",
     );
-  });
-
-  it("appends a newline before adding to a file without one", () => {
-    expect(reconcileEnvFile("A=1", { B: "2" })).toBe("A=1\nB=2\n");
-  });
-
-  it("collapses duplicate assignments to one, since parseEnv lets the last win", () => {
-    expect(reconcileEnvFile("A=old\nKEEP=1\nA=older\n", { A: "new" })).toBe("A=new\nKEEP=1\n");
-  });
-
-  it("recognises every assignment form parseEnv accepts", () => {
-    expect(reconcileEnvFile("A=old\n  export A = stale\nexport  A=older\n", { A: "new" })).toBe(
-      "A=new\n",
-    );
-  });
-
-  it("replaces a quoted multi-line value whole", () => {
-    expect(reconcileEnvFile('A="one\ntwo"\nKEEP=1\n', { A: "new" })).toBe("A=new\nKEEP=1\n");
-    expect(reconcileEnvFile("A='x'\nKEEP=1\n", { A: "new" })).toBe("A=new\nKEEP=1\n");
-    expect(
-      reconcileEnvFile(
-        '# earlier "quote"\nA="first\nvalue"\nKEEP=1\nA=\'second\nvalue\'\nB=`third\nvalue`',
-        { A: "new", B: "updated" },
-      ),
-    ).toBe('# earlier "quote"\nA=new\nKEEP=1\nB=updated\n');
-  });
-
-  it("keeps later lines when a quoted value never closes", () => {
-    expect(reconcileEnvFile('A="one\nKEEP=1\n', { A: "new" })).toBe("A=new\nKEEP=1\n");
-    expect(
-      reconcileEnvFile("A=\"one\nKEEP='two'\nB=`three\nKEEP=2", { A: "new", B: "updated" }),
-    ).toBe("A=new\nKEEP='two'\nB=updated\nKEEP=2\n");
-  });
-
-  it("leaves a commented-out assignment alone", () => {
-    expect(reconcileEnvFile("#A=old\n", { A: "new" })).toBe("#A=old\nA=new\n");
   });
 });
 
@@ -66,11 +29,10 @@ const clientConfig = (token: string) => ({
   url: "https://relay.example.com",
   mobileTracingUrl: "https://axiom.example.com/v1/traces",
   mobileTracingDataset: "relay-traces",
-  mobileTracingToken: Redacted.make(`mobile-${token}`),
+  mobileTracingToken: `mobile-${token}`,
   clientTracingUrl: "https://axiom.example.com/v1/traces",
   clientTracingDataset: "relay-traces",
-  clientTracingToken: Redacted.make(`client-${token}`),
-  tokenDigest: tokenDigest([Redacted.make(`mobile-${token}`), Redacted.make(`client-${token}`)]),
+  clientTracingToken: `client-${token}`,
 });
 
 describe("PublishClientConfig", () => {

@@ -37,16 +37,35 @@ describe("remarkGithubAlerts", () => {
     expect(html).toContain("Changes live transcript routing.");
   });
 
-  it("recognizes an alert whose marker line ends in a lone CR", () => {
-    expect(renderMarkdown("> [!NOTE]\r> **Bold** body.")).toBe(
-      '<blockquote data-alert="note">\n<p><strong>Bold</strong> body.</p>\n</blockquote>',
+  it("tags an alert whose marker line ends with a hard break", () => {
+    const html = renderMarkdown("> [!NOTE]  \n> Trailing spaces.");
+
+    expect(html).toContain('data-alert="note"');
+    expect(html).not.toContain("[!NOTE]");
+    expect(html).not.toContain("<br>");
+  });
+
+  it("leaves escaped markers literal and still tags an ordinary alert", () => {
+    for (const markdown of [
+      "> \\[!WARNING\\]\n> Body text.",
+      "> &#91;!WARNING&#93;\n> Body text.",
+    ]) {
+      const html = renderMarkdown(markdown);
+
+      expect(html).not.toContain("data-alert");
+      expect(html).toContain("[!WARNING]");
+    }
+    expect(renderMarkdown("> [!CAUTION]\n> Body text.")).toContain('data-alert="caution"');
+    expect(renderMarkdown("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real")).toContain(
+      'data-alert="warning"',
+    );
+    expect(renderMarkdown("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal")).not.toContain(
+      "data-alert",
     );
   });
 
-  it("leaves a quote alone when the marker shares its line with anything else", () => {
-    const html = renderMarkdown("> [!NOTE] an ordinary quote");
-
-    expect(html).not.toContain("data-alert");
-    expect(html).toContain("[!NOTE] an ordinary quote");
+  it("tags alerts nested in lists and quotes", () => {
+    expect(renderMarkdown("- item\n\n  > [!TIP]\n  > In a list.")).toContain('data-alert="tip"');
+    expect(renderMarkdown("> outer\n>\n> > [!NOTE]\n> > Nested.")).toContain('data-alert="note"');
   });
 });

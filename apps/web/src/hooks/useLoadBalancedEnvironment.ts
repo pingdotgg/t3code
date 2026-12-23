@@ -1,8 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext } from "react";
 
 import { serverEnvironment } from "../state/server";
@@ -22,6 +22,7 @@ const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
         environmentId,
         resources: result._tag === "Success" ? result.value : null,
         receivedAt: result._tag === "Success" ? result.timestamp : 0,
+        alwaysOn: get(serverEnvironment.configValueAtom(environmentId))?.environment.alwaysOn,
         pending: result._tag === "Initial" || result.waiting,
         failed: result._tag === "Failure",
       };
@@ -64,6 +65,8 @@ export function useLoadBalancedEnvironment(
           resources: result._tag === "Success" ? result.value : null,
           receivedAt: Date.now(),
           weight: weights[environmentId] ?? 50,
+          alwaysOn: registry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+            .alwaysOn,
         };
       }),
     );

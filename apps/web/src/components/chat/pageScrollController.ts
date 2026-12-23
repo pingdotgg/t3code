@@ -7,6 +7,11 @@ const PAGE_SCROLL_BOUNDARY_EPSILON_PX = 1;
 const PAGE_SCROLL_HOLD_DELAY_MS = PAGE_SCROLL_ANIMATION_MS;
 
 export type PageScrollKey = "PageUp" | "PageDown";
+export type TimelineScrollKey = PageScrollKey | "Home" | "End";
+
+export function isTimelineScrollKey(key: string): key is TimelineScrollKey {
+  return key === "PageUp" || key === "PageDown" || key === "Home" || key === "End";
+}
 
 type PageScrollMetrics = {
   clientHeight: number;
@@ -16,11 +21,11 @@ type PageScrollMetrics = {
 
 function canScrollInDirection(
   { clientHeight, scrollHeight, scrollTop }: PageScrollMetrics,
-  key: PageScrollKey,
+  key: TimelineScrollKey,
 ): boolean {
   const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
   const clampedScrollTop = Math.min(maxScrollTop, Math.max(0, scrollTop));
-  return key === "PageUp"
+  return key === "PageUp" || key === "Home"
     ? clampedScrollTop > PAGE_SCROLL_BOUNDARY_EPSILON_PX
     : clampedScrollTop < maxScrollTop - PAGE_SCROLL_BOUNDARY_EPSILON_PX;
 }
@@ -28,6 +33,7 @@ function canScrollInDirection(
 export function getTimelinePageScrollKey({
   altKey,
   clientHeight,
+  composerEmpty,
   ctrlKey,
   defaultPrevented,
   isComposing,
@@ -40,6 +46,7 @@ export function getTimelinePageScrollKey({
 }: {
   altKey: boolean;
   clientHeight: number;
+  composerEmpty: boolean;
   ctrlKey: boolean;
   defaultPrevented: boolean;
   isComposing: boolean;
@@ -49,8 +56,8 @@ export function getTimelinePageScrollKey({
   scrollHeight: number;
   scrollTop: number;
   shiftKey: boolean;
-}): PageScrollKey | null {
-  if (key !== "PageUp" && key !== "PageDown") {
+}): TimelineScrollKey | null {
+  if (!isTimelineScrollKey(key)) {
     return null;
   }
   if (
@@ -65,8 +72,8 @@ export function getTimelinePageScrollKey({
     return null;
   }
 
-  const editorCanScroll = canScrollInDirection({ clientHeight, scrollHeight, scrollTop }, key);
-  return editorCanScroll ? null : key;
+  if ((key === "Home" || key === "End") && !composerEmpty) return null;
+  return canScrollInDirection({ clientHeight, scrollHeight, scrollTop }, key) ? null : key;
 }
 
 type PageScrollContainer = PageScrollMetrics & {
@@ -84,14 +91,14 @@ type PageScrollEnv = {
   prefersReducedMotion: () => boolean;
 };
 
-function getDefaultEnv(): PageScrollEnv {
+export function getPageScrollEnv(view: Window = window): PageScrollEnv {
   return {
-    now: () => performance.now(),
-    requestAnimationFrame: (callback) => window.requestAnimationFrame(callback),
-    cancelAnimationFrame: (handle) => window.cancelAnimationFrame(handle),
-    setTimeout: (callback, delay) => window.setTimeout(callback, delay),
-    clearTimeout: (handle) => window.clearTimeout(handle),
-    prefersReducedMotion: () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    now: () => view.performance.now(),
+    requestAnimationFrame: (callback) => view.requestAnimationFrame(callback),
+    cancelAnimationFrame: (handle) => view.cancelAnimationFrame(handle),
+    setTimeout: (callback, delay) => view.setTimeout(callback, delay),
+    clearTimeout: (handle) => view.clearTimeout(handle),
+    prefersReducedMotion: () => view.matchMedia("(prefers-reduced-motion: reduce)").matches,
   };
 }
 
@@ -147,11 +154,43 @@ function easeInOut(progress: number): number {
   return y(value);
 }
 
+export function animatePageScroll(
+  apply: (progress: number) => void,
+  signal: AbortSignal,
+  env: PageScrollEnv,
+): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  if (env.prefersReducedMotion()) {
+    apply(1);
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    const startTime = env.now();
+    const step = (now: number) => {
+      const progress = Math.min(1, Math.max(0, now - startTime) / PAGE_SCROLL_ANIMATION_MS);
+      apply(easeInOut(progress));
+      if (progress < 1 && !signal.aborted) {
+        frame = env.requestAnimationFrame(step);
+        return;
+      }
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    };
+    let frame = env.requestAnimationFrame(step);
+    const cancel = () => {
+      env.cancelAnimationFrame(frame);
+      resolve();
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
 export function createPageScrollController({
   getContainer,
   getScrollPaddingBottomPx,
   onScrollStart,
-  env = getDefaultEnv(),
+  env = getPageScrollEnv(),
 }: {
   getContainer: () => PageScrollContainer | null;
   getScrollPaddingBottomPx: () => number;
@@ -160,7 +199,7 @@ export function createPageScrollController({
 }) {
   const state = {
     activeKey: null as PageScrollKey | null,
-    discreteAnimationFrame: 0,
+    animation: null as AbortController | null,
     holdDelayTimeout: 0,
     holdAnimationFrame: 0,
     holdStartTime: 0,
@@ -175,12 +214,8 @@ export function createPageScrollController({
     });
 
   const cancelDiscreteAnimation = () => {
-    if (state.discreteAnimationFrame === 0) {
-      return;
-    }
-
-    env.cancelAnimationFrame(state.discreteAnimationFrame);
-    state.discreteAnimationFrame = 0;
+    state.animation?.abort();
+    state.animation = null;
   };
 
   const stop = ({
@@ -208,32 +243,6 @@ export function createPageScrollController({
     state.holdActive = false;
   };
 
-  const scrollBy = (container: PageScrollContainer, deltaY: number) => {
-    cancelDiscreteAnimation();
-
-    if (env.prefersReducedMotion()) {
-      container.scrollTop += deltaY;
-      return;
-    }
-
-    const startScrollTop = container.scrollTop;
-    const startTime = env.now();
-
-    const step = (now: number) => {
-      const progress = Math.min(1, (now - startTime) / PAGE_SCROLL_ANIMATION_MS);
-      container.scrollTop = startScrollTop + deltaY * easeInOut(progress);
-
-      if (progress < 1) {
-        state.discreteAnimationFrame = env.requestAnimationFrame(step);
-        return;
-      }
-
-      state.discreteAnimationFrame = 0;
-    };
-
-    state.discreteAnimationFrame = env.requestAnimationFrame(step);
-  };
-
   const startHoldScroll = (key: PageScrollKey, container: PageScrollContainer) => {
     cancelDiscreteAnimation();
     state.holdActive = true;
@@ -246,7 +255,7 @@ export function createPageScrollController({
         return;
       }
 
-      const deltaMs = now - state.lastFrameTime;
+      const deltaMs = Math.max(0, now - state.lastFrameTime);
       state.lastFrameTime = now;
 
       const velocityPxPerMs = getPageScrollVelocityPxPerMs({
@@ -286,7 +295,16 @@ export function createPageScrollController({
       state.activeKey = key;
       onScrollStart?.(key);
 
-      scrollBy(container, readPageScrollDistance(container) * getDirection(key));
+      const start = container.scrollTop;
+      const distance = readPageScrollDistance(container) * getDirection(key);
+      state.animation = new AbortController();
+      void animatePageScroll(
+        (progress) => {
+          container.scrollTop = start + distance * progress;
+        },
+        state.animation.signal,
+        env,
+      );
 
       state.holdDelayTimeout = env.setTimeout(() => {
         state.holdDelayTimeout = 0;

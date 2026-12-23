@@ -22,14 +22,18 @@ class LivePcmCaptureTest {
     val chunks = Channel<ByteArray>(Channel.UNLIMITED)
     val reading = Channel<Unit>(Channel.UNLIMITED)
     var released = false
+
     override fun start() = Unit
+
     override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
       reading.send(Unit)
       val chunk = if (blocking) chunks.receive() else chunks.tryReceive().getOrNull() ?: return 0
       chunk.copyInto(buffer)
       return chunk.size
     }
+
     override fun stop() = Unit
+
     override fun release() {
       released = true
     }
@@ -41,16 +45,20 @@ class LivePcmCaptureTest {
     val writing = CompletableDeferred<Unit>()
     val ended = CompletableDeferred<Unit>()
     var unread = false
+
     override suspend fun write(buffer: ByteArray, count: Int) {
       writing.complete(Unit)
       gate?.await()
       bytes.write(buffer, 0, count)
       first.complete(Unit)
     }
+
     override fun finish() {
       ended.complete(Unit)
     }
+
     override fun verifyConsumed() = requireCompleteAudio(!unread) { "Unread captured audio." }
+
     override fun close() = Unit
   }
 

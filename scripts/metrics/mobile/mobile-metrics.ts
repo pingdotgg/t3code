@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalJsonInEffect:off - leases go through mobile-behavior's Promise-based pool helpers.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- leases go through mobile-behavior's Promise-based pool helpers.
 /**
  * Measures the mobile app like client-metrics measures the web one: thread switches, tabs, a pull
  * request, typing and scrolling on a Simlock iOS simulator, through mobile:behavior's server,
@@ -17,8 +17,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   leaseAndInstall,

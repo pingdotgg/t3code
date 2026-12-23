@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Applies real file modes in a temporary app folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Applies real file modes in a temporary app folder.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

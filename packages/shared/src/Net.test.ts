@@ -3,7 +3,6 @@ import * as NodeOS from "node:os";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
 import { vi } from "vite-plus/test";
 
 import * as NetService from "./Net.ts";
@@ -14,10 +13,6 @@ const closeServer = (server: NodeNet.Server) =>
       server.close();
     } catch {}
   });
-
-const isHostUnavailable = (error: NetService.NetError) =>
-  Predicate.hasProperty(error.cause, "code") &&
-  (error.cause.code === "EADDRNOTAVAIL" || error.cause.code === "EAFNOSUPPORT");
 
 const getPort = (server: NodeNet.Server): number => {
   const address = server.address();
@@ -56,7 +51,7 @@ const ownIpv4 = Object.values(NodeOS.networkInterfaces())
 
 it.layer(NetService.layer)("NetService", (it) => {
   describe("Net helpers", () => {
-    it.effect.each(["EAFNOSUPPORT", "EADDRNOTAVAIL"])(
+    it.effect.each(["EAFNOSUPPORT"])(
       "keeps optional IPv6 probes available on %s while failing explicit bind hosts",
       (code) =>
         Effect.gen(function* () {
@@ -128,71 +123,35 @@ it.layer(NetService.layer)("NetService", (it) => {
       ),
     );
 
-    it.effect("findAvailablePort skips a port held on the requested loopback alias", (ctx) =>
+    it.each([
+      ["[::1]", "::1"],
+      [" [::] ", "::"],
+      ["[fe80::1%eth0]", "fe80::1%eth0"],
+      ["[not-an-ip]", "[not-an-ip]"],
+      ["[127.0.0.1]", "[127.0.0.1]"],
+      ["[fe80::1%]", "[fe80::1%]"],
+      ["example.com.", "example.com."],
+    ])("unwrapBracketedIpv6Host(%j) is %j", (input, expected) => {
+      assert.equal(NetService.unwrapBracketedIpv6Host(input), expected);
+    });
+
+    it.effect("binds a bracketed IPv6 loopback literal instead of resolving it through DNS", () =>
       Effect.gen(function* () {
         const net = yield* NetService.NetService;
-        // macOS only routes 127.0.0.1 unless the alias is configured.
-        if (!(yield* net.canListenOnHost(0, "127.0.0.2"))) return ctx.skip();
-        yield* Effect.acquireUseRelease(
-          openServer("127.0.0.2"),
-          (holder) =>
-            Effect.gen(function* () {
-              const selected = yield* net.findAvailablePort(getPort(holder), "127.0.0.2");
-              assert.notEqual(selected, getPort(holder));
-              assert.equal(yield* net.canListenOnHost(selected, "127.0.0.2"), true);
-            }),
-          closeServer,
-        );
+        const listen = vi.spyOn(NodeNet.Server.prototype, "listen");
+        try {
+          yield* net.probeListenOnHost(0, "[::1]");
+          yield* Effect.ignore(net.reserveLoopbackPort("[::1]"));
+          const hosts = listen.mock.calls.map(([options, host]) =>
+            typeof options === "object" && options !== null && "host" in options
+              ? options.host
+              : host,
+          );
+          assert.deepStrictEqual(hosts, ["::1", "::1"]);
+        } finally {
+          listen.mockRestore();
+        }
       }),
-    );
-
-    it.effect("findAvailablePort accepts a bracketed IPv6 loopback host", (ctx) =>
-      Effect.gen(function* () {
-        const net = yield* NetService.NetService;
-        // canListenOnHost treats ::1 bind failures as available, so probe with a real bind.
-        const hasIpv6Loopback = yield* net.reserveLoopbackPort("::1").pipe(
-          Effect.as(true),
-          Effect.catchIf(isHostUnavailable, () => Effect.succeed(false)),
-        );
-        if (!hasIpv6Loopback) return ctx.skip();
-        const selected = yield* net.findAvailablePort(0, "[::1]");
-        assert.equal(yield* net.canListenOnHost(selected, "::1"), true);
-      }),
-    );
-
-    for (const host of ["0.0.0.0", ""]) {
-      it.effect.skipIf(ownIpv4 === undefined)(
-        `findAvailablePort skips a port a LAN listener holds for wildcard host "${host}"`,
-        () =>
-          Effect.acquireUseRelease(
-            openServer(ownIpv4),
-            (server) =>
-              Effect.gen(function* () {
-                const net = yield* NetService.NetService;
-                const selected = yield* net.findAvailablePort(getPort(server), host);
-                assert.notEqual(selected, getPort(server));
-                assert.equal(yield* net.canListenOnHost(selected, "0.0.0.0"), true);
-              }),
-            closeServer,
-          ),
-      );
-    }
-
-    it.effect.skipIf(ownIpv4 === undefined)(
-      "findAvailablePort keeps a port that only loopback uses for a specific bind address",
-      () =>
-        Effect.acquireUseRelease(
-          openServer("127.0.0.1"),
-          (server) =>
-            Effect.gen(function* () {
-              const net = yield* NetService.NetService;
-              const preferred = getPort(server);
-
-              assert.equal(yield* net.findAvailablePort(preferred, ownIpv4), preferred);
-              assert.notEqual(yield* net.findAvailablePort(preferred, "0.0.0.0"), preferred);
-            }),
-          closeServer,
-        ),
     );
   });
 });

@@ -41,6 +41,9 @@ function keepWindowsPathEscape(this: EscapeCompileContext) {
   const end = text.value.length - 1;
   if (UNFINISHED_DRIVE_PATH.test(text.value.slice(scan.wordStart, end))) {
     text.value = `${text.value.slice(0, end)}\\${text.value.slice(end)}`;
+  } else if (text.value[end] === ":") {
+    // An escaped colon (`C\:`) opts out of drive-path escaping for later escapes in this word.
+    scan.wordStart = text.value.length;
   }
   scan.scannedTo = text.value.length;
 }
