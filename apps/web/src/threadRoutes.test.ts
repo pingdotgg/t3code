@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  ThreadSyncError,
+} from "@t3tools/client-runtime/state/threads";
 import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -25,6 +29,22 @@ describe("threadRoutes", () => {
     expect(isThreadRoutePathname("/env-2/thread-1", ref)).toBe(false);
     expect(isThreadRoutePathname("/draft/thread-1", ref)).toBe(false);
     expect(isThreadRoutePathname("/env-1/thread-1/extra", ref)).toBe(false);
+
+    const encodedRef = scopeThreadRef("env space" as never, ThreadId.make("mcp:example/part"));
+    expect(isThreadRoutePathname("/env%20space/mcp%3Aexample%2Fpart", encodedRef)).toBe(true);
+    expect(isThreadRoutePathname("/env%20space/mcp%3Aexample%2Fpart/", encodedRef)).toBe(true);
+    expect(isThreadRoutePathname("/env%20space/mcp%3Aexample/part", encodedRef)).toBe(false);
+    expect(isThreadRoutePathname("/env%20space/mcp%253Aexample%2Fpart", encodedRef)).toBe(false);
+    expect(isThreadRoutePathname("/env%20space/mcp%ZZexample", encodedRef)).toBe(false);
+    expect(isThreadRoutePathname("/env%20space/mcp%3Aexample%2Fpart/extra", encodedRef)).toBe(
+      false,
+    );
+    expect(
+      isThreadRoutePathname(
+        "/env-1/mcp%253Aexample",
+        scopeThreadRef("env-1" as never, ThreadId.make("mcp%3Aexample")),
+      ),
+    ).toBe(true);
   });
 
   it("resolves the backing thread while a draft route is being promoted", () => {
@@ -40,18 +60,13 @@ describe("threadRoutes", () => {
       environmentId: "env-2",
       threadId: "server-thread",
     });
-  });
-
-  it("does not treat a draft's reserved thread ref as an active sidebar thread", () => {
-    const target = resolveThreadRouteTarget({ draftId: "draft-1" });
-
     expect(
-      resolveActiveThreadRouteRef(target, {
-        environmentId: "env-1" as never,
-        threadId: ThreadId.make("draft-thread"),
-        promotedTo: null,
-      }),
-    ).toBeNull();
+      resolveActiveThreadRouteRef(
+        target,
+        null,
+        scopeThreadRef("env-2" as never, ThreadId.make("server-thread")),
+      ),
+    ).toEqual({ environmentId: "env-2", threadId: "server-thread" });
   });
 
   it.each([
@@ -91,6 +106,17 @@ describe("threadRoutes", () => {
         draftThreadExists: false,
       }),
     ).toBe("missing");
+    // A link to an environment this app has no connection to never bootstraps.
+    expect(
+      resolveThreadRouteRenderState({
+        bootstrapComplete: false,
+        serverThreadExists: false,
+        serverThreadDeleted: false,
+        unlistedThreadDetail: EMPTY_ENVIRONMENT_THREAD_STATE,
+        draftThreadExists: false,
+        environmentUnreachable: true,
+      }),
+    ).toBe("unreachable");
   });
 
   it("opens an unlisted server thread once its detail arrives, without waiting for the shell", () => {
@@ -122,10 +148,10 @@ describe("threadRoutes", () => {
         unlistedThreadDetail: {
           ...EMPTY_ENVIRONMENT_THREAD_STATE,
           status: "synchronizing",
-          error: Option.some("Connection interrupted"),
+          error: Option.some(new ThreadSyncError({ detail: "Connection interrupted" })),
         },
       }),
-    ).toBe("loading");
+    ).toBe("failed");
     expect(
       resolveThreadRouteRenderState({
         ...route,
@@ -181,6 +207,31 @@ describe("threadRoutes", () => {
       ).toBe("missing");
     },
   );
+
+  it("opens a thread the saved list left out from its saved conversation while the list is not live", () => {
+    const projection = makeThreadProjectionFixture();
+    const removedAt = DateTime.makeUnsafe("2026-01-02T00:00:00Z");
+    const show = (detail: Partial<EnvironmentThreadState>, environmentUnreachable = false) =>
+      resolveThreadRouteRenderState({
+        bootstrapComplete: isThreadRouteSnapshotAuthoritative("cached"),
+        serverThreadExists: false,
+        serverThreadDeleted: false,
+        unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, ...detail },
+        draftThreadExists: false,
+        environmentUnreachable,
+      });
+    const saved = { status: "cached", data: Option.some(projection) } as const;
+    const savedArchived = {
+      status: "cached",
+      data: Option.some({ ...projection, thread: { ...projection.thread, archivedAt: removedAt } }),
+    } as const;
+
+    expect(show(saved)).toBe("ready");
+    // A listed thread of a switched-off environment opens too.
+    expect(show(saved, true)).toBe("ready");
+    expect(show(savedArchived)).toBe("loading");
+    expect(show(savedArchived, true)).toBe("unreachable");
+  });
 
   it("waits for the live shell before redirecting a deleted thread", () => {
     expect(

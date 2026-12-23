@@ -20,9 +20,13 @@ it("keeps keyboard focus on a sidebar row on window return, but not a clicked ro
 
   await userEvent.click(clicked);
   expect(document.activeElement).toBe(clicked);
-  expect(shouldRefocusComposerOnWindowFocus(document.activeElement)).toBe(true);
+  expect(shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())).toBe(
+    true,
+  );
 
   await userEvent.tab();
   expect(document.activeElement).toBe(tabbed);
-  expect(shouldRefocusComposerOnWindowFocus(document.activeElement)).toBe(false);
+  expect(shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())).toBe(
+    false,
+  );
 });

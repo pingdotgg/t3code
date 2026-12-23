@@ -1,27 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useRoute, type RouteProp } from "@react-navigation/native";
 import { useState } from "react";
+import { useMessages } from "gt-react-native";
 import {
   EnvironmentId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import {
-  presentThreadShell,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentThreadOutline,
+  ThreadStructure,
+} from "@t3tools/client-runtime/state/models";
+import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveLatestThreadRun,
-  deriveThreadRuntime,
+  deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
-import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { useProject, useQuietThreadShell } from "./entities";
-import { useEnvironmentThread } from "./threads";
+import { environmentThreadDetails } from "./threads";
 import {
   resolvePendingThreadCreation,
   pendingThreadCreationOutcomesAtom,
@@ -44,8 +45,15 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
   return first === undefined || first.trim().length === 0 ? null : first;
 }
 
+const EMPTY_THREAD_OUTLINE_ATOM = Atom.make<EnvironmentThreadOutline | null>(null).pipe(
+  Atom.withLabel("mobile-thread-selection-outline:empty"),
+);
+const EMPTY_DETAIL_SHELL_ATOM = Atom.make<ReturnType<typeof threadDetailToShell>>(null).pipe(
+  Atom.withLabel("mobile-thread-selection-detail-shell:empty"),
+);
+
 function latestUserMessageAt(
-  projection: OrchestrationV2ThreadProjection,
+  projection: ThreadStructure,
 ): OrchestrationV2ThreadShell["latestUserMessageAt"] {
   for (let index = projection.messages.length - 1; index >= 0; index -= 1) {
     const message = projection.messages[index];
@@ -57,16 +65,15 @@ function latestUserMessageAt(
   return null;
 }
 
-function threadDetailToShell(
-  environmentId: EnvironmentId,
-  projection: OrchestrationV2ThreadProjection,
-): EnvironmentThreadShell {
+function threadDetailToShell(projection: ThreadStructure | null) {
+  if (projection === null) return null;
   const thread = projection.thread;
   const latestRun = deriveLatestThreadRun(projection);
-  const runtime = deriveThreadRuntime(projection);
+  const runtime = deriveThreadStructureRuntime(projection);
   const pendingRequest =
     projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
-  return presentThreadShell(environmentId, {
+  const latestRunRecord = projection.runs.at(-1);
+  return {
     id: thread.id,
     projectId: thread.projectId,
     title: thread.title,
@@ -97,7 +104,11 @@ function threadDetailToShell(
     itemCount: projection.turnItems.length,
     visibleItemCount: projection.visibleTurnItems.length,
     createdAt: thread.createdAt,
-    updatedAt: thread.updatedAt,
+    updatedAt:
+      latestRunRecord?.completedAt ??
+      latestRunRecord?.startedAt ??
+      latestRunRecord?.requestedAt ??
+      thread.createdAt,
     archivedAt: thread.archivedAt,
     settledOverride: thread.settledOverride,
     settledAt: thread.settledAt,
@@ -109,10 +120,11 @@ function threadDetailToShell(
     snoozedUntil: thread.snoozedUntil ?? null,
     snoozedAt: thread.snoozedAt ?? null,
     deletedAt: thread.deletedAt,
-  });
+  } satisfies Parameters<typeof presentThreadShell>[1];
 }
 
 function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefined) {
+  const resolve = useMessages();
   const routeParams = params ?? {};
   const routeEnvironmentId = firstRouteParam(routeParams.environmentId);
   const routeThreadId = firstRouteParam(routeParams.threadId);
@@ -155,17 +167,24 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
   const [previousCreation, setPreviousCreation] = useState<PendingThreadCreation | null>(null);
   const needsDetail =
     selectedThreadShell === null || pendingCreation !== null || previousCreation !== null;
-  const selectedThreadDetailState = useEnvironmentThread(
-    needsDetail ? (selectedThreadDetailRef?.environmentId ?? null) : null,
-    needsDetail ? (selectedThreadDetailRef?.threadId ?? null) : null,
+  const selectedThreadDetail =
+    useAtomValue(
+      needsDetail && selectedThreadDetailRef !== null
+        ? environmentThreadDetails.threadOutlineAtom(selectedThreadDetailRef)
+        : EMPTY_THREAD_OUTLINE_ATOM,
+    )?.projection ?? null;
+  // Run status and row counts come from the rows; held while equal so tool updates skip this screen.
+  const selectedThreadDetailShell = useAtomValue(
+    needsDetail && selectedThreadDetailRef !== null
+      ? environmentThreadDetails.structureValueAtom(selectedThreadDetailRef, threadDetailToShell)
+      : EMPTY_DETAIL_SHELL_ATOM,
   );
-  const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const selectedThread =
     selectedThreadShell ??
-    (selectedThreadRef !== null && selectedThreadDetail !== null
-      ? threadDetailToShell(selectedThreadRef.environmentId, selectedThreadDetail)
+    (selectedThreadRef !== null && selectedThreadDetailShell !== null
+      ? presentThreadShell(selectedThreadRef.environmentId, selectedThreadDetailShell)
       : pendingCreation !== null
-        ? pendingThreadCreationShell(pendingCreation.message)
+        ? pendingThreadCreationShell(pendingCreation.message, resolve)
         : null);
   const resolvedCreation = resolvePendingThreadCreation({
     threadKey: selectedThreadKey,
@@ -199,6 +218,8 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
   return {
     selectedThreadRef,
     selectedThread,
+    /** Whether the shell rows hold the thread; `selectedThread` can also come from its detail. */
+    selectedThreadListed: selectedThreadShell !== null,
     selectedThreadCreation,
     selectedThreadDetailRef,
     selectedThreadProject,

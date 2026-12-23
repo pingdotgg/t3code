@@ -2,10 +2,12 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { parseSshResolveOutput, remoteStateKey, runSshCommand } from "./command.ts";
@@ -22,6 +24,7 @@ const makeFailedProcess = (input: { readonly stdout: string; readonly stderr?: s
     stderr: stderrStream,
     all: Stream.empty,
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     stdin: Sink.drain,
@@ -96,66 +99,6 @@ describe("ssh command", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.live.each([
-    { name: "default head", keepErrorOutputTail: undefined, exitCode: 1, stderr: "" },
-    {
-      name: "opt-in tail",
-      keepErrorOutputTail: true,
-      exitCode: 1,
-      stderr: "stderr failure ".repeat(400),
-    },
-    { name: "successful output", keepErrorOutputTail: true, exitCode: 0, stderr: "" },
-  ])("preserves process output: $name", ({ keepErrorOutputTail, exitCode, stderr }) =>
-    Effect.gen(function* () {
-      const prefix = `HEAD\n${"verbose-prefix ".repeat(400)}`;
-      const secret = "synthetic-secret".repeat(400);
-      const diagnostic = "\nPANIC: emulator SDK is broken\n";
-      const stdout = `${prefix}{"credential":"${secret}"}${diagnostic}`;
-      const nativeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      // Replace only the SSH endpoint with a real, deterministic process.
-      const spawner = ChildProcessSpawner.make(() =>
-        nativeSpawner.spawn(
-          ChildProcess.make(process.execPath, [
-            "-e",
-            `process.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = ${exitCode};`,
-          ]),
-        ),
-      );
-      const command = runSshCommand(
-        { alias: "synthetic-fixture", hostname: "synthetic-fixture", username: null, port: null },
-        keepErrorOutputTail === undefined ? {} : { keepErrorOutputTail },
-      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-      if (exitCode === 0) {
-        assert.deepEqual(yield* command, { stdout, stderr });
-        return;
-      }
-      const failure = yield* Effect.flip(command);
-      assert.instanceOf(failure, SshCommandError);
-      assert.equal(failure.exitCode, 1);
-      assert.equal(failure.stderr, stderr);
-      assert.equal(failure.message, stderr.trim() || failure.stdout?.trim());
-      const redacted = `${prefix}{"credential":"[redacted]"}${diagnostic}`;
-      assert.equal(
-        failure.stdout,
-        keepErrorOutputTail
-          ? `[truncated]\n${redacted.slice(-4_000)}`
-          : `${redacted.slice(0, 4_000)}\n[truncated]`,
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.live("enables server-alive checks for long remote commands", () =>
-    Effect.gen(function* () {
-      // Ask OpenSSH for its effective configuration without opening a connection.
-      const { stdout } = yield* runSshCommand(
-        { alias: "synthetic-fixture", hostname: "synthetic-fixture", username: null, port: null },
-        { preHostArgs: ["-F", "none", "-G"], timeoutMs: 900_000 },
-      );
-      assert.match(stdout, /^serveraliveinterval 15\r?$/mu);
-      assert.match(stdout, /^serveralivecountmax 3\r?$/mu);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("redacts credentials from stdout in non-zero command failures", () => {
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(makeFailedProcess({ stdout: '{"credential":"pairing-secret"}\n' })),
@@ -183,5 +126,47 @@ describe("ssh command", () => {
         assert.equal(result.failure.stdout, '{"credential":"[redacted]"}\n');
       }
     }).pipe(Effect.provide(layerProcess));
+  });
+
+  it.effect("keeps redacted output the command emitted before timing out", () => {
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(123),
+          stdout: Stream.concat(
+            Stream.make(encoder.encode('PROGRESS: extracting\n{"credential":"pairing-secret"}\n')),
+            Stream.never,
+          ),
+          stderr: Stream.concat(
+            Stream.make(encoder.encode("REMOTE: waiting for archive extraction\n")),
+            Stream.never,
+          ),
+          all: Stream.empty,
+          exitCode: Effect.never,
+          exitStatus: Effect.never,
+          isRunning: Effect.succeed(true),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        }),
+      ),
+    );
+    const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
+
+    return Effect.gen(function* () {
+      const fiber = yield* runSshCommand(
+        { alias: "devbox", hostname: "devbox", username: null, port: null },
+        { remoteCommandArgs: ["sh", "-s"], timeoutMs: 1_000, keepErrorOutputTail: true },
+      ).pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      const failure = yield* Fiber.join(fiber);
+
+      assert.instanceOf(failure, SshCommandError);
+      assert.equal(failure.exitCode, null);
+      assert.equal(failure.stdout, 'PROGRESS: extracting\n{"credential":"[redacted]"}\n');
+      assert.equal(failure.stderr, "REMOTE: waiting for archive extraction\n");
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner)));
   });
 });

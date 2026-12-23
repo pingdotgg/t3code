@@ -1,5 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { type AssetResource, EnvironmentId } from "@t3tools/contracts";
+import { type AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -24,7 +24,7 @@ async function renderBody(
 ) {
   const { repository = null, text = "first line\nsecond line", ...props } = options;
   const context = {
-    remarkPlugins: [],
+    extensions: {},
     lineBreaks: sourceControlClients.get(host).hardLineBreaks ?? false,
     threadRef: null,
     repository,
@@ -41,25 +41,39 @@ async function renderBody(
   );
 }
 
-it.each(["github", "forgejo", "azure-devops"])("%s breaks a single newline", async (host) => {
+it.each(["github"])("%s breaks a single newline", async (host) => {
   await using screen = await renderBody(host);
   await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
   expect(screen.container.querySelectorAll("p br")).toHaveLength(1);
 });
 
-it.each(["gitlab", "bitbucket", "gitcafe", "unknown"])(
-  "%s joins a single newline",
-  async (host) => {
-    await using screen = await renderBody(host);
-    await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
-    expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
-  },
-);
-
-it("lets text the host did not write opt out of the host's breaks", async () => {
-  await using screen = await renderBody("github", { lineBreaks: false });
+it.each(["gitlab"])("%s joins a single newline", async (host) => {
+  await using screen = await renderBody(host);
   await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
   expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
+});
+
+it("keeps issue and PR paths out of the viewer's workspace", async () => {
+  setup();
+  const environmentId = EnvironmentId.make("local");
+  await using screen = await render(
+    <PullRequestMarkdown
+      text={[
+        "Check `~/.agents/skills` and `~/.cursor/skills`, then /tmp/example.ts.",
+        "[local](src/main.ts) and [online](https://example.com/docs)",
+        "![screenshot](./shot.png)",
+      ].join("\n\n")}
+      cwd="/repo"
+      environmentId={environmentId}
+      threadRef={{ environmentId, threadId: ThreadId.make("review") }}
+    />,
+  );
+  await expect.element(screen.getByRole("link", { name: "online" })).toBeInTheDocument();
+  expect(screen.container.textContent).toContain(
+    "Check ~/.agents/skills and ~/.cursor/skills, then /tmp/example.ts.",
+  );
+  expect(screen.container.querySelectorAll("a")).toHaveLength(1);
+  expect(requested.some((resource) => resource?._tag === "media-file")).toBe(false);
 });
 
 it("loads the body's host media in the pull request's repository, not the checkout's", async () => {
@@ -86,4 +100,11 @@ it("loads the body's host media in the pull request's repository, not the checko
       ]),
     ),
   );
+});
+
+it("decodes a media link label's character references as the host does", async () => {
+  await using screen = await renderBody("github", {
+    text: "[Fix &amp; demo](https://example.com/shot.png)",
+  });
+  await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
 });

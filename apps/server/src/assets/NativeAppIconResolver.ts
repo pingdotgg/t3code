@@ -1,4 +1,5 @@
-import type { ToolActivityNativeAppReference } from "@t3tools/contracts";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import type { NativeAppIconReference } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -20,7 +21,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 
-const ICON_SIZE = 64;
+const ICON_SIZE = 128;
 const COMMAND_TIMEOUT = "5 seconds";
 const RESOLUTION_CACHE_TTL = Duration.hours(1);
 const RESOLUTION_CACHE_MAX_ENTRIES = 256;
@@ -28,16 +29,16 @@ const RESOLUTION_CACHE_MAX_ENTRIES = 256;
 export class NativeAppIconResolver extends Context.Service<
   NativeAppIconResolver,
   {
-    readonly resolve: (app: ToolActivityNativeAppReference) => Effect.Effect<string | null>;
+    readonly resolve: (app: NativeAppIconReference) => Effect.Effect<string | null>;
   }
 >()("t3/assets/NativeAppIconResolver") {}
 
-function appCacheKey(app: ToolActivityNativeAppReference): string {
+function appCacheKey(app: NativeAppIconReference): string {
   return JSON.stringify(app);
 }
 
-function appFromCacheKey(key: string): ToolActivityNativeAppReference {
-  return JSON.parse(key) as ToolActivityNativeAppReference;
+function appFromCacheKey(key: string): NativeAppIconReference {
+  return JSON.parse(key) as NativeAppIconReference;
 }
 
 const existingFile = Effect.fn("NativeAppIconResolver.existingFile")(function* (filePath: string) {
@@ -91,9 +92,13 @@ function containsControlCharacter(value: string): boolean {
 }
 
 const resolveApplicationPath = Effect.fn("NativeAppIconResolver.resolveApplicationPath")(function* (
-  app: ToolActivityNativeAppReference,
+  app: NativeAppIconReference,
 ) {
   const path = yield* Path.Path;
+  if (app._tag === "app-path") {
+    const appPath = expandHomePath(app.path, yield* HostProcess.HomeDirectory);
+    return path.isAbsolute(appPath) && appPath.endsWith(".app") ? appPath : null;
+  }
   const query =
     app._tag === "app-id"
       ? `kMDItemCFBundleIdentifier == '${app.appId}'`
@@ -112,6 +117,7 @@ const resolveApplicationPath = Effect.fn("NativeAppIconResolver.resolveApplicati
             app.displayName.toLocaleLowerCase(),
         );
   const rankedCandidates = matchingCandidates.length > 0 ? matchingCandidates : candidates;
+  if (rankedCandidates.length === 1) return rankedCandidates[0]!;
   let mostRecentlyUsed: { readonly path: string; readonly lastUsed: string } | null = null;
   for (const candidate of rankedCandidates) {
     const lastUsed = yield* commandOutput("/usr/bin/mdls", [
@@ -131,7 +137,7 @@ const resolveApplicationPath = Effect.fn("NativeAppIconResolver.resolveApplicati
 });
 
 const resolveNativeAppIconUncached = Effect.fn("NativeAppIconResolver.resolveUncached")(function* (
-  app: ToolActivityNativeAppReference,
+  app: NativeAppIconReference,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -147,20 +153,17 @@ const resolveNativeAppIconUncached = Effect.fn("NativeAppIconResolver.resolveUnc
     (yield* plistValue(infoPlistPath, "CFBundleIconName"));
   if (iconName && path.basename(iconName) !== iconName) return null;
   const iconFileName = iconName ? (path.extname(iconName) ? iconName : `${iconName}.icns`) : null;
-  const resourceEntries = yield* fileSystem
-    .readDirectory(resourcesDirectory)
-    .pipe(Effect.orElseSucceed(() => []));
+  const findFirstIcns = Effect.gen(function* () {
+    const entries = yield* fileSystem
+      .readDirectory(resourcesDirectory)
+      .pipe(Effect.orElseSucceed(() => []));
+    const firstIcns = entries.find((entry) => entry.toLowerCase().endsWith(".icns"));
+    return firstIcns ? yield* existingFile(path.join(resourcesDirectory, firstIcns)) : null;
+  });
   const sourceIconCandidate =
     (iconFileName ? yield* existingFile(path.join(resourcesDirectory, iconFileName)) : null) ??
     (yield* existingFile(path.join(resourcesDirectory, "AppIcon.icns"))) ??
-    (resourceEntries.find((entry) => entry.toLowerCase().endsWith(".icns"))
-      ? yield* existingFile(
-          path.join(
-            resourcesDirectory,
-            resourceEntries.find((entry) => entry.toLowerCase().endsWith(".icns"))!,
-          ),
-        )
-      : null);
+    (yield* findFirstIcns);
   if (!sourceIconCandidate) return null;
   const sourceIconPath = yield* fileSystem.realPath(sourceIconCandidate);
   const relativeSource = path.relative(resourcesDirectory, sourceIconPath);
@@ -184,7 +187,7 @@ const resolveNativeAppIconUncached = Effect.fn("NativeAppIconResolver.resolveUnc
     )
     .pipe(Effect.map(Hex.encode), Effect.orDie);
   const cacheDirectory = path.join(config.providerStatusCacheDir, "native-app-icons");
-  const cachePath = path.join(cacheDirectory, `${cacheKey}.png`);
+  const cachePath = path.join(cacheDirectory, `${cacheKey}-${ICON_SIZE}.png`);
   if (yield* existingFile(cachePath)) return cachePath;
 
   yield* fileSystem.makeDirectory(cacheDirectory, { recursive: true });
@@ -242,7 +245,7 @@ export const make = Effect.gen(function* () {
     );
 
   const resolveAttempt = Effect.fn("NativeAppIconResolver.resolve")(function* (
-    app: ToolActivityNativeAppReference,
+    app: NativeAppIconReference,
   ) {
     if (
       hostPlatform !== "darwin" ||

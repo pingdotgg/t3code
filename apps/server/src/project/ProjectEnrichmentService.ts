@@ -12,6 +12,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 
+import { withoutParentSpan } from "../serverActivation.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
@@ -21,7 +22,8 @@ const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_SUCCESS_TTL = Duration.minutes(1);
 // Frequent shell reads scan ~20 files per project; icons change rarely, so cache longer than identities.
 const DEFAULT_FAVICON_TTL = Duration.minutes(15);
-const DEFAULT_FAILURE_TTL = Duration.seconds(5);
+const FAILURE_BASE_TTL = Duration.seconds(5);
+const FAILURE_MAX_TTL = Duration.minutes(15);
 
 export interface ProjectEnrichment {
   readonly repositoryIdentity: RepositoryIdentity | null;
@@ -51,6 +53,8 @@ export class ProjectEnrichmentService extends Context.Service<
       workspaceRoot: string,
     ) => Effect.Effect<RepositoryIdentity | null>;
     readonly invalidate: (workspaceRoots: Iterable<string>) => Effect.Effect<void>;
+    /** Re-resolves past both identity caches and publishes a found identity, leaving the favicon alone. */
+    readonly refreshRepositoryIdentity: (workspaceRoot: string) => Effect.Effect<void>;
     readonly subscribeChanges: Effect.Effect<
       PubSub.Subscription<ProjectEnrichmentChange>,
       never,
@@ -77,6 +81,24 @@ function isSuccessfullyResolved<A, E>(cached: Option.Option<Exit.Exit<A, E>>): b
   });
 }
 
+// A folder on a dead or disconnected drive fails every lookup, so each failure in a row doubles
+// the wait before the next one.
+const makeLookupTtl = (successTtl: Duration.Duration) => {
+  const failureStreaks = new Map<string, number>();
+  return {
+    timeToLive: <A, E>(exit: Exit.Exit<Exit.Exit<A, E>>, workspaceRoot: string) => {
+      if (Exit.isSuccess(exit) && Exit.isSuccess(exit.value)) {
+        failureStreaks.delete(workspaceRoot);
+        return successTtl;
+      }
+      const streak = failureStreaks.get(workspaceRoot) ?? 0;
+      failureStreaks.set(workspaceRoot, streak + 1);
+      return Duration.min(Duration.times(FAILURE_BASE_TTL, 2 ** streak), FAILURE_MAX_TTL);
+    },
+    reset: (workspaceRoot: string) => failureStreaks.delete(workspaceRoot),
+  };
+};
+
 interface EnrichmentWorkLane {
   readonly pendingRoots: Ref.Ref<ReadonlySet<string>>;
   readonly queue: Queue.Queue<string>;
@@ -91,24 +113,65 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const maxPending = Math.max(1, options.maxPending ?? DEFAULT_MAX_PENDING);
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
 
+  // Outlives the cache entry so an expired or refreshing identity still reads as its last value.
+  const lastRepositoryIdentities = new Map<string, RepositoryIdentity>();
+  // `invalidate` drops a root's in-flight lookup so its late result cannot overwrite a newer one.
+  const lookupsInFlight = new Map<string, object>();
+  const rememberRepositoryIdentity = (
+    workspaceRoot: string,
+    repositoryIdentity: RepositoryIdentity | null,
+  ) => {
+    lastRepositoryIdentities.delete(workspaceRoot);
+    if (repositoryIdentity === null) return;
+    if (lastRepositoryIdentities.size >= cacheCapacity) {
+      const oldestRoot = lastRepositoryIdentities.keys().next().value;
+      if (oldestRoot !== undefined) lastRepositoryIdentities.delete(oldestRoot);
+    }
+    lastRepositoryIdentities.set(workspaceRoot, repositoryIdentity);
+  };
+
+  const repositoryIdentityTtl = makeLookupTtl(DEFAULT_SUCCESS_TTL);
   const repositoryIdentityCache = yield* Cache.makeWith(
-    (workspaceRoot: string) => Effect.exit(repositoryIdentityResolver.resolve(workspaceRoot)),
+    (workspaceRoot: string) =>
+      Effect.suspend(() => {
+        const lookup = {};
+        lookupsInFlight.set(workspaceRoot, lookup);
+        const isCurrent = () => lookupsInFlight.get(workspaceRoot) === lookup;
+        return Effect.exit(repositoryIdentityResolver.resolve(workspaceRoot)).pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              if (Exit.isSuccess(result) && isCurrent()) {
+                rememberRepositoryIdentity(workspaceRoot, result.value);
+              }
+            }),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (isCurrent()) lookupsInFlight.delete(workspaceRoot);
+            }),
+          ),
+        );
+      }),
     {
       capacity: cacheCapacity,
-      timeToLive: Exit.match({
-        onFailure: () => DEFAULT_FAILURE_TTL,
-        onSuccess: (result) => (Exit.isSuccess(result) ? DEFAULT_SUCCESS_TTL : DEFAULT_FAILURE_TTL),
-      }),
+      timeToLive: repositoryIdentityTtl.timeToLive,
     },
   );
+  const faviconTtl = makeLookupTtl(DEFAULT_FAVICON_TTL);
   const faviconCache = yield* Cache.makeWith(
     (workspaceRoot: string) => Effect.exit(faviconResolver.resolvePath(workspaceRoot)),
     {
       capacity: cacheCapacity,
-      timeToLive: Exit.match({
-        onFailure: () => DEFAULT_FAILURE_TTL,
-        onSuccess: (result) => (Exit.isSuccess(result) ? DEFAULT_FAVICON_TTL : DEFAULT_FAILURE_TTL),
-      }),
+      // A missing folder answers at once, so it needs no backoff and shows its icon soon after
+      // its drive is back.
+      timeToLive: (exit, workspaceRoot) =>
+        Exit.isSuccess(exit) &&
+        Option.exists(
+          Exit.findErrorOption(exit.value),
+          ProjectFaviconResolver.isMissingWorkspaceRoot,
+        )
+          ? FAILURE_BASE_TTL
+          : faviconTtl.timeToLive(exit, workspaceRoot),
     },
   );
   const makeWorkLane = Effect.gen(function* () {
@@ -197,6 +260,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         resolve(workspaceRoot).pipe(Effect.ensuring(removePending(lane, workspaceRoot))),
       ),
       Effect.forever,
+      withoutParentSpan,
     );
     return Effect.forEach(Array.from({ length: concurrency }), () => Effect.forkScoped(worker), {
       discard: true,
@@ -238,10 +302,13 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         ] as const,
         { concurrency: "unbounded" },
       );
+      const repositoryIdentityResolved = isSuccessfullyResolved(repositoryIdentity);
       return {
-        repositoryIdentity: availableValue(repositoryIdentity),
+        repositoryIdentity: repositoryIdentityResolved
+          ? availableValue(repositoryIdentity)
+          : (lastRepositoryIdentities.get(workspaceRoot) ?? null),
         faviconPath: availableValue(faviconPath),
-        repositoryIdentityResolved: isSuccessfullyResolved(repositoryIdentity),
+        repositoryIdentityResolved,
       };
     },
   );
@@ -287,6 +354,12 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         Effect.all(
           [
             Cache.invalidate(repositoryIdentityCache, workspaceRoot),
+            Effect.sync(() => {
+              lookupsInFlight.delete(workspaceRoot);
+              lastRepositoryIdentities.delete(workspaceRoot);
+              repositoryIdentityTtl.reset(workspaceRoot);
+              faviconTtl.reset(workspaceRoot);
+            }),
             Cache.invalidate(faviconCache, workspaceRoot),
             // The resolver keeps its own misses, which would outlive a clone filling the folder.
             faviconResolver.invalidate(workspaceRoot),
@@ -297,12 +370,25 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     );
   });
 
+  const refreshRepositoryIdentity: ProjectEnrichmentService["Service"]["refreshRepositoryIdentity"] =
+    Effect.fn("ProjectEnrichmentService.refreshRepositoryIdentity")(function* (workspaceRoot) {
+      // Remote-less folders hit this after every turn; publishing their unchanged null would
+      // push a shell frame to every subscriber. A Git timeout keeps the last identity too.
+      const identity = yield* repositoryIdentityResolver
+        .resolve(workspaceRoot, { refresh: true })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (identity === null) return;
+      yield* Cache.invalidate(repositoryIdentityCache, workspaceRoot);
+      yield* resolveRepositoryIdentity(workspaceRoot);
+    });
+
   return ProjectEnrichmentService.of({
     peek,
     request,
     getAvailable,
     readRepositoryIdentity,
     invalidate,
+    refreshRepositoryIdentity,
     subscribeChanges: PubSub.subscribe(changes),
   });
 });

@@ -14,17 +14,22 @@ import type {
   PullRequestMergeability,
   PullRequestMergeCapabilities,
   PullRequestMergeMethod,
+  PullRequestMergeQueueEntry,
   PullRequestReaction,
   PullRequestReactionContent,
   PullRequestReferenceCandidate,
   PullRequestReviewDecision,
-  PullRequestReviewThread,
+  PullRequestConversationThread,
   PullRequestReviewerCandidate,
   PullRequestState,
 } from "@t3tools/contracts";
 import { TrimmedNonEmptyString } from "@t3tools/contracts";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+import type {
+  ProviderCheck,
+  ProviderChangeRequestWatchFingerprint,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 
 /** Unknown pipeline or merge status values must not fail the whole payload. */
 const RawUserSchema = Schema.Struct({
@@ -60,6 +65,16 @@ const RawMergeRequestDiffRefs = Schema.Struct({
   start_sha: Schema.NullOr(Schema.String),
 });
 
+/** `with_labels_details=true` returns label objects; hosts that ignore it still send names. */
+const RawLabelRefSchema = Schema.Union([
+  Schema.String,
+  Schema.Struct({
+    name: Schema.String,
+    color: Schema.optional(Schema.NullOr(Schema.String)),
+    description: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+]);
+
 const RawMergeRequestSchema = Schema.Struct({
   iid: Schema.Int,
   title: Schema.String,
@@ -72,6 +87,7 @@ const RawMergeRequestSchema = Schema.Struct({
   state: Schema.optional(Schema.NullOr(Schema.String)),
   draft: Schema.optional(Schema.Boolean),
   work_in_progress: Schema.optional(Schema.Boolean),
+  detailed_merge_status: Schema.optional(Schema.NullOr(Schema.String)),
   merge_status: Schema.optional(Schema.NullOr(Schema.String)),
   has_conflicts: Schema.optional(Schema.NullOr(Schema.Boolean)),
   created_at: Schema.String,
@@ -79,7 +95,7 @@ const RawMergeRequestSchema = Schema.Struct({
   merged_at: Schema.optional(Schema.NullOr(Schema.String)),
   closed_at: Schema.optional(Schema.NullOr(Schema.String)),
   reviewers: Schema.optional(Schema.NullOr(Schema.Array(RawUserSchema))),
-  labels: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  labels: Schema.optional(Schema.NullOr(Schema.Array(RawLabelRefSchema))),
   // GitLab reports "1000+" past its counting limit.
   changes_count: Schema.optional(Schema.NullOr(Schema.String)),
   head_pipeline: Schema.optional(Schema.NullOr(RawPipelineSchema)),
@@ -149,6 +165,14 @@ const RawDiffRefsSchema = Schema.Struct({
   diff_refs: Schema.optional(Schema.NullOr(RawDiffRefs)),
 });
 
+const RawRevertTargetSchema = Schema.Struct({
+  title: Schema.String,
+  state: Schema.String,
+  target_branch: Schema.String,
+  merge_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
+  squash_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
 const RawCommitSchema = Schema.Struct({
   id: TrimmedNonEmptyString,
   title: Schema.optional(Schema.NullOr(Schema.String)),
@@ -187,6 +211,15 @@ const RawViewerSchema = Schema.Struct({
 const RawProjectMergeSettingsSchema = Schema.Struct({
   merge_method: Schema.optional(Schema.NullOr(Schema.String)),
   squash_option: Schema.optional(Schema.NullOr(Schema.String)),
+  merge_trains_enabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
+});
+
+const RawMergeTrainCarSchema = Schema.Struct({
+  merge_request: Schema.optional(Schema.NullOr(Schema.Struct({ iid: Schema.Int }))),
+  status: Schema.optional(Schema.NullOr(Schema.String)),
+  pipeline: Schema.optional(
+    Schema.NullOr(Schema.Struct({ status: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
 });
 
 export interface GitLabMergeRequestListItem {
@@ -199,6 +232,7 @@ export interface GitLabMergeRequestListItem {
   readonly state: PullRequestState;
   readonly isDraft: boolean;
   readonly mergeability: PullRequestMergeability;
+  readonly rebaseRequired?: boolean | undefined;
   readonly additions: number;
   readonly deletions: number;
   readonly createdAt: string;
@@ -213,8 +247,10 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly mergedAt: string | null;
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
-  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly checks: ReadonlyArray<ProviderCheck>;
   readonly viewerCanMerge: boolean;
+  /** GitLab is still working out whether this conflicts, so a later read can answer it. */
+  readonly mergeabilityPending?: boolean;
   /** Read only for a closed or merged merge request; absent on an open one. */
   readonly viewerCanDeleteBranch?: boolean;
   /** Set by the detail read, which asks GraphQL; REST carries no label permission. */
@@ -236,7 +272,7 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly viewerCanEditMaintainerEdits?: boolean;
 }
 
-function toActor(raw: Schema.Schema.Type<typeof RawUserSchema> | null | undefined) {
+function toActor(raw: typeof RawUserSchema.Type | null | undefined) {
   const login = trimmed(raw?.username);
   return login === null
     ? null
@@ -244,7 +280,7 @@ function toActor(raw: Schema.Schema.Type<typeof RawUserSchema> | null | undefine
 }
 
 function toState(
-  raw: Pick<Schema.Schema.Type<typeof RawMergeRequestSchema>, "state" | "merged_at">,
+  raw: Pick<typeof RawMergeRequestSchema.Type, "state" | "merged_at">,
 ): PullRequestState {
   if (trimmed(raw.merged_at) !== null) return "merged";
   switch (raw.state?.trim().toLowerCase()) {
@@ -257,8 +293,15 @@ function toState(
   }
 }
 
+const PENDING_MERGE_STATUSES: ReadonlySet<string> = new Set([
+  "unchecked",
+  "checking",
+  "cannot_be_merged_recheck",
+  "cannot_be_merged_rechecking",
+]);
+
 function toMergeability(
-  raw: Pick<Schema.Schema.Type<typeof RawMergeRequestSchema>, "has_conflicts" | "merge_status">,
+  raw: Pick<typeof RawMergeRequestSchema.Type, "has_conflicts" | "merge_status">,
 ): PullRequestMergeability {
   if (raw.has_conflicts === true) return "conflicting";
   switch (raw.merge_status?.trim().toLowerCase()) {
@@ -271,10 +314,18 @@ function toMergeability(
   }
 }
 
-function toLabels(raw: ReadonlyArray<string> | null | undefined): ReadonlyArray<PullRequestLabel> {
-  return (raw ?? []).flatMap((label) => {
-    const name = trimmed(label);
-    return name === null ? [] : [{ name, color: null }];
+function toLabels(
+  raw: ReadonlyArray<typeof RawLabelRefSchema.Type> | null | undefined,
+): ReadonlyArray<PullRequestLabel> {
+  return (raw ?? []).flatMap((label): ReadonlyArray<PullRequestLabel> => {
+    if (typeof label === "string") {
+      const name = trimmed(label);
+      return name === null ? [] : [{ name, color: null }];
+    }
+    const name = trimmed(label.name);
+    return name === null
+      ? []
+      : [{ name, color: trimmed(label.color), description: trimmed(label.description) }];
   });
 }
 
@@ -301,9 +352,18 @@ function toPipelineStatus(value: string | null | undefined): PullRequestCheckSta
   }
 }
 
-function toChecks(
-  raw: Schema.Schema.Type<typeof RawMergeRequestSchema>,
-): ReadonlyArray<PullRequestCheck> {
+// GitLab passes a pipeline "with warnings" when an allowed-to-fail job failed or was cancelled,
+// so both read like `manual`.
+function withAllowedFailure(
+  status: PullRequestCheckStatus,
+  allowFailure: boolean | null | undefined,
+): PullRequestCheckStatus {
+  return allowFailure === true && (status === "failure" || status === "cancelled")
+    ? "neutral"
+    : status;
+}
+
+function toChecks(raw: typeof RawMergeRequestSchema.Type): ReadonlyArray<PullRequestCheck> {
   const pipeline = raw.head_pipeline;
   if (!pipeline) return [];
   return [
@@ -321,6 +381,7 @@ export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String
     mergeRequest(iid: $iid) {
       headPipeline {
         path
+        project { id }
         stages(first: 100) {
           nodes {
             name
@@ -328,7 +389,7 @@ export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String
             detailedStatus { label detailsPath }
             jobs(first: 100) {
               nodes {
-                name status allowFailure retried webPath detailedStatus { label }
+                id name status allowFailure retried webPath detailedStatus { label detailsPath }
                 downstreamPipeline { status path }
               }
               pageInfo { hasNextPage }
@@ -344,12 +405,15 @@ export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String
 const OptionalString = Schema.optional(Schema.NullOr(Schema.String));
 
 const RawStageJobSchema = Schema.Struct({
+  id: OptionalString,
   name: OptionalString,
   status: OptionalString,
   allowFailure: Schema.optional(Schema.NullOr(Schema.Boolean)),
   retried: Schema.optional(Schema.NullOr(Schema.Boolean)),
   webPath: OptionalString,
-  detailedStatus: Schema.optional(Schema.NullOr(Schema.Struct({ label: OptionalString }))),
+  detailedStatus: Schema.optional(
+    Schema.NullOr(Schema.Struct({ label: OptionalString, detailsPath: OptionalString })),
+  ),
   downstreamPipeline: Schema.optional(
     Schema.NullOr(Schema.Struct({ status: OptionalString, path: OptionalString })),
   ),
@@ -387,6 +451,7 @@ const RawPipelineStagesSchema = Schema.Struct({
                 headPipeline: Schema.NullOr(
                   Schema.Struct({
                     path: OptionalString,
+                    project: Schema.optional(Schema.NullOr(Schema.Struct({ id: OptionalString }))),
                     stages: Schema.optional(
                       Schema.NullOr(
                         Schema.Struct({
@@ -422,7 +487,7 @@ const decodePipelineStages = decodeJsonResult(RawPipelineStagesSchema);
 export function decodePipelineStageChecksJson(
   raw: string,
   origin: string,
-): Result.Result<ReadonlyArray<PullRequestCheck> | null, DecodeFailure> {
+): Result.Result<ReadonlyArray<ProviderCheck> | null, DecodeFailure> {
   const decoded = decodePipelineStages(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
@@ -436,8 +501,15 @@ export function decodePipelineStageChecksJson(
   ) {
     return Result.succeed(null);
   }
-  const link = (path: string | null) => (path?.startsWith("/") ? `${origin}${path}` : null);
-  const checks: Array<PullRequestCheck> = [];
+  // GitLab job pages are relative (`/group/project/-/jobs/1`). External commit statuses
+  // put the other system's URL on detailedStatus.detailsPath as an absolute http(s) link.
+  const link = (path: string | null) => {
+    if (path === null) return null;
+    if (path.startsWith("https://") || path.startsWith("http://")) return path;
+    return path.startsWith("/") ? `${origin}${path}` : null;
+  };
+  const projectId = /^gid:\/\/gitlab\/Project\/([1-9]\d*)$/.exec(pipeline?.project?.id ?? "")?.[1];
+  const checks: Array<ProviderCheck> = [];
   for (const stage of pipeline?.stages?.nodes ?? []) {
     const name = trimmed(stage?.name);
     if (stage === null || name === null) continue;
@@ -460,21 +532,29 @@ export function decodePipelineStageChecksJson(
       // A trigger job reads as its downstream pipeline, as `decodeTriggerJobChecksJson` explains.
       const downstream = job.downstreamPipeline;
       const status = toPipelineStatus(downstream ? downstream.status : job.status);
+      // Stage jobs also include external commit statuses and bridges with job-shaped URLs.
+      // Only a native build has a trace and retry endpoint on the pipeline's project (possibly a fork).
+      const jobId = /^gid:\/\/gitlab\/Ci::Build\/([1-9]\d*)$/.exec(job.id ?? "")?.[1];
       checks.push({
         name: `${name} / ${trimmed(job.name)}`,
-        // The same reading as `manual`: GitLab was told this failure does not fail the pipeline.
-        status: status === "failure" && job.allowFailure === true ? "neutral" : status,
+        status: withAllowedFailure(status, job.allowFailure),
         description: downstream ? "Downstream pipeline" : trimmed(job.detailedStatus?.label),
-        url: link(trimmed(downstream ? downstream.path : job.webPath)),
+        url: link(
+          downstream
+            ? trimmed(downstream.path)
+            : (trimmed(job.detailedStatus?.detailsPath) ?? trimmed(job.webPath)),
+        ),
+        ...(downstream || projectId === undefined || jobId === undefined
+          ? {}
+          : { nativeId: `${projectId}/${jobId}` }),
       });
     }
   }
   return Result.succeed(checks.length === 0 ? null : checks);
 }
 
-function toListItem(
-  raw: Schema.Schema.Type<typeof RawMergeRequestSchema>,
-): GitLabMergeRequestListItem {
+function toListItem(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestListItem {
+  const detailedMergeStatus = raw.detailed_merge_status?.trim().toLowerCase();
   return {
     number: raw.iid,
     title: raw.title,
@@ -485,6 +565,12 @@ function toListItem(
     state: toState(raw),
     isDraft: raw.draft ?? raw.work_in_progress ?? false,
     mergeability: toMergeability(raw),
+    rebaseRequired:
+      detailedMergeStatus === "need_rebase"
+        ? true
+        : detailedMergeStatus === "mergeable"
+          ? false
+          : undefined,
     additions: 0,
     deletions: 0,
     createdAt: raw.created_at,
@@ -497,7 +583,7 @@ function toListItem(
   };
 }
 
-function toDetail(raw: Schema.Schema.Type<typeof RawMergeRequestSchema>): GitLabMergeRequestDetail {
+function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDetail {
   const listItem = toListItem(raw);
   const headSha = trimmed(raw.sha);
   const refs = raw.diff_refs;
@@ -521,6 +607,11 @@ function toDetail(raw: Schema.Schema.Type<typeof RawMergeRequestSchema>): GitLab
     }),
     checks: toChecks(raw),
     viewerCanMerge: raw.user?.can_merge !== false,
+    ...(listItem.state === "open" &&
+    listItem.mergeability === "unknown" &&
+    PENDING_MERGE_STATUSES.has(raw.merge_status?.trim().toLowerCase() ?? "")
+      ? { mergeabilityPending: true }
+      : {}),
     reviewerIds: (raw.reviewers ?? []).flatMap((reviewer) =>
       reviewer.id === undefined ? [] : [reviewer.id],
     ),
@@ -564,8 +655,10 @@ const decodeMergeRequestChanges = decodeJsonResult(
 const decodeDiffEntry = Schema.decodeUnknownExit(RawDiffSchema);
 const decodeDiscussionEntry = Schema.decodeUnknownExit(RawDiscussionSchema);
 const decodeDiffRefs = decodeJsonResult(RawDiffRefsSchema);
+const decodeRevertTarget = decodeJsonResult(RawRevertTargetSchema);
 const decodeViewer = decodeJsonResult(RawViewerSchema);
 const decodeProjectMergeSettings = decodeJsonResult(RawProjectMergeSettingsSchema);
+const decodeMergeTrainCarEntry = Schema.decodeUnknownExit(RawMergeTrainCarSchema);
 
 type DecodeFailure = Cause.Cause<Schema.SchemaError>;
 
@@ -636,8 +729,7 @@ export function decodeTriggerJobChecksJson(
     const status = toPipelineStatus(downstream.status);
     checks.push({
       name,
-      // The same reading as `manual`: GitLab was told this failure does not fail the pipeline.
-      status: status === "failure" && job.value.allow_failure === true ? "neutral" : status,
+      status: withAllowedFailure(status, job.value.allow_failure),
       description: "Downstream pipeline",
       url: trimmed(downstream.web_url),
     });
@@ -756,9 +848,13 @@ export function decodeProjectLabelsJson(
   return Result.succeed({ labels, rawCount: decoded.success.length });
 }
 
+export interface GitLabProjectMergeCapabilities extends PullRequestMergeCapabilities {
+  readonly mergeTrainsEnabled?: boolean;
+}
+
 export function decodeProjectMergeCapabilitiesJson(
   raw: string,
-): Result.Result<PullRequestMergeCapabilities, DecodeFailure> {
+): Result.Result<GitLabProjectMergeCapabilities, DecodeFailure> {
   const decoded = decodeProjectMergeSettings(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
@@ -770,7 +866,53 @@ export function decodeProjectMergeCapabilitiesJson(
     rebase: mergeMethod === "rebase_merge" || mergeMethod === "ff",
     squash:
       squashOption === "always" || squashOption === "default_on" || squashOption === "default_off",
+    ...(decoded.success.merge_trains_enabled === true ? { mergeTrainsEnabled: true } : {}),
   });
+}
+
+function toMergeTrainQueueState(
+  car: typeof RawMergeTrainCarSchema.Type,
+): PullRequestMergeQueueEntry["state"] | null {
+  const status = car.status?.trim().toLowerCase();
+  if (status === "merged" || status === "skip_merged") return null;
+  if (status === "merging") return "locked";
+  if (status === "idle" || status === "stale") return "queued";
+  if (status === "fresh") {
+    const pipeline = car.pipeline?.status?.trim().toLowerCase();
+    if (pipeline === "success") return "mergeable";
+    if (pipeline === "failed" || pipeline === "canceled" || pipeline === "canceling") {
+      return "unmergeable";
+    }
+  }
+  return "awaiting-checks";
+}
+
+export function decodeMergeTrainEntryJson(
+  raw: string,
+  number: number,
+  offset = 0,
+): Result.Result<
+  {
+    readonly entry: PullRequestMergeQueueEntry | undefined;
+    readonly matched: boolean;
+    readonly rawCount: number;
+  },
+  DecodeFailure
+> {
+  const decoded = decodeUnknownList(raw);
+  if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const rawCount = decoded.success.length;
+  for (const [index, entry] of decoded.success.entries()) {
+    const car = decodeMergeTrainCarEntry(entry);
+    if (Exit.isFailure(car) || car.value.merge_request?.iid !== number) continue;
+    const state = toMergeTrainQueueState(car.value);
+    return Result.succeed({
+      entry: state === null ? undefined : { state, position: offset + index + 1 },
+      matched: true,
+      rawCount,
+    });
+  }
+  return Result.succeed({ entry: undefined, matched: false, rawCount });
 }
 
 export interface GitLabDiffRefs {
@@ -780,7 +922,7 @@ export interface GitLabDiffRefs {
 }
 
 export interface GitLabDiscussions {
-  readonly threads: ReadonlyArray<PullRequestReviewThread>;
+  readonly threads: ReadonlyArray<PullRequestConversationThread>;
   /** GitLab moves a thread onto each new diff that still has its line; this is the last one. */
   readonly diffRefsByThreadId: ReadonlyMap<string, GitLabDiffRefs>;
   /** First notes of unresolved discussions on the MR itself rather than a diff line. */
@@ -788,7 +930,7 @@ export interface GitLabDiscussions {
   readonly rawCount: number;
 }
 
-function toDiffRefs(raw: Schema.Schema.Type<typeof RawDiffRefs>): GitLabDiffRefs {
+function toDiffRefs(raw: typeof RawDiffRefs.Type): GitLabDiffRefs {
   return { baseSha: raw.base_sha, headSha: raw.head_sha, startSha: raw.start_sha };
 }
 
@@ -799,7 +941,7 @@ export function decodeDiscussionsJson(
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-  const threads: PullRequestReviewThread[] = [];
+  const threads: PullRequestConversationThread[] = [];
   const diffRefsByThreadId = new Map<string, GitLabDiffRefs>();
   const overviewFindingIds: string[] = [];
   for (const entry of decoded.success) {
@@ -807,21 +949,40 @@ export function decodeDiscussionsJson(
     if (!Exit.isSuccess(discussion)) continue;
     const notes = (discussion.value.notes ?? []).filter((note) => note.system !== true);
     const root = notes[0];
-    const position = root?.position;
-    if (root !== undefined && !position && root.resolvable === true && root.resolved !== true) {
-      overviewFindingIds.push(String(root.id));
+    if (root === undefined) continue;
+    const comments = notes.map((note) => ({
+      id: String(note.id),
+      author: toActor(note.author),
+      body: note.body ?? "",
+      createdAt: note.created_at,
+      url: null,
+    }));
+    const position = root.position;
+    if (!position) {
+      // A thread started on the overview: resolvable, unlike a single comment.
+      if (root.resolvable !== true) continue;
+      if (root.resolved !== true) overviewFindingIds.push(String(root.id));
+      threads.push({
+        id: discussion.value.id,
+        path: null,
+        line: null,
+        side: "right",
+        isResolved: root.resolved === true,
+        isOutdated: false,
+        comments,
+      });
+      continue;
     }
-    if (root === undefined || !position) continue;
     let side: "left" | "right";
     let path: string | null;
     let line: number | null | undefined;
     if (position.position_type === "text") {
       side = position.new_line === null || position.new_line === undefined ? "left" : "right";
-      path = trimmed(side === "left" ? position.old_path : position.new_path);
+      path = (side === "left" ? position.old_path : position.new_path) || null;
       line = side === "left" ? position.old_line : position.new_line;
     } else if (position.position_type === "file" || position.position_type === "image") {
       side = "right";
-      path = trimmed(position.new_path) ?? trimmed(position.old_path);
+      path = position.new_path || position.old_path || null;
       line = null;
     } else {
       continue;
@@ -841,13 +1002,7 @@ export function decodeDiscussionsJson(
       side,
       isResolved: root.resolved === true,
       isOutdated: false,
-      comments: notes.map((note) => ({
-        id: String(note.id),
-        author: toActor(note.author),
-        body: note.body ?? "",
-        createdAt: note.created_at,
-        url: null,
-      })),
+      comments,
     });
   }
   return Result.succeed({
@@ -867,6 +1022,34 @@ export function decodeDiffRefsJson(
   return Result.succeed(refs ? toDiffRefs(refs) : null);
 }
 
+export interface GitLabRevertTarget {
+  readonly merged: boolean;
+  readonly title: string;
+  readonly targetBranch: string;
+  /** Null for a fast-forward merge without squash, which records neither SHA. */
+  readonly commitSha: string | null;
+}
+
+export function decodeRevertTargetJson(
+  raw: string,
+): Result.Result<GitLabRevertTarget, DecodeFailure> {
+  const decoded = decodeRevertTarget(raw);
+  if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const mr = decoded.success;
+  return Result.succeed({
+    merged: mr.state === "merged",
+    title: mr.title,
+    targetBranch: mr.target_branch,
+    commitSha: trimmed(mr.merge_commit_sha) ?? trimmed(mr.squash_commit_sha),
+  });
+}
+
+// Other system notes (labels, assignments, pushes) would wake agents watching for remarks.
+const APPROVAL_NOTE_REVIEW_STATES: ReadonlyMap<string, string> = new Map([
+  ["approved this merge request", "APPROVED"],
+  ["unapproved this merge request", "DISMISSED"],
+]);
+
 export function decodeNotesJson(
   raw: string,
 ): Result.Result<
@@ -882,7 +1065,21 @@ export function decodeNotesJson(
     const note = decodeNoteEntry(entry);
     if (Exit.isFailure(note)) continue;
     const value = note.value;
-    if (value.system === true) continue;
+    if (value.system === true) {
+      const reviewState = APPROVAL_NOTE_REVIEW_STATES.get(value.body?.trim() ?? "");
+      if (reviewState === undefined) continue;
+      comments.push({
+        id: String(value.id),
+        kind: "review",
+        author: toActor(value.author),
+        body: "",
+        createdAt: value.created_at,
+        url: null,
+        path: null,
+        reviewState,
+      });
+      continue;
+    }
     const body = value.body ?? "";
     if (body.trim().length === 0) continue;
     const isDiffNote = value.type?.trim() === "DiffNote";
@@ -893,7 +1090,7 @@ export function decodeNotesJson(
       body,
       createdAt: value.created_at,
       url: null,
-      path: trimmed(value.position?.new_path) ?? trimmed(value.position?.old_path),
+      path: value.position?.new_path || value.position?.old_path || null,
       reviewState: null,
     });
   }
@@ -946,7 +1143,7 @@ export function decodeCommitDiffRefsJson(
   );
 }
 
-function diffHeaderPaths(raw: Schema.Schema.Type<typeof RawDiffSchema>): {
+function diffHeaderPaths(raw: typeof RawDiffSchema.Type): {
   readonly from: string;
   readonly to: string;
 } {
@@ -960,6 +1157,8 @@ export interface GitLabMergeRequestPatch {
   readonly patch: string;
   readonly truncated: boolean;
   readonly rawCount: number;
+  /** Files GitLab sent without their diff because they are too large or collapsed. */
+  readonly withheldPaths: ReadonlyArray<string>;
 }
 
 export function decodeMergeRequestDiffsJson(
@@ -990,6 +1189,7 @@ export function decodeMergeRequestChangesJson(
 
 function mergeRequestPatch(entries: ReadonlyArray<unknown>): GitLabMergeRequestPatch {
   const sections: string[] = [];
+  const withheldPaths: string[] = [];
   let truncated = false;
   for (const entry of entries) {
     const file = decodeDiffEntry(entry);
@@ -999,14 +1199,22 @@ function mergeRequestPatch(entries: ReadonlyArray<unknown>): GitLabMergeRequestP
     }
     const value = file.value;
     const hunks = value.diff ?? "";
-    if (hunks.length === 0) {
-      truncated = truncated || value.too_large === true || value.collapsed === true;
+    if (hunks.length === 0 && (value.too_large === true || value.collapsed === true)) {
+      truncated = true;
+      withheldPaths.push(value.new_path);
     }
     const { from, to } = diffHeaderPaths(value);
     const header = [
       `diff --git ${quoteGitPatchPath(`a/${value.old_path}`)} ${quoteGitPatchPath(`b/${value.new_path}`)}`,
       ...(value.new_file === true ? [`new file mode ${value.b_mode ?? "100644"}`] : []),
       ...(value.deleted_file === true ? [`deleted file mode ${value.a_mode ?? "100644"}`] : []),
+      ...(value.new_file !== true &&
+      value.deleted_file !== true &&
+      value.a_mode &&
+      value.b_mode &&
+      value.a_mode !== value.b_mode
+        ? [`old mode ${value.a_mode}`, `new mode ${value.b_mode}`]
+        : []),
       ...(value.renamed_file === true
         ? [
             // GitLab has no similarity score; Pierre needs this header to keep the rename.
@@ -1024,6 +1232,7 @@ function mergeRequestPatch(entries: ReadonlyArray<unknown>): GitLabMergeRequestP
     patch: sections.join("\n"),
     truncated,
     rawCount: entries.length,
+    withheldPaths,
   };
 }
 
@@ -1047,12 +1256,17 @@ export function gitLabAwardName(content: PullRequestReactionContent): string {
   return GITLAB_AWARD_BY_CONTENT[content];
 }
 
-export const AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String) {
+export const AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String, $approverCursor: String, $readNotes: Boolean!, $readApprovers: Boolean!) {
   currentUser { username }
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
+      diffHeadSha
+      approvedBy(first: 100, after: $approverCursor) @include(if: $readApprovers) {
+        pageInfo { hasNextPage endCursor }
+        nodes { username }
+      }
       awardEmoji { nodes { name user { username } } }
-      notes(first: 100, after: $cursor) {
+      notes(first: 100, after: $cursor) @include(if: $readNotes) {
         pageInfo { hasNextPage endCursor }
         nodes { id author { username bot } lastEditedAt lastEditedBy { username } resolved awardEmoji { nodes { name user { username } } } }
       }
@@ -1083,6 +1297,17 @@ const RawAwardEmojiNodesSchema = Schema.optional(
   ),
 );
 
+const ActivityPageInfo = Schema.optional(
+  Schema.Struct({
+    hasNextPage: Schema.optional(Schema.Boolean),
+    endCursor: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+);
+
+function nextActivityCursor(info: typeof ActivityPageInfo.Type) {
+  return info?.hasNextPage ? trimmed(info.endCursor) : null;
+}
+
 const RawAwardEmojiPageSchema = Schema.Struct({
   data: Schema.Struct({
     currentUser: Schema.optional(
@@ -1092,16 +1317,20 @@ const RawAwardEmojiPageSchema = Schema.Struct({
       Schema.Struct({
         mergeRequest: Schema.NullOr(
           Schema.Struct({
+            diffHeadSha: Schema.optional(Schema.NullOr(Schema.String)),
+            approvedBy: Schema.optional(
+              Schema.NullOr(
+                Schema.Struct({
+                  pageInfo: ActivityPageInfo,
+                  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(RawUserSchema))),
+                }),
+              ),
+            ),
             awardEmoji: RawAwardEmojiNodesSchema,
             notes: Schema.optional(
               Schema.NullOr(
                 Schema.Struct({
-                  pageInfo: Schema.optional(
-                    Schema.Struct({
-                      hasNextPage: Schema.optional(Schema.Boolean),
-                      endCursor: Schema.optional(Schema.NullOr(Schema.String)),
-                    }),
-                  ),
+                  pageInfo: ActivityPageInfo,
                   nodes: Schema.Array(
                     Schema.NullOr(
                       Schema.Struct({
@@ -1141,7 +1370,7 @@ const RawAwardEmojiPageSchema = Schema.Struct({
 const decodeAwardEmojiPage = decodeJsonResult(RawAwardEmojiPageSchema);
 
 function toReactions(
-  nodes: Schema.Schema.Type<typeof RawAwardEmojiNodesSchema>,
+  nodes: typeof RawAwardEmojiNodesSchema.Type,
   viewer: string | null,
 ): ReadonlyArray<PullRequestReaction> {
   const normalizedViewer = viewer?.toLowerCase() ?? null;
@@ -1170,6 +1399,25 @@ function toReactions(
   );
 }
 
+/**
+ * Resolving a thread moves lastEditedAt on every note in it; only lastEditedBy marks a text
+ * edit, and a resolved note's stamp may be the resolve rather than that edit.
+ */
+function textEditedAt(
+  note: {
+    readonly lastEditedAt?: string | null | undefined;
+    readonly lastEditedBy?: { readonly username?: string | null | undefined } | null | undefined;
+    readonly resolved?: boolean | null | undefined;
+  } | null,
+): string | null {
+  const editedAt = trimmed(note?.lastEditedAt);
+  return editedAt !== null &&
+    trimmed(note?.lastEditedBy?.username) !== null &&
+    note?.resolved !== true
+    ? editedAt
+    : null;
+}
+
 function noteIdOf(gid: string | null | undefined): string | null {
   const id = trimmed(gid)?.split("/").at(-1);
   return id !== undefined && /^\d+$/.test(id) ? id : null;
@@ -1180,6 +1428,9 @@ export interface GitLabAwardEmojiPage {
   readonly reactionsByNoteId: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
   readonly editedAtByNoteId: ReadonlyMap<string, string>;
   readonly botLogins: ReadonlySet<string>;
+  readonly approvers: ReadonlyMap<string, PullRequestActor>;
+  readonly approvalHeadSha: string | null;
+  readonly nextApproverCursor: string | null;
   readonly nextCursor: string | null;
 }
 
@@ -1195,6 +1446,11 @@ export function decodeAwardEmojiJson(
   const mergeRequest = data.project?.mergeRequest;
   const reactionsByNoteId = new Map<string, ReadonlyArray<PullRequestReaction>>();
   const editedAtByNoteId = new Map<string, string>();
+  const approvers = new Map<string, PullRequestActor>();
+  for (const user of mergeRequest?.approvedBy?.nodes ?? []) {
+    const actor = toActor(user);
+    if (actor) approvers.set(actor.login.toLowerCase(), actor);
+  }
   const botLogins = new Set<string>();
   for (const node of mergeRequest?.notes?.nodes ?? []) {
     const author = trimmed(node?.author?.username);
@@ -1203,24 +1459,18 @@ export function decodeAwardEmojiJson(
     if (id === null) continue;
     const reactions = toReactions(node?.awardEmoji, viewer);
     if (reactions.length > 0) reactionsByNoteId.set(id, reactions);
-    // Resolving a thread moves lastEditedAt on every note in it; only lastEditedBy marks a
-    // text edit, and a resolved note's stamp may be the resolve rather than that edit.
-    const editedAt = trimmed(node?.lastEditedAt);
-    if (
-      editedAt !== null &&
-      trimmed(node?.lastEditedBy?.username) !== null &&
-      node?.resolved !== true
-    ) {
-      editedAtByNoteId.set(id, editedAt);
-    }
+    const editedAt = textEditedAt(node);
+    if (editedAt !== null) editedAtByNoteId.set(id, editedAt);
   }
-  const pageInfo = mergeRequest?.notes?.pageInfo;
   return Result.succeed({
     reactions: toReactions(mergeRequest?.awardEmoji, viewer),
     reactionsByNoteId,
     editedAtByNoteId,
     botLogins,
-    nextCursor: pageInfo?.hasNextPage === true ? (trimmed(pageInfo.endCursor) ?? null) : null,
+    approvers,
+    approvalHeadSha: trimmed(mergeRequest?.diffHeadSha),
+    nextApproverCursor: nextActivityCursor(mergeRequest?.approvedBy?.pageInfo),
+    nextCursor: nextActivityCursor(mergeRequest?.notes?.pageInfo),
   });
 }
 
@@ -1234,10 +1484,31 @@ const RawAwardSchema = Schema.Struct({
 
 const decodeAward = Schema.decodeUnknownExit(RawAwardSchema);
 
+type GitLabAward = typeof RawAwardSchema.Type;
+
+/** A page of REST `award_emoji`; a row that cannot be read is skipped. */
+export function decodeAwardListJson(
+  raw: string,
+): Result.Result<ReadonlyArray<GitLabAward>, DecodeFailure> {
+  return Result.map(decodeUnknownList(raw), (rows) =>
+    rows.flatMap((entry) => {
+      const award = decodeAward(entry);
+      return Exit.isSuccess(award) ? [award.value] : [];
+    }),
+  );
+}
+
+export function awardReactions(
+  awards: ReadonlyArray<GitLabAward>,
+  viewer: string | null,
+): ReadonlyArray<PullRequestReaction> {
+  return toReactions({ nodes: awards }, viewer);
+}
+
 export function decodeOwnAwardIdJson(
   raw: string,
   input: { readonly content: PullRequestReactionContent; readonly viewer: string },
-): Result.Result<number | null, DecodeFailure> {
+): Result.Result<{ readonly id: number | null; readonly empty: boolean }, DecodeFailure> {
   const decoded = decodeUnknownList(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
@@ -1249,9 +1520,9 @@ export function decodeOwnAwardIdJson(
     const value = award.value;
     if (trimmed(value.name)?.toLowerCase() !== name) continue;
     if (trimmed(value.user?.username) !== input.viewer) continue;
-    return Result.succeed(value.id);
+    return Result.succeed({ id: value.id, empty: false });
   }
-  return Result.succeed(null);
+  return Result.succeed({ id: null, empty: decoded.success.length === 0 });
 }
 
 export const REPOSITORY_BLOBS_GRAPHQL_QUERY = `query($fullPath: ID!, $ref: String!, $paths: [String!]!) {
@@ -1616,7 +1887,7 @@ export function decodeListStatesJson(
 /** The fields a listed merge request needs, so one GraphQL read stands in for REST and states. */
 export const LIST_ITEM_GRAPHQL_FIELDS = `${LIST_STATE_GRAPHQL_FIELDS}
   title webUrl state draft createdAt updatedAt mergedAt sourceBranch targetBranch
-  conflicts mergeStatusEnum author { username name avatarUrl } labels(first: 100) { nodes { title } }`;
+  conflicts mergeStatusEnum author { username name avatarUrl } labels(first: 100) { nodes { title color description } }`;
 
 const RawGraphqlListNodeSchema = Schema.Struct({
   ...RawListStateFields,
@@ -1644,7 +1915,17 @@ const RawGraphqlListNodeSchema = Schema.Struct({
     Schema.NullOr(
       Schema.Struct({
         nodes: Schema.optional(
-          Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Struct({ title: Schema.String })))),
+          Schema.NullOr(
+            Schema.Array(
+              Schema.NullOr(
+                Schema.Struct({
+                  title: Schema.String,
+                  color: Schema.optional(Schema.NullOr(Schema.String)),
+                  description: Schema.optional(Schema.NullOr(Schema.String)),
+                }),
+              ),
+            ),
+          ),
         ),
       }),
     ),
@@ -1696,6 +1977,7 @@ export function decodeMergeRequestGraphqlListJson(
     const node = exit.value;
     const number = Number(node.iid);
     if (!Number.isSafeInteger(number)) continue;
+    const avatarUrl = trimmed(node.author?.avatarUrl);
     items.push({
       number,
       title: node.title,
@@ -1706,7 +1988,9 @@ export function decodeMergeRequestGraphqlListJson(
           : {
               username: node.author.username ?? "",
               name: node.author.name,
-              avatar_url: node.author.avatarUrl,
+              // GraphQL gives an uploaded avatar as a path on the instance; REST gives a full URL.
+              avatar_url:
+                avatarUrl == null ? null : (URL.parse(avatarUrl, node.webUrl)?.toString() ?? null),
             },
       ),
       headBranch: node.sourceBranch,
@@ -1725,7 +2009,11 @@ export function decodeMergeRequestGraphqlListJson(
         const login = trimmed(reviewer?.username);
         return login === null ? [] : [login];
       }),
-      labels: toLabels((node.labels?.nodes ?? []).flatMap((label) => (label ? [label.title] : []))),
+      labels: toLabels(
+        (node.labels?.nodes ?? []).flatMap((label) =>
+          label ? [{ name: label.title, color: label.color, description: label.description }] : [],
+        ),
+      ),
     });
     states.set(number, toListState(node, enterprise));
   }
@@ -1849,11 +2137,15 @@ export function decodeMergeRequestStatsJson(
   return Result.succeed(stats);
 }
 
-/** GitLab lets whoever may change a merge request's metadata set its labels. */
+/**
+ * GitLab lets whoever may change a merge request's metadata set its labels. The labels ride along
+ * because GET /merge_requests/:iid ignores `with_labels_details` and so carries no colours.
+ */
 export const LABEL_PERMISSION_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
       userPermissions { adminMergeRequest }
+      labels(first: 100) { nodes { title color description } }
     }
   }
 }`;
@@ -1866,6 +2158,25 @@ const decodeLabelPermission = decodeJsonResult(
           mergeRequest: Schema.NullOr(
             Schema.Struct({
               userPermissions: Schema.Struct({ adminMergeRequest: Schema.Boolean }),
+              labels: Schema.optional(
+                Schema.NullOr(
+                  Schema.Struct({
+                    nodes: Schema.optional(
+                      Schema.NullOr(
+                        Schema.Array(
+                          Schema.NullOr(
+                            Schema.Struct({
+                              title: Schema.String,
+                              color: Schema.optional(Schema.NullOr(Schema.String)),
+                              description: Schema.optional(Schema.NullOr(Schema.String)),
+                            }),
+                          ),
+                        ),
+                      ),
+                    ),
+                  }),
+                ),
+              ),
             }),
           ),
         }),
@@ -1874,13 +2185,32 @@ const decodeLabelPermission = decodeJsonResult(
   }),
 );
 
-export function decodeLabelPermissionJson(raw: string): Result.Result<boolean, DecodeFailure> {
+export interface GitLabLabelPermission {
+  readonly viewerCanEditLabels: boolean;
+  readonly labels: ReadonlyArray<PullRequestLabel> | null;
+}
+
+export function decodeLabelPermissionJson(
+  raw: string,
+): Result.Result<GitLabLabelPermission, DecodeFailure> {
   const decoded = decodeLabelPermission(raw);
-  return Result.isSuccess(decoded)
-    ? Result.succeed(
-        decoded.success.data.project?.mergeRequest?.userPermissions.adminMergeRequest === true,
-      )
-    : Result.fail(decoded.failure);
+  if (!Result.isSuccess(decoded)) {
+    return Result.fail(decoded.failure);
+  }
+  const mergeRequest = decoded.success.data.project?.mergeRequest;
+  return Result.succeed({
+    viewerCanEditLabels: mergeRequest?.userPermissions.adminMergeRequest === true,
+    labels:
+      mergeRequest?.labels == null
+        ? null
+        : toLabels(
+            (mergeRequest.labels.nodes ?? []).flatMap((label) =>
+              label
+                ? [{ name: label.title, color: label.color, description: label.description }]
+                : [],
+            ),
+          ),
+  });
 }
 
 /**
@@ -1996,4 +2326,153 @@ export function decodeMergeRequestFileStatsJson(raw: string): Result.Result<
   const files = mergeRequest?.diffStats ?? [];
   const fileCount = mergeRequest?.diffStatsSummary?.fileCount;
   return Result.succeed({ files, truncated: fileCount === undefined || files.length < fileCount });
+}
+
+/**
+ * One cheap read that tells a watch whether anything it reports on changed. Edits to comments
+ * older than the newest 100 are missed here and left to the watch's periodic full reread.
+ * Finished job counts move whenever one job settles while its pipeline still runs, and bridge
+ * jobs are read because their downstream pipelines are checks of their own.
+ */
+export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
+  project(fullPath: $fullPath) {
+    mergeRequest(iid: $iid) {
+      state mergeStatusEnum detailedMergeStatus conflicts diffHeadSha
+      userPermissions { updateMergeRequest }
+      headPipeline {
+        id status
+        succeeded: jobs(retried: false, statuses: [SUCCESS]) { count }
+        failed: jobs(retried: false, statuses: [FAILED]) { count }
+        stopped: jobs(retried: false, statuses: [CANCELED, SKIPPED]) { count }
+        jobs(jobKind: BRIDGE, retried: false, first: 100) {
+          pageInfo { hasNextPage }
+          nodes { name status downstreamPipeline { id status } }
+        }
+      }
+      userNotesCount
+      notes(filter: ONLY_COMMENTS, last: 100) {
+        nodes { lastEditedAt lastEditedBy { username } resolved }
+      }
+    }
+  }
+}`;
+
+const PipelineIdentitySchema = Schema.Struct({ id: Schema.String, status: Schema.String });
+const JobCountSchema = Schema.NullOr(Schema.Struct({ count: Schema.Int }));
+// GitLab's connection `count` stops at its default limit and answers `limit + 1` above it.
+const JOB_COUNT_LIMIT = 1000;
+
+const decodeMergeRequestWatchFingerprint = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      project: Schema.NullOr(
+        Schema.Struct({
+          mergeRequest: Schema.NullOr(
+            Schema.Struct({
+              state: Schema.String,
+              mergeStatusEnum: Schema.NullOr(Schema.String),
+              detailedMergeStatus: Schema.optional(Schema.NullOr(Schema.String)),
+              conflicts: Schema.Boolean,
+              diffHeadSha: Schema.NullOr(Schema.String),
+              userPermissions: Schema.Struct({ updateMergeRequest: Schema.Boolean }),
+              headPipeline: Schema.NullOr(
+                Schema.Struct({
+                  ...PipelineIdentitySchema.fields,
+                  succeeded: JobCountSchema,
+                  failed: JobCountSchema,
+                  stopped: JobCountSchema,
+                  jobs: Schema.NullOr(
+                    Schema.Struct({
+                      pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean }),
+                      nodes: Schema.Array(
+                        Schema.NullOr(
+                          Schema.Struct({
+                            name: Schema.NullOr(Schema.String),
+                            status: Schema.NullOr(Schema.String),
+                            downstreamPipeline: Schema.NullOr(PipelineIdentitySchema),
+                          }),
+                        ),
+                      ),
+                    }),
+                  ),
+                }),
+              ),
+              userNotesCount: Schema.NullOr(Schema.Int),
+              notes: Schema.Struct({
+                nodes: Schema.Array(
+                  Schema.NullOr(
+                    Schema.Struct({
+                      lastEditedAt: Schema.NullOr(Schema.String),
+                      lastEditedBy: Schema.NullOr(
+                        Schema.Struct({ username: Schema.NullOr(Schema.String) }),
+                      ),
+                      resolved: Schema.NullOr(Schema.Boolean),
+                    }),
+                  ),
+                ),
+              }),
+            }),
+          ),
+        }),
+      ),
+    }),
+  }),
+);
+
+/** Null when GitLab returned no merge request, so the watch falls back to full reads. */
+export function decodeMergeRequestWatchFingerprintJson(
+  raw: string,
+): Result.Result<ProviderChangeRequestWatchFingerprint | null, DecodeFailure> {
+  const decoded = decodeMergeRequestWatchFingerprint(raw);
+  if (!Result.isSuccess(decoded)) {
+    return Result.fail(decoded.failure);
+  }
+  const mr = decoded.success.data.project?.mergeRequest;
+  if (mr == null) return Result.succeed(null);
+  const newestEdit = mr.notes.nodes.reduce((newest, note) => {
+    const editedAt = textEditedAt(note);
+    return editedAt !== null && editedAt > newest ? editedAt : newest;
+  }, "");
+  const pipeline = mr.headPipeline;
+  const jobCounts = [pipeline?.succeeded, pipeline?.failed, pipeline?.stopped].map(
+    (jobs) => jobs?.count ?? null,
+  );
+  // Past a capped count or the first bridge page, a job can settle without moving the status.
+  const seesEveryJob =
+    pipeline?.jobs?.pageInfo.hasNextPage !== true &&
+    jobCounts.every((count) => count === null || count <= JOB_COUNT_LIMIT);
+  const bridges = (pipeline?.jobs?.nodes ?? [])
+    .flatMap((job) =>
+      job === null
+        ? []
+        : [
+            [job.name, job.status, job.downstreamPipeline?.id, job.downstreamPipeline?.status]
+              .map((part) => part ?? "")
+              .join(":"),
+          ],
+    )
+    .toSorted()
+    .join(",");
+  return Result.succeed({
+    status: [
+      mr.state,
+      mr.mergeStatusEnum ?? "",
+      mr.detailedMergeStatus ?? "",
+      mr.conflicts,
+      mr.diffHeadSha ?? "",
+      pipeline?.id ?? "",
+      pipeline?.status ?? "",
+      jobCounts.map((count) => count ?? "").join("/"),
+      bridges,
+    ].join(" "),
+    remarks: [mr.userNotesCount ?? "", newestEdit].join(" "),
+    // GraphQL never asks GitLab to recheck mergeability. The REST detail read does, but only for
+    // viewers who can update the merge request, so only they keep detail reads going until it settles.
+    coversDetail:
+      seesEveryJob &&
+      (mr.conflicts ||
+        !mr.userPermissions.updateMergeRequest ||
+        mr.mergeStatusEnum === "CAN_BE_MERGED" ||
+        mr.mergeStatusEnum === "CANNOT_BE_MERGED"),
+  });
 }

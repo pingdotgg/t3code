@@ -3,13 +3,14 @@ import { OrchestrationV2AppThreadJson, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import * as ProjectionReplay from "../../orchestration-v2/testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { listLinkedPullRequestThreads } from "../../pullRequest/linkedThreads.ts";
 import { runMigrations } from "../Migrations.ts";
 
@@ -52,11 +53,17 @@ const thread = (id: string) => ({
   deletedAt: null,
 });
 
-const layer = it.layer(
-  ProjectionReplay.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
+// Built after the migrations, as the server does: the event store writes to its tables on start.
+const rebuild = ProjectionReplay.ProjectionReplay.pipe(
+  Effect.flatMap((maintenance) => maintenance.rebuild),
+  Effect.provide(
+    ProjectionReplay.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          EventStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+        ),
       ),
     ),
   ),
@@ -123,9 +130,36 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
           'user', ${v1Payload}, '{}', 1)
       `;
 
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES (
+          'damaged', 'project-1', 'damaged', 'codex', 'full-access', 'default',
+          ${updatedAt}, ${updatedAt}, ''
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES ('event:damaged', 'thread', 'damaged', 0, 'thread.created', ${updatedAt},
+          'user', '', '{}', 2)
+      `;
+
       assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 64 }), [
         [64, "CanonicalizeThreadPullRequestLinks"],
       ]);
+      const [damagedThread] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = 'damaged'
+      `;
+      const [damagedEvent] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_events WHERE event_id = 'event:damaged'
+      `;
+      assert.equal(damagedThread?.payload_json, "");
+      assert.equal(damagedEvent?.payload_json, "");
+      yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'damaged'`;
+      yield* sql`DELETE FROM orchestration_events WHERE event_id = 'event:damaged'`;
       assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 64 }), []);
       const rows = yield* sql<{ readonly thread_id: string; readonly payload_json: string }>`
         SELECT thread_id, payload_json FROM orchestration_v2_projection_threads
@@ -156,8 +190,7 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
       `;
       assert.equal(v1?.payload_json, v1Payload);
 
-      const maintenance = yield* ProjectionReplay.ProjectionReplay;
-      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.isTrue((yield* rebuild).valid);
       for (const [host, repository, id] of [
         ["github.com", "acme/web", "github"],
         ["forge.example:3000", "acme/web", "forgejo"],

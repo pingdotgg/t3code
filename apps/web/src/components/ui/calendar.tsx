@@ -1,12 +1,26 @@
-import { DayPicker } from "@daypicker/react";
+import { useGT, useLocale } from "gt-react";
+import { DayPicker, type Labels } from "@daypicker/react";
 import { ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon } from "lucide-react";
 import type * as React from "react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 
 const buttonClassNames =
   "relative flex size-(--cell-size) text-base sm:text-sm items-center justify-center rounded-lg text-foreground not-in-data-selected:hover:bg-accent disabled:pointer-events-none disabled:opacity-64 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0";
 
+function resolvedLocale(locale: string | undefined) {
+  return new Intl.DateTimeFormat(locale).resolvedOptions().locale;
+}
+
+function languageOf(locale: string) {
+  return new Intl.Locale(locale).language;
+}
+
 const defaultComponents = {
+  // The visible month follows the formatting locale, which can differ from the calendar's `lang`.
+  CaptionLabel: (props: React.ComponentProps<"span">): React.ReactElement => (
+    <span {...props} lang={resolvedLocale(useFormattingLocale())} />
+  ),
   Chevron: ({
     className,
     orientation,
@@ -39,20 +53,70 @@ const defaultComponents = {
   },
 };
 
+// DayPicker otherwise formats and labels with date-fns enUS, whatever the app language.
+function localizedFormatters(locale: string | undefined, timeZone: string | undefined) {
+  // DayPicker's grid is always Gregorian, so the month names must be too (fa-IR defaults to Persian).
+  const calendar = "gregory";
+  const caption = new Intl.DateTimeFormat(locale, {
+    month: "long",
+    year: "numeric",
+    calendar,
+    timeZone,
+  });
+  const monthDropdown = new Intl.DateTimeFormat(locale, { month: "short", calendar, timeZone });
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone });
+  const formatters = {
+    formatCaption: (month: Date) => caption.format(month),
+    formatMonthDropdown: (month: Date) => monthDropdown.format(month),
+  };
+  // Intl has no two-letter weekday, so English keeps DayPicker's own "Mo".
+  if (weekday.resolvedOptions().locale.startsWith("en")) return formatters;
+  return { ...formatters, formatWeekdayName: (day: Date) => weekday.format(day) };
+}
+
 export function Calendar({
   className,
   classNames,
   showOutsideDays = true,
   components: userComponents,
+  formatters: userFormatters,
+  labels: userLabels,
   mode = "single",
+  timeZone,
   ...props
 }: React.ComponentProps<typeof DayPicker>): React.ReactElement {
+  const gt = useGT();
+  const lang = useLocale();
+  const locale = useFormattingLocale();
+  const localized = localizedFormatters(locale, timeZone);
+  // "System" formats with the host locale, which packaged desktop pins to en-US whatever the catalog.
+  const hostLocale = resolvedLocale(locale);
+  const labelLocale = languageOf(hostLocale) === languageOf(lang) ? hostLocale : lang;
+  const weekday = new Intl.DateTimeFormat(labelLocale, { weekday: "long", timeZone });
+  const fullDate = new Intl.DateTimeFormat(labelLocale, {
+    dateStyle: "full",
+    calendar: "gregory",
+    timeZone,
+  });
+  const labels: Partial<Labels> = {
+    labelGrid: localizedFormatters(labelLocale, timeZone).formatCaption,
+    labelNav: () => gt`Calendar`,
+    labelPrevious: () => gt`Previous month`,
+    labelNext: () => gt`Next month`,
+    labelWeekday: (day) => weekday.format(day),
+    labelDayButton: (day, modifiers) =>
+      [modifiers.today && gt`Today`, fullDate.format(day), modifiers.selected && gt`Selected`]
+        .filter(Boolean)
+        .join(", "),
+    ...userLabels,
+  };
   const defaultClassNames = {
     button_next: buttonClassNames,
     button_previous: buttonClassNames,
     caption_label: "text-base sm:text-sm font-medium flex items-center gap-2 h-full",
     day: "size-(--cell-size) text-sm py-px",
     day_button: cn(
+      "forced-colors:in-data-selected:bg-[Highlight]! forced-colors:in-data-selected:text-[HighlightText]! forced-colors:in-data-selected:forced-color-adjust-none",
       buttonClassNames,
       "in-data-disabled:pointer-events-none in-[.range-middle]:rounded-none in-[.range-end:not(.range-start)]:rounded-s-none in-[.range-start:not(.range-end)]:rounded-e-none in-[.range-middle]:in-data-selected:bg-accent in-data-selected:bg-primary in-[.range-middle]:in-data-selected:text-foreground in-data-disabled:text-muted-foreground/72 in-data-outside:text-muted-foreground/72 in-data-selected:in-data-outside:text-primary-foreground in-data-selected:text-primary-foreground in-data-disabled:line-through outline-none in-[[data-selected]:not(.range-middle)]:transition-[border-radius,box-shadow] focus-visible:z-1 focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50",
     ),
@@ -71,13 +135,16 @@ export function Calendar({
     range_end: "range-end",
     range_middle: "range-middle",
     range_start: "range-start",
-    today:
+    today: cn(
       "*:after:pointer-events-none *:after:absolute *:after:bottom-1 *:after:start-1/2 *:after:z-1 *:after:size-[3px] *:after:-translate-x-1/2 *:after:rounded-full *:after:bg-primary [&[data-selected]:not(.range-middle)>*]:after:bg-background [&[data-disabled]>*]:after:bg-foreground/30",
+      "forced-colors:*:after:bg-[CanvasText]! forced-colors:[&[data-selected]>*]:after:bg-[HighlightText]!",
+    ),
     week_number: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
     weekday: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
   };
   const mergedClassNames: typeof defaultClassNames = Object.keys(defaultClassNames).reduce(
     (acc, key) => {
+      // oxlint-disable-next-line typescript/no-unsafe-enum-assignment -- key comes from defaultClassNames, whose keys are react-day-picker's class-name enum values as strings
       const userClass = classNames?.[key as keyof typeof classNames];
       const baseClass = defaultClassNames[key as keyof typeof defaultClassNames];
 
@@ -98,11 +165,13 @@ export function Calendar({
     classNames: mergedClassNames,
     components: mergedComponents,
     "data-slot": "calendar",
-    formatters: {
-      formatMonthDropdown: (date: Date) => date.toLocaleString("default", { month: "short" }),
-    } as React.ComponentProps<typeof DayPicker>["formatters"],
+    formatters: { ...localized, ...userFormatters },
+    labels,
+    // DayPicker otherwise declares its own en-US, so screen readers pick an English voice.
+    lang,
     mode,
     showOutsideDays,
+    timeZone,
     ...props,
   };
 

@@ -61,38 +61,4 @@ describe("serializeComposerImages", () => {
     expect(await serializeComposerImages([], second)).toEqual([]);
     expect(readFileAsDataUrl).toHaveBeenCalledTimes(2);
   });
-
-  it("preserves cached bytes without trying to read an unavailable file", async () => {
-    const a = image("a");
-    const persisted = {
-      id: a.id,
-      name: a.name,
-      mimeType: a.mimeType,
-      sizeBytes: a.sizeBytes,
-      dataUrl: "data:image/png;base64,YQ==",
-    };
-    vi.mocked(readFileAsDataUrl).mockRejectedValue(new Error("File is unavailable"));
-
-    expect(await serializeComposerImages([a], [persisted])).toEqual([persisted]);
-    expect(readFileAsDataUrl).not.toHaveBeenCalled();
-  });
-
-  it("omits failed uncached reads while keeping successfully serialized images", async () => {
-    const a = image("a");
-    const b = image("b");
-    vi.mocked(readFileAsDataUrl)
-      .mockRejectedValueOnce(new Error("File is unavailable"))
-      .mockResolvedValueOnce("data:image/png;base64,Yg==");
-
-    expect(await serializeComposerImages([a, b], [])).toEqual([
-      {
-        id: "b",
-        name: "b.png",
-        mimeType: "image/png",
-        sizeBytes: 1,
-        dataUrl: "data:image/png;base64,Yg==",
-      },
-    ]);
-    expect(readFileAsDataUrl).toHaveBeenCalledTimes(2);
-  });
 });

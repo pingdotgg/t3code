@@ -53,13 +53,24 @@ function parseAgent(entry: unknown): OrchestrationV2WorkflowAgent | null {
   const label = text(field(entry, "label"));
   if (index === undefined || label === undefined) return null;
   const reportedState = text(field(entry, "state")) ?? "";
-  const state = Object.hasOwn(AGENT_STATES, reportedState)
-    ? (AGENT_STATES[reportedState] ?? "running")
-    : "running";
+  const startedAt = timestamp(field(entry, "startedAt"));
+  // Claude marks members `start` when scheduled; they only run once a concurrency slot sets startedAt.
+  const state =
+    reportedState === "start" && startedAt === undefined
+      ? "queued"
+      : Object.hasOwn(AGENT_STATES, reportedState)
+        ? (AGENT_STATES[reportedState] ?? "running")
+        : "running";
   return {
     index,
     label,
     state,
+    // A member the run's stop ended reports `error` too; only this reason tells them apart.
+    ...optional(
+      "stopped",
+      state === "failed" && field(entry, "endedWithRun") === "stopped" ? true : undefined,
+    ),
+    ...optional("cached", field(entry, "cached") === true ? true : undefined),
     ...optional("agentId", text(field(entry, "agentId"))),
     ...optional("phaseIndex", count(field(entry, "phaseIndex"))),
     ...optional("phaseTitle", text(field(entry, "phaseTitle"))),
@@ -69,8 +80,9 @@ function parseAgent(entry: unknown): OrchestrationV2WorkflowAgent | null {
     ...optional("toolCalls", count(field(entry, "toolCalls"))),
     ...optional("durationMs", count(field(entry, "durationMs"))),
     ...optional("queuedAt", timestamp(field(entry, "queuedAt"))),
-    ...optional("startedAt", timestamp(field(entry, "startedAt"))),
-    // Execution duration excludes startup waits; terminal progress carries the end instant.
+    ...optional("startedAt", startedAt),
+    // Execution duration excludes startup waits. `lastProgressAt` is the last progress tick, the nearest
+    // end instant Claude reports: a stopped member can keep the tick it started with.
     ...optional(
       "completedAt",
       state === "completed" || state === "failed"
@@ -115,11 +127,25 @@ function parseClaudeWorkflowProgress(message: unknown): {
   return phases.length === 0 && agents.length === 0 ? null : { phases, agents };
 }
 
+const attemptKey = (agent: OrchestrationV2WorkflowAgent) => `${agent.index}:${agent.attempt ?? 1}`;
+
+/** The attempts that have failed so far, for `failedBeforeStop`. */
+export function failedClaudeWorkflowAttempts(
+  workflow: OrchestrationV2SubagentWorkflow,
+): ReadonlySet<string> {
+  return new Set(
+    workflow.agents.flatMap((agent) => (agent.state === "failed" ? [attemptKey(agent)] : [])),
+  );
+}
+
 /** Returns undefined without workflow evidence; progress frames omit task_type and ordinary subagents also emit usage. */
 export function mergeClaudeWorkflowProgress(input: {
   readonly previous: OrchestrationV2SubagentWorkflow | undefined;
   readonly name?: string | undefined;
   readonly runHandles?: OrchestrationV2WorkflowRunHandles | undefined;
+  /** Set once a local Stop took effect: the attempts seen failed before it was requested.
+   * Claude versions that give no stop reason report the members it ended as plain failures. */
+  readonly failedBeforeStop?: ReadonlySet<string> | undefined;
   readonly message: unknown;
 }): OrchestrationV2SubagentWorkflow | undefined {
   const { previous } = input;
@@ -150,20 +176,33 @@ export function mergeClaudeWorkflowProgress(input: {
       (((prior?.state === "completed" || prior?.state === "failed") &&
         agent.state !== prior.state) ||
         (prior?.state === "running" && agent.state === "queued"));
-    agentsByIndex.set(
-      agent.index,
-      regressed
-        ? { ...agent, ...prior }
-        : {
-            ...(restarted
-              ? {
-                  ...optional("phaseIndex", prior.phaseIndex),
-                  ...optional("phaseTitle", prior.phaseTitle),
-                }
-              : prior),
-            ...agent,
-          },
-    );
+    const { stopped: _reported, ...merged } = regressed
+      ? { ...agent, ...prior }
+      : {
+          ...(restarted
+            ? {
+                ...optional("phaseIndex", prior.phaseIndex),
+                ...optional("phaseTitle", prior.phaseTitle),
+              }
+            : prior),
+          ...agent,
+        };
+    // Claude's own reason counts from the frame that carries it, with or without a local Stop.
+    const stopped =
+      merged.state === "failed" &&
+      (agent.stopped === true || (!restarted && prior?.stopped === true));
+    agentsByIndex.set(agent.index, stopped ? { ...merged, stopped } : merged);
+  }
+  // A Stop that took effect ended every attempt first seen failed after its request, on any frame.
+  // Arrival decides, not `completedAt`: a member the Stop ended can report a tick from before it.
+  for (const member of agentsByIndex.values()) {
+    if (
+      member.state === "failed" &&
+      member.stopped !== true &&
+      input.failedBeforeStop?.has(attemptKey(member)) === false
+    ) {
+      agentsByIndex.set(member.index, { ...member, stopped: true });
+    }
   }
   const runHandles =
     input.runHandles === undefined

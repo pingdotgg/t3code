@@ -30,7 +30,7 @@ const MAX_FILE_REVISION_PATHS = 1_000;
 interface FileRevisionsDependencies {
   readonly runFork: (effect: Effect.Effect<void>) => unknown;
   readonly refEpoch: (ref: PullRequestRef) => number;
-  readonly fileRevisionsEpoch: () => number;
+  readonly fileRevisionsEpoch: (ref: PullRequestRef) => string;
   readonly toPullRequestError: (
     operation: string,
   ) => (error: PullRequestProviderError) => PullRequestError;
@@ -39,8 +39,7 @@ interface FileRevisionsDependencies {
 const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
   const { runFork, refEpoch, fileRevisionsEpoch, toPullRequestError } = dependencies;
   interface HeldFileRevisions {
-    readonly at: number;
-    readonly asked: ReadonlySet<string>;
+    readonly asked: ReadonlyMap<string, number>;
     readonly revisions: ReadonlyMap<string, string>;
   }
   const heldFileRevisions = new Map<string, HeldFileRevisions>();
@@ -50,7 +49,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
   const fileRevisionsKey = (project: SupportedProject, ref: PullRequestRef) =>
     [
       refEpoch({ ...ref, host: project.host, repository: project.repository }),
-      fileRevisionsEpoch(),
+      fileRevisionsEpoch({ ...ref, host: project.host, repository: project.repository }),
       ref.projectId,
       project.repository.trim().toLowerCase(),
       ref.number,
@@ -60,26 +59,42 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
     key: string,
     paths: ReadonlyArray<string>,
     answer: ProviderFileRevisions,
+    freshness: "held" | "fresh",
   ) =>
     Effect.map(Clock.currentTimeMillis, (at) => {
+      const staleMs = Duration.toMillis(FILE_REVISIONS_STALE_WINDOW);
       const held = heldFileRevisions.get(key);
-      const carried =
-        held !== undefined && at - held.at <= Duration.toMillis(FILE_REVISIONS_STALE_WINDOW)
-          ? held
-          : null;
-      const revisions = new Map(carried?.revisions ?? []);
-      const asked = new Set(carried?.asked ?? []);
+      const revisions = new Map<string, string>();
+      const asked = new Map<string, number>();
+      if (held !== undefined) {
+        for (const [path, pathAt] of held.asked) {
+          if (at - pathAt > staleMs) continue;
+          asked.set(path, pathAt);
+          const revision = held.revisions.get(path);
+          if (revision !== undefined) revisions.set(path, revision);
+        }
+      }
       const learned = answer.complete === true ? [...answer.revisions.keys(), ...paths] : paths;
       for (const path of learned) {
+        const previousAt = asked.get(path);
         asked.delete(path);
-        asked.add(path);
         const revision = answer.revisions.get(path);
         if (revision !== undefined) {
           revisions.delete(path);
           revisions.set(path, revision);
+          asked.set(path, at);
+        } else if (freshness === "fresh") {
+          // A press cannot use a carried revision as the baseline for an unanswered path.
+          revisions.delete(path);
+          asked.set(path, at);
+        } else if (revisions.has(path)) {
+          // Retain the carried timestamp so unanswered revisions cannot outlive their freshness.
+          asked.set(path, previousAt ?? at);
+        } else {
+          asked.set(path, at);
         }
       }
-      for (const path of asked) {
+      for (const path of asked.keys()) {
         if (asked.size <= MAX_FILE_REVISION_PATHS) break;
         asked.delete(path);
         revisions.delete(path);
@@ -89,11 +104,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
         const oldest = heldFileRevisions.keys().next().value;
         if (oldest !== undefined) heldFileRevisions.delete(oldest);
       }
-      // Partial answers retain the oldest timestamp so carried revisions cannot outlive their freshness.
-      const stamped = [...revisions.keys()].every((path) => answer.revisions.has(path))
-        ? at
-        : (carried?.at ?? at);
-      heldFileRevisions.set(key, { at: stamped, asked, revisions });
+      heldFileRevisions.set(key, { asked, revisions });
       return revisions;
     });
 
@@ -102,8 +113,14 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
     if (held === undefined) return null;
     heldFileRevisions.delete(key);
     heldFileRevisions.set(key, held);
-    if (now - held.at > Duration.toMillis(FILE_REVISIONS_STALE_WINDOW)) return null;
-    return paths.every((path) => held.asked.has(path)) ? held : null;
+    const staleMs = Duration.toMillis(FILE_REVISIONS_STALE_WINDOW);
+    let oldestAt = paths.length === 0 ? now : Number.POSITIVE_INFINITY;
+    for (const path of paths) {
+      const pathAt = held.asked.get(path);
+      if (pathAt === undefined || now - pathAt > staleMs) return null;
+      if (pathAt < oldestAt) oldestAt = pathAt;
+    }
+    return { at: oldestAt, revisions: held.revisions };
   };
 
   // Held reads refresh off the critical path; presses need fresh revisions to avoid saving obsolete heads.
@@ -127,7 +144,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
         paths,
       }).pipe(
         Effect.mapError(toPullRequestError(operation)),
-        Effect.flatMap((answer) => recordFileRevisions(key, paths, answer)),
+        Effect.flatMap((answer) => recordFileRevisions(key, paths, answer, freshness)),
       );
     });
     return Effect.flatMap(Clock.currentTimeMillis, (now) => {
@@ -260,7 +277,9 @@ export const make = (dependencies: Dependencies) => {
       input: PullRequestSetFilesViewedInput,
     ): Effect.fn.Return<void, PullRequestError> {
       const viewer = yield* requiredViewerOf(project, "setFilesViewed");
-      const cleared = input.files.filter((file) => file.viewed).map((file) => file.path);
+      const cleared = input.files
+        .filter((file) => file.viewed && file.revision === undefined)
+        .map((file) => file.path);
       const revisions =
         cleared.length === 0
           ? null
@@ -276,10 +295,10 @@ export const make = (dependencies: Dependencies) => {
       yield* filesViewedStore
         .set({
           ...filesViewedScope(project, input.number, viewer),
-          // Missing paths have null baselines; empty revision means confirmed deletion.
+          // Shown revisions win over the head; missing paths have null baselines; empty means deleted.
           files: input.files.map((file) => ({
             path: file.path,
-            revision: revisions?.get(file.path) ?? null,
+            revision: file.revision ?? revisions?.get(file.path) ?? null,
             viewed: file.viewed,
           })),
           viewedAt,

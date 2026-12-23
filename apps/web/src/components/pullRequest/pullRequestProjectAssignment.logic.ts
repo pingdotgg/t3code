@@ -1,51 +1,8 @@
+import {
+  pullRequestRepositoryKey,
+  type AssignableProject,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import type { EnvironmentId, EnvironmentMachineKind, ProjectId } from "@t3tools/contracts";
-
-export interface AssignableProject {
-  readonly id: ProjectId;
-  readonly environmentId: EnvironmentId;
-  readonly repositoryIdentity?: { readonly canonicalKey?: string | undefined } | null | undefined;
-}
-
-function repositoryKey(project: AssignableProject): string | undefined {
-  return project.repositoryIdentity?.canonicalKey?.toLowerCase();
-}
-
-export function assignProjectsToEnvironments(
-  projects: ReadonlyArray<AssignableProject>,
-  environmentIds: ReadonlyArray<EnvironmentId>,
-  preferredEnvironmentId?: EnvironmentId | null,
-): Map<EnvironmentId, ProjectId[]> {
-  const rank = new Map(environmentIds.map((id, index) => [id, index] as const));
-  const owner = new Map<string, EnvironmentId>();
-  for (const project of projects) {
-    const key = repositoryKey(project);
-    if (!key) continue;
-    const environmentRank = rank.get(project.environmentId);
-    if (environmentRank === undefined) continue;
-    const current = owner.get(key);
-    if (current === undefined) {
-      owner.set(key, project.environmentId);
-      continue;
-    }
-    if (current === preferredEnvironmentId) continue;
-    if (
-      project.environmentId === preferredEnvironmentId ||
-      environmentRank < (rank.get(current) ?? Number.MAX_SAFE_INTEGER)
-    ) {
-      owner.set(key, project.environmentId);
-    }
-  }
-  const assignment = new Map<EnvironmentId, ProjectId[]>();
-  for (const project of projects) {
-    if (!rank.has(project.environmentId)) continue;
-    const key = repositoryKey(project);
-    if (key && owner.get(key) !== project.environmentId) continue;
-    const listed = assignment.get(project.environmentId);
-    if (listed === undefined) assignment.set(project.environmentId, [project.id]);
-    else listed.push(project.id);
-  }
-  return assignment;
-}
 
 export interface PickableEnvironment {
   readonly environmentId: EnvironmentId;
@@ -68,7 +25,7 @@ export function resolvePickableEnvironments(
     (project) =>
       project.environmentId === current.environmentId && project.id === current.projectId,
   );
-  const key = own === undefined ? undefined : repositoryKey(own);
+  const key = own === undefined ? undefined : pullRequestRepositoryKey(own);
   const ownEnvironment = environments.find(
     (environment) => environment.environmentId === current.environmentId,
   );
@@ -77,7 +34,8 @@ export function resolvePickableEnvironments(
     if (environment.environmentId === current.environmentId) return [];
     const copy = projects.find(
       (project) =>
-        project.environmentId === environment.environmentId && repositoryKey(project) === key,
+        project.environmentId === environment.environmentId &&
+        pullRequestRepositoryKey(project) === key,
     );
     return copy === undefined
       ? []
