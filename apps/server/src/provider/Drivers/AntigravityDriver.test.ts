@@ -928,8 +928,23 @@ esac
           latestVersion: "1.5.18",
           updateCommand: "mise upgrade antigravity-cli",
         });
+        yield* configure("latest", "");
+        expect((yield* h.instance.snapshot.refresh).versionAdvisory?.latestVersion).toBe("1.5.18");
+
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* configure("latest", "1.5.19");
+        const next = yield* Stream.toPull(h.instance.snapshot.streamChanges);
+        yield* settings.updateSettings({ enableProviderUpdateChecks: false });
+        expect((yield* next)[0]?.versionAdvisory).toBeUndefined();
+        yield* settings.updateSettings({ enableProviderUpdateChecks: true });
+        expect((yield* next)[0]?.versionAdvisory?.latestVersion).toBe("1.5.19");
+
         yield* configure("1.5.11", "1.5.18");
         expect((yield* h.instance.snapshot.resolveMaintenance()).update).toBeNull();
+        yield* h.instance.snapshot.refresh;
+        yield* configure("latest", "");
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toBeUndefined();
       }),
   );
 

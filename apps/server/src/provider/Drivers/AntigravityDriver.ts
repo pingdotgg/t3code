@@ -1069,15 +1069,19 @@ export const AntigravityDriver: ProviderDriver<
       if (managedState !== undefined && executable.source === "path" && !checkedBeforeResolve) {
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
-      // Only a health check may run mise. Snapshot reads reuse the observed version.
-      if (
-        pathMaintenance?.update?.lockKey === "mise" &&
-        pathMaintenance.lookupLatestVersion &&
-        (yield* updateChecksEnabled)
-      ) {
+      // Snapshot reads reuse the last successful lookup for this install.
+      if (pathMaintenance?.update?.lockKey === "mise" && pathMaintenance.lookupLatestVersion) {
+        const previous = activeObservation?.pathMaintenance;
+        const sameInstall =
+          previous?.commandPath === pathMaintenance.commandPath &&
+          previous?.latestVersionCacheKey === pathMaintenance.latestVersionCacheKey &&
+          previous?.update?.command === pathMaintenance.update.command;
+        const latest = (yield* updateChecksEnabled)
+          ? yield* pathMaintenance.lookupLatestVersion
+          : null;
         pathMaintenance = {
           ...pathMaintenance,
-          latestVersion: yield* pathMaintenance.lookupLatestVersion,
+          latestVersion: latest ?? (sameInstall ? (previous?.latestVersion ?? null) : null),
         };
       }
       const previousRejection = rejectedExternalRuntime;
@@ -1155,6 +1159,23 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    const checkForUpdate = Effect.gen(function* () {
+      const state = yield* managedRuntimeState;
+      if (!state) return;
+      const observation = activeObservation;
+      const maintenance = observation?.pathMaintenance;
+      if (maintenance?.update?.lockKey === "mise" && maintenance.lookupLatestVersion) {
+        const latestVersion = yield* maintenance.lookupLatestVersion;
+        if (latestVersion && observation && observation === activeObservation) {
+          activeObservation = {
+            ...observation,
+            pathMaintenance: { ...maintenance, latestVersion },
+          };
+        }
+      } else if (state.installedVersion != null || observation?.executable.source === "path") {
+        yield* Effect.forkIn(installation.checkForUpdate, driverScope);
+      }
+    });
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
@@ -1174,19 +1195,7 @@ export const AntigravityDriver: ProviderDriver<
         host.settings.changes.pipe(
           Stream.map((current) => current.enableProviderUpdateChecks),
           Stream.changes,
-          Stream.tap((checksEnabled) =>
-            checksEnabled
-              ? managedRuntimeState.pipe(
-                  Effect.flatMap((state) =>
-                    state !== undefined &&
-                    (state.installedVersion != null ||
-                      activeObservation?.executable.source === "path")
-                      ? Effect.forkIn(installation.checkForUpdate, driverScope)
-                      : Effect.void,
-                  ),
-                )
-              : Effect.void,
-          ),
+          Stream.switchMap((enabled) => Stream.fromEffect(enabled ? checkForUpdate : Effect.void)),
         ),
       ),
       probe,
