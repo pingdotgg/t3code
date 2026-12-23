@@ -3040,6 +3040,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           },
         });
         const prompts: Array<unknown> = [];
+        const instructions: Array<unknown> = [];
         const { thread } = yield* openResumed(
           [
             addT3,
@@ -3057,7 +3058,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execOk(),
             ...req("mcp.remove", { server, "location[directory]": WORK }),
           ],
-          { onPrompt: (i) => prompts.push(i) },
+          {
+            onPrompt: (i) => prompts.push(i),
+            onInstructions: (value) => instructions.push(value),
+          },
         );
         for (let i = 0; i < 2; i++) {
           const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
@@ -3068,6 +3072,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }
           assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
         }
+        // Code Mode search needs the exact server name and answers a bare `t3-code` with an empty list.
+        assert.include(String(instructions[0]), server);
         const ids = [
           "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c4",
           "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c5",
