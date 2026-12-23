@@ -26,6 +26,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -310,6 +311,10 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /** The mode a live session keeps until it is replaced; undefined when each turn sets its own. */
+  readonly fixedRuntimeMode: (
+    providerSessionId: ProviderSessionId,
+  ) => Effect.Effect<RuntimeMode | undefined>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -386,6 +391,8 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly openedCwd: string | null;
+  /** Unset when the session takes a new mode with each turn. */
+  readonly fixedRuntimeMode: RuntimeMode | undefined;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly lastDetachedThreadId?: ThreadId;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
@@ -4005,6 +4012,32 @@ export const layerWithOptions = (
                   });
                 }
               }
+              // A mode changed during a turn waits for the next one. Work the old turn left running
+              // keeps its session; the orchestrator holds the user's messages until it ends.
+              if (
+                existing?.fixedRuntimeMode !== undefined &&
+                existing.fixedRuntimeMode !== input.runtimePolicy.runtimeMode &&
+                existing.attachedThreadIds.has(input.threadId) &&
+                !(yield* (existing.runtime.hasPendingBackgroundWork ?? Effect.succeed(false)).pipe(
+                  Effect.catchCause(() => Effect.succeed(true)),
+                ))
+              ) {
+                yield* releaseEntry({
+                  providerSessionId: input.providerSessionId,
+                  reason: "manual_shutdown",
+                  detail: "Runtime mode changed.",
+                  keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                });
+                existing = (yield* Ref.get(sessions)).get(key);
+                if (existing !== undefined) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: target.instanceId,
+                    providerSessionId: target.providerSessionId,
+                    cause:
+                      "The session is still busy in the previous runtime mode. Retry when the turn finishes.",
+                  });
+                }
+              }
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
@@ -4139,11 +4172,14 @@ export const layerWithOptions = (
                 preparingCompactions,
                 readyCompactions,
               );
-              const shared =
-                runtime.providerSession.capabilities.sessions
-                  .supportsMultipleProviderThreadsPerSession;
+              const sessionCapabilities = runtime.providerSession.capabilities.sessions;
+              const shared = sessionCapabilities.supportsMultipleProviderThreadsPerSession;
               const entry: LiveSessionEntry = {
                 openedCwd: cwd,
+                fixedRuntimeMode:
+                  shared || sessionCapabilities.supportsRuntimeModeSwitchInSession
+                    ? undefined
+                    : input.runtimePolicy.runtimeMode,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
@@ -4235,6 +4271,10 @@ export const layerWithOptions = (
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
+          ),
+        fixedRuntimeMode: (providerSessionId) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) => current.get(sessionKey(providerSessionId))?.fixedRuntimeMode),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId, options) {

@@ -229,25 +229,75 @@ describe("Spec: Run Execution", () => {
     );
   });
 
-  it.effect("refuses a runtime mode change that would detach a session mid-turn", () => {
+  it.effect("applies a runtime mode changed mid-turn in a new session for the next turn", () => {
     const fixedMode = Story.make({
       name: "run-execution-fixed-runtime-mode",
       providers: {
-        codex: { capabilities: { sessions: { supportsRuntimeModeSwitchInSession: false } } },
+        codex: {
+          scriptOpenSession: true,
+          capabilities: {
+            sessions: {
+              supportsMultipleProviderThreadsPerSession: false,
+              supportsRuntimeModeSwitchInSession: false,
+            },
+          },
+        },
       },
     });
     const t1 = Thread.ref("runtime-mode-mid-turn");
     return fixedMode(
-      Story.runningTurn(t1, "long answer"),
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "long answer")),
+      Story.call(Provider.openSession, { threadId: t1, runtimeMode: "full-access" }),
+      Story.succeed(Provider.openSession),
+      Story.turnStarts(t1, "long answer"),
       Story.when(Thread.setRuntimeMode(t1, "approval-required")),
-      Story.rejected(
-        "OrchestratorDispatchError",
-        /Stop the current turn to change the runtime mode/,
-      ),
+      Story.when(Thread.queue(t1, "follow-up")),
+      Story.runs(t1, ["running", "queued"]),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed"]),
+      Story.call(Provider.openSession, { threadId: t1, runtimeMode: "approval-required" }),
+      Story.succeed(Provider.openSession),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
     );
   });
+
+  it.effect(
+    "holds a follow-up in a new runtime mode while the old session runs background work",
+    () => {
+      let busy = true;
+      const fixedMode = Story.make({
+        name: "run-execution-runtime-mode-background",
+        providers: {
+          codex: {
+            capabilities: {
+              sessions: {
+                supportsMultipleProviderThreadsPerSession: false,
+                supportsRuntimeModeSwitchInSession: false,
+              },
+            },
+            hasPendingBackgroundWork: Effect.sync(() => busy),
+          },
+        },
+      });
+      const t1 = Thread.ref("runtime-mode-background");
+      return fixedMode(
+        Story.runningTurn(t1, "start a build"),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.when(Thread.queue(t1, "follow-up")),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "queued:held"]),
+        Story.projection(t1, () => {
+          busy = false;
+        }),
+        Story.when(Thread.resumeQueue(t1)),
+        Story.turnStarts(t1, "follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
+      );
+    },
+  );
 
   describe("paragraph streaming", () => {
     const paragraphs = Story.make({

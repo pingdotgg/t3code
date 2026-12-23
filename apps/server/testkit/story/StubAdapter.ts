@@ -111,6 +111,7 @@ export const make = (input: {
           threadId: session.threadId,
           providerSessionId: session.providerSessionId,
           model: session.modelSelection.model,
+          runtimeMode: session.runtimePolicy.runtimeMode,
           cwd: session.runtimePolicy.cwd,
         });
       }

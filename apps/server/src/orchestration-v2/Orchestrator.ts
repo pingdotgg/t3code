@@ -2219,6 +2219,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return false;
   });
 
+  // A mode changed during a turn needs a new session, which would end work the old one still runs.
+  const modeChangeAwaitsBackgroundWork = Effect.fn("Orchestrator.modeChangeAwaitsBackgroundWork")(
+    function* (
+      projection: Pick<
+        OrchestrationV2ThreadProjection,
+        "thread" | "providerSessions" | "providerThreads"
+      >,
+      providerSessionId: ProviderSessionId | null | undefined,
+      modelSelection: ModelSelection,
+    ) {
+      if (providerSessionId == null) return false;
+      const fixedMode = yield* providerSessions.fixedRuntimeMode(providerSessionId);
+      if (fixedMode === undefined || fixedMode === projection.thread.runtimeMode) return false;
+      const session = projection.providerSessions.find((row) => row.id === providerSessionId);
+      if (
+        session === undefined ||
+        !(yield* sessionHasBackgroundWork(session, projection.providerThreads))
+      )
+        return false;
+      // The provider may not offer the thread's mode and have opened in its fallback.
+      const policy = yield* runtimePolicy.resolve({
+        thread: projection.thread,
+        modelSelection,
+        includeWorkspace: false,
+      });
+      return policy.runtimeMode !== fixedMode;
+    },
+  );
+
   // A delegate can deliver its result while a silent command still runs in the provider.
   // Allow one idle interval after the provider drops the wait. A command blocked on
   // stdin may never exit, so settlement sweeps must not renew the deadline.
@@ -3445,11 +3474,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Nobody waits on a queued start to refuse it. A handoff runs in its own session, so a
       // busy one stays up; a restart resumes the busy session's native thread, so wait instead.
       // A fresh run resumes nothing, so it never waits.
-      if (
-        busySessionIds.size > 0 &&
+      const awaitsBackgroundWork =
         !freshContext &&
-        switchPlan?.transition.type === "restart_and_resume"
-      ) {
+        ((busySessionIds.size > 0 && switchPlan?.transition.type === "restart_and_resume") ||
+          (queuedMessage.notification === undefined &&
+            queuedMessage.delegatedCompletion === undefined &&
+            (yield* modeChangeAwaitsBackgroundWork(
+              projection,
+              queuedProviderThread.providerSessionId,
+              queuedRun.modelSelection,
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestratorDispatchError({
+                    commandId,
+                    commandType: "message.dispatch",
+                    cause,
+                  }),
+              ),
+            ))));
+      if (awaitsBackgroundWork) {
         yield* Effect.logInfo(
           "Holding the queue: the replaced provider session still runs background work",
           { threadId, runId: queuedRun.id, providerSessionIds: Array.from(busySessionIds) },
@@ -5990,12 +6034,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
-    const liveSessions = (providerContext?.providerSessions ?? []).filter(
+    let liveSessions = (providerContext?.providerSessions ?? []).filter(
       (session) =>
         detachSessionIds.has(session.id) &&
         session.status !== "stopped" &&
         session.status !== "error",
     );
+    if (command.type === "thread.runtime-mode.set" && liveSessions.length > 0) {
+      // Detaching would end a started turn. Its session keeps the old mode, and opening the next
+      // turn replaces it.
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: ["starting", "running"],
+      });
+      liveSessions = liveSessions.filter(
+        (session) =>
+          !runs.some(
+            (run) =>
+              (run.status === "starting" || run.status === "running") &&
+              run.providerInstanceId === session.providerInstanceId,
+          ),
+      );
+    }
     if (
       command.type !== "thread.archive" &&
       command.type !== "thread.settle" &&
@@ -6003,32 +6062,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       // Detaching ends a started turn, which may never report completion. Only a workspace
       // handoff (compare-and-set or continuation) ends its own caller's turn on purpose.
-      const activeTurnBlocks =
-        command.type === "thread.runtime-mode.set"
-          ? "change the runtime mode"
-          : command.type === "thread.metadata.update" &&
-              command.expectedWorktreePath === undefined &&
-              command.continuation === undefined
-            ? "switch worktrees"
-            : undefined;
-      // A thread can keep another provider's idle session bound; only the active run's own matters.
       if (
-        activeTurnBlocks !== undefined &&
+        command.type === "thread.metadata.update" &&
+        command.expectedWorktreePath === undefined &&
+        command.continuation === undefined &&
         (yield* loadProjectionForCommand(command, ["runs"], {
           runStatuses: ["starting", "running"],
-        })).runs.some(
-          (run) =>
-            (run.status === "starting" || run.status === "running") &&
-            (command.type !== "thread.runtime-mode.set" ||
-              liveSessions.some(
-                (session) => session.providerInstanceId === run.providerInstanceId,
-              )),
-        )
+        })).runs.some((run) => run.status === "starting" || run.status === "running")
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to ${activeTurnBlocks}.`,
+          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to switch worktrees.`,
         });
       }
       // The provider context holds only the active and target provider threads; a session kept
@@ -10309,6 +10354,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
     ]);
+    if (
+      !freshContext &&
+      !isProviderSwitch &&
+      command.notification === undefined &&
+      delegatedCompletion === undefined &&
+      (yield* modeChangeAwaitsBackgroundWork(
+        projection,
+        activeProviderThread?.providerSessionId,
+        modelSelection,
+      ).pipe(mapDispatchError(command)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "The current session is still running background agents or commands, and the new permissions would end them. Wait for them to finish, or press Stop, then send the message again.",
+      });
+    }
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
     for (const detaching of releasableSessions) {
       if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {

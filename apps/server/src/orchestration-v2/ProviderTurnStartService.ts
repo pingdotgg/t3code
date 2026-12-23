@@ -71,7 +71,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { isBufferedProviderNotification, withMessageReferences } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -1554,7 +1554,15 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const resolvedRuntimePolicy = resolvedPolicy.success;
+      // The provider's own wake finishes what an earlier turn started, in the session that holds it.
+      const wakeRuntimeMode =
+        message !== undefined && isBufferedProviderNotification(message)
+          ? yield* providerSessions.fixedRuntimeMode(providerSessionId)
+          : undefined;
+      const resolvedRuntimePolicy =
+        wakeRuntimeMode === undefined
+          ? resolvedPolicy.success
+          : { ...resolvedPolicy.success, runtimeMode: wakeRuntimeMode };
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
