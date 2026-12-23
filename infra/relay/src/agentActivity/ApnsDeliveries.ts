@@ -458,31 +458,51 @@ function currentLiveActivity(input: {
     return state?.phase === row.phase && state.updatedAt === row.updatedAt;
   };
   const stale = !queued.activities.every(isCurrent);
+  const previous = parseAggregate(input.target.last_aggregate_json);
+  const previousCurrent =
+    previous?.activeCount === queued.activeCount && previous.activities.every(isCurrent);
+  const queuedKeys = new Set(queued.activities.map(rowKey));
   const preferences = parsePreferences(input.target.preferences_json);
   if (!queuedAlert || !preferences?.notificationsEnabled) {
-    return stale ? null : { aggregate: queued, alert: null };
+    if (stale) return null;
+    // A silent repaint of the same card can arrive between two queued alerts.
+    const repaint =
+      previousCurrent &&
+      previous.updatedAt === queued.updatedAt &&
+      previous.activities.every((row) => queuedKeys.has(rowKey(row)));
+    return { aggregate: queued, baseline: repaint ? previous : queued, alert: null };
   }
   if (stale && (job.kind !== "live_activity_update" || !preferences.liveActivitiesEnabled)) {
     return null;
   }
 
-  const previous = parseAggregate(input.target.last_aggregate_json);
   // A later job for just the last result must not erase other results already delivered together.
+  const previousKeys = new Set(previous?.activities.filter(isCurrent).map(rowKey));
   if (
     !stale &&
-    previous?.activeCount === queued.activeCount &&
-    previous.activities.every(isCurrent) &&
-    queued.activities.every((row) =>
-      previous.activities.some((prior) => rowKey(prior) === rowKey(row)),
-    )
+    previousCurrent &&
+    queued.activities.every((row) => previousKeys.has(rowKey(row)))
   ) {
     return null;
   }
 
-  const aggregate = stale
-    ? makeAggregateState({ activeStates: states, terminalState: null, nowMs })
-    : queued;
-  if (!aggregate) return null;
+  // A final publish queues only its own result. Keep the full card while delivering
+  // the missing alert, provided the result still fits on that card.
+  let aggregate = queued;
+  if (stale || (previousCurrent && queued.activeCount === 0)) {
+    const card = makeAggregateState({ activeStates: states, terminalState: null, nowMs });
+    if (stale) {
+      if (!card) return null;
+      aggregate = card;
+    } else if (
+      card?.activeCount === 0 &&
+      queued.activities.every((row) =>
+        card.activities.some((visible) => rowKey(visible) === rowKey(row)),
+      )
+    ) {
+      aggregate = card;
+    }
+  }
 
   const contributors = queued.activities.filter((row, index) => {
     if (queuedAlert.rowIndexes) return queuedAlert.rowIndexes.includes(index);
@@ -491,11 +511,20 @@ function currentLiveActivity(input: {
     const rendered = alertForActivityRows([row]);
     return rendered?.title === queuedAlert.title && rendered.body === queuedAlert.body;
   });
+  // Without a baseline, a result seen only while rebuilding the card still needs
+  // its own alert. Later singleton jobs carry forward just the acknowledged rows.
+  const baseline =
+    stale && previous
+      ? aggregate
+      : {
+          ...aggregate,
+          activities: aggregate.activities.filter(
+            (row) => queuedKeys.has(rowKey(row)) || previousKeys.has(rowKey(row)),
+          ),
+        };
   // Muted links can still appear on the card.
-  const activities = aggregate.activities.filter(
-    (row) =>
-      current.get(rowKey(row))?.notificationsEnabled &&
-      (previous || queued.activities.some((prior) => rowKey(prior) === rowKey(row))),
+  const activities = baseline.activities.filter(
+    (row) => current.get(rowKey(row))?.notificationsEnabled,
   );
   // Registration can clear the baseline. Keep the queued phases for non-contributors
   // so a newer approval can join the result without replaying old completions.
@@ -518,7 +547,7 @@ function currentLiveActivity(input: {
   ) {
     return null;
   }
-  return { aggregate, alert: transitions.alert };
+  return { aggregate, baseline, alert: transitions.alert };
 }
 
 function makeLiveActivityDeliveryRequest(
@@ -748,7 +777,7 @@ const make = Effect.gen(function* () {
           states,
           nowMs: now.epochMilliseconds,
         })
-      : { aggregate: null, alert: null };
+      : { aggregate: null, baseline: null, alert: null };
     if (!delivery) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -794,7 +823,7 @@ const make = Effect.gen(function* () {
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
-        aggregate,
+        aggregate: delivery.baseline,
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {

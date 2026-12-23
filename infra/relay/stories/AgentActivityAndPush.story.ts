@@ -331,6 +331,23 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.ok(),
       Story.drainApns(),
       expectAlerts("the registration replay is silent", []),
+
+      // The first result's queued card still shows the build running. Rebuilding it after
+      // registration also displays the later result, which still needs its own alert.
+      Story.Host.publishActivity(box, "build"),
+      Story.ok(),
+      Story.drainApns(),
+      Story.External.clearRecorded("apns"),
+      Story.Host.publishActivity(box, "first", { phase: "completed", threadTitle: "First" }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "build", { phase: "completed", threadTitle: "Build" }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "later", { phase: "completed", threadTitle: "Later" }),
+      Story.ok(),
+      Story.User.registerLiveActivity(alice, phone, "la-first-result"),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("all three results alert once", ["2 agents finished", "Later"]),
     );
   });
 
