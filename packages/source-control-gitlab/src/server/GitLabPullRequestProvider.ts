@@ -342,22 +342,27 @@ export const make = Effect.gen(function* () {
               })
             : Effect.succeed(carried)
           ).pipe(
-            Effect.map((states) => ({
-              ...batch,
+            Effect.map((states) => {
               // GitLab's reviewer filter also answers with merge requests the viewer has reviewed.
-              items: (input.involvement === "reviewing"
-                ? batch.items.filter(
-                    (item) =>
-                      !states
-                        .get(item.number)
-                        ?.reviewedLogins?.some(
-                          (login) => login.toLowerCase() === input.viewer.toLowerCase(),
-                        ),
-                  )
-                : batch.items
-              ).map((item) => withListState(item, states)),
-              continues: true,
-            })),
+              const items =
+                input.involvement === "reviewing"
+                  ? batch.items.filter(
+                      (item) =>
+                        !states
+                          .get(item.number)
+                          ?.reviewedLogins?.some((login) => sameLogin(login, input.viewer)),
+                    )
+                  : batch.items;
+              return {
+                ...batch,
+                items: items.map((item) => withListState(item, states)),
+                // A GraphQL slice without a cursor cannot go on: its row count is no REST offset.
+                thinned:
+                  items.length < batch.items.length &&
+                  (carried === undefined || batch.resumeAfter !== undefined),
+                continues: true,
+              };
+            }),
           ),
         ),
         Effect.mapError(fail("listChangeRequests")),
@@ -760,6 +765,10 @@ export const make = Effect.gen(function* () {
   return provider;
 });
 
+function sameLogin(left: string, right: string): boolean {
+  return left.toLowerCase() === right.toLowerCase();
+}
+
 function withListState<
   Item extends { readonly number: number; readonly reviewRequestLogins: ReadonlyArray<string> },
 >(
@@ -773,7 +782,7 @@ function withListState<
     ...item,
     ...state,
     reviewRequestLogins: item.reviewRequestLogins.filter(
-      (login) => !reviewedLogins.includes(login),
+      (login) => !reviewedLogins.some((reviewed) => sameLogin(login, reviewed)),
     ),
   };
 }
