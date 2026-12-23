@@ -1123,6 +1123,7 @@ export function toPullRequestSummary(
 export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  readonly mergeability: PullRequestMergeability;
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
@@ -1149,7 +1150,6 @@ export function toPullRequestWatchFingerprint(
   return {
     status: [
       pr.state,
-      pr.mergeable,
       pr.headRefOid,
       stateCounts(contexts?.checkRunCountsByState ?? null),
       stateCounts(contexts?.statusContextCountsByState ?? null),
@@ -1162,6 +1162,7 @@ export function toPullRequestWatchFingerprint(
       newestEdit(pr.reviews),
       pr.reviewThreads.totalCount,
     ].join(" "),
+    mergeability: toMergeability(pr.mergeable),
   };
 }
 

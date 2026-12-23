@@ -1430,6 +1430,72 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
+  it.effect("skips the read when mergeability settles on what the last read answered", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key } = yield* createWatchedThread("recompute");
+      let fingerprint: PullRequestDetail["mergeability"] = "mergeable";
+      let mergeability: PullRequestDetail["mergeability"] = "mergeable";
+      let reads = 0;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.merge(
+            NodeCrypto.layer,
+            layerWatchSource({
+              watchFingerprint: () =>
+                Effect.succeed({ status: "same", remarks: "same", mergeability: fingerprint }),
+              detail: ({ projectId, number }) =>
+                Effect.sync(() => {
+                  if (projectId === `${threadId}-project`) reads++;
+                  return {
+                    ...watchedPullRequestDetail({
+                      projectId,
+                      number,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                    mergeability,
+                  };
+                }),
+            }),
+          ),
+        ),
+      );
+      const steps = [
+        { fingerprint: "mergeable", detail: "mergeable", reads: 1, alerts: 0 },
+        { fingerprint: "unknown", detail: "mergeable", reads: 2, alerts: 0 },
+        // A busy base branch can keep the fingerprint unknown; that is not read again.
+        { fingerprint: "unknown", detail: "mergeable", reads: 2, alerts: 0 },
+        { fingerprint: "mergeable", detail: "mergeable", reads: 2, alerts: 0 },
+        { fingerprint: "unknown", detail: "unknown", reads: 3, alerts: 0 },
+        // The last read had no answer, and a second push can make this one differ from the fingerprint.
+        { fingerprint: "mergeable", detail: "conflicting", reads: 4, alerts: 1 },
+        { fingerprint: "unknown", detail: "conflicting", reads: 5, alerts: 1 },
+        // Settling on an answer the last read did not give is news.
+        { fingerprint: "mergeable", detail: "mergeable", reads: 6, alerts: 1 },
+      ] as const;
+      for (const [index, step] of steps.entries()) {
+        fingerprint = step.fingerprint;
+        mergeability = step.detail;
+        yield* reactor.sweep;
+        const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        const alerts = messages.flatMap((message) => message.notification?.summary ?? []);
+        assert.deepEqual(
+          [reads, alerts],
+          [step.reads, Array.from({ length: step.alerts }, () => "#7: merge conflict")],
+          `step ${index}`,
+        );
+        yield* TestClock.adjust("2 minutes");
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-end`),
+        threadId,
+        ...key,
+        watching: false,
+      });
+    }),
+  );
+
   it.effect("holds a wake queued before a push until the watch reads the new head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

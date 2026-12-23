@@ -139,6 +139,10 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
+  /** What the last detail read answered. */
+  readonly mergeability: PullRequestDetail["mergeability"];
+  /** What the last fingerprint answered, read or not. */
+  readonly seenMergeability: ProviderChangeRequestWatchFingerprint["mergeability"];
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
@@ -217,6 +221,9 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .sort()
     .join("\n");
 
+const hostStateMoved = (last: LastRead, fingerprint: ProviderChangeRequestWatchFingerprint) =>
+  last.status !== fingerprint.status || last.seenMergeability !== fingerprint.mergeability;
+
 function planRead(
   group: WatchGroup,
   last: LastRead | undefined,
@@ -246,11 +253,17 @@ function planRead(
     last.remarks !== fingerprint.remarks ||
     !last.remarksComplete ||
     now - last.at >= FINGERPRINT_REREAD_MS;
+  // GitHub answers unknown after every push to the base branch. Settling on the answer the last
+  // detail read already gave is no news; settling after an unknown detail still needs its read.
+  const repeatsLastRead =
+    last.status === fingerprint.status &&
+    fingerprint.mergeability !== "unknown" &&
+    fingerprint.mergeability === last.mergeability;
   return {
     detail:
       activity ||
       checksDue ||
-      last.status !== fingerprint.status ||
+      (hostStateMoved(last, fingerprint) && !repeatsLastRead) ||
       (last.inFlight && fingerprint.coversDetail !== true),
     activity,
   };
@@ -702,7 +715,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const now = yield* Clock.currentTimeMillis;
     const last = lastReads.get(group.key);
     const plan = planRead(group, last, fingerprint, now);
-    if (!plan.detail) return;
+    if (!plan.detail) {
+      // A settled answer left unread is still the newest one, so the next pass compares with it.
+      if (last && fingerprint !== null && last.seenMergeability !== fingerprint.mergeability) {
+        lastReads.set(group.key, { ...last, seenMergeability: fingerprint.mergeability });
+      }
+      return;
+    }
     const newWatch =
       last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)));
     let pending = newWatch ? undefined : last.pending;
@@ -873,6 +892,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           : last.at,
       fingerprint: group.fingerprint,
       inFlight: detail.mergeability === "unknown" || running,
+      mergeability: detail.mergeability,
+      seenMergeability: fingerprint?.mergeability,
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),
@@ -925,8 +946,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     // GitLab's fingerprint sees pipeline changes before its cached detail and checks expire.
     if (last.status !== null) {
       const fingerprint = yield* fingerprintOf(group);
-      if (fingerprint === "paused" || fingerprint?.status === last.status) return;
-      if (fingerprint !== null) return yield* readGroup(group, fingerprint);
+      if (fingerprint === "paused") return;
+      if (fingerprint !== null) {
+        if (hostStateMoved(last, fingerprint)) yield* readGroup(group, fingerprint);
+        return;
+      }
     }
     const reference = referenceOf(group);
     const result = yield* pullRequests.checks(reference);
@@ -1050,7 +1074,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
               fingerprint !== null &&
               fingerprint !== "paused" &&
               (last === undefined ||
-                last.status !== fingerprint.status ||
+                hostStateMoved(last, fingerprint) ||
                 last.remarks !== fingerprint.remarks)
               ? pullRequests.invalidate({ reference: referenceOf(group) }, { notifyReaders: true })
               : Effect.void;

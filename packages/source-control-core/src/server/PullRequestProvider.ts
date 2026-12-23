@@ -77,6 +77,11 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
 export interface ProviderChangeRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  /**
+   * Given apart from `status` by a host that answers unknown while it recomputes, as GitHub does
+   * after every push to the base branch.
+   */
+  readonly mergeability?: PullRequestMergeability;
   /** True when `status` changes with every check and mergeability change, so pending work needs no detail read. */
   readonly coversDetail?: boolean;
 }
