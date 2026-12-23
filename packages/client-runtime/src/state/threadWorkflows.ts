@@ -158,11 +158,15 @@ export const interruptItemIndexes = makeRowIndexes<ThreadStructureTurnItem>(
 export function stopRequestedRunIds(
   projection: Pick<Projection, "turnItems"> | null | undefined,
 ): ReadonlyArray<Run["id"]> {
-  return (projection?.turnItems ?? []).flatMap((item) =>
-    item.runId !== null && item.type === "run_interrupt_request" && item.status !== "cancelled"
+  const items = projection?.turnItems ?? [];
+  return interruptItemIndexes(items).flatMap((index) => {
+    const item = items[index]!;
+    return item.runId !== null &&
+      item.type === "run_interrupt_request" &&
+      item.status !== "cancelled"
       ? [item.runId]
-      : [],
-  );
+      : [];
+  });
 }
 
 export function runStopRequested(

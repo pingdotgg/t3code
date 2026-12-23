@@ -81,7 +81,6 @@ const MAX_UNINDEXED_SUFFIX = 128;
 const STREAMED_TAIL = 16;
 const firstIdPrefixes = new WeakMap<ReadonlyArray<Identified>, IdPrefix>();
 const lastIdPrefixes = new WeakMap<ReadonlyArray<Identified>, IdPrefix>();
-
 const lastSourceIdPrefixes = new WeakMap<ReadonlyArray<VisibleRow>, IdPrefix>();
 const timelineEnds = new WeakMap<ReadonlyArray<VisibleRow>, number>();
 const idOf = (item: Identified) => item.id;

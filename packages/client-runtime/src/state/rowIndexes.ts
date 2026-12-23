@@ -1,3 +1,7 @@
+/**
+ * Finds matching rows again without rereading the unchanged start of the list. The result is kept
+ * under the first row, so it is freed with the thread; older history loading in front replaces it.
+ */
 export function makeRowIndexes<Row extends object>(matches: (row: Row) => boolean) {
   const byFirstRow = new WeakMap<
     Row,
