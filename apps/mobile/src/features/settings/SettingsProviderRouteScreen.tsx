@@ -62,7 +62,7 @@ import {
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
-import { ProviderAccount } from "./SettingsProviderAccountsRouteScreen";
+import { ProviderAccount } from "./ProviderAccount";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 export function SettingsProviderRouteScreen({
@@ -515,7 +515,7 @@ const SWATCH_ROWS = Array.from(
   (_, row) => ProjectIconColor.literals.slice(row * SWATCHES_PER_ROW, (row + 1) * SWATCHES_PER_ROW),
 );
 
-function AccentSwatches(props: {
+export function AccentSwatches(props: {
   readonly value: string | undefined;
   readonly disabled: boolean;
   readonly onPick: (color: string) => void;
