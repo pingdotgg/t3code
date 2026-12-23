@@ -193,6 +193,15 @@ it.effect.each(["CPU", "Vulkan0"])(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("reports a linked path that holds no catalog model", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* Effect.flip(speech.linkModels("/models/other.gguf"))).toMatchObject({
+      _tag: "SpeechModelUnmatchedError",
+    });
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("sends the chosen language in the spelling the loaded model advertises", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;

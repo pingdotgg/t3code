@@ -3,10 +3,15 @@ import {
   speechPcm16ToFloat32,
   type SpeechPcm,
 } from "@t3tools/shared/speech";
+import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { CloudSpeechError, SPEECH_STREAM_PATH } from "@t3tools/contracts";
+import {
+  CloudSpeechError,
+  EnvironmentRequestInvalidError,
+  SPEECH_STREAM_PATH,
+} from "@t3tools/contracts";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
@@ -21,6 +26,7 @@ import type {
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import { environmentEndpointUrl, stripEndpointPathSuffix } from "../environment/endpoint.ts";
+import { translatableError } from "../errors/translatable.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   makeEnvironmentHttpApiGroupClient,
@@ -31,6 +37,7 @@ import { VoiceTranscriptionError } from "./transcription.ts";
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
 const isCloudSpeechError = Schema.is(CloudSpeechError);
+const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
   ReturnType<typeof makeEnvironmentHttpApiGroupClient<G>>
 >;
@@ -336,7 +343,17 @@ export const linkEnvironmentSpeechModels = (prepared: PreparedConnection, path: 
     // Hashing several multi-gigabyte files takes longer than an ordinary request.
     timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     run: ({ client, headers }) => client.linkModels({ headers, payload: { path } }),
-  });
+  }).pipe(
+    Effect.mapError((error) =>
+      isEnvironmentRequestInvalidError(error) && error.reason === "speech_model_unmatched"
+        ? translatableError(
+            msg(
+              "No file at that path matches a supported model variant that is not installed yet.",
+            ),
+          )
+        : error,
+    ),
+  );
 
 export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, modelId: string) =>
   request({

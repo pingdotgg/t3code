@@ -9,11 +9,13 @@ import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import { errorI18nMessage } from "../errors/translatable.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import {
   getCloudSpeechKeys,
   getEnvironmentSpeechStreamUrl,
   installEnvironmentSpeechModel,
+  linkEnvironmentSpeechModels,
   requireCloudSpeechKey,
   transcribeEnvironmentPcm,
 } from "./environment.ts";
@@ -143,6 +145,35 @@ describe("installEnvironmentSpeechModel", () => {
       expect(streamUrl).toBe(
         "wss://relay.example.com/e/env-1234567890abcdef/ws/voice?wsTicket=voice-ticket",
       );
+    }),
+  );
+});
+
+describe("linkEnvironmentSpeechModels", () => {
+  it.effect("says when no file at the path matches a supported model", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        linkEnvironmentSpeechModels(PREPARED, "/models/other.gguf").pipe(
+          Effect.provide(
+            RpcHttp.layerRemoteHttpClient(() =>
+              Promise.resolve(
+                Response.json(
+                  {
+                    _tag: "EnvironmentRequestInvalidError",
+                    code: "invalid_request",
+                    reason: "speech_model_unmatched",
+                    traceId: "trace-1",
+                  },
+                  { status: 400 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(errorI18nMessage(error)).toEqual([
+        "No file at that path matches a supported model variant that is not installed yet.",
+      ]);
     }),
   );
 });

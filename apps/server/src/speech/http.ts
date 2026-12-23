@@ -59,6 +59,7 @@ const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError
       SpeechBusyError: () => failEnvironmentInvalidRequest("speech_busy"),
       SpeechDownloadCancelledError: () => failEnvironmentInvalidRequest("speech_busy"),
       SpeechModelNotFoundError: () => failEnvironmentInvalidRequest("invalid_command"),
+      SpeechModelUnmatchedError: () => failEnvironmentInvalidRequest("speech_model_unmatched"),
       SpeechOperationError: (error) => failEnvironmentInternal("internal_error", error),
     }),
   );

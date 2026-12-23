@@ -329,6 +329,10 @@ effectIt.effect.each([
     error: new SpeechService.SpeechBusyError({ operation: "transcription" }),
     reason: "speech_busy",
   },
+  {
+    error: new SpeechService.SpeechModelUnmatchedError({ source: "/models/other.gguf" }),
+    reason: "speech_model_unmatched",
+  },
 ])(
   "returns a typed client error for $reason instead of HTTP 500",
   ({ error, reason, ...options }) =>
