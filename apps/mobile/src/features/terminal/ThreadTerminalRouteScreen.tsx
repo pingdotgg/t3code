@@ -22,7 +22,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useAtomMount } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { type M, msg, T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -57,7 +57,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { uuidv4 } from "../../lib/uuid";
-import { useServerConfigs } from "../../state/entities";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { useConnectionsReady } from "../../state/workspace";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -585,11 +585,11 @@ function ThreadTerminal(props: {
   const isRunning = terminal.status === "running" || terminal.status === "starting";
 
   const cwd = terminal.summary?.cwd ?? selectedThreadProject?.workspaceRoot ?? null;
-  const serverConfigs = useServerConfigs();
-  const hostOs =
+  const hostOs = useAtomValue(environmentServerConfigsAtom, (configs) =>
     routeEnvironmentId === null
       ? null
-      : (serverConfigs.get(routeEnvironmentId)?.environment.platform.os ?? null);
+      : (configs.get(routeEnvironmentId)?.environment.platform.os ?? null),
+  );
   const hostPlatform = useMemo(
     () =>
       hostPlatformFromOs(hostOs) ??

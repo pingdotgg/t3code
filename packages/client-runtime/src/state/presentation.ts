@@ -92,25 +92,16 @@ function sameShallowRecord<T extends object>(previous: T, next: T): boolean {
   );
 }
 
-function withoutVolatileConfig(
-  config: ServerConfig | null,
+type PressureFreeServerConfig = Omit<ServerConfig, "hostPressure">;
+
+function withoutProviders(
+  config: PressureFreeServerConfig | null,
   previous: EnvironmentServerConfig | null,
 ): EnvironmentServerConfig | null {
   if (config === null) {
     return null;
   }
-  const { providers: _providers, hostPressure: _hostPressure, ...next } = config;
-  return previous !== null && sameShallowRecord(previous, next) ? previous : next;
-}
-
-function withoutHostPressure(
-  config: ServerConfig | null,
-  previous: Omit<ServerConfig, "hostPressure"> | null,
-): Omit<ServerConfig, "hostPressure"> | null {
-  if (config === null) {
-    return null;
-  }
-  const { hostPressure: _hostPressure, ...next } = config;
+  const { providers: _providers, ...next } = config;
   return previous !== null && sameShallowRecord(previous, next) ? previous : next;
 }
 
@@ -118,7 +109,7 @@ export interface EnvironmentPresentationWithProviders extends Omit<
   EnvironmentPresentation,
   "serverConfig"
 > {
-  readonly serverConfig: Omit<ServerConfig, "hostPressure"> | null;
+  readonly serverConfig: PressureFreeServerConfig | null;
 }
 
 export function createEnvironmentPresentationAtoms<E>(input: {
@@ -128,6 +119,18 @@ export function createEnvironmentPresentationAtoms<E>(input: {
   ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, E>>;
   readonly serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
 }) {
+  // Every changed pressure sample replaces the config. Stopping it here, per environment, keeps
+  // the readers below from walking all environments for it.
+  const pressureFreeConfigAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): PressureFreeServerConfig | null => {
+      const config = get(input.serverConfigValueAtom(environmentId));
+      if (config === null) return null;
+      const { hostPressure: _hostPressure, ...next } = config;
+      const previous = Option.getOrNull(get.self<PressureFreeServerConfig | null>());
+      return previous !== null && sameShallowRecord(previous, next) ? previous : next;
+    }).pipe(Atom.withLabel(`environment-pressure-free-config:${environmentId}`)),
+  );
+
   const presentationAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const entry = get(input.catalogValueAtom).entries.get(environmentId);
@@ -152,8 +155,8 @@ export function createEnvironmentPresentationAtoms<E>(input: {
           previous !== null && sameConnection(previous.connection, connection)
             ? previous.connection
             : connection,
-        serverConfig: withoutVolatileConfig(
-          get(input.serverConfigValueAtom(environmentId)),
+        serverConfig: withoutProviders(
+          get(pressureFreeConfigAtom(environmentId)),
           previous?.serverConfig ?? null,
         ),
         refusedRouteIds:
@@ -214,7 +217,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
   const providersByEnvironmentAtom = Atom.make((get) => {
     const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
     for (const environmentId of get(input.catalogValueAtom).entries.keys()) {
-      const providers = get(input.serverConfigValueAtom(environmentId))?.providers;
+      const providers = get(pressureFreeConfigAtom(environmentId))?.providers;
       if (providers !== undefined) {
         next.set(environmentId, providers);
       }
@@ -236,11 +239,8 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const presentation = get(presentationAtom(environmentId));
       if (presentation === null) continue;
+      const serverConfig = get(pressureFreeConfigAtom(environmentId));
       const prior = previous?.get(environmentId);
-      const serverConfig = withoutHostPressure(
-        get(input.serverConfigValueAtom(environmentId)),
-        prior?.serverConfig ?? null,
-      );
       next.set(
         environmentId,
         prior !== undefined &&
