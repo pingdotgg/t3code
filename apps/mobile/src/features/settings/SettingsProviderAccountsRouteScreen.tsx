@@ -40,7 +40,7 @@ import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { AddClaudeAccount } from "./ClaudeAccounts";
+import { AddClaudeAccountRow, ClaudeAccountSheet } from "./ClaudeAccounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { useProviderAccounts } from "./providers";
 import { pushSettingsPage } from "./settings-navigation";
@@ -55,6 +55,7 @@ export function SettingsProviderAccountsRouteScreen() {
   const { online, rows, projectSelected } = useProviderAccounts();
   const claudeEnvironments = claudeAccountEnvironments(online, projectSelected);
   const readOnly = providersReadOnlyNote(online);
+  const [addingClaude, setAddingClaude] = useState(false);
   const insets = useSafeAreaInsets();
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
@@ -103,11 +104,17 @@ export function SettingsProviderAccountsRouteScreen() {
               </Text>
             )}
             {claudeEnvironments.length > 0 ? (
-              <AddClaudeAccount environments={claudeEnvironments} />
+              <AddClaudeAccountRow onPress={() => setAddingClaude(true)} />
             ) : null}
           </EnvironmentMatrix>
         )}
       </ScreenScrollView>
+      {addingClaude ? (
+        <ClaudeAccountSheet
+          environments={claudeEnvironments}
+          onClose={() => setAddingClaude(false)}
+        />
+      ) : null}
     </SettingsScreen>
   );
 }

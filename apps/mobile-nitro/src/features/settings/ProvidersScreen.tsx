@@ -98,12 +98,7 @@ export function ProvidersScreen() {
                 }
               />
             )}
-            {claudeEnvironments.length > 0 ? (
-              <AddClaudeAccount
-                key="add-claude"
-                environmentIds={claudeEnvironments.map(({ environmentId }) => environmentId)}
-              />
-            ) : null}
+            {claudeEnvironments.length > 0 ? <AddClaudeAccount key="add-claude" /> : null}
           </EnvironmentMatrix>
         )}
       </SettingsPage>

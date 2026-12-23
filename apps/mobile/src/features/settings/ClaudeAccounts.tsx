@@ -1,10 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useMessages, useGT } from "gt-react-native";
+import { useMessages, useGT } from "gt-react-native";
 import {
   type ClaudeAccountDraft,
   planClaudeAccount,
 } from "@t3tools/client-runtime/provider-instance-settings";
-import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
+import {
+  claudeEnvironmentProblem,
+  type ProvidersEnvironment,
+} from "@t3tools/client-runtime/providers-matrix";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -61,30 +64,21 @@ function useProviderInstanceMutation() {
   return { run, pending, error, setError };
 }
 
-/** Adds one to an environment, which the sheet asks for when there are several. */
-export function AddClaudeAccount({
-  environments,
-}: {
-  readonly environments: ReadonlyArray<ProvidersEnvironment>;
-}) {
+/** The list's last row, which opens `ClaudeAccountSheet`. */
+export function AddClaudeAccountRow({ onPress }: { readonly onPress: () => void }) {
   const gt = useGT();
-  const [adding, setAdding] = useState(false);
   return (
-    <>
-      <ListActionRow
-        icon="plus"
-        label={gt`Add ${{ provider: "Claude" }} account`}
-        description={gt`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`}
-        onPress={() => setAdding(true)}
-      />
-      {adding ? (
-        <ClaudeAccountSheet environments={environments} onClose={() => setAdding(false)} />
-      ) : null}
-    </>
+    <ListActionRow
+      icon="plus"
+      label={gt`Add ${{ provider: "Claude" }} account`}
+      description={gt`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`}
+      onPress={onPress}
+    />
   );
 }
 
-function ClaudeAccountSheet({
+/** Adds an account to one of `environments`, which it asks for when there are several. */
+export function ClaudeAccountSheet({
   environments,
   onClose,
 }: {
@@ -95,8 +89,9 @@ function ClaudeAccountSheet({
   const gt = useGT();
   const [draft, setDraft] = useState<ClaudeAccountDraft>({ name: "", configDir: "" });
   const [environmentId, setEnvironmentId] = useState(environments[0]?.environmentId);
-  // One that disconnects while the sheet is open leaves none selected.
+  // One that goes away while the sheet is open leaves none selected, never another one.
   const environment = environments.find((entry) => entry.environmentId === environmentId);
+  const gone = environment === undefined ? m(claudeEnvironmentProblem(environments)) : undefined;
   const { run, pending, error, setError } = useProviderInstanceMutation();
   const change = (patch: Partial<ClaudeAccountDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
@@ -104,10 +99,7 @@ function ClaudeAccountSheet({
   };
   function save() {
     Keyboard.dismiss();
-    if (!environment?.config) {
-      setError(m(msg("The environment is not connected. Reconnect it and try again.")));
-      return;
-    }
+    if (!environment?.config) return;
     const plan = planClaudeAccount(
       {
         providerInstances: environment.config.settings.providerInstances,
@@ -132,8 +124,12 @@ function ClaudeAccountSheet({
       onClose={onClose}
     >
       <SheetFormScrollView>
-        {environments.length > 1 ? (
-          <ListSection separated title={gt({ context: "filter menu heading" })`Environment`}>
+        {environments.length > 1 || (environments.length === 1 && gone !== undefined) ? (
+          <ListSection
+            separated
+            title={gt({ context: "filter menu heading" })`Environment`}
+            problem={gone}
+          >
             {environments.map((entry) => (
               <ListChoiceRow
                 key={entry.environmentId}
@@ -150,7 +146,7 @@ function ClaudeAccountSheet({
         ) : null}
         <ListSection
           separated
-          problem={error ?? undefined}
+          problem={error ?? (environments.length === 0 ? gone : undefined)}
           footer={
             environment === undefined
               ? undefined

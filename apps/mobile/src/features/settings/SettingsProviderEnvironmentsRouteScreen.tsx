@@ -1,6 +1,7 @@
 import { sortMatrixEnvironments } from "@t3tools/client-runtime/environment-matrix";
 import {
   findProviderRow,
+  openProviderPage,
   type ProviderAccountRow,
   providerCellNote,
   providerEnvironmentState,
@@ -28,9 +29,9 @@ export function SettingsProviderEnvironmentsRouteScreen({
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { environments, online, rows } = useProviderAccounts();
-  const [keys, setKeys] = useState<ReadonlyArray<string>>([route.params.accountKey]);
-  const found = findProviderRow(rows, keys);
-  if (found !== null && found.keys.join() !== keys.join()) setKeys(found.keys);
+  const [page, setPage] = useState(() => openProviderPage(route.params.accountKey));
+  const found = findProviderRow(rows, page);
+  if (found !== null && found.page !== page) setPage(found.page);
   // Keeps the title when the account goes away.
   const [name, setName] = useState(found?.row.name);
   if (found !== null && found.row.name !== name) setName(found.row.name);

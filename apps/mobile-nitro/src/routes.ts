@@ -357,8 +357,7 @@ export type SettingsRoutes = {
     /** Null adds one. */
     readonly name: string | null;
   };
-  /** Asks which of these environments to add it to when there are several. */
-  ClaudeAccount: { readonly environmentIds: ReadonlyArray<EnvironmentId> };
+  ClaudeAccount: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;

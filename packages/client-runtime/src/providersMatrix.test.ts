@@ -4,7 +4,12 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildProviderRows, type ProvidersEnvironment } from "./providersMatrix.ts";
+import {
+  buildProviderRows,
+  findProviderRow,
+  openProviderPage,
+  type ProvidersEnvironment,
+} from "./providersMatrix.ts";
 
 type Auth = Partial<ServerProvider["auth"]>;
 interface Claude {
@@ -110,5 +115,27 @@ describe("provider accounts across environments", () => {
       "Claude · Work (mac, mini) | on | on | none | unknown",
       "Claude · Work (box) | none | none | on | unknown",
     ]);
+  });
+
+  it("keeps an open page on its account while environments drop out in turn", () => {
+    const offline = (id: string) => ({ ...environment(id, [], false), online: false });
+    const mac = environment("mac", [{ auth: maya }]);
+    const mini = environment("mini", [{ auth: maya }]);
+    const rowsOf = (...environments: ProvidersEnvironment[]) =>
+      buildProviderRows(environments, [], null).filter(({ driver }) => driver === "claudeAgent");
+    let page = openProviderPage(rowsOf(mac, mini)[0]!.key);
+    const visit = (...environments: ProvidersEnvironment[]) => {
+      const found = findProviderRow(rowsOf(...environments), page);
+      page = found?.page ?? page;
+      return found?.row.cells.map((cell) => cell.environment.label) ?? null;
+    };
+
+    expect(visit(mac, mini)).toEqual(["mac", "mini"]);
+    expect(visit(offline("mac"), mini)).toEqual(["mini"]);
+    expect(visit(offline("mac"), offline("mini"))).toBeNull();
+    expect(visit(mac, offline("mini"))).toEqual(["mac"]);
+    // Signed in to another account there meanwhile, it is no longer this page's.
+    expect(visit(offline("mac"), environment("mini", [{ auth: work }]))).toBeNull();
+    expect(visit(mac, environment("mini", [{ auth: work }]))).toEqual(["mac"]);
   });
 });

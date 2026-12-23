@@ -113,6 +113,8 @@ export interface ProviderAccountRow extends MatrixRow {
   readonly iconUrl: string | undefined;
   readonly accentColor: string | undefined;
   readonly cells: ReadonlyArray<ProviderCell>;
+  /** Who it is signed in as, or null when no environment says. */
+  readonly account: Account | null;
 }
 
 interface Account {
@@ -144,6 +146,13 @@ const accountsAgree = (left: Account, right: Account): boolean => {
       same(left.endpoint, right.endpoint))
   );
 };
+
+/** What two reports of one account say together. */
+const mergeAccounts = (left: Account, right: Account): Account => ({
+  email: left.email ?? right.email,
+  workspace: left.workspace ?? right.workspace,
+  endpoint: left.endpoint,
+});
 
 interface Match {
   readonly cells: ProviderCell[];
@@ -193,11 +202,7 @@ function matchAccounts(cells: ReadonlyArray<ProviderCell>): ReadonlyArray<Match>
       continue;
     }
     match.cells.push(cell);
-    match.account = {
-      email: match.account!.email ?? account.email,
-      workspace: match.account!.workspace ?? account.workspace,
-      endpoint: account.endpoint,
-    };
+    match.account = mergeAccounts(match.account!, account);
   }
   const signedIn = new Set(known.map(({ cell }) => cell));
   const signedInMatches = [...matches];
@@ -386,25 +391,61 @@ function accountRows(
         .map(({ instance }) => normalizeProviderAccentColor(instance.explicitInstance?.accentColor))
         .find((color) => color !== undefined),
       cells: match.cells,
+      account: match.account,
     };
   });
 }
 
+/** What an open account page remembers, to find its account again as environments come and go. */
+export interface ProviderPage {
+  /** Its instances, the one it was opened from first. */
+  readonly keys: ReadonlyArray<string>;
+  /** Who it is signed in as, once known. */
+  readonly account: Account | null;
+}
+
+export const openProviderPage = (accountKey: string): ProviderPage => ({
+  keys: [accountKey],
+  account: null,
+});
+
 /**
- * An account page's row. `keys` names its instances, the one it was opened from first: signing in
- * can regroup them, and any of them can be deleted while the page is open.
+ * An account page's row, with what the page should remember next (`page` itself when nothing
+ * changed). An instance that is gone, perhaps because its environment disconnected, stays
+ * remembered; one that moved to another row doesn't. A row signed in to another account never
+ * matches, so a page can't drift onto it.
  */
 export function findProviderRow(
   rows: ReadonlyArray<ProviderAccountRow>,
-  keys: ReadonlyArray<string>,
-): { readonly row: ProviderAccountRow; readonly keys: ReadonlyArray<string> } | null {
-  for (const key of keys) {
-    for (const row of rows) {
-      const own = row.cells.map(({ environment, instance }) =>
+  page: ProviderPage,
+): { readonly row: ProviderAccountRow; readonly page: ProviderPage } | null {
+  const rowOf = new Map(
+    rows.flatMap((row) =>
+      row.cells.map(({ environment, instance }) => [
         cellKey(environment.environmentId, instance.instanceId),
-      );
-      if (own.includes(key)) return { row, keys: [key, ...own.filter((other) => other !== key)] };
-    }
+        row,
+      ]),
+    ),
+  );
+  for (const key of page.keys) {
+    const row = rowOf.get(key);
+    if (row === undefined) continue;
+    if (page.account !== null && row.account !== null && !accountsAgree(page.account, row.account))
+      continue;
+    const kept = page.keys.filter((other) => (rowOf.get(other) ?? row) === row);
+    const next: ProviderPage = {
+      keys: [
+        ...kept,
+        ...[...rowOf].flatMap(([other, its]) =>
+          its === row && !kept.includes(other) ? [other] : [],
+        ),
+      ],
+      account:
+        page.account === null || row.account === null
+          ? (row.account ?? page.account)
+          : mergeAccounts(page.account, row.account),
+    };
+    return { row, page: JSON.stringify(next) === JSON.stringify(page) ? page : next };
   }
   return null;
 }
@@ -519,3 +560,11 @@ export const claudeAccountEnvironments = (
           canManage &&
           isManagedDriverAllowed(config.managedPolicy, CLAUDE_DRIVER),
       );
+
+/** Why a new Claude account has nowhere to go, once the environment chosen for it is gone. */
+export const claudeEnvironmentProblem = (
+  environments: ReadonlyArray<ProvidersEnvironment>,
+): Msg | string =>
+  environments.length === 0
+    ? msg("The environment is not connected. Reconnect it and try again.")
+    : msg("The environment you chose is no longer available. Choose another one.");

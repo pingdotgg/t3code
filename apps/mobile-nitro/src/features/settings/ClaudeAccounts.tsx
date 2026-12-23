@@ -1,9 +1,12 @@
-import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type ClaudeAccountDraft,
   planClaudeAccount,
 } from "@t3tools/client-runtime/provider-instance-settings";
+import {
+  claudeAccountEnvironments,
+  claudeEnvironmentProblem,
+} from "@t3tools/client-runtime/providers-matrix";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -13,12 +16,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
-import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -28,13 +30,17 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { ChoiceRow, FieldRow, SettingsPage } from "./controls.tsx";
+import { useProviderAccounts } from "./providers.ts";
 
-function useProviderInstanceMutation(environmentId: EnvironmentId) {
+function useProviderInstanceMutation() {
   const m = useMessages();
   const pendingRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function run(providerInstanceMutation: ProviderInstanceMutation) {
+  async function run(
+    environmentId: EnvironmentId,
+    providerInstanceMutation: ProviderInstanceMutation,
+  ) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
@@ -61,15 +67,15 @@ function useProviderInstanceMutation(environmentId: EnvironmentId) {
   return { run, pending, error, setError };
 }
 
-/** Adds one to an environment, which the sheet asks for when there are several. */
-export function AddClaudeAccount(props: { readonly environmentIds: ReadonlyArray<EnvironmentId> }) {
+/** The list's last row, which opens `ClaudeAccountScreen`. */
+export function AddClaudeAccount() {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   // apps/mobile's ListActionRow: an icon and label with a description under it.
   return (
     <Pressable
-      onPress={() => navigation.push("ClaudeAccount", { environmentIds: props.environmentIds })}
+      onPress={() => navigation.push("ClaudeAccount")}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -98,29 +104,27 @@ export function AddClaudeAccount(props: { readonly environmentIds: ReadonlyArray
 
 /** apps/mobile's ClaudeAccountSheet: adds a second account from a signed-in config folder. */
 export function ClaudeAccountScreen() {
-  const { environmentIds } = useRoute().params as SettingsRoutes["ClaudeAccount"];
-  const [environmentId, setEnvironmentId] = useState(environmentIds[0]!);
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const presentation = presentations.get(environmentId);
+  const { online, projectSelected } = useProviderAccounts();
+  const environments = claudeAccountEnvironments(online, projectSelected);
+  const [environmentId, setEnvironmentId] = useState(environments[0]?.environmentId);
+  // One that goes away while the sheet is open leaves none selected, never another one.
+  const environment = environments.find((entry) => entry.environmentId === environmentId);
   const m = useMessages();
+  const gone = environment === undefined ? m(claudeEnvironmentProblem(environments)) : undefined;
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const [draft, setDraft] = useState<ClaudeAccountDraft>({ name: "", configDir: "" });
-  const { run, pending, error, setError } = useProviderInstanceMutation(environmentId);
+  const { run, pending, error, setError } = useProviderInstanceMutation();
   const change = (patch: Partial<ClaudeAccountDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
     setError(null);
   };
   const save = () => {
     dismissKeyboard();
-    const config = presentation?.serverConfig;
-    if (!config) {
-      setError(m(msg("The environment is not connected. Reconnect it and try again.")));
-      return;
-    }
+    if (!environment?.config) return;
     const plan = planClaudeAccount(
       {
-        providerInstances: config.settings.providerInstances,
-        policy: config.managedPolicy,
+        providerInstances: environment.config.settings.providerInstances,
+        policy: environment.config.managedPolicy,
         draft,
       },
       m,
@@ -129,7 +133,7 @@ export function ClaudeAccountScreen() {
       setError(plan.error);
       return;
     }
-    void run(plan.mutation).then((saved) => {
+    void run(environment.environmentId, plan.mutation).then((saved) => {
       if (saved && navigation.isFocused()) navigation.goBack();
     });
   };
@@ -145,20 +149,21 @@ export function ClaudeAccountScreen() {
         }}
       />
       <SettingsPage lazy>
-        {environmentIds.length > 1 ? (
+        {environments.length > 1 || (environments.length === 1 && gone !== undefined) ? (
           <GroupedSection
             key="environment"
             separated
             title={m(msg({ context: "filter menu heading" })`Environment`)}
+            problem={gone}
           >
-            {environmentIds.map((id) => (
+            {environments.map((entry) => (
               <ChoiceRow
-                key={id}
-                title={presentations.get(id)?.entry.target.label ?? id}
-                selected={id === environmentId}
+                key={entry.environmentId}
+                title={entry.label}
+                selected={entry.environmentId === environmentId}
                 disabled={pending}
                 onPress={() => {
-                  setEnvironmentId(id);
+                  setEnvironmentId(entry.environmentId);
                   setError(null);
                 }}
               />
@@ -168,10 +173,14 @@ export function ClaudeAccountScreen() {
         <GroupedSection
           key="account"
           separated
-          problem={error ?? undefined}
-          footer={m(
-            msg`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: presentation?.entry.target.label ?? "" }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`,
-          )}
+          problem={error ?? (environments.length === 0 ? gone : undefined)}
+          {...(environment === undefined
+            ? {}
+            : {
+                footer: m(
+                  msg`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: environment.label }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`,
+                ),
+              })}
         >
           <FieldRow
             label={m(msg("Name"))}
