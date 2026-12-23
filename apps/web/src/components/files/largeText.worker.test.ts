@@ -94,6 +94,24 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
   }
 });
 
+it("honors a sep=; directive after leading blank lines in a streamed CSV", async () => {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      for (const part of ["\uFEFF\r\n", "\nsep=;\na,b,c\n1,2,3\n"])
+        controller.enqueue(encoder.encode(part));
+      controller.close();
+    },
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  try {
+    const page = await openWorker({ src: "/sep.csv", delimiter: "," });
+    expect(await page(0)).toEqual([["sep=", ""], ["a,b,c"], ["1,2,3"]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("indexes UTF-16 CSV rows across split code units and checks the original download size", async () => {
   const text = "\uFEFF\uFEFFname,value\n" + "中文,内容\n".repeat(80);
   const utf16 = new Uint8Array(text.length * 2);
@@ -217,6 +235,60 @@ it("indexes quoted CSV transitions across split chunks and keeps NUL vs length p
       const body = encoder.encode(`"${"x".repeat(1024 * 1024 + offset - 1)}\0"\n`);
       vi.stubGlobal("fetch", async () => new Response(stream([body])));
       await expect(openWorker({ src: "/l.csv", delimiter: "," })).rejects.toThrow(code);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("indexes unquoted delimited separator runs across chunks and keeps NUL vs length precedence", async () => {
+  const encoder = new TextEncoder();
+  const stream = (parts: Uint8Array[]) =>
+    new ReadableStream({
+      start: (controller) => {
+        for (const part of parts) controller.enqueue(part);
+        controller.close();
+      },
+    });
+  try {
+    const csvParts = ["\uFEFF\n\na,b,c", ",d\r\n", 'e"f,g', ',"h,i",', "j\n,,\n"];
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response(stream(csvParts.map((part) => encoder.encode(part)))),
+    );
+    const csv = await openWorker({ src: "/u.csv", delimiter: "," });
+    expect(csv.columns).toBe(4);
+    expect(await csv(0)).toEqual([
+      ["a", "b", "c", "d"],
+      ['e"f', "g", "h,i", "j"],
+      ["", "", ""],
+    ]);
+
+    const tsvParts = ["\uFEFFa\tb", "\t\tc\n", "\t\t", 'd\t"e\tf"\n', 'x"y\tz\n'];
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response(stream(tsvParts.map((part) => encoder.encode(part)))),
+    );
+    const tsv = await openWorker({ src: "/u.tsv", delimiter: "\t" });
+    expect(tsv.columns).toBe(4);
+    expect(await tsv(0)).toEqual([
+      ["a", "b", "", "c"],
+      ["", "", "d", "e\tf"],
+      ['x"y', "z"],
+    ]);
+
+    for (const [delimiter, sep] of [
+      [",", ","],
+      ["\t", "\t"],
+    ] as const) {
+      for (const [offset, code] of [
+        [2, "text-line-too-long"],
+        [1, "text-binary"],
+      ] as const) {
+        const body = encoder.encode(`${"x".repeat(1024 * 1024 + offset - 1)}${sep}\0\n`);
+        vi.stubGlobal("fetch", async () => new Response(stream([body])));
+        await expect(openWorker({ src: "/u-limit", delimiter })).rejects.toThrow(code);
+      }
     }
   } finally {
     vi.unstubAllGlobals();

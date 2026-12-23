@@ -117,6 +117,8 @@ export const definition = defineSourceControl({
   },
   changeRequestActions: new Set([
     "merge",
+    "ready",
+    "draft",
     "close",
     "reopen",
     "update-branch",
@@ -132,6 +134,7 @@ export const definition = defineSourceControl({
   changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls?)|(?:fj|gt)\s+pr)\s+(?:merge|m|close)\b/u,
   authorProfileUrl: () => null,
   hardLineBreaks: true,
+  githubEmoji: true,
   // Forgejo refuses a change request review without a summary, even with inline comments.
   reviewSummaryRequired: (verdict) => verdict === "request-changes",
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
