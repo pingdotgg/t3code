@@ -1,4 +1,3 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
@@ -502,7 +501,7 @@ export function sidebarThreadKeyAtY(list: HTMLElement, y: number): string | null
 
 export function resolveSidebarReorderableThreadKeys(input: {
   readonly threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId" | "id">>;
-  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<EnvironmentServerConfig, "environment">>;
+  readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
 }) {
   const connectedEnvironmentIds = new Set(input.connectedEnvironmentIds);
@@ -1041,13 +1040,13 @@ export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
   return nodeClosest(parent, "a[href]") !== null;
 }
 
-/** The "New thread in" picker opens unless there is one open project or none; then the current context decides. */
+/** An environment filter restricts automatic targets to the visible groups. */
 export function shouldCreateNewThreadInCurrentProject(
-  shiftKey: boolean,
+  hasEnvironmentFilter: boolean,
   openProjectGroupCount: number,
   projectGroupCount: number,
 ): boolean {
-  return shiftKey || openProjectGroupCount === 1 || projectGroupCount === 0;
+  return !hasEnvironmentFilter && (openProjectGroupCount === 1 || projectGroupCount === 0);
 }
 
 /**

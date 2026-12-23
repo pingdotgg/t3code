@@ -85,13 +85,41 @@ export const primaryServerConfigAtom = Atom.make(
   (get): ServerConfig | null => get(primaryServerStateAtom).config,
 ).pipe(Atom.withLabel("web-primary-server-config"));
 
-// The config cache can outlive the session and predate an opt-out.
-export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null => {
+// The config cache can outlive the session and predate an opt-out, so nothing is allowed until
+// this session has its own config. From then on the server's current permission counts, so a
+// host that goes from Off to Minimal resumes tracing without a reload.
+const primaryRelayTracingSessionAtom = Atom.make((get) => {
   const environmentId = get(primaryEnvironmentIdAtom);
-  const config =
+  const initial =
     environmentId === null ? null : get(environmentSession.initialConfigValueAtom(environmentId));
-  return config === null ? null : config.observability.relayTracingAllowed !== false;
-}).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
+  // Only the observability part counts: other parts of the config change without a new session.
+  const live = get(primaryServerConfigAtom)?.observability ?? null;
+  const previous = Option.getOrNull(
+    get.self<{
+      readonly initial: ServerConfig | null;
+      readonly staleLive: ServerConfig["observability"] | null;
+      readonly allowed: boolean | null;
+    }>(),
+  );
+  if (initial === null) return { initial, staleLive: live, allowed: null };
+  // A new session starts from its own config. The live config it finds can be the last value of
+  // the session before, so it counts only after it changes.
+  if (previous?.initial !== initial) {
+    return {
+      initial,
+      staleLive: live,
+      // A live Off counts at once, also when it may be the last value of the session before.
+      allowed:
+        initial.observability.relayTracingAllowed !== false && live?.relayTracingAllowed !== false,
+    };
+  }
+  if (live === null || live === previous.staleLive) return previous;
+  return { initial, staleLive: null, allowed: live.relayTracingAllowed !== false };
+}).pipe(Atom.withLabel("web-primary-relay-tracing-session"));
+
+export const primaryRelayTracingAllowedAtom = Atom.make(
+  (get): boolean | null => get(primaryRelayTracingSessionAtom).allowed,
+).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
 
 export const primaryServerConfigEventAtom = Atom.make(
   (get): ServerConfigStreamEvent | null => get(primaryServerStateAtom).latestEvent,
@@ -238,6 +266,15 @@ export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: Enviro
       get(environmentProvidersIgnoringCheckedAtAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
   ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
 );
+
+export const primaryServerProvidersIgnoringCheckedAtAtom = Atom.make(
+  (get): ReadonlyArray<ServerProvider> => {
+    const environmentId = get(primaryEnvironmentIdAtom);
+    return environmentId === null
+      ? EMPTY_SERVER_PROVIDERS
+      : get(providersIgnoringCheckedAtAtom(environmentId));
+  },
+).pipe(Atom.withLabel("web-primary-server-providers-ignoring-checked-at"));
 
 const environmentProviderUpdateCandidatesAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ReadonlyArray<ProviderUpdateCandidate> =>
