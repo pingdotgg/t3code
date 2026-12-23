@@ -101,7 +101,7 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { restartSteerPrompt } from "./restartSteerPrompt.ts";
+import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -808,6 +808,109 @@ export const layer: Layer.Layer<
         });
         return "settled" as const;
       },
+    );
+
+    /** Joined steers stay queued until the provider's turn starts, so a failed start loses none. */
+    const settleJoinedSteers = Effect.fn("ProviderTurnStartService.settleJoinedSteers")(
+      function* (
+        run: OrchestrationV2Run,
+        steers: Effect.Success<ReturnType<typeof joinWaitingSteers>>["steers"],
+      ) {
+        const { threadId, providerInstanceId } = run;
+        const { runs, attempts, nodes, messages } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["runs", "attempts", "nodes", "messages"],
+          {
+            runStatuses: ["queued"],
+            attemptIds: steers.flatMap(({ queued }) => queued.activeAttemptId ?? []),
+            nodeIds: steers.flatMap(({ queued }) => queued.rootNodeId ?? []),
+            messageIds: steers.map(({ message }) => message.id),
+          },
+        );
+        const now = yield* DateTime.now;
+        const settled = { status: "cancelled" as const, completedAt: now };
+        const owner = { runId: run.id, nodeId: run.rootNodeId };
+        for (const steer of steers) {
+          const queued = runs.find((candidate) => candidate.id === steer.queued.id);
+          const message = messages.find((candidate) => candidate.id === steer.message.id);
+          const attempt = attempts.find((candidate) => candidate.id === queued?.activeAttemptId);
+          const node = nodes.find((candidate) => candidate.id === queued?.rootNodeId);
+          // One edited while the prompt was in flight stays queued and is steered in as edited.
+          if (
+            queued?.steerWhenReadyRunId !== run.id ||
+            attempt === undefined ||
+            node === undefined ||
+            message === undefined ||
+            !DateTime.Equivalence(message.updatedAt, steer.message.updatedAt)
+          )
+            continue;
+          const itemId = idAllocator.derive.userTurnItem({ messageId: message.id });
+          const item: OrchestrationV2TurnItem = {
+            ...Struct.pick(message, ["createdBy", "creationSource", "text", "attachments"]),
+            ...Struct.pick(message, [
+              "scheduledTaskId",
+              "senderThreadId",
+              "linkedSender",
+              "context",
+            ]),
+            ...owner,
+            id: itemId,
+            threadId,
+            providerThreadId: run.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: yield* turnItemPositions.allocate({
+              threadId,
+              turnItemId: itemId,
+              runId: run.id,
+            }),
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "user_message",
+            messageId: message.id,
+            inputIntent: "promoted_queued_to_steer",
+          };
+          const updates = [
+            {
+              type: "run.updated",
+              payload: {
+                ...Struct.omit(queued, ["steerWhenReadyRunId"]),
+                ...settled,
+                queuePosition: null,
+              },
+            },
+            { type: "run-attempt.updated", payload: { ...attempt, ...settled } },
+            { type: "node.updated", payload: { ...node, ...settled } },
+            {
+              type: "message.updated",
+              payload: {
+                ...Struct.omit(message, ["followsThreadSelection"]),
+                ...owner,
+                updatedAt: now,
+              },
+            },
+            { type: "turn-item.updated", payload: item },
+          ] as const;
+          const events = yield* Effect.forEach(updates, (update) =>
+            Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+              ...update,
+              id,
+              threadId,
+              runId: "runId" in update.payload ? (update.payload.runId ?? run.id) : queued.id,
+              providerInstanceId,
+              occurredAt: now,
+            })),
+          );
+          yield* eventSink.write({ events });
+        }
+      },
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to settle steers sent with the first prompt", { cause }),
+      ),
     );
 
     /**
@@ -1920,16 +2023,16 @@ export const layer: Layer.Layer<
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
-      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
+      const { promptText, carriedSteerMessageIds, ...prompt } = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
         providerMessage: promptMessage,
         manualResume,
         session,
-        turnItems: projection.turnItems,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
+      let promptAttachments = prompt.promptAttachments;
+      let userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
@@ -3637,6 +3740,29 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
+      // Read last, so a steer edited or cancelled during startup is not sent as it was.
+      const { steers, promptText: joinedText } =
+        attempt.reason === "initial" &&
+        !manualResume &&
+        run.outputSchema === undefined &&
+        run.restartContinuationOfRunId === undefined
+          ? yield* joinWaitingSteers({
+              run,
+              thread: projection.thread,
+              providerMessage,
+              promptText: userText,
+              session,
+            }).pipe(
+              Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+              // The run is already running; left queued, they are steered in once its turn starts.
+              Effect.orElseSucceed(() => ({ steers: [], promptText: userText })),
+            )
+          : { steers: [], promptText: userText };
+      userText = joinedText;
+      promptAttachments = [
+        ...promptAttachments,
+        ...steers.flatMap((steer) => steer.message.attachments),
+      ];
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -3690,6 +3816,7 @@ export const layer: Layer.Layer<
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
+        ...(steers.length === 0 ? {} : { onProviderTurnStarted: settleJoinedSteers(run, steers) }),
         message: {
           messageId: message.id,
           text: userText,

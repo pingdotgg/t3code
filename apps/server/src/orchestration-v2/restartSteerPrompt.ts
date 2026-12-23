@@ -1,40 +1,30 @@
 import {
+  type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
-  type OrchestrationV2TurnItem,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
+import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
-type PromptTextPart = {
-  readonly text: string;
-  readonly context?: OrchestrationV2ConversationMessage["context"];
-  readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
-  readonly creationSource: OrchestrationV2ConversationMessage["creationSource"];
-  readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
-  readonly senderThreadId?: OrchestrationV2ConversationMessage["senderThreadId"];
-  readonly linkedSender?: OrchestrationV2ConversationMessage["linkedSender"];
-};
+type PromptPart = Parameters<typeof withMessageSenderNote>[0] &
+  Pick<OrchestrationV2ConversationMessage, "text" | "context" | "createdBy">;
 
-export function isInitialSteerCommand(message: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<unknown>;
-}): boolean {
-  return isSlashCommand(message) || isProviderCommand(message);
-}
-
-export function renderPromptMessagePart(
-  part: PromptTextPart,
-  previousCreatedBy?: OrchestrationV2ConversationMessage["createdBy"],
-): string {
+const promptPartText = (
+  part: PromptPart,
+  previousCreatedBy: PromptPart["createdBy"] | undefined,
+) => {
   const text = withMessageSenderNote(
     part,
     projectComposerContextForProvider({
@@ -42,10 +32,73 @@ export function renderPromptMessagePart(
       records: part.context?.records ?? [],
     }),
   );
-  return text.length > 0 && part.createdBy === "user" && previousCreatedBy === "agent"
+  return part.createdBy === "user" && previousCreatedBy === "agent"
     ? `User message:\n${text}`
     : text;
-}
+};
+
+const canJoinPrompt = (message: OrchestrationV2ConversationMessage) =>
+  message.delegatedCompletion === undefined &&
+  message.notification === undefined &&
+  !isSlashCommand(message) &&
+  !isProviderCommand(message);
+
+/** Adds the queued steers waiting for `run` to its first prompt, in order, while they fit. */
+export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaitingSteers")(
+  function* (input: {
+    readonly run: OrchestrationV2Run;
+    readonly thread: OrchestrationV2AppThread;
+    readonly providerMessage: OrchestrationV2ConversationMessage;
+    readonly promptText: string;
+    readonly session: ProviderAdapterSessionRuntime;
+  }) {
+    const { run, session } = input;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const steers: Array<{
+      readonly queued: OrchestrationV2Run;
+      readonly message: OrchestrationV2ConversationMessage;
+    }> = [];
+    let promptText = input.promptText;
+    if (!canJoinPrompt(input.providerMessage)) return { steers, promptText };
+    const { runs } = yield* store.getThreadRecords(run.threadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const waiting = runs
+      .filter((queued) => queued.steerWhenReadyRunId === run.id)
+      .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal));
+    const messages = yield* store.getMessagesById(
+      run.threadId,
+      waiting.map((queued) => queued.userMessageId),
+    );
+    let previous = input.providerMessage;
+    for (const queued of waiting) {
+      const message = messages.get(queued.userMessageId);
+      if (
+        message === undefined ||
+        !canJoinPrompt(message) ||
+        queued.freshContext === true ||
+        queued.outputSchema !== undefined ||
+        !modelSelectionsEqual(
+          (message.followsThreadSelection === true ? input.thread : queued).modelSelection,
+          run.modelSelection,
+        ) ||
+        // Claude expands one skill per message, so a steer naming one keeps its own turn.
+        (session.driver === "claudeAgent" && hasClaudeSkillMention(message.text))
+      )
+        break;
+      const text = promptPartText(
+        withMessageReferences(message, session, false),
+        previous.createdBy,
+      );
+      const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
+      if (joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
+      promptText = joined;
+      previous = message;
+      steers.push({ queued, message });
+    }
+    return { steers, promptText };
+  },
+);
 
 export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSteerPrompt")(
   function* (input: {
@@ -54,7 +107,6 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
-    readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -89,26 +141,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
-    // Steers folded in at release are stored completed, like the run's own message.
-    const initialSteers =
-      attempt.reason === "initial" && !input.manualResume && !isInitialSteerCommand(providerMessage)
-        ? input.turnItems
-            .flatMap((item) =>
-              item.type === "user_message" &&
-              item.runId === attempt.runId &&
-              item.nodeId === attempt.rootNodeId &&
-              item.providerThreadId === attempt.providerThreadId &&
-              item.status === "completed" &&
-              item.inputIntent === "promoted_queued_to_steer"
-                ? [withMessageReferences(item, input.session, false)]
-                : [],
-            )
-            .toSorted((a, b) => a.ordinal - b.ordinal)
-        : [];
-    const promptMessages = [...carriedSteers, providerMessage, ...initialSteers];
+    const promptMessages = [...carriedSteers, providerMessage];
     const promptText = promptMessages
-      .map((part, index) => renderPromptMessagePart(part, promptMessages[index - 1]?.createdBy))
-      .filter((part) => part.length > 0)
+      .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
       .join("\n\n");
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {

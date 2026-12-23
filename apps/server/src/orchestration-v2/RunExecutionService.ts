@@ -761,6 +761,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterError
   >;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
+  /** Runs under the thread lock once the provider's turn is stored, before anything can steer it. */
+  readonly onProviderTurnStarted?: Effect.Effect<void>;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
 }
@@ -2298,7 +2300,10 @@ export const layer: Layer.Layer<
               input.run.threadId,
               Effect.all([
                 ingestDelivered(event, deliveredEvent),
-                shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
+                shouldStartProviderTurn().pipe(
+                  Effect.orElseSucceed(() => true),
+                  Effect.tap((owned) => (owned && input.onProviderTurnStarted) || Effect.void),
+                ),
               ]),
             );
             storedEventCount = stored;
