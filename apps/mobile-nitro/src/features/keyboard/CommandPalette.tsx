@@ -883,7 +883,6 @@ function OpenCommandPaletteContent() {
   return (
     <PaletteHandlersContext.Provider value={handlersRef}>
       <View
-        gestureRecognizers={touchRecognizers}
         layout={{
           flex: 1,
           paddingLeft: insets.left,
@@ -917,13 +916,15 @@ function OpenCommandPaletteContent() {
             layout={{ flex: 1, height: 34 }}
           />
         </View>
-        <List
-          dataSource={dataSource}
-          renderers={renderers}
-          estimatedItemSize={ROW_MIN_HEIGHT}
-          contentPadding={{ top: 0, bottom: 8, left: 0, right: 0 }}
-          layout={{ flex: 1 }}
-        />
+        <View gestureRecognizers={touchRecognizers} layout={{ flex: 1 }}>
+          <List
+            dataSource={dataSource}
+            renderers={renderers}
+            estimatedItemSize={ROW_MIN_HEIGHT}
+            contentPadding={{ top: 0, bottom: 8, left: 0, right: 0 }}
+            layout={{ flex: 1 }}
+          />
+        </View>
       </View>
     </PaletteHandlersContext.Provider>
   );

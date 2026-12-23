@@ -180,7 +180,7 @@ export function useThreadSearch(
   readonly isPending: boolean;
   /** False until the last answer (or the settle window) has rendered once, so every timely environment ranks first. */
   readonly isSettled: boolean;
-  /** Locks the order early, for when the user touches the results. Undefined with nothing to lock. */
+  /** Locks the order until the query changes, for when the user touches the results. Undefined with nothing to lock. */
   readonly holdOrder: (() => void) | undefined;
   readonly failed: boolean;
 } {
@@ -227,6 +227,9 @@ export function useThreadSearch(
   const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
   const [settledKey, setSettledKey] = useState<string | null>(null);
   if (settledKey !== null && settledKey !== shownKey) setSettledKey(null);
+  // By query, not key: the key changes when another environment connects, and touched rows stay put.
+  const [heldQuery, setHeldQuery] = useState<string | null>(null);
+  if (heldQuery !== null && heldQuery !== visible.query) setHeldQuery(null);
   // The shown results' older settled rows stay mounted until newer results replace them.
   useEffect(() => {
     if (shownKey === null) return;
@@ -256,13 +259,14 @@ export function useThreadSearch(
     const timer = setTimeout(() => setSettledKey(shownKey), settleDelayMs);
     return () => clearTimeout(timer);
   }, [settleDelayMs, shownKey]);
-  const isSettled = shownKey !== null && settledKey === shownKey;
+  const isHeld = heldQuery === visible.query;
+  const isSettled = isHeld || (shownKey !== null && settledKey === shownKey);
   return {
     matches: visible.matches,
     query: visible.query,
     isPending,
     isSettled,
-    holdOrder: shownKey === null || isSettled ? undefined : () => setSettledKey(shownKey),
+    holdOrder: shownKey === null || isHeld ? undefined : () => setHeldQuery(visible.query),
     failed,
   };
 }
