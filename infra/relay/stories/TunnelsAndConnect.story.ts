@@ -23,6 +23,15 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       const wrongHost = Story.Host.impostorOf(box);
       const manual = Story.Host.ref("env-manual-1");
       const dpop = Story.Dpop.ref("connect-mobile");
+      const setRevokedAt = (label: string, revokedAt: string | null) =>
+        Story.do(label, ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .update(RelaySchema.relayEnvironmentLinks)
+              .set({ revokedAt })
+              .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, box.id)),
+          ),
+        );
 
       return story(
         Story.User.link(alice, box),
@@ -38,6 +47,14 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           });
           expect(typeof (res.body as { readonly credential: string }).credential).toBe("string");
         }),
+
+        // A revoked link authorizes nothing, even while its tunnel allocation still exists.
+        setRevokedAt("revoke the link only", TUNNEL_START),
+        Story.User.checkStatus(alice, box, { dpop }),
+        Story.status(403),
+        Story.User.connect(alice, box, { dpop }),
+        Story.status(403),
+        setRevokedAt("restore the link", null),
 
         // Unsigned descriptor mutation in health response is rejected.
         Story.Host.respondWith(box, {
@@ -127,6 +144,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       let initialTunnelId = "";
       let initialBaseUrl = "";
       let callsBeforeSecondRecover = 0;
+      let freshConnectorToken = "";
 
       return story(
         Story.User.exists(owner),
@@ -239,10 +257,14 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           expect(res.status).toBe(200);
           const body = res.body as {
             readonly endpoint: { readonly httpBaseUrl: string };
-            readonly endpointRuntime: { readonly tunnelId: string };
+            readonly endpointRuntime: {
+              readonly tunnelId: string;
+              readonly connectorToken: string;
+            };
           };
           expect(body.endpoint.httpBaseUrl).toBe(initialBaseUrl);
           expect(body.endpointRuntime.tunnelId).not.toBe(initialTunnelId);
+          freshConnectorToken = body.endpointRuntime.connectorToken;
         }),
 
         // Second recovery for the same origin reuses the ready tunnel with reads only.
@@ -252,11 +274,18 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.Host.recoverTunnel(box, {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
         }),
-        Story.ok(),
-        Story.expect("no tunnel mutations on idempotent recovery", ({ ctx }) => {
+        Story.response("idempotent recovery returns the cached connector token", (res) => {
+          expect(res.status).toBe(200);
+          const body = res.body as {
+            readonly endpointRuntime: { readonly connectorToken: string };
+          };
+          expect(body.endpointRuntime.connectorToken).toBe(freshConnectorToken);
+        }),
+        Story.expect("no tunnel mutations or token fetch on idempotent recovery", ({ ctx }) => {
           const ops = ctx.cloudflare.calls.slice(callsBeforeSecondRecover).map((c) => c.op);
           expect(ops).not.toContain("tunnel.create");
           expect(ops).not.toContain("tunnel.putConfiguration");
+          expect(ops).not.toContain("tunnel.getToken");
         }),
 
         // Forced deprovision disconnects active connectors and removes both tunnel and DNS.

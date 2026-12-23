@@ -1,24 +1,28 @@
 import {
-  type ChatAttachment,
   type CommandId,
-  IsoDateTime,
   type MessageId,
-  type ModelSelection,
-  type OrchestrationV2Command,
-  type OrchestrationV2LinkedSender,
-  type OrchestrationV2Notification,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadProjection,
   type ProjectId,
-  type ProviderApprovalDecision,
-  type ProviderInteractionMode,
-  type ProviderUserInputAnswers,
   type RunId,
   type ScheduledTaskId,
-  type RuntimeMode,
+  IsoDateTime,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2LinkedSender,
+  OrchestrationV2Notification,
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ProviderApprovalDecision,
+  ProviderInteractionMode,
+  ProviderUserInputAnswers,
+  RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -194,13 +198,13 @@ export const Thread = {
 
   continue: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: "resume last interrupted run",
+    label: "resume last interrupted or failed run",
     threadId,
     build: Effect.fn("Story.Thread.continue")(function* (ctx, tid) {
       const { runs } = yield* projectionOf(ctx.orchestrator, tid);
       const source = yield* orFail(
-        runs.findLast((run) => run.status === "interrupted"),
-        `Thread.continue: ${tid} has no interrupted run`,
+        runs.findLast((run) => run.status === "interrupted" || run.status === "failed"),
+        `Thread.continue: ${tid} has no interrupted or failed run`,
       );
       return {
         ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, {}),
@@ -465,6 +469,21 @@ export const Thread = {
         commandId: ctx.nextCommandId("settle"),
         threadId: tid,
         ...(expectedLatestRunId === undefined ? {} : { expectedLatestRunId }),
+      };
+    }),
+  }),
+
+  autoSettle: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.auto-settle",
+    threadId,
+    build: Effect.fn("Story.Thread.autoSettle")(function* (ctx, tid) {
+      const { thread } = yield* projectionOf(ctx.orchestrator, tid);
+      return {
+        type: "thread.auto-settle" as const,
+        commandId: ctx.nextCommandId("auto-settle"),
+        threadId: tid,
+        snapshotAt: thread.updatedAt,
       };
     }),
   }),

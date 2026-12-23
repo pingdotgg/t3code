@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import {
   CommonActions,
   useRoute,
@@ -16,7 +16,8 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useProjects } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -71,7 +72,9 @@ const branchCheckouts = makeNewTaskBranchCheckouts({
       void getMessages().then((m) =>
         Dialog.alert(
           m(msg("Could not switch branch")),
-          errorDisplayMessage(error, m) ?? m(msg("The branch could not be checked out.")),
+          gitCommandErrorDetail(error) ??
+            errorDisplayMessage(error, m) ??
+            m(msg("The branch could not be checked out.")),
         ),
       );
     }

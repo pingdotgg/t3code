@@ -296,9 +296,10 @@ private enum AttachmentPicker {
     let data = NSMutableData()
     let type = (png ? UTType.png : UTType.jpeg).identifier as CFString
     guard let destination = CGImageDestinationCreateWithData(data, type, 1, nil) else { return nil }
-    CGImageDestinationAddImage(
-      destination, image,
-      png ? nil : [kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary)
+    // ImageIO can return a 16-bit thumbnail for a screenshot, doubling the upload.
+    let properties: [CFString: Any] =
+      png ? [kCGImagePropertyDepth: 8] : [kCGImageDestinationLossyCompressionQuality: jpegQuality]
+    CGImageDestinationAddImage(destination, image, properties as CFDictionary)
     return CGImageDestinationFinalize(destination) ? data as Data : nil
   }
 
