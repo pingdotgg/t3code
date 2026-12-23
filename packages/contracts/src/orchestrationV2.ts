@@ -1544,6 +1544,8 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("message") }),
     Schema.Struct({ type: Schema.Literal("not_resumable"), reason: Schema.String }),
   ]),
+  /** A question whose answer grants a permission: only the user can answer it, never an agent. */
+  userOnly: Schema.optional(Schema.Boolean),
   createdAt: Schema.DateTimeUtc,
   resolvedAt: Schema.NullOr(Schema.DateTimeUtc),
   decision: Schema.optional(ProviderApprovalDecision),
@@ -1552,7 +1554,10 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
-/** Live questions a running provider turn waits on. A message steered into that turn never reaches them. */
+/**
+ * Live questions a running provider turn waits on and an agent may answer. A message steered into
+ * that turn never reaches them.
+ */
 export function liveQuestionRequestIds(projection: {
   readonly runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest>;
   readonly providerTurns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "id" | "status">>;
@@ -1563,6 +1568,7 @@ export function liveQuestionRequestIds(projection: {
   return projection.runtimeRequests.flatMap((request) =>
     request.status === "pending" &&
     request.kind === "user_input" &&
+    request.userOnly !== true &&
     request.responseCapability.type === "live" &&
     request.providerTurnId !== null &&
     running.has(request.providerTurnId)
@@ -2617,7 +2623,7 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   /** False for async questions the run keeps working past. Absent from older servers. */
   blocking: Schema.optional(Schema.Boolean),
-  /** Secret and link cards: only the user can answer them, never a coordinating agent. */
+  /** Secret and link cards, and permission questions: only the user can answer, never an agent. */
   userOnly: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =

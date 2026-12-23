@@ -754,6 +754,7 @@ it.effect(
                     providerSessionId: sessionId,
                     ...(mode === "dismissible" ? { supportsDismiss: true } : {}),
                   },
+            ...(mode === "dismissible" ? { userOnly: true } : {}),
             createdAt: now,
             resolvedAt: null,
           },

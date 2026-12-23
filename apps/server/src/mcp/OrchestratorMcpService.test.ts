@@ -1323,6 +1323,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     "child run completion",
     "child question",
     "child approval",
+    "child permission question",
     "Node fetch's 300 s idle timeout",
   ] as const)("a task wait still returns on %s", (wake) =>
     Effect.gen(function* () {
@@ -1335,7 +1336,9 @@ describe("OrchestratorMcpService provider resolution", () => {
       const eventType =
         wake === "child run completion"
           ? "run.updated"
-          : wake === "child question" || wake === "child approval"
+          : wake === "child question" ||
+              wake === "child approval" ||
+              wake === "child permission question"
             ? "runtime-request.updated"
             : "subagent.updated";
       const terminal = wake.endsWith("completion");
@@ -1377,7 +1380,8 @@ describe("OrchestratorMcpService provider resolution", () => {
                   {
                     id: "request:mcp-wait-answer",
                     nodeId: childRootId,
-                    kind: wake === "child question" ? "user_input" : "command",
+                    kind: wake === "child approval" ? "command" : "user_input",
+                    ...(wake === "child permission question" ? { userOnly: true } : {}),
                     status: "pending",
                     responseCapability: { type: "live" },
                     createdAt: DateTime.makeUnsafe(0),
@@ -1477,9 +1481,10 @@ describe("OrchestratorMcpService provider resolution", () => {
           else {
             assert.deepEqual(result.pendingApproval, {
               requestId: "request:mcp-wait-answer",
-              kind: "command",
+              kind: wake === "child approval" ? "command" : "permission",
               runId: childRunId,
             });
+            assert.isFalse(result.hasPendingQuestion);
           }
         }
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));

@@ -697,7 +697,10 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
     }),
   );
 
-  it.effect("records an agent's answer to a live question as the agent's, not the user's", () =>
+  it.effect.each([
+    { name: "records an agent's answer to a live question as the agent's", userOnly: false },
+    { name: "refuses an agent's answer that grants a permission", userOnly: true },
+  ])("$name", ({ userOnly }) =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -749,7 +752,12 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           nativeRequestRef: null,
           kind: "user_input",
           status: "pending",
-          responseCapability: { type: "live", providerSessionId: sessionId },
+          responseCapability: {
+            type: "live",
+            providerSessionId: sessionId,
+            ...(userOnly ? { supportsDismiss: true } : {}),
+          },
+          ...(userOnly ? { userOnly: true } : {}),
           createdAt: now,
           resolvedAt: null,
         },
@@ -790,13 +798,44 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         },
       });
 
+      const listed = yield* call(trusted, "t3_pending_request", { action: "list", threadId });
+      assert.deepEqual(listed.structuredContent, { requestIds: userOnly ? [] : [requestId] });
       const answered = yield* call(trusted, "t3_pending_request", {
         action: "respond",
         threadId,
         requestId,
         answers: { colour: "Green" },
       });
-      assert.equal(answered.isError, false, JSON.stringify(answered.content));
+      assert.equal(answered.isError, userOnly, JSON.stringify(answered.content));
+      if (userOnly) {
+        const respond = {
+          type: "runtime-request.respond",
+          threadId,
+          requestId,
+          answers: { colour: "Green" },
+          creationSource: "mcp",
+        } as const;
+        const direct = yield* orchestrator
+          .dispatch({
+            ...respond,
+            commandId: CommandId.make("agent-grants-permission"),
+            createdBy: "agent",
+          })
+          .pipe(Effect.exit);
+        assert.equal(direct._tag, "Failure");
+        const pending = yield* projections.getRuntimeRequest(threadId, requestId);
+        assert.equal(pending?.status, "pending");
+        yield* orchestrator.dispatch({
+          ...respond,
+          commandId: CommandId.make("user-grants-permission"),
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const answeredByUser = yield* projections.getRuntimeRequest(threadId, requestId);
+        assert.equal(answeredByUser?.status, "resolved");
+        assert.deepEqual(answeredByUser?.answers, { colour: "Green" });
+        return;
+      }
 
       const reply = (yield* projections.getThreadProjection(threadId)).messages.find(
         (message) => message.role === "user",

@@ -306,7 +306,7 @@ export interface AcpAdapterV2UserInputRequest {
   readonly nativeItemId: string;
   readonly nativeRequestId: string;
   readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
-  readonly supportsDismiss?: boolean;
+  readonly grantsPermission?: boolean;
 }
 
 export interface AcpAdapterV2ExtensionContext {
@@ -8652,8 +8652,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             responseCapability: {
               type: "live",
               providerSessionId: input.providerSessionId,
-              ...(request.supportsDismiss ? { supportsDismiss: true } : {}),
+              ...(request.grantsPermission ? { supportsDismiss: true } : {}),
             },
+            ...(request.grantsPermission ? { userOnly: true } : {}),
             createdAt: now,
             resolvedAt: null,
           };
@@ -9535,7 +9536,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         nativeRequestId: params.toolCall.toolCallId,
                         nativeSessionId: params.sessionId,
                         questions: [permissionQuestion.question],
-                        ...(permissionQuestion.supportsDismiss ? { supportsDismiss: true } : {}),
+                        ...(permissionQuestion.grantsPermission ? { grantsPermission: true } : {}),
                       }),
                     ),
                   transportRequestId,

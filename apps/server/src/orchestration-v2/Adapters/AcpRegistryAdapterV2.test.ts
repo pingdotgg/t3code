@@ -3136,6 +3136,7 @@ describe("AcpRegistryAdapterV2", () => {
           );
           const request = seen.findLast((event) => event.type === "runtime_request.updated");
           assert.equal(request?.runtimeRequest.kind, "user_input");
+          assert.isTrue(request?.runtimeRequest.userOnly);
           assert.deepInclude(request?.runtimeRequest.responseCapability, { supportsDismiss: true });
           const item = seen.at(-1)!;
           if (item.type !== "turn_item.updated" || item.turnItem.type !== "user_input_request") {

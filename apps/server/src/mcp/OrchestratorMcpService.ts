@@ -719,19 +719,17 @@ function pendingTaskApproval(
   let approval: OrchestratorMcpDelegateTaskResult["pendingApproval"] = null;
   let oldestCreatedAt = Infinity;
   for (const request of child.runtimeRequests) {
-    if (
-      request.status !== "pending" ||
-      request.responseCapability.type !== "live" ||
-      !isApprovalRequestKind(request.kind)
-    ) {
+    if (request.status !== "pending" || request.responseCapability.type !== "live") {
       continue;
     }
+    const kind = request.userOnly === true ? "permission" : request.kind;
+    if (!isApprovalRequestKind(kind)) continue;
     const runId = child.nodes.find((node) => node.id === request.nodeId)?.runId;
     if (runId === undefined || runId === null || !taskRunIds.has(runId)) continue;
     const createdAt = DateTime.toEpochMillis(request.createdAt);
     if (createdAt < oldestCreatedAt) {
       oldestCreatedAt = createdAt;
-      approval = { requestId: request.id, kind: request.kind, runId };
+      approval = { requestId: request.id, kind, runId };
     }
   }
   return approval;
@@ -2232,6 +2230,7 @@ const make = Effect.gen(function* () {
         childControls.runtimeRequests.some(
           (request) =>
             request.kind === "user_input" &&
+            request.userOnly !== true &&
             request.status === "pending" &&
             request.responseCapability.type === "live",
         ),

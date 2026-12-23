@@ -116,6 +116,7 @@ const make = Effect.gen(function* () {
           for (const request of child.runtimeRequests) {
             if (
               request.kind !== "user_input" ||
+              request.userOnly === true ||
               request.status !== "pending" ||
               request.responseCapability.type !== "live"
             ) {
@@ -174,7 +175,11 @@ const make = Effect.gen(function* () {
         );
         return;
       }
-      if (event.type !== "runtime-request.updated" || event.payload.kind !== "user_input") {
+      if (
+        event.type !== "runtime-request.updated" ||
+        event.payload.kind !== "user_input" ||
+        event.payload.userOnly === true
+      ) {
         return;
       }
       const child = yield* projections.getThread(event.threadId);
