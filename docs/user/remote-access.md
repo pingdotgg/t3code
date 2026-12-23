@@ -60,7 +60,7 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 ### Balance new threads across machines
 
-On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
+On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads. If that machine lacks the project, T3 Code clones it there over SSH first, with its `.env` files. A project without a Git remote stays on its machine, and work that names iOS, macOS or Xcode goes to a Mac if one can take it. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
 
 Auto also picks the machine for a thread an agent starts in a new worktree from a remote branch, and for a subagent that gets its own worktree, even while no app is open. The subagent starts from the same commit, and when it finishes, its work comes back to the first machine as a branch. This needs [machines linked](#link-another-environment) with full access. If the least busy one lacks the project, Auto clones it there, without its `.env` files, and later subagents can use that machine. A review subagent can go too, in a copy of the checkout with its uncommitted edits. What a review changes in the copy does not come back. A subagent that has to ask for approvals, or whose task names files outside the checkout, stays on its machine.
 
