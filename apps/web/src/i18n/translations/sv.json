@@ -12477,5 +12477,18 @@
   "c92bbabf1eecd3d7": "Förfrågningar om att gå med i T3 Connect",
   "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
   "01a419e11bbdf6df": "Lägg till maskin",
-  "db97f5806fa2df30": "Rapporterat namn"
+  "db97f5806fa2df30": "Rapporterat namn",
+  "5e4196764e0017e8": "Orchestrator",
+  "b588caa9f1077c9a": "Worker",
+  "c53b4acb04115457": "Reviewer",
+  "81415fcde8af349f": "Tester",
+  "e29d95ef59c89682": "Researcher",
+  "b88c67bbab5dd058": "Designer",
+  "cdc908b3aaca4cf8": "Planner",
+  "368847897cf93ad9": "Completed",
+  "153dca26049e2574": "Finished",
+  "ee015fe2b7776baa": "Agent tree",
+  "7225a793a0b1ce07": "Förbrukat per leverantör",
+  "530f74a851a898ec": "Kvar per leverantör",
+  "06de1dfee1b18bdf": "Användning för alla leverantörer"
 }
