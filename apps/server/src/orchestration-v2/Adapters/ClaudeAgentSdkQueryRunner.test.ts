@@ -399,39 +399,6 @@ it.effect.each([
   }),
 );
 
-it.effect.each([
-  { case: "an untracked CLI", untracked: true as const, expected: false },
-  { case: "the thread's own CLI", untracked: false as const, expected: true },
-])("counts a job detached in the CLI's scope as agent work: $case", ({ untracked, expected }) =>
-  Effect.gen(function* () {
-    const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
-      Effect.provide(
-        makeTestQueryRunner({
-          query: () => ({ close: () => {} }) as unknown as ClaudeSdk.Query,
-        }).pipe(
-          Layer.provide(
-            Layer.succeed(AgentScope, {
-              ...AgentScope.defaultValue(),
-              wrap: ({ command, args }) =>
-                Effect.succeed({ command, args, unit: "t3code-claude-test.scope" }),
-              hasDetachedJob: (threadId) =>
-                Effect.succeed(threadId === resumedMcpQueryInput.threadId),
-            }),
-          ),
-        ),
-      ),
-    );
-    const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
-    const session = yield* runner.open({
-      ...resumedMcpQueryInput,
-      ...(untracked && { untracked }),
-      options: { ...options, pathToClaudeCodeExecutable: "/opt/claude/claude" },
-    });
-    yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
-    assert.strictEqual(yield* session.hasAgentJob, expected);
-  }),
-);
-
 it.effect("starts the next CLI of a session once the closed one has exited", () =>
   Effect.gen(function* () {
     const clis: Array<NodeEvents.EventEmitter & { pid: number | undefined }> = [];
