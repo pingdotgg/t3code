@@ -9,7 +9,6 @@ import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import {
   normalizeTerminalOutput,
   TERMINAL_OUTPUT_TAIL_CHARS,
-  terminalOutputPlainText,
 } from "@t3tools/shared/terminalOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -654,14 +653,16 @@ export function fileSearchFailureText(
     : preview;
 }
 
-// Controls beyond line breaks, tabs and SGR styles: only these need the parser to replay them.
-const TERMINAL_EDIT = /[^\t\n\r\u001b -~\xa0-\u{10ffff}]|\r(?!\n)|\u001b(?!\[[\d;:]*m)/u;
+const SGR = /\u001b\[[\d;:]*m/gu;
+// Controls beyond line breaks and tabs: only these need the parser to replay them.
+const TERMINAL_EDIT = /[^\t\n\r -~\xa0-\u{10ffff}]|\r(?!\n)/u;
 
+/** Plain text: the parser would repeat a style on every row, which counts against its budget. */
 function commandOutputText(output: string): string {
-  if (!TERMINAL_EDIT.test(output)) return terminalOutputPlainText(output);
-  // These readers have no "earlier output" notice, so the budget keeps the whole output.
-  const budget = Math.max(TERMINAL_OUTPUT_TAIL_CHARS, output.length);
-  return terminalOutputPlainText(normalizeTerminalOutput(output, budget).text);
+  const text = output.replace(SGR, "");
+  if (!TERMINAL_EDIT.test(text)) return text;
+  // These readers have no "earlier output" notice, so leave room for each tab's eight columns.
+  return normalizeTerminalOutput(text, Math.max(TERMINAL_OUTPUT_TAIL_CHARS, 8 * text.length)).text;
 }
 
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
