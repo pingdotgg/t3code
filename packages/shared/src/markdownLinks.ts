@@ -1120,8 +1120,10 @@ const NOT_ONE_PATH = [
   /["`]|%(?![\da-f]{2})|[^\\]\\$|^\\\\/i,
 ];
 
-// `/app/Dockerfile, see b.md` links its file today.
-const KNOWN_FILE_THEN_TEXT = new RegExp(`[\\\\/](?:${EXTENSIONLESS_FILE_NAME_PATTERN})[,;:]* `);
+// `/tmp/Dockerfile, see b.md` links its file today.
+const KNOWN_FILE_THEN_TEXT = new RegExp(
+  `[\\\\/](?:${EXTENSIONLESS_FILE_NAME_PATTERN})(?::[\\d:-]*\\d)?[,;:]* `,
+);
 // What the rules below accept for most paths: plain words, and one dot, before the extension.
 const PLAIN_PATH = /^(?:[a-z]:)?(?:\/(?!s?bin\/)\w+(?: (?!www\.)\w+)*)+\.[a-z]\w*(?::\d+)?$/i;
 
@@ -1159,7 +1161,7 @@ function isSpacedPath(path: string): boolean {
 // Text before a destination that Words would hide, as it reads `<a title=[x](/a.b)>` as a tag and,
 // after `$$` math, `[r]: [x](/a.b)` as a definition.
 const HIDDEN =
-  /(?:<[a-z](?:[^<>]*=|[\w+.-]*:)\s*[^\s<>]*|(?:^|[\r\n])\uFEFF?(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t]|\[\^[^[\]]*\]:)*\[[^^[\]](?:[^[\]\\]|\\.)*\]:[\s>]*\S*)\]\([ \t]*$/i;
+  /(?:<[a-z](?:[^<>]*=|[\w+.-]*:)\s*[^\s<>]*|(?:^|[\r\n])(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t]|\[\^[^[\]]*\]:)*\[[^^[\]](?:[^[\]\\]|\\.)*\]:[\s>]*\S*)\]\([ \t]*$/i;
 function isHidden(markdown: string, hrefStart: number): boolean {
   const before = markdown.slice(Math.max(0, hrefStart - 200), hrefStart);
   if (!before.includes("]:") && !before.includes("<")) return false;
@@ -1176,6 +1178,8 @@ const INSIDE_LINK = /(?:(?!\n[ \t]*\n)[^[\]]|\[[^[\]]*\]){0,200}\][([]/y;
  * such a local path ends, and the end of its link. Stopping at the next `](` keeps scans linear.
  */
 function spacedPathDestination(markdown: string, hrefStart: number, outermost: boolean) {
+  // A byte order mark hides a first list item from the line scan, so such a text stays as written.
+  if (markdown.startsWith("\uFEFF")) return null;
   const windows = hasWindowsRoot(markdown.slice(hrefStart, hrefStart + 3));
   const delimiter = /[ \t]["']|[\\()<>\t\r\n]|\]\(/g;
   delimiter.lastIndex = hrefStart;
@@ -1252,6 +1256,9 @@ function linkScanSource(text: string) {
   return { markdown: blanked + text.slice(copied), boundaries };
 }
 
+// Also after quote, list and footnote markers.
+const DEFINITION = /^(?:[ \t>*+\-\d.)]|\[\^[^[\]]*\]:)*\[((?:[^[\]\\]|\\.)+)\]:/gm;
+
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
@@ -1310,11 +1317,9 @@ function visitLinkTails(
       if (!image && opener.generation !== generation) continue;
       const destination = scanDestination(match.index + 1, image || openers.length === 0);
       if (!destination || destination.end > nextBoundary) continue;
-      if ("spaced" in destination && markdown.includes("]:")) {
+      if ("spaced" in destination) {
         // `[a](/b c.md)` where `[a]:` is defined is a reference today.
-        defined ??= new Set(
-          Array.from(markdown.matchAll(/^ {0,3}\[([^[\]]+)\]:/gm), ([, label]) => label!),
-        );
+        defined ??= new Set(Array.from(markdown.matchAll(DEFINITION), ([, label]) => label!));
         if (defined.has(markdown.slice(opener.start + (image ? 2 : 1), match.index))) continue;
       }
       // Deactivate older links without dropping enclosing image labels.
@@ -1346,7 +1351,7 @@ interface ScannedLink {
   readonly image: boolean;
   readonly destination: NonNullable<ReturnType<ReturnType<typeof markdownLinkDestinationScanner>>>;
 }
-// Clients list the links and code spans of a text and then render it, so all share one scan.
+// Web lists the links and code spans of a text and then renders it, so all share one scan.
 let lastScan: { readonly text: string; readonly links: readonly ScannedLink[] } | undefined;
 function scanLinks(text: string): readonly ScannedLink[] {
   if (lastScan?.text === text) return lastScan.links;
