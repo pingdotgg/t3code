@@ -3,6 +3,8 @@ import {
   type EnvironmentId,
   isMovedThreadId,
   linkOriginIsFenced,
+  MAX_HANDOFF_SIDE_CHATS,
+  MAX_HANDOFF_TITLE_CHARS,
   MessageId,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   OrchestratorMcpFailure,
@@ -10,6 +12,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpImportedSideChat,
   type ProjectId,
   type RuntimeMode,
   type ThreadGroup,
@@ -138,6 +141,10 @@ const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
 const MAX_SUBAGENT_LISTING_CHARS = 190_000;
+const MAX_CONVERSATION_BYTES = 4 * 1024 * 1024;
+// Side chats get their own allowance, so they never displace the thread's conversation.
+// Both fit one import request with room for its prompt.
+const MAX_SIDE_CHATS_BYTES = 2 * 1024 * 1024;
 
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {
@@ -519,63 +526,112 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
-  const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
+  const unreadable = (cause: unknown) =>
+    new ThreadHandoffError({
+      reason: "failed",
+      message: "The conversation could not be read.",
+      cause,
+    });
+
+  /** The thread's newest messages that fit `maxBytes`, oldest first, after `chunks`. */
+  const conversation = (
+    threadId: ThreadId,
+    chunks: ReadonlyArray<OrchestratorMcpImportedMessage>,
+    maxBytes: number,
+  ) =>
     threads
       .getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user", "assistant"],
         recentMessageLimit: 2_000,
       })
       .pipe(
-        Effect.flatMap((records) =>
-          DateTime.now.pipe(
-            Effect.map((now) => {
-              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-                role: "assistant",
-                text,
-                createdAt: DateTime.formatIso(now),
-              }));
-              const messages: Array<OrchestratorMcpImportedMessage> = [];
-              let bytes = chunks.reduce(
-                (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-                0,
-              );
-              for (const message of records.messages.toReversed()) {
-                if (messages.length + chunks.length === 2_000) break;
-                if (
-                  message.streaming ||
-                  message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
-                )
-                  continue;
-                const imported = {
-                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
-                  createdAt: DateTime.formatIso(message.createdAt),
-                };
-                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-                if (bytes > 4 * 1024 * 1024) break;
-                messages.push(imported);
-              }
-              if (chunks.length > 0) {
-                // Both import budgets favor recent messages. Keep the last exchange after the reports.
-                const user = messages.findIndex((message) => message.role === "user");
-                const assistant = messages.findIndex((message) => message.role === "assistant");
-                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
-              }
-              return messages.reverse();
-            }),
-          ),
-        ),
-        Effect.mapError(
-          (cause) =>
-            new ThreadHandoffError({
-              reason: "failed",
-              message: "The conversation could not be read.",
-              cause,
-            }),
-        ),
+        Effect.map((records) => {
+          const messages: Array<OrchestratorMcpImportedMessage> = [];
+          let bytes = chunks.reduce(
+            (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
+            0,
+          );
+          for (const message of records.messages.toReversed()) {
+            if (messages.length + chunks.length === 2_000) break;
+            if (
+              message.streaming ||
+              message.notification !== undefined ||
+              message.delegatedCompletion !== undefined ||
+              message.text.trim() === ""
+            )
+              continue;
+            const imported = {
+              role: message.role === "user" ? ("user" as const) : ("assistant" as const),
+              text: message.text.slice(0, 200_000),
+              createdAt: DateTime.formatIso(message.createdAt),
+            };
+            bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+            if (bytes > maxBytes) break;
+            messages.push(imported);
+          }
+          if (chunks.length > 0) {
+            // Both import budgets favor recent messages. Keep the last exchange after the reports.
+            const user = messages.findIndex((message) => message.role === "user");
+            const assistant = messages.findIndex((message) => message.role === "assistant");
+            messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+          }
+          return { thread: records.thread, messages: messages.reverse() };
+        }),
       );
+
+  /**
+   * The thread's side chats, newest first, each with its own model and modes. They share one
+   * allowance evenly, so a long side chat cannot leave another without its history.
+   */
+  const sideChatsOf = Effect.fn("ThreadHandoff.sideChatsOf")(function* (
+    threadId: ThreadId,
+    environmentId: EnvironmentId,
+  ) {
+    const { contextTransfers } = yield* threads.getThreadRecords(threadId, ["contextTransfers"]);
+    const forkIds = [
+      ...new Set(
+        contextTransfers.flatMap((transfer) =>
+          transfer.type === "fork" && transfer.sourceThreadId === threadId
+            ? [transfer.targetThreadId]
+            : [],
+        ),
+      ),
+    ];
+    const shells = yield* Effect.forEach(forkIds, (id) => threads.getThreadShell(id), {
+      concurrency: 8,
+    });
+    const ids = shells
+      .flatMap((shell) =>
+        shell !== null &&
+        shell.lineage.sideChat === true &&
+        shell.deletedAt === null &&
+        shell.archivedAt === null
+          ? [shell.id]
+          : [],
+      )
+      .slice(-MAX_HANDOFF_SIDE_CHATS)
+      .toReversed();
+    return yield* Effect.forEach(
+      ids,
+      (id) =>
+        Effect.gen(function* () {
+          const { thread, messages } = yield* conversation(
+            id,
+            [],
+            Math.floor(MAX_SIDE_CHATS_BYTES / ids.length),
+          );
+          return {
+            threadId: id,
+            title: thread.title.slice(0, MAX_HANDOFF_TITLE_CHARS).trim() || "Side chat",
+            modelSelection: thread.modelSelection,
+            runtimeMode: yield* modeWithinLink(environmentId, thread.runtimeMode),
+            interactionMode: thread.interactionMode,
+            messages,
+          } satisfies OrchestratorMcpImportedSideChat;
+        }),
+      { concurrency: 8 },
+    );
+  });
 
   /** Uploads the bundle there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
@@ -845,6 +901,10 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const now = yield* DateTime.now;
+      const sideChats = yield* sideChatsOf(threadId, handoff.environmentId).pipe(
+        Effect.mapError(unreadable),
+      );
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -856,12 +916,25 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
+        messages: (yield* conversation(
+          threadId,
+          subagentReports(subagents, extras).map((text) => ({
+            role: "assistant" as const,
+            text,
+            createdAt: DateTime.formatIso(now),
+          })),
+          MAX_CONVERSATION_BYTES,
+        ).pipe(Effect.mapError(unreadable))).messages,
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
+      const importWith = (
+        args: typeof importArgs & {
+          readonly group?: ThreadGroup;
+          readonly sideChats?: typeof sideChats;
+        },
+      ) =>
         Effect.suspend(() =>
           forwarding.call(
             scope,
@@ -870,16 +943,30 @@ const make = Effect.gen(function* () {
             scratch === undefined ? args : { ...args, scratch },
           ),
         );
-      const group = thread.group;
-      const sendImport = group
-        ? importWith({ ...importArgs, group }).pipe(
-            Effect.catchIf(
-              (error) =>
-                refusesArgument(error, "group") && !refusesArgument(error, "subagentBranches"),
-              () => importWith(importArgs),
-            ),
-          )
-        : importWith(importArgs);
+      // An older machine there knows neither argument: the thread still moves, without them.
+      const optional = {
+        ...(thread.group ? { group: thread.group } : {}),
+        ...(sideChats.length === 0 ? {} : { sideChats }),
+      };
+      const sendImport = importWith({ ...importArgs, ...optional }).pipe(
+        Effect.catchIf(
+          (error) =>
+            (optional.group !== undefined && refusesArgument(error, "group")) ||
+            (optional.sideChats !== undefined && refusesArgument(error, "sideChats")),
+          (error) =>
+            refusesArgument(error, "subagentBranches")
+              ? Effect.fail(error)
+              : importWith({
+                  ...importArgs,
+                  ...(optional.group === undefined || refusesArgument(error, "group")
+                    ? {}
+                    : { group: optional.group }),
+                  ...(optional.sideChats === undefined || refusesArgument(error, "sideChats")
+                    ? {}
+                    : { sideChats: optional.sideChats }),
+                }),
+        ),
+      );
       // Older importers treated a failed shell lookup as absence. Their workspace
       // refusals need an independent read of this exact move before releasing the source.
       const importThere = sendImport.pipe(

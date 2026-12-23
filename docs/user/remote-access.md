@@ -132,6 +132,8 @@ Git LFS files arrive as pointers. To download their contents, the other machine 
 
 Let subagents finish or stop them before moving. Their threads stay on the original machine. The conversation brings their tasks and last reports, with shorter summaries for older tasks when space is limited.
 
+Side chats move with the thread. Each keeps its recent messages, its model and its permissions, never broader than the moved thread's, and can be continued or added to the chat on the other machine. Archived side chats stay on the original machine. Update T3 Code on both machines first: an older version on the other machine receives the thread without its side chats.
+
 If a subagent’s separate checkout has only pushed commits that the thread’s branch lacks, the report gives the remote commit. Unpushed work travels as a branch named `t3code/moved/…`. Its last commit includes any uncommitted changes. If the staged version differed, the preceding commit preserves it. These branches travel with the thread on later moves. The report lists work left behind, for example when a checkout contains unpushed LFS files or the bundle would exceed 50 MB.
 
 If the other machine has one of these subagent branches checked out at a different commit, the move is refused. Switch that worktree to another branch before you try again.

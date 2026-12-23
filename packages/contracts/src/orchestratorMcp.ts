@@ -815,6 +815,20 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
+export const MAX_HANDOFF_SIDE_CHATS = 50;
+export const MAX_HANDOFF_TITLE_CHARS = 512;
+
+/** A side chat that moves with its parent thread. It keeps its own model and modes. */
+export const OrchestratorMcpImportedSideChat = Schema.Struct({
+  /** The side chat where it comes from; with the import's `source`, this names it here. */
+  threadId: ThreadId,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_HANDOFF_TITLE_CHARS)),
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
+});
+export type OrchestratorMcpImportedSideChat = typeof OrchestratorMcpImportedSideChat.Type;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
@@ -827,7 +841,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   /** A No project move carries its folder as a pending tar upload instead of a project. */
   projectId: Schema.optional(ProjectId),
   scratch: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
-  title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_HANDOFF_TITLE_CHARS)),
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
@@ -857,6 +871,10 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     ).check(Schema.isMaxLength(MAX_HANDOFF_SUBAGENT_BRANCHES)),
   ),
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
+  /** The thread's side chats. Each starts here from the imported thread's context. */
+  sideChats: Schema.optional(
+    Schema.Array(OrchestratorMcpImportedSideChat).check(Schema.isMaxLength(MAX_HANDOFF_SIDE_CHATS)),
+  ),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
 });

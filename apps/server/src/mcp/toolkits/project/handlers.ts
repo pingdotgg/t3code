@@ -2,6 +2,7 @@ import {
   CommandId,
   type EnvironmentId,
   GitRefName,
+  isRuntimeModeAbove,
   linkOriginIsFenced,
   MessageId,
   type ModelSelection,
@@ -50,6 +51,7 @@ import {
   providerOptionDescriptors,
   refuseAgentModePick,
   resolveRuntimeMode,
+  withoutAgentModePicks,
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -788,7 +790,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "capability_denied",
             message: "Only a linked environment moving a thread here can import one.",
           });
-        if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt))))
+        if (
+          [input, ...(input.sideChats ?? [])].some(({ messages }) =>
+            messages.some((message) => Option.isNone(DateTime.make(message.createdAt))),
+          )
+        )
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "Every message needs a createdAt that is a date.",
@@ -844,6 +850,30 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           modelSelection: input.modelSelection,
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
+        // A side chat keeps its own model and mode, held to what this import may start.
+        const sideChats = yield* Effect.forEach(input.sideChats ?? [], (sideChat) => {
+          const { options, ...selection } = sideChat.modelSelection;
+          // Only the thread's own provider was scanned for this checkout's agent modes.
+          const held =
+            runtimeMode === "full-access"
+              ? options
+              : selection.instanceId === instanceId
+                ? withoutAgentModePicks(options, providerOptionDescriptors(provider))
+                : undefined;
+          const modelSelection = held?.length ? { ...selection, options: held } : selection;
+          return resolveRuntimeMode(
+            isRuntimeModeAbove(sideChat.runtimeMode, offeredMode)
+              ? offeredMode
+              : sideChat.runtimeMode,
+            undefined,
+            {
+              modelSelection,
+              supportedRuntimeModes: providers.find(
+                (candidate) => candidate.instanceId === selection.instanceId,
+              )?.supportedRuntimeModes,
+            },
+          ).pipe(Effect.map((mode) => ({ ...sideChat, modelSelection, runtimeMode: mode })));
+        });
         const imports = yield* ThreadImportService.ThreadImportService;
         const bundle = input.bundle;
         const workspace =
@@ -867,6 +897,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
+            ...(sideChats.length === 0 ? {} : { sideChats }),
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,

@@ -10998,9 +10998,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
+    // A side chat that moved here with its parent has its own earlier messages as imported history.
     const legacyImportRecoveryHandoff =
-      isProviderSwitch &&
-      !canResumeAcrossInstances &&
+      ((isProviderSwitch && !canResumeAcrossInstances) || sideChatFork) &&
       ensuredProviderThread.nativeThreadRef === null &&
       latestCompletedRun === undefined &&
       legacyImportItems.length > 0
