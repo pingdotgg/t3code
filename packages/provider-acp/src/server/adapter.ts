@@ -3158,6 +3158,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           flavor.compactSession !== undefined || flavor.compactViaAdvertisedCommand === true;
         const runtimeRestartRequired = yield* Ref.make(false);
         const runtimeCallbackGeneration = yield* Ref.make(0);
+        // The generation of the running agent process: unset once it exits, stale once retired.
+        let liveRuntimeGeneration: number | undefined;
         const runtimeCallbackGenerationCounter = yield* Ref.make(0);
         const allocateRuntimeCallbackGeneration = Ref.updateAndGet(
           runtimeCallbackGenerationCounter,
@@ -3752,6 +3754,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
             Effect.gen(function* () {
+              liveRuntimeGeneration = undefined;
               yield* requireRuntimeRestart;
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
@@ -9352,6 +9355,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const mcpContext = yield* readSessionMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
+          liveRuntimeGeneration = runtimeGeneration;
           openAgentRequests = new Set();
           runtime = yield* flavor
             .makeRuntime(
@@ -9492,6 +9496,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
+                  liveRuntimeGeneration = replacementGeneration;
                   prepareTerminalEnvironment(
                     yield* readSessionTerminalEnvironment(threadId),
                     replacementExit.value.started.sessionId,
@@ -11677,9 +11682,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
-            const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
-              turnInput.threadId,
-            );
+            // Continuations consume existing wake traffic without re-prompting ACP.
+            const isContinuationTurn =
+              (postSettleContinuationEnabled || followsAgentWorkState) &&
+              acpIsProviderContinuationMessage(turnInput.message);
+            // Replacing the agent that sent a wake would end the work that woke it and refuse its
+            // open requests, so a restart that is due waits for the next prompt.
+            const continuesLiveWork =
+              isContinuationTurn &&
+              (yield* Ref.get(continuationRequested)) !== false &&
+              liveRuntimeGeneration === (yield* Ref.get(runtimeCallbackGeneration));
+            const restartAfterInterrupt =
+              !continuesLiveWork &&
+              (yield* restartRuntimeAfterTeardownIfRequired(turnInput.threadId));
             const needsSessionActivation =
               (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;
             if (needsSessionActivation) {
@@ -11751,10 +11766,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               threadId: turnInput.threadId,
               providerThreadId: turnInput.providerThread.id,
             });
-            // Continuations consume existing wake traffic without re-prompting ACP.
-            const isContinuationTurn =
-              (postSettleContinuationEnabled || followsAgentWorkState) &&
-              acpIsProviderContinuationMessage(turnInput.message);
             const isAppOwnedWakeTurn = acpIsAppOwnedWakeTurn(turnInput.message);
             const continuationWasRequested = yield* continuationPermit.withPermit(
               Effect.gen(function* () {
@@ -12015,6 +12026,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 reports: new Map([...reports].filter(([key]) => !offered.has(key))),
                 offered: noWakeReports.offered,
               }));
+              if (restartAfterInterrupt) {
+                // The agent that sent this wake is gone, and its records still list its subagents
+                // as alive. The resumed session has no prompt, so nothing would end this turn.
+                yield* Ref.set(wakeBuffer, []);
+                yield* finalizeTurn(context, "completed");
+                return;
+              }
               const takeWakeBuffer = Ref.modify(wakeBuffer, (current) => {
                 const next: Array<EffectAcpSchema.SessionNotification> = [];
                 return [
@@ -12058,10 +12076,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 );
                 return;
               }
-              context.promptSettled = true;
-              context.promptSettledStatus = "completed";
-              // The replayed reply ended before the prompt counted as settled.
-              yield* runtimeCallbackPermit.withPermit(reconcileOutlivingSubagents(context));
+              yield* runtimeCallbackPermit.withPermit(
+                Effect.gen(function* () {
+                  context.promptSettled = true;
+                  context.promptSettledStatus = "completed";
+                  if (liveRuntimeGeneration !== (yield* Ref.get(runtimeCallbackGeneration))) {
+                    // The agent exited while this turn started, before its exit could fail it.
+                    yield* terminalizeOpenForegroundTools(context, "failed");
+                    yield* terminalizeOpenSubagents(context, "failed");
+                    yield* finalizeTurn(
+                      context,
+                      "failed",
+                      makeProviderFailure({ class: "transport_error" }),
+                    );
+                    return;
+                  }
+                  // The replayed reply ended before the prompt counted as settled.
+                  yield* reconcileOutlivingSubagents(context);
+                }),
+              );
+              if (context.finalized) return;
               if (drainedWakeCount === 0) {
                 if (continuationWasRequested && defersFinalizeForBackgroundWork) {
                   // A roster wake has no coordinator reply to close with a usage update.
