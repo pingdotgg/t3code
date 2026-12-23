@@ -232,9 +232,6 @@ async function runUndoPlan(
           return true;
         }
         case "snooze": {
-          if (Date.parse(step.snoozedUntil) <= Date.now()) {
-            return action === "Snoozed" ? unsnoozeThread(thread) : true;
-          }
           const title =
             action === "Snoozed"
               ? m(msg("Could not restore snooze"))
@@ -242,20 +239,20 @@ async function runUndoPlan(
                 ? m(msg("Could not undo unpin"))
                 : m(msg("Could not undo settle"));
           if (!checkPermission(thread, title, true)) return false;
-          const result = await runAtomCommand(
-            appAtomRegistry,
-            threadEnvironment.snooze,
-            {
-              environmentId: thread.environmentId,
-              input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
-            },
-            { reportFailure: false },
+          const result = await ThreadUndo.restoreSnooze(plan, step, () =>
+            runAtomCommand(
+              appAtomRegistry,
+              threadEnvironment.snooze,
+              {
+                environmentId: thread.environmentId,
+                input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
+              },
+              { reportFailure: false },
+            ),
           );
+          if (result === "wake") return unsnoozeThread(thread);
+          if (result === "skip") return true;
           if (result._tag === "Failure") {
-            const error = Cause.squash(result.cause);
-            if (ThreadUndo.isExpiredSnoozeRestoreFailure(error, step.snoozedUntil)) {
-              return action === "Snoozed" ? unsnoozeThread(thread) : true;
-            }
             alert(
               m(msg("Could not restore snooze")),
               failureText(result.cause, m(msg("The thread could not be snoozed."))),
@@ -718,7 +715,13 @@ export function markThreadUnread(thread: Thread) {
     threadEnvironment.markUnread,
     { environmentId: thread.environmentId, input: { threadId: thread.id } },
     { reportFailure: false },
-  );
+  ).then((result) => {
+    if (result._tag === "Success") return;
+    alert(
+      m(msg("Could not mark thread unread")),
+      failureText(result.cause, m(msg("The thread could not be marked unread."))),
+    );
+  });
 }
 
 /** apps/mobile's turnThreadIntoProject: promotes a No project thread's folder to a project. */
