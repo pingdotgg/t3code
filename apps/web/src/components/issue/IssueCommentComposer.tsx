@@ -36,6 +36,7 @@ export function IssueCommentComposer({
   reference,
   issueUrl,
   blocked,
+  accessUnknown,
   audiences,
 }: {
   environmentId: EnvironmentId;
@@ -43,6 +44,8 @@ export function IssueCommentComposer({
   issueUrl: string;
   /** Why the viewer cannot comment here; null when they can. */
   blocked: string | null;
+  /** Blocked only until the environment answers again, so a dictation in progress is kept. */
+  accessUnknown: boolean;
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
   audiences: boolean;
 }) {
@@ -62,7 +65,8 @@ export function IssueCommentComposer({
     text: body,
     textareaRef,
     onTextChange: setBody,
-    disabled: locked,
+    disabled: submitting || (blocked !== null && !accessUnknown),
+    environmentUnavailable: accessUnknown,
   });
 
   const submit = async (text: string) => {

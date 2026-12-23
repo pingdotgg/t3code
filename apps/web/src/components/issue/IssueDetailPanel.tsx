@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -49,6 +50,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
+import { useEnvironmentScopeDenied } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -477,6 +479,7 @@ export function IssueDetailPanel({
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
+  const writeDenied = useEnvironmentScopeDenied(environmentId, AuthSourceControlWriteScope);
   const projects = useProjects();
   const cwd =
     projects.find((p) => p.environmentId === environmentId && p.id === reference.projectId)
@@ -1114,6 +1117,7 @@ export function IssueDetailPanel({
           reference={reference}
           issueUrl={detail.url}
           blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
+          accessUnknown={!canWrite && issueWriteAccess(detail, !writeDenied).comment}
           audiences={detail.commentAudiences === true}
         />
       ) : null}
