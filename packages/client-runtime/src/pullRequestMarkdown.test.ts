@@ -585,6 +585,18 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("hides media in a comment after a list item with an HTML block", () => {
+    const old = "https://example.org/old.mp4";
+    const item = `- a\n  <div>x</div>\n- Example <!--\n${old}\n-->\n`;
+    // The lookup keeps an item's HTML open to the blank line. Ending it with the item would spend
+    // the parse budget on short pieces, or leave the comment in a piece too long to parse.
+    expect(split(`${item.repeat(33)}\n${"x".repeat(15_000)}`)).toHaveLength(1);
+    for (const html of ["<div>x</div>", "<div>"]) {
+      const fence = `~~~text\n\n${"x".repeat(17_000)}\n~~~`;
+      expect(split(`- a\n  ${html}\n- Example <!--\n${old}\n-->\n${fence}`), html).toHaveLength(1);
+    }
+  });
+
   it("settles a comment without spending the parse budget of a later code span", () => {
     const old = "https://example.org/old.mp4";
     const opener = String.raw`Preview \<!--`;
