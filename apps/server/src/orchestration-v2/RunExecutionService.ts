@@ -967,12 +967,12 @@ export const layer: Layer.Layer<
             : undefined;
         // Codex reports a hook that stops the turn as completed. A cancel nobody here asked for
         // would otherwise end the run in silence; "broken" means the session itself closed.
-        // A Stop refuses the cancelled write below, so only a refused request is left to rule out.
         const providerStopReason =
           input.terminal.status === "completed"
             ? input.terminal.reason
             : input.terminal.status === "cancelled" &&
                 input.terminal.threadDisposition === "reusable" &&
+                !(yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false)) &&
                 !(yield* (
                   input.hasUnacceptedRequest?.(input.terminal.providerTurnId) ??
                   Effect.succeed(true)
@@ -1138,7 +1138,11 @@ export const layer: Layer.Layer<
                     payload: {
                       id: idAllocator.derive.runSignalTurnItem({
                         runId: input.run.id,
-                        signal: PROVIDER_STOP_REASON_SIGNAL,
+                        // A Stop stored later replaces this row when the checkpoint settles it.
+                        signal:
+                          input.terminal.status === "cancelled"
+                            ? "interrupt-result"
+                            : PROVIDER_STOP_REASON_SIGNAL,
                       }),
                       threadId: input.run.threadId,
                       runId: input.run.id,
@@ -1550,8 +1554,7 @@ export const layer: Layer.Layer<
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
                         expectedStatus: "running" as const,
-                        unlessInterruptRequested:
-                          completingHandoff || settledTerminal.status === "cancelled",
+                        unlessInterruptRequested: completingHandoff,
                       },
                     }),
                 ...(input.hasUnpairedRunInterruptRequest === undefined
@@ -1588,11 +1591,7 @@ export const layer: Layer.Layer<
           // as a stored Stop request, so a racing Stop stays authoritative.
           const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
           if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
-            const written = yield* writeTerminal(terminal);
-            // A stored Stop also refuses the cancelled write; the run then ends as that Stop.
-            if (!written && terminal.status === "cancelled") {
-              yield* writeTerminal({ ...terminal, status: "interrupted" });
-            }
+            yield* writeTerminal(terminal);
           }
           if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());

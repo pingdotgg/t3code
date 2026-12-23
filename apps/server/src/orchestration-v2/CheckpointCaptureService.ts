@@ -268,9 +268,9 @@ export const layer: Layer.Layer<
             return;
           }
           // A Stop accepted once the provider's turn had ended stored only its request: the
-          // terminal already wrote `completed` (or legacy `waiting`). That Stop still wins here.
+          // terminal already wrote `completed` or `cancelled` (or legacy `waiting`). That Stop still wins.
           const stopSignals =
-            !legacyWaiting && currentRun.status !== "completed"
+            !legacyWaiting && currentRun.status !== "completed" && currentRun.status !== "cancelled"
               ? []
               : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
                   turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
