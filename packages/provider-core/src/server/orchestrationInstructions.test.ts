@@ -204,6 +204,33 @@ describe("T3 device instructions", () => {
     const ownExample =
       "<user_request>\nReview this example\n</user_request>\n\n<t3_code_instructions>\n## T3 Code interaction mode: Custom\nDo not deploy.\n</t3_code_instructions>";
     assert.equal(stripT3PromptInstructions(ownExample), ownExample);
+    // A real mode paragraph does not make text the user added to it T3's.
+    const editedEnvelope = t3AcpPromptWithInstructions({
+      prompt: "Review this policy",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    }).replace("</t3_code_instructions>", "\nDo not deploy.\n</t3_code_instructions>");
+    assert.include(editedEnvelope, "Do not deploy.");
+    assert.equal(stripT3PromptInstructions(editedEnvelope), editedEnvelope);
+    for (const interactionMode of ["default", "plan"] as const) {
+      for (const toolExposure of [undefined, "deferred", "deferred-proxy"] as const) {
+        const everyTool = t3AcpPromptWithInstructions({
+          prompt: "Go.",
+          state: {
+            interactionMode,
+            hasT3Mcp: true,
+            hasDeviceTools: true,
+            hasBrowserTools: true,
+            toolExposure,
+          },
+        });
+        assert.equal(stripT3PromptInstructions(everyTool), "Go.");
+      }
+    }
     const unclosedExample = "<user_request>\nWhy is this tag in my prompt?";
     assert.equal(stripT3PromptInstructions(unclosedExample), unclosedExample);
 

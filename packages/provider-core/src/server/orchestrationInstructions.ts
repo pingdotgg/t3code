@@ -118,6 +118,27 @@ const T3_REQUEST_FIRST_OPEN = "<user_request>\n";
 const T3_REQUEST_FIRST_SEPARATOR = "\n</user_request>\n\n<t3_code_instructions>\n";
 const T3_REQUEST_FIRST_CLOSE = "\n</t3_code_instructions>";
 
+const t3AcpInstructions = (state: T3AcpInstructionState): string =>
+  [
+    state.interactionMode === "plan"
+      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
+      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+    ...(state.hasT3Mcp
+      ? [
+          ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(state.toolExposure === "deferred-proxy"
+            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+            : []),
+          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+        ]
+      : []),
+  ].join("\n\n");
+
+const t3RequestFirstTail = (state: T3AcpInstructionState): string =>
+  `${T3_REQUEST_FIRST_SEPARATOR}${t3AcpInstructions(state)}${T3_REQUEST_FIRST_CLOSE}`;
+
 /**
  * ACP lacks system/developer fields; inject context on first prompt and tool/mode changes.
  * The request goes first: an agent that compacts a past prompt to its opening bytes keeps it.
@@ -136,41 +157,54 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-  const instructions = [
-    input.state.interactionMode === "plan"
-      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasT3Mcp
-      ? [
-          ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-          ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-          ...(input.state.toolExposure === "deferred-proxy"
-            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-            : []),
-          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
-        ]
-      : []),
-  ];
-  return `${T3_REQUEST_FIRST_OPEN}${input.prompt}${T3_REQUEST_FIRST_SEPARATOR}${instructions.join("\n\n")}${T3_REQUEST_FIRST_CLOSE}`;
+  return `${T3_REQUEST_FIRST_OPEN}${input.prompt}${t3RequestFirstTail(input.state)}`;
 }
 
+const BOTH = [false, true] as const;
+let requestFirstTails: ReadonlyArray<string> | undefined;
+
+/** Every tail `t3AcpPromptWithInstructions` can write, built on first use. */
+const t3RequestFirstTails = (): ReadonlyArray<string> =>
+  (requestFirstTails ??= (["default", "plan"] as const).flatMap((interactionMode) => [
+    t3RequestFirstTail({
+      interactionMode,
+      hasT3Mcp: false,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+    }),
+    ...BOTH.flatMap((hasDeviceTools) =>
+      BOTH.flatMap((hasBrowserTools) =>
+        ([undefined, "deferred-proxy"] as const).map((toolExposure) =>
+          t3RequestFirstTail({
+            interactionMode,
+            hasT3Mcp: true,
+            hasDeviceTools,
+            hasBrowserTools,
+            toolExposure,
+          }),
+        ),
+      ),
+    ),
+  ]));
+
 /**
- * The request inside a request-first envelope, or null. Only an envelope whose instructions open
- * with T3's own mode text counts, so a user's example of the shape is kept as written.
+ * The request inside a request-first envelope, or null. The instructions must be exactly a set
+ * this build writes, so text a user added to them, or their own example of the shape, is kept.
+ * Rewording the instructions therefore leaves envelopes from older builds wrapped on replay.
+ * No scan of the request: each tail is compared against the end of the text.
  */
 export function t3RequestBeforeInstructions(text: string): string | null {
   if (!text.startsWith(T3_REQUEST_FIRST_OPEN)) return null;
   const envelope = text.trimEnd();
   if (!envelope.endsWith(T3_REQUEST_FIRST_CLOSE)) return null;
-  // T3's instructions never hold the separator, so the last one ends the request.
-  const end = envelope.lastIndexOf(T3_REQUEST_FIRST_SEPARATOR);
-  if (end < T3_REQUEST_FIRST_OPEN.length) return null;
-  const instructions = end + T3_REQUEST_FIRST_SEPARATOR.length;
-  return envelope.startsWith(T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS, instructions) ||
-    envelope.startsWith(T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS, instructions)
-    ? envelope.slice(T3_REQUEST_FIRST_OPEN.length, end)
-    : null;
+  const tail = t3RequestFirstTails().find(
+    (candidate) =>
+      envelope.length >= T3_REQUEST_FIRST_OPEN.length + candidate.length &&
+      envelope.endsWith(candidate),
+  );
+  return tail === undefined
+    ? null
+    : envelope.slice(T3_REQUEST_FIRST_OPEN.length, envelope.length - tail.length);
 }
 
 const T3_PROMPT_START = /^<t3_code(?:_orchestration)?_instructions>/;
@@ -233,9 +267,12 @@ export function stripT3PromptInstructions(text: string): string {
     const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
     return match?.[1] ?? match?.[2] ?? text;
   }
+  const request = t3RequestBeforeInstructions(text);
+  if (request !== null) return request;
   // ACP can append changed runtime instructions to a prompt without a separator.
   const end = t3RuntimeSuffixStart(text);
-  const prompt = end === -1 ? text : text.slice(0, end);
+  if (end === -1) return text;
+  const prompt = text.slice(0, end);
   return t3RequestBeforeInstructions(prompt) ?? prompt;
 }
 
