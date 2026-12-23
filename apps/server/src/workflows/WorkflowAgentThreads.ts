@@ -2,12 +2,12 @@
 import {
   CommandId,
   MessageId,
-  type ModelSelection,
   ProjectId,
-  ProviderInstanceId,
-  type RunId,
   ThreadId,
-} from "@t3tools/contracts";
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,

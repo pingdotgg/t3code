@@ -1,13 +1,8 @@
-import {
-  type AgentMcpServer,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  type McpServerConfig,
-  ProjectId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -18,6 +13,8 @@ import {
   buildToolRows,
   saveServerDraftTo,
   toolAddSource,
+  toolFormChoice,
+  toolFormTargets,
   type ToolsEnvironment,
 } from "./toolsMatrix.ts";
 
@@ -123,7 +120,7 @@ describe("tools matrix", () => {
     const [row] = buildToolRows(environments, [], null);
     const source = toolAddSource(row!, [environments[1]!.environmentId])!;
     expect(addsWithoutForm(source)).toBe(false);
-    expect(draftProblem(initialDraft(source), new Set())).toMatchObject({ reason: "value" });
+    expect(draftProblem(initialDraft(source, []), new Set())).toMatchObject({ reason: "value" });
   });
 
   it("names what was saved and what wasn't when some environments fail", async () => {
@@ -133,7 +130,7 @@ describe("tools matrix", () => {
     const outcome = await saveServerDraftTo(
       environments,
       mode,
-      initialDraft(mode),
+      initialDraft(mode, []),
       (id) => ({
         signOut: async () => AsyncResult.success(undefined),
         save: async () =>
@@ -148,5 +145,37 @@ describe("tools matrix", () => {
       title: "Not saved on 1 environment",
       message: "b: disk full\nSaved on: a",
     });
+  });
+
+  it("counts a write that landed before the connection dropped as saved", () => {
+    const id = EnvironmentId.make("a");
+    const server = http("https://docs.example");
+    const draft = {
+      ...initialDraft({ kind: "add" }, []),
+      name: "docs",
+      kind: "http" as const,
+      url: "https://docs.example",
+    };
+    const offline = environment("a", {}, { online: false, settings: null });
+    const choice = {
+      ...toolFormChoice([id]),
+      attempt: {
+        draft,
+        outcome: { saved: [], failed: [{ environment: offline, reason: () => "dropped" }] },
+      },
+    };
+    const targets = (now: ToolsEnvironment, typed = draft) =>
+      toolFormTargets({ kind: "add" }, [now], [id], typed, choice);
+
+    const dropped = targets(offline);
+    expect(dropped.waiting.map(({ picked }) => picked)).toEqual([true]);
+    expect(dropped.complete).toBe(false);
+
+    const back = environment("a", { mcpServers: { docs: server } });
+    expect(targets(back)).toMatchObject({ complete: true, landed: true, failure: null });
+    // Another server by that name, or a draft changed since, isn't what was sent.
+    const other = environment("a", { mcpServers: { docs: http("https://other.example") } });
+    expect(targets(other).complete).toBe(false);
+    expect(targets(back, { ...draft, url: "https://new.example" }).complete).toBe(false);
   });
 });

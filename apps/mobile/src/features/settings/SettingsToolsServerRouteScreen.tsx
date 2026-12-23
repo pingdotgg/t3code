@@ -7,6 +7,7 @@ import {
 import {
   addCopiedServer,
   addsWithoutForm,
+  gatewayOffNote,
   isToolWriteAction,
   refreshToolsEnvironment,
   toolActionLabel,
@@ -28,7 +29,7 @@ import {
   type ToolsEnvironment,
   writeToolAction,
 } from "@t3tools/client-runtime/tools-matrix";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -51,7 +52,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
-import { GatewayOffSection, useAddedServerSignIn } from "./SettingsToolsRouteScreen";
+import { useAddedServerSignIn } from "./SettingsToolsRouteScreen";
 import { runToolWrite, toolCommands, useTools } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
 
@@ -241,6 +242,12 @@ function ServerSections(props: {
   const lockLines = locks.every(({ text }) => text === locks[0]?.text)
     ? locks.slice(0, 1).map(({ text }) => text)
     : locks.map(({ label, text }) => `${label}: ${text}`);
+  const gatewayOff = gatewayOffNote(
+    row.cells.flatMap((cell) =>
+      cell.gateway?.unavailable === "labs-off" ? [cell.environment] : [],
+    ),
+  );
+  const environmentsFooter = [...lockLines, ...(gatewayOff === null ? [] : [m(gatewayOff)])];
 
   return (
     <>
@@ -295,7 +302,7 @@ function ServerSections(props: {
       <SettingsSection
         separated
         {...(single ? {} : { title: gt`Environments` })}
-        {...(lockLines.length > 0 ? { footer: lockLines.join("\n") } : {})}
+        {...(environmentsFooter.length > 0 ? { footer: environmentsFooter.join("\n") } : {})}
       >
         {shownEnvironments.flatMap((environment) => {
           const cells = row.cells.filter(
@@ -346,15 +353,6 @@ function ServerSections(props: {
           />
         )}
       </SettingsSection>
-      <GatewayOffSection
-        environments={
-          row.cells.some((cell) => cell.gateway?.unavailable === "labs-off")
-            ? row.cells
-                .filter((cell) => cell.gateway?.unavailable === "labs-off")
-                .map((cell) => cell.environment)
-            : []
-        }
-      />
       {row.overrides.length > 0 ? (
         <SettingsSection separated title={gt`Projects`}>
           {row.overrides.map((override) => (
@@ -448,7 +446,7 @@ function CellRow(props: {
   const m = useMessages();
   const { cell, title, leading, busy, onAction } = props;
   const { state } = cell;
-  const { primary, menu, startup } = toolCellActions(props.row, cell, props.projectSelected);
+  const { primary, menu } = toolCellActions(props.row, cell, props.projectSelected);
   const label = (action: ToolAction) => m(toolActionLabel(action, cell, props.named));
   const stateText = m(matrixStateLabel(state));
   const detail = toolCellNote(cell);
@@ -465,7 +463,6 @@ function CellRow(props: {
     id: action,
     title: label(action),
     attributes: { destructive: action === "remove", disabled: busy },
-    ...(action === "startup" ? { state: startup ? ("on" as const) : ("off" as const) } : {}),
   }));
   const onPressAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
     const action = menu.find((entry) => entry === nativeEvent.event);

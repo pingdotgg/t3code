@@ -18,6 +18,8 @@ export function ListChoiceRow(props: {
   readonly multiple?: boolean;
   readonly separated?: boolean;
   readonly disabled?: boolean;
+  /** Drawn as disabled while it can still be pressed. */
+  readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
@@ -39,7 +41,7 @@ export function ListChoiceRow(props: {
         leading={props.leading}
         description={props.description}
         meta={props.meta}
-        disabled={props.disabled}
+        disabled={props.disabled || props.dimmed}
         accessory={
           <View
             accessibilityElementsHidden

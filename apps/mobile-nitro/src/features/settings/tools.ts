@@ -13,7 +13,7 @@ import {
   toolsEnvironmentsInScope,
   type ToolsProjectGroup,
 } from "@t3tools/client-runtime/tools-matrix";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -40,6 +40,15 @@ export function useAllToolsEnvironments() {
     toolsEnvironmentsAtom(JSON.stringify(matrixEnvironmentIds(presentations, null))),
   );
 }
+
+export const readToolsEnvironments = () =>
+  appAtomRegistry.get(
+    toolsEnvironmentsAtom(
+      JSON.stringify(
+        matrixEnvironmentIds(appAtomRegistry.get(environmentPresentations.presentationsAtom), null),
+      ),
+    ),
+  );
 
 /** The environments and projects the Settings filter counts, and their servers as one list. */
 export function useTools() {

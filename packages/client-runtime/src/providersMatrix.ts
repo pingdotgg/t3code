@@ -1,17 +1,21 @@
 import {
   AuthProvidersManageScope,
   type AuthSessionState,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import {
   defaultInstanceIdForDriver,
-  type EnvironmentId,
-  isManagedDriverAllowed,
-  isProviderAvailable,
-  type ProjectId,
   type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import {
+  isProviderAvailable,
   resolveEnvironmentMachineKind,
   type ServerProvider,
-  sessionGrantsScope,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import type {

@@ -1,6 +1,5 @@
 import {
   draftProblem,
-  initialDraft,
   isBlankVariable,
   type McpServerDraft,
   type McpServerFormMode,
@@ -9,17 +8,19 @@ import {
 import {
   saveServerDraftTo,
   type ToolFormChoice,
+  toolFormChoice,
+  toolFormDraft,
   toolFormTargets,
   toolNames,
   type ToolsEnvironment,
 } from "@t3tools/client-runtime/tools-matrix";
 import { configOf } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { toolCommands } from "./tools.ts";
+import { readToolsEnvironments, toolCommands } from "./tools.ts";
 
 interface McpServerEditorTarget {
   readonly mode: McpServerFormMode;
@@ -29,11 +30,12 @@ interface McpServerEditorTarget {
   readonly onAdded: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => void;
 }
 
-interface McpServerEditor extends McpServerEditorTarget, ToolFormChoice {
+interface McpServerEditor extends McpServerEditorTarget {
   /** Tells a save that finishes late from the form opened after it. */
   readonly id: number;
   readonly draft: McpServerDraft;
   readonly attempted: boolean;
+  readonly choice: ToolFormChoice;
 }
 
 /** The open form's draft, which the form and the variable page pushed over it both edit. */
@@ -42,7 +44,6 @@ export const mcpServerEditorAtom = Atom.make<McpServerEditor | null>(null).pipe(
   Atom.withLabel("nitro:mcp-server-editor"),
 );
 
-const NO_ENVIRONMENTS: ReadonlySet<EnvironmentId> = new Set();
 let editors = 0;
 
 /** Starts a draft; the caller then opens the McpServer route. */
@@ -50,11 +51,9 @@ export function startMcpServerEditor(target: McpServerEditorTarget): void {
   appAtomRegistry.set(mcpServerEditorAtom, {
     ...target,
     id: ++editors,
-    draft: initialDraft(target.mode),
+    draft: toolFormDraft(target.mode, readToolsEnvironments(), target.environmentIds),
     attempted: false,
-    picked: new Set(target.environmentIds),
-    saved: NO_ENVIRONMENTS,
-    saving: NO_ENVIRONMENTS,
+    choice: toolFormChoice(target.environmentIds),
   });
 }
 
@@ -65,7 +64,7 @@ const read = (id: number) => {
 
 export function patchMcpServerEditor(
   id: number,
-  patch: Partial<Pick<McpServerEditor, "attempted" | keyof ToolFormChoice>>,
+  patch: Partial<Pick<McpServerEditor, "attempted" | "choice">>,
 ): void {
   const editor = read(id);
   if (editor !== null) appAtomRegistry.set(mcpServerEditorAtom, { ...editor, ...patch });
@@ -102,7 +101,13 @@ export function editorTargets(
   editor: McpServerEditor,
   environments: ReadonlyArray<ToolsEnvironment>,
 ) {
-  const targets = toolFormTargets(editor.mode, environments, editor.environmentIds, editor);
+  const targets = toolFormTargets(
+    editor.mode,
+    environments,
+    editor.environmentIds,
+    editor.draft,
+    editor.choice,
+  );
   return {
     ...targets,
     problem: draftProblem(editor.draft, takenServerNames(editor.mode, toolNames(targets.chosen))),
