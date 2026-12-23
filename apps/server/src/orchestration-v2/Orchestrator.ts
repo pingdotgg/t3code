@@ -5021,6 +5021,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
+    if (group?.icon !== undefined && group.iconProject !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A thread group cannot set both an icon and a project icon.",
+      });
+    }
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5539,6 +5546,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           commandType: command.type,
           cause: "The thread group changed. Review its membership and try again.",
+        });
+      }
+      if (command.group?.icon !== undefined && command.group.iconProject !== undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "A thread group cannot set both an icon and a project icon.",
         });
       }
       if (

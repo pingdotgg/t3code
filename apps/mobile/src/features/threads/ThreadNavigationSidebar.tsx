@@ -387,6 +387,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
+    projectByKey,
     projectTitleByKey: searchProjectTitleByKey,
     ...(searchEnvironmentLabelById === undefined
       ? {}
@@ -705,6 +706,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return (
           <ThreadListGroupHeader
             heading={item.heading}
+            iconProjectFallbacks={
+              item.heading.iconProject
+                ? projectIconFallbacksByKey.get(
+                    scopedProjectKey(
+                      item.heading.iconProject.environmentId,
+                      item.heading.iconProject.id,
+                    ),
+                  )
+                : undefined
+            }
             sharedWakeLabelText={item.sharedWakeLabelText}
             {...threadGroupHeadingPermissions({
               heading: item.heading,

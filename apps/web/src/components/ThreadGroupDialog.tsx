@@ -4,12 +4,23 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  resolveThreadGroupProject,
   searchableThreadGroups,
+  threadGroupActiveProjectKeys,
+  threadGroupActiveProjects,
+  threadGroupIcons,
   threadGroupName,
   threadGroupSearch,
 } from "@t3tools/client-runtime/state/thread-groups";
+import { threadGroupSupportsProjectIcons } from "@t3tools/client-runtime/thread-group-editor";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
-import type { ThreadGroup } from "@t3tools/contracts";
+import {
+  sameThreadGroup,
+  threadGroupIconOf,
+  withThreadGroupIcon,
+  type ThreadGroup,
+  type ThreadGroupIcon as ThreadGroupIconSpec,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
@@ -17,7 +28,12 @@ import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
+import {
+  readEnvironmentThreadGroupProjectIconsSupported,
+  readEnvironmentThreadGroupsEnabled,
+  readThreadShells,
+} from "../state/entities";
+import { environmentServerConfigsAtom } from "../state/server";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
@@ -34,6 +50,7 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
+import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadGroupIcon } from "./ProjectFavicon";
 
 // The full Lucide set loads only when a group is edited.
@@ -120,6 +137,10 @@ const searchableGroupsAtom = Atom.make((get) =>
 );
 const EMPTY_SEARCHABLE_GROUPS_ATOM = Atom.make<Atom.Type<typeof searchableGroupsAtom>>([]);
 const ZERO_MEMBER_COUNT_ATOM = Atom.make(0);
+const EMPTY_THREADS_ATOM = Atom.make<ReadonlyArray<Thread>>([]);
+const EMPTY_SERVER_CONFIGS_ATOM = Atom.make<Atom.Type<typeof environmentServerConfigsAtom>>(
+  new Map(),
+);
 
 const visibleThreadsAtom = Atom.make((get) =>
   filterVisibleThreadListThreads(get(environmentThreadShells.threadShellsAtom), {
@@ -143,16 +164,41 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       ? visibleGroupMemberCountAtom(request.group.id)
       : ZERO_MEMBER_COUNT_ATOM,
   );
+  const allThreads = useAtomValue(
+    request.kind === "dissolve" ? EMPTY_THREADS_ATOM : environmentThreadShells.threadShellsAtom,
+  );
+  const serverConfigs = useAtomValue(
+    request.kind === "rename" ? environmentServerConfigsAtom : EMPTY_SERVER_CONFIGS_ATOM,
+  );
+  const { projectByKey, projectIconFallbacksByKey } = useProjectLookups();
+  const { environmentLabelById } = useEnvironmentLookups();
   const [name, setName] = useState(request.kind === "rename" ? request.group.name : "");
   // The heading may miss the icon when a filter hides the member that holds it.
-  const [icon, setIcon] = useState<ThreadGroup["icon"] | null>(() =>
+  const [icon, setIcon] = useState<ThreadGroupIconSpec | null | undefined>(() =>
     request.kind === "rename"
-      ? (request.group.icon ??
-        readThreadShells().find(
-          (thread) => thread.group?.id === request.group.id && thread.group.icon,
-        )?.group?.icon)
+      ? (threadGroupIconOf(request.group) ??
+        threadGroupIcons(readThreadShells()).get(request.group.id))
       : undefined,
   );
+  const canUseProjectIcons =
+    request.kind === "rename" &&
+    threadGroupSupportsProjectIcons(
+      request.group.id,
+      allThreads,
+      (environmentId) =>
+        serverConfigs.get(environmentId)?.environment.capabilities.threadGroupProjectIcons === true,
+    );
+  const activeProjects =
+    request.kind === "rename" && canUseProjectIcons
+      ? threadGroupActiveProjects({
+          groupId: request.group.id,
+          threads: allThreads,
+          projects: projectByKey,
+          environmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
+        })
+      : [];
+  const activeProjectKeysByGroup =
+    request.kind === "add" ? threadGroupActiveProjectKeys(allThreads) : null;
   const [busy, setBusy] = useState(false);
   // A new group is in the list before the reply, but the dialog that makes it must not offer it.
   const [groups, setOfferedGroups] = useState(listedGroups);
@@ -179,7 +225,20 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       request.kind === "add"
         ? pendingThreads
         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
-    const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
+    const changes = targets.flatMap((thread) => {
+      if (
+        request.kind === "rename" &&
+        target?.iconProject !== undefined &&
+        !readEnvironmentThreadGroupProjectIconsSupported(thread.environmentId)
+      ) {
+        // Older servers strip `iconProject` and would clear any manual icon; keep their icon.
+        const live = thread.group!;
+        const group = { ...live, name: target.name };
+        return sameThreadGroup(live, group) ? [] : [{ thread, group }];
+      }
+      return [{ thread, group: target }];
+    });
+    const failed = await setGroups(changes);
     if (failed.length === 0) {
       close();
       return;
@@ -196,7 +255,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     if (groupName === null || icon === null) return;
     void apply(
       request.kind === "rename"
-        ? { id: request.group.id, name: groupName, ...(icon ? { icon } : {}) }
+        ? withThreadGroupIcon({ id: request.group.id, name: groupName }, icon)
         : (namedGroup ?? { id: randomUUID(), name: groupName }),
     );
   };
@@ -241,6 +300,8 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                   fallbackName={request.group.name}
                   icon={icon}
                   onIconChange={setIcon}
+                  activeProjects={activeProjects}
+                  projectIconFallbacksByKey={projectIconFallbacksByKey}
                   count={memberCount}
                 />
               </Suspense>
@@ -261,23 +322,36 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                     (g) =>
                       request.threads.some((t) => t.group?.id !== g.group.id) && matchesSearch(g),
                   )
-                  .map(({ group: g }) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void apply(g)}
-                      className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
-                    >
-                      <ThreadGroupIcon
-                        icon={g.icon}
-                        className="size-4 shrink-0 text-muted-foreground"
-                      />
-                      <span className="truncate" dir={textDirection(g.name)}>
-                        {g.name}
-                      </span>
-                    </button>
-                  ))}
+                  .map(({ group: g }) => {
+                    const gIcon = threadGroupIconOf(g);
+                    const gProject = resolveThreadGroupProject({
+                      icon: gIcon,
+                      activeProjectKeys: activeProjectKeysByGroup?.get(g.id),
+                      projects: projectByKey,
+                    });
+                    const gFallbacks = gProject
+                      ? projectIconFallbacksByKey.get(`${gProject.environmentId}:${gProject.id}`)
+                      : undefined;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void apply(g)}
+                        className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
+                      >
+                        <ThreadGroupIcon
+                          icon={gIcon}
+                          project={gProject}
+                          fallbackProjects={gFallbacks}
+                          className="size-4 shrink-0 text-muted-foreground"
+                        />
+                        <span className="truncate" dir={textDirection(g.name)}>
+                          {g.name}
+                        </span>
+                      </button>
+                    );
+                  })}
               </div>
             ) : null}
           </DialogPanel>

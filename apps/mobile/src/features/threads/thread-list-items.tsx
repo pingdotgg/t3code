@@ -782,6 +782,7 @@ export type ThreadGroupHeadingActions = Pick<
  */
 export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: {
   readonly heading: ThreadListGroupHeading;
+  readonly iconProjectFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
   readonly sharedWakeLabelText: string | undefined;
   /** Every machine under the heading lets this connection change its threads. */
   readonly canEdit: boolean;
@@ -929,9 +930,9 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
         ...(sidebarPane ? { paddingLeft: THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
       }}
     >
-      {heading.group.icon && heading.group.icon.kind !== "emoji" ? (
+      {heading.iconColor ? (
         <ThreadGroupTint
-          color={heading.group.icon.color}
+          color={heading.iconColor}
           heading
           end={heading.collapsed && !heading.active}
         />
@@ -964,7 +965,19 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
               style={{ transform: [{ rotate: heading.collapsed ? "-90deg" : "0deg" }] }}
             />
           </View>
-          {heading.group.icon ? <ThreadGroupIcon icon={heading.group.icon} size={18} /> : null}
+          {heading.group.icon ? (
+            <ThreadGroupIcon icon={heading.group.icon} size={18} />
+          ) : heading.iconProject ? (
+            <ProjectFavicon
+              environmentId={heading.iconProject.environmentId}
+              projectTitle={heading.iconProject.title}
+              workspaceRoot={heading.iconProject.workspaceRoot}
+              faviconPath={heading.iconProject.faviconPath}
+              projectIcon={heading.iconProject.projectIcon}
+              fallbackProjects={props.iconProjectFallbacks}
+              size={18}
+            />
+          ) : null}
           <Text
             className={cn(
               "min-w-0 flex-1 text-sm font-t3-medium",

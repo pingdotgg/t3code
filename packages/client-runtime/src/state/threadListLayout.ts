@@ -5,15 +5,24 @@ import {
   type ThreadGroupRow,
   adjacentGroupMembers,
   threadGroupIcons,
+  threadGroupActiveProjectKeys,
+  resolveThreadGroupIconPresentation,
   threadGroupCollapsed,
   threadGroups,
   threadGroupPullRequestCount,
   pinnedThreadsByGroup,
   threadGroupPinTargets,
 } from "./threadGroups.ts";
-import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectIconColor,
+  ProjectId,
+  ScopedProjectRef,
+  ThreadGroup,
+} from "@t3tools/contracts";
 import {
   sameThreadGroup,
+  withThreadGroupIcon,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts";
@@ -23,7 +32,11 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
-import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadProviderStack,
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
@@ -575,6 +588,10 @@ export interface ThreadListGroupHeading {
   /** `group:<section>:<group id>`; a group with threads in two sections has a heading in each. */
   readonly key: string;
   readonly group: ThreadGroup;
+  /** Resolved live project when the group follows an active project's icon; null otherwise. */
+  readonly iconProject: EnvironmentProject | null;
+  /** Resolved tint color for the group's icon (manual or active project's explicit icon color). */
+  readonly iconColor: ProjectIconColor | undefined;
   readonly section: ThreadListSection;
   readonly count: number;
   /** The shelf lists only some of the group's loaded threads, so the count reads "3+". */
@@ -698,6 +715,8 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
   return (
     a.key === b.key &&
     sameThreadGroup(a.group, b.group) &&
+    a.iconProject === b.iconProject &&
+    a.iconColor === b.iconColor &&
     a.count === b.count &&
     a.partial === b.partial &&
     a.collapsed === b.collapsed &&
@@ -717,6 +736,8 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
  */
 function layoutThreadGroupSection(input: {
   readonly groupIcons: ReturnType<typeof threadGroupIcons>;
+  readonly activeProjectKeysByGroup: ReturnType<typeof threadGroupActiveProjectKeys>;
+  readonly projectByKey?: ReadonlyMap<string, EnvironmentProject> | undefined;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
   readonly section: ThreadListSection;
@@ -733,7 +754,13 @@ function layoutThreadGroupSection(input: {
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedGroups =
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
-  const outlines = threadGroupRows(threads, input.groupIcons);
+  const outlines = threadGroupRows(
+    threads,
+    input.groupIcons,
+    threads,
+    input.projectByKey,
+    input.activeProjectKeysByGroup,
+  );
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
   for (const thread of threads) {
@@ -756,11 +783,18 @@ function layoutThreadGroupSection(input: {
       if (last) ends.add(last);
       if (selected) activeIds.add(group.id);
       const icon = input.groupIcons.get(group.id);
+      const { project: iconProject, color: iconColor } = resolveThreadGroupIconPresentation({
+        icon,
+        activeProjectKeys: input.activeProjectKeysByGroup.get(group.id),
+        projects: input.projectByKey,
+      });
       headings.push({
         index: input.startIndex + shown.length,
         heading: {
           key: `group:${section}:${group.id}`,
-          group: icon ? { ...group, icon } : group,
+          group: withThreadGroupIcon(group, icon),
+          iconProject,
+          iconColor,
           section,
           count: members.length,
           partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
@@ -1264,6 +1298,8 @@ export function buildThreadListItems(input: {
   readonly delegatedUnderParent?: ReadonlySet<string>;
   readonly searchQuery: string;
   readonly messageMatches?: ThreadListMessageMatches;
+  /** Projects by `environmentId:projectId`, to resolve group project icons and tints. */
+  readonly projectByKey?: ReadonlyMap<string, EnvironmentProject>;
   /** Titles a search also matches, by `environmentId:projectId`; leave scratch projects out. */
   readonly projectTitleByKey?: ReadonlyMap<string, string>;
   readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string>;
@@ -1402,6 +1438,7 @@ export function buildThreadListItems(input: {
   const items: ThreadListItem[] = [];
   const groupHeadings: ThreadListGroupHeadingPlacement[] = [];
   const groupIcons = threadGroupIcons(input.threads);
+  const activeProjectKeysByGroup = threadGroupActiveProjectKeys(input.threads);
   const push = (
     section: ThreadListSection,
     listed: ReadonlyArray<EnvironmentThreadShell>,
@@ -1415,6 +1452,8 @@ export function buildThreadListItems(input: {
         : layoutThreadGroupSection({
             threads: listed,
             groupIcons,
+            activeProjectKeysByGroup,
+            projectByKey: input.projectByKey,
             loaded,
             section,
             startIndex: items.length,

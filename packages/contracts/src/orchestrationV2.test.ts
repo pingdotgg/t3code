@@ -7,6 +7,8 @@ import {
   MessageId,
   NodeId,
   PlanId,
+  ProjectIconOverride,
+  ProjectId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
@@ -28,7 +30,11 @@ import {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  sameThreadGroup,
+  ThreadGroup,
+  threadGroupIconOf,
   withMessageSenderNote,
+  withThreadGroupIcon,
 } from "./orchestrationV2.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
@@ -793,5 +799,66 @@ describe("checkpoint scope and turn diff repository paths", () => {
     expect(() => decodeScopeJson({ ...scope, cwd: " ", repositoryPath: "/tmp/repo" })).toThrow();
     expect(() => decodeScopeJson({ ...scope, cwd: "/tmp/repo", repositoryPath: "\t" })).toThrow();
     expect(() => decodeRepoDiff({ ...repoDiff, repositoryPath: " " })).toThrow();
+  });
+});
+
+describe("ThreadGroup project icon compatibility", () => {
+  const LegacyThreadGroup = Schema.Struct({
+    id: TrimmedNonEmptyString,
+    name: TrimmedNonEmptyString,
+    icon: Schema.optional(ProjectIconOverride),
+  });
+  const decodeLegacy = Schema.decodeUnknownSync(LegacyThreadGroup);
+  const encodeGroup = Schema.encodeSync(Schema.toCodecJson(ThreadGroup));
+  const decodeGroup = Schema.decodeUnknownSync(ThreadGroup);
+
+  it("decodes on older clients that only know manual icons", () => {
+    const group = withThreadGroupIcon(
+      { id: "group-1", name: "Payments" },
+      {
+        kind: "project",
+        environmentId: EnvironmentId.make("env-1"),
+        projectId: ProjectId.make("proj-1"),
+      },
+    );
+    const wire = encodeGroup(group);
+    expect(decodeGroup(wire)).toEqual(group);
+    expect(decodeLegacy(wire)).toEqual({ id: "group-1", name: "Payments" });
+  });
+
+  it("compares iconProject in sameThreadGroup and converts via threadGroupIconOf", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const proj1 = ProjectId.make("proj-1");
+    const proj2 = ProjectId.make("proj-2");
+    const base = { id: "g1", name: "Work" };
+    const p1 = withThreadGroupIcon(base, {
+      kind: "project",
+      environmentId: envA,
+      projectId: proj1,
+    });
+    const p2 = withThreadGroupIcon(base, {
+      kind: "project",
+      environmentId: envA,
+      projectId: proj2,
+    });
+    const p3 = withThreadGroupIcon(base, {
+      kind: "project",
+      environmentId: envB,
+      projectId: proj1,
+    });
+    const manual = withThreadGroupIcon(base, { kind: "lucide", name: "rocket", color: "blue" });
+
+    expect(sameThreadGroup(p1, { ...p1 })).toBe(true);
+    expect(sameThreadGroup(p1, p2)).toBe(false);
+    expect(sameThreadGroup(p1, p3)).toBe(false);
+    expect(sameThreadGroup(p1, manual)).toBe(false);
+    expect(sameThreadGroup(p1, base)).toBe(false);
+    expect(threadGroupIconOf(p1)).toEqual({
+      kind: "project",
+      environmentId: envA,
+      projectId: proj1,
+    });
+    expect(threadGroupIconOf(manual)).toEqual(manual.icon);
   });
 });

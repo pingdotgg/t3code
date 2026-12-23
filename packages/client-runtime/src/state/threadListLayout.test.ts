@@ -1,10 +1,21 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
+import {
+  editedThreadGroup,
+  groupDraft,
+  threadGroupEdits,
+  threadGroupSupportsProjectIcons,
+} from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
-import { threadGroupEditTargets } from "./threadGroups.ts";
+import type { EnvironmentProject } from "./models.ts";
+import {
+  resolveThreadGroupIconColor,
+  resolveThreadGroupProject,
+  threadGroupActiveProjects,
+  threadGroupEditTargets,
+} from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
@@ -230,6 +241,190 @@ describe("buildThreadListItems", () => {
       "group:snoozed:group-b:true:true",
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
+  });
+
+  it("resolves active project icons, tint colors, edits, and fallbacks for thread groups", () => {
+    const env1 = EnvironmentId.make("env-1");
+    const env2 = EnvironmentId.make("env-2");
+    const projA = ProjectId.make("proj-a");
+    const projB = ProjectId.make("proj-b");
+    const makeProject = (
+      environmentId: EnvironmentId,
+      id: ProjectId,
+      title: string,
+      projectIcon: EnvironmentProject["projectIcon"] = null,
+    ): EnvironmentProject => ({
+      environmentId,
+      id,
+      title,
+      workspaceRoot: `/${title.toLowerCase()}`,
+      repositoryIdentity: null,
+      faviconPath: null,
+      projectIcon,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    const projectA = makeProject(env1, projA, "Backend", {
+      kind: "lucide",
+      name: "server",
+      color: "emerald",
+    });
+    const projectAFavicon = makeProject(env1, projA, "Backend", null);
+    const projectB = makeProject(env2, projB, "Frontend", { kind: "emoji", emoji: "🎨" });
+    const projectByKey = new Map<string, EnvironmentProject>([
+      [`${env1}:${projA}`, projectA],
+      [`${env2}:${projB}`, projectB],
+    ]);
+    const groupWithProjA = {
+      id: "group-proj",
+      name: "Release",
+      iconProject: { environmentId: env1, projectId: projA },
+    };
+    const threads = [
+      {
+        ...active!,
+        id: ThreadId.make("t1"),
+        environmentId: env1,
+        projectId: projA,
+        group: groupWithProjA,
+      },
+      {
+        ...working!,
+        id: ThreadId.make("t2"),
+        environmentId: env1,
+        projectId: projA,
+        group: groupWithProjA,
+      },
+      {
+        ...pinned!,
+        id: ThreadId.make("t3"),
+        environmentId: env2,
+        projectId: projB,
+        pinnedAt: null,
+        group: groupWithProjA,
+      },
+      {
+        ...settledOther!,
+        id: ThreadId.make("t-arch"),
+        environmentId: env1,
+        projectId: ProjectId.make("proj-archived"),
+        archivedAt: NOW,
+        group: groupWithProjA,
+      },
+    ];
+
+    // Active projects deduplicate, ignore archived threads, and show machine labels across environments.
+    const activeProjects = threadGroupActiveProjects({
+      groupId: groupWithProjA.id,
+      threads,
+      projects: projectByKey,
+      environmentLabel: (id) => (id === env1 ? "Mac" : "Forge"),
+    });
+    expect(activeProjects.map((entry) => [entry.project.title, entry.environmentLabel])).toEqual([
+      ["Backend", "Mac"],
+      ["Frontend", "Forge"],
+    ]);
+
+    // Heading resolves live project and inherits its explicit lucide/monogram tint color.
+    const layout = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectByKey,
+    });
+    const heading = layout.groupHeadings![0]!.heading;
+    expect(heading.iconProject).toBe(projectA);
+    expect(heading.iconColor).toBe("emerald");
+    expect(layout.items[0]?.outline?.color).toBe("emerald");
+
+    // When the project switches to a favicon (no projectIcon color), heading updates and tint clears.
+    const updatedProjects = new Map(projectByKey);
+    updatedProjects.set(`${env1}:${projA}`, projectAFavicon);
+    const updatedLayout = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectByKey: updatedProjects,
+    });
+    const updatedHeading = updatedLayout.groupHeadings![0]!.heading;
+    expect(updatedHeading.iconProject).toBe(projectAFavicon);
+    expect(updatedHeading.iconColor).toBeUndefined();
+    expect(threadGroupHeadingsEqual(heading, updatedHeading)).toBe(false);
+
+    // When all unarchived threads of the referenced project leave the group, it falls back cleanly.
+    const withoutProjA = threads.filter((thread) => thread.projectId !== projA);
+    const fallbackLayout = buildThreadListItems({
+      threads: withoutProjA,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectByKey,
+    });
+    expect(fallbackLayout.groupHeadings![0]!.heading.iconProject).toBeNull();
+    expect(fallbackLayout.groupHeadings![0]!.heading.iconColor).toBeUndefined();
+    expect(fallbackLayout.items[0]?.outline?.color).toBeUndefined();
+
+    // Unavailable environment project falls back cleanly as well.
+    expect(
+      resolveThreadGroupProject({
+        icon: { kind: "project", environmentId: EnvironmentId.make("offline"), projectId: projA },
+        projects: projectByKey,
+      }),
+    ).toBeNull();
+    expect(
+      resolveThreadGroupIconColor({
+        icon: { kind: "project", environmentId: env2, projectId: projB },
+        projects: projectByKey,
+      }),
+    ).toBeUndefined();
+
+    // Editor draft round-trips project icon, keeps it on rename, switches to manual, and clears.
+    const draft = groupDraft(groupWithProjA, threads);
+    expect(draft.mode).toBe("project");
+    expect(draft.iconProject).toEqual({ environmentId: env1, projectId: projA });
+    expect(editedThreadGroup({ ...draft, name: "Renamed" })).toEqual({
+      ...groupWithProjA,
+      name: "Renamed",
+    });
+    expect(threadGroupEdits({ ...draft, name: "Renamed" }, [threads[0]!])[0]?.group).toEqual({
+      ...groupWithProjA,
+      name: "Renamed",
+    });
+    expect(
+      editedThreadGroup({ ...draft, mode: "lucide", iconName: "rocket", color: "violet" }),
+    ).toEqual({
+      id: groupWithProjA.id,
+      name: groupWithProjA.name,
+      icon: { kind: "lucide", name: "rocket", color: "violet" },
+    });
+    expect(
+      editedThreadGroup({ ...draft, mode: "lucide", iconName: undefined, iconProject: undefined }),
+    ).toEqual({ id: groupWithProjA.id, name: groupWithProjA.name });
+
+    // Older servers without threadGroupProjectIcons keep their own icon when saving a project icon.
+    expect(threadGroupSupportsProjectIcons(groupWithProjA.id, threads, (id) => id === env1)).toBe(
+      true,
+    );
+    expect(threadGroupSupportsProjectIcons(groupWithProjA.id, threads, () => false)).toBe(false);
+    const oldManual = { kind: "lucide" as const, name: "star", color: "amber" as const };
+    const mixedMembers = [
+      { ...threads[0]!, group: { id: groupWithProjA.id, name: "Release", icon: oldManual } },
+      { ...threads[2]!, group: { id: groupWithProjA.id, name: "Release", icon: oldManual } },
+    ];
+    const projectPickDraft = {
+      ...groupDraft(mixedMembers[0]!.group, mixedMembers),
+      mode: "project" as const,
+      iconProject: { environmentId: env1, projectId: projA },
+    };
+    expect(
+      threadGroupEdits(projectPickDraft, mixedMembers, {
+        supportsProjectIcons: (id) => id === env1,
+      }).map(({ thread, group }) => [thread.id, group]),
+    ).toEqual([[threads[0]!.id, groupWithProjA]]);
   });
 
   it("sorts pinned and active threads once per shell update for move order and layout", () => {

@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadGroup } from "@t3tools/contracts";
+import { threadGroupIconOf, type EnvironmentId, type ThreadGroup } from "@t3tools/contracts";
 
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
 
@@ -14,5 +14,10 @@ export function draftSendGroup(
   const copies = readThreadShells().flatMap((thread) =>
     thread.group?.id === group.id ? [thread.group] : [],
   );
-  return copies.find((copy) => copy.icon) ?? copies[0] ?? group;
+  return (
+    copies.find((copy) => copy.iconProject !== undefined) ??
+    copies.find((copy) => threadGroupIconOf(copy) !== undefined) ??
+    copies[0] ??
+    group
+  );
 }

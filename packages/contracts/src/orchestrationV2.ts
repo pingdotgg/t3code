@@ -91,6 +91,7 @@ import {
   RuntimeMode,
 } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { ScopedProjectRef } from "./environment.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import { PROJECT_TRACKED_FOLDERS_MAX, ProjectIconOverride } from "./project.ts";
 import {
@@ -591,12 +592,49 @@ export function missingWorkspacePath(message: string | null | undefined): string
 }
 
 // A group is joined across environments by id. A name alone can collide on unrelated machines.
+// `icon` and `iconProject` are mutually exclusive: keeping `iconProject` as a sibling field
+// lets older clients and servers strip it and decode the group instead of failing on `icon`.
 export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
   icon: Schema.optional(ProjectIconOverride),
+  iconProject: Schema.optional(ScopedProjectRef),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
+
+export type ThreadGroupIcon =
+  | ProjectIconOverride
+  | {
+      readonly kind: "project";
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+    };
+
+export const threadGroupIconOf = (
+  group: Pick<ThreadGroup, "icon" | "iconProject"> | null | undefined,
+): ThreadGroupIcon | undefined =>
+  group?.iconProject !== undefined
+    ? {
+        kind: "project",
+        environmentId: group.iconProject.environmentId,
+        projectId: group.iconProject.projectId,
+      }
+    : group?.icon;
+
+export const withThreadGroupIcon = (
+  group: Pick<ThreadGroup, "id" | "name">,
+  icon: ThreadGroupIcon | undefined,
+): ThreadGroup => {
+  if (icon === undefined) return { id: group.id, name: group.name };
+  if (icon.kind === "project") {
+    return {
+      id: group.id,
+      name: group.name,
+      iconProject: { environmentId: icon.environmentId, projectId: icon.projectId },
+    };
+  }
+  return { id: group.id, name: group.name, icon };
+};
 
 const iconKey = (icon: ProjectIconOverride | undefined) =>
   icon === undefined
@@ -605,10 +643,17 @@ const iconKey = (icon: ProjectIconOverride | undefined) =>
       ? `emoji:${icon.emoji}`
       : `${icon.kind}:${icon.kind === "lucide" ? icon.name : icon.text}:${icon.color}`;
 
+const iconProjectKey = (ref: ScopedProjectRef | undefined) =>
+  ref === undefined ? "" : `${ref.environmentId}\u0000${ref.projectId}`;
+
 export const sameThreadGroup = (
   a: ThreadGroup | null | undefined,
   b: ThreadGroup | null | undefined,
-) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
+) =>
+  a?.id === b?.id &&
+  a?.name === b?.name &&
+  iconKey(a?.icon) === iconKey(b?.icon) &&
+  iconProjectKey(a?.iconProject) === iconProjectKey(b?.iconProject);
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,

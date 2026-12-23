@@ -18,6 +18,7 @@ import { getMessages, type M, msg, part, plural } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
@@ -138,7 +139,11 @@ export function threadGroupDraft(group: ThreadGroup) {
 }
 
 export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>, m: M) {
-  const changes = threadGroupEdits(draft, liveThreads());
+  const configs = appAtomRegistry.get(environmentServerConfigsAtom);
+  const changes = threadGroupEdits(draft, liveThreads(), {
+    supportsProjectIcons: (environmentId) =>
+      configs.get(environmentId)?.environment.capabilities.threadGroupProjectIcons === true,
+  });
   const targets = changes.map(({ thread }) => thread);
   if (targets.length === 0 || !canChange(targets, m)) return;
   void setThreadGroups(changes);

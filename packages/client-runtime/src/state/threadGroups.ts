@@ -1,5 +1,12 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
-import type { ProjectIconColor, ThreadGroup } from "@t3tools/contracts";
+import {
+  threadGroupIconOf,
+  type EnvironmentId,
+  type ProjectIconColor,
+  type ProjectId,
+  type ThreadGroup,
+  type ThreadGroupIcon,
+} from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   legacyThreadPullRequestKey,
@@ -7,17 +14,152 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "../threadPullRequests.ts";
-import type { EnvironmentThreadShell } from "./models.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import type { ThreadListSection } from "./threadList.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
 
 export function threadGroupIcons(threads: readonly Listed[]) {
-  const icons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
+  const icons = new Map<string, ThreadGroupIcon>();
   for (const { group, archivedAt } of threads) {
-    if (archivedAt === null && group?.icon && !icons.has(group.id)) icons.set(group.id, group.icon);
+    if (archivedAt !== null || !group) continue;
+    const icon = threadGroupIconOf(group);
+    if (!icon) continue;
+    const existing = icons.get(group.id);
+    // When a group spans old and new servers, only new servers can store `iconProject`.
+    if (existing === undefined || (existing.kind !== "project" && icon.kind === "project")) {
+      icons.set(group.id, icon);
+    }
   }
   return icons;
+}
+
+type GroupProjectMember = Grouped &
+  Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "archivedAt">;
+
+export function threadGroupActiveProjectKeys(
+  threads: readonly GroupProjectMember[],
+): Map<string, ReadonlySet<string>> {
+  const keysByGroup = new Map<string, Set<string>>();
+  for (const { group, archivedAt, environmentId, projectId } of threads) {
+    if (archivedAt !== null || !group) continue;
+    const key = `${environmentId}:${projectId}`;
+    const keys = keysByGroup.get(group.id);
+    if (keys) keys.add(key);
+    else keysByGroup.set(group.id, new Set([key]));
+  }
+  return keysByGroup;
+}
+
+export interface ThreadGroupActiveProject {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly project: EnvironmentProject;
+  /** The machine's name when the group's active projects span more than one machine. */
+  readonly environmentLabel: string | null;
+}
+
+/**
+ * Distinct projects that have at least one unarchived thread in `groupId`, resolved against
+ * `projects`. Projects from unavailable environments or deleted projects are omitted.
+ */
+export function threadGroupActiveProjects(input: {
+  readonly groupId: string;
+  readonly threads: readonly GroupProjectMember[];
+  readonly projects: ReadonlyMap<string, EnvironmentProject>;
+  readonly environmentLabel?: ((environmentId: EnvironmentId) => string | null) | undefined;
+}): ThreadGroupActiveProject[] {
+  const seen = new Set<string>();
+  const resolved: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly project: EnvironmentProject;
+  }> = [];
+  for (const thread of input.threads) {
+    if (thread.archivedAt !== null || thread.group?.id !== input.groupId) continue;
+    const key = `${thread.environmentId}:${thread.projectId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const project = input.projects.get(key);
+    if (!project) continue;
+    resolved.push({
+      environmentId: thread.environmentId,
+      projectId: thread.projectId,
+      project,
+    });
+  }
+  const environments = new Set(resolved.map((entry) => entry.environmentId));
+  const multiEnvironment = environments.size > 1;
+  return resolved
+    .map((entry) => ({
+      ...entry,
+      environmentLabel: multiEnvironment
+        ? (input.environmentLabel?.(entry.environmentId) ?? null)
+        : null,
+    }))
+    .sort(
+      (a, b) =>
+        a.project.title.localeCompare(b.project.title) ||
+        (a.environmentLabel ?? "").localeCompare(b.environmentLabel ?? "") ||
+        a.environmentId.localeCompare(b.environmentId) ||
+        a.projectId.localeCompare(b.projectId),
+    );
+}
+
+export interface ThreadGroupIconPresentation {
+  readonly project: EnvironmentProject | null;
+  readonly color: ProjectIconColor | undefined;
+}
+
+/**
+ * Resolves a group icon's live project (if `kind: "project"`) and tint color in one pass.
+ * Returns `{ project: null, color: undefined }` when a referenced project is no longer active in
+ * the group or its environment is unavailable.
+ */
+export function resolveThreadGroupIconPresentation(input: {
+  readonly icon: ThreadGroupIcon | undefined;
+  readonly activeProjectKeys?: ReadonlySet<string> | undefined;
+  readonly projects?: ReadonlyMap<string, EnvironmentProject> | undefined;
+}): ThreadGroupIconPresentation {
+  const { icon } = input;
+  if (icon === undefined || icon.kind === "emoji") return { project: null, color: undefined };
+  if (icon.kind === "project") {
+    const key = `${icon.environmentId}:${icon.projectId}`;
+    if (input.activeProjectKeys !== undefined && !input.activeProjectKeys.has(key)) {
+      return { project: null, color: undefined };
+    }
+    const project = input.projects?.get(key) ?? null;
+    const projectIcon = project?.projectIcon;
+    return {
+      project,
+      color: projectIcon && projectIcon.kind !== "emoji" ? projectIcon.color : undefined,
+    };
+  }
+  return { project: null, color: icon.color };
+}
+
+/**
+ * Resolves a group's live project icon target, returning null when the icon is not a project
+ * reference, the project is no longer active in the group, or its environment is unavailable.
+ */
+export function resolveThreadGroupProject(input: {
+  readonly icon: ThreadGroupIcon | undefined;
+  readonly activeProjectKeys?: ReadonlySet<string> | undefined;
+  readonly projects?: ReadonlyMap<string, EnvironmentProject> | undefined;
+}): EnvironmentProject | null {
+  return resolveThreadGroupIconPresentation(input).project;
+}
+
+/**
+ * The tint color for a group icon. A project icon inherits its explicit lucide/monogram color;
+ * favicons, emojis, and unresolved/inactive project icons produce no tint.
+ */
+export function resolveThreadGroupIconColor(input: {
+  readonly icon: ThreadGroupIcon | undefined;
+  readonly activeProjectKeys?: ReadonlySet<string> | undefined;
+  readonly projects?: ReadonlyMap<string, EnvironmentProject> | undefined;
+}): ProjectIconColor | undefined {
+  return resolveThreadGroupIconPresentation(input).color;
 }
 
 export function threadGroups<T extends Grouped>(threads: readonly T[]) {
@@ -233,11 +375,18 @@ export function threadGroupRows(
   threads: readonly EnvironmentThreadShell[],
   icons: ReturnType<typeof threadGroupIcons>,
   loaded: readonly EnvironmentThreadShell[] = threads,
+  projects?: ReadonlyMap<string, EnvironmentProject>,
+  activeProjectKeysByGroup?: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
   const rows = new Map<EnvironmentThreadShell, ThreadGroupRow>();
   const loadedGroups = loaded === threads ? null : threadGroups(loaded);
   for (const [id, members] of threadGroups(threads)) {
     const icon = icons.get(id);
+    const color = resolveThreadGroupIconColor({
+      icon,
+      activeProjectKeys: activeProjectKeysByGroup?.get(id),
+      projects,
+    });
     const differences = groupDifferences(members, (t) => `${t.environmentId}:${t.projectId}`);
     const more = (loadedGroups?.get(id)?.length ?? 0) > members.length ? "+" : "";
     for (const thread of members) {
@@ -245,7 +394,7 @@ export function threadGroupRows(
         heading:
           thread === members[0] ? `${thread.group!.name}  ·  ${members.length}${more}` : null,
         differences,
-        color: icon && icon.kind !== "emoji" ? icon.color : undefined,
+        color,
       });
     }
   }
@@ -313,10 +462,17 @@ type Listed = Grouped & {
  * whose members have all settled is left out; reopen it to add threads again.
  */
 function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
-  // A member that joined from an older client may lack the icon.
+  // A member on an older client/server may lack the icon or `iconProject`.
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
     .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
-    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
+    .map(
+      (members) =>
+        (
+          members.find((thread) => thread.group?.iconProject !== undefined) ??
+          members.find((thread) => threadGroupIconOf(thread.group) !== undefined) ??
+          members[0]!
+        ).group!,
+    )
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -330,7 +486,10 @@ export function createListedThreadGroupsCache() {
   return (threads: readonly Listed[]) => {
     const groups = listedThreadGroups(threads);
     const key = groups
-      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
+      .map(
+        (group) =>
+          `${group.id}\u0000${group.name}\u0000${JSON.stringify(threadGroupIconOf(group) ?? null)}`,
+      )
       .join("\n");
     if (key !== previousKey) {
       previous = groups;

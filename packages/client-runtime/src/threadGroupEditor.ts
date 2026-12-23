@@ -1,9 +1,14 @@
 import {
   ProjectMonogramText,
   sameThreadGroup,
+  threadGroupIconOf,
+  withThreadGroupIcon,
+  type EnvironmentId,
   type ProjectIconColor,
   type ProjectIconOverride,
+  type ScopedProjectRef,
   type ThreadGroup,
+  type ThreadGroupIcon,
 } from "@t3tools/contracts";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { countProjectMonogramGraphemes, projectMonogram } from "@t3tools/shared/projectMonogram";
@@ -99,50 +104,88 @@ export function groupIconSvg(icon: Extract<ProjectIconOverride, { kind: "lucide"
   return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body.replaceAll("currentColor", color)}</svg>`;
 }
 
-interface Draft {
+export interface ThreadGroupEditorDraft {
   id: string;
   originalName: string;
-  originalIcon: ThreadGroup["icon"];
+  originalIcon: ThreadGroupIcon | undefined;
   name: string;
-  mode: ProjectIconOverride["kind"];
+  mode: ProjectIconOverride["kind"] | "project";
   color: ProjectIconColor;
   iconName: string | undefined;
   emoji: string;
   letters: string;
+  iconProject: ScopedProjectRef | undefined;
 }
 
-export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThreadShell[]): Draft {
+export function groupDraft(
+  group: ThreadGroup,
+  threads: readonly EnvironmentThreadShell[],
+): ThreadGroupEditorDraft {
   const { id, name } = group;
-  const icon = group.icon ?? threadGroupIcons(threads).get(id);
+  const icon = threadGroupIconOf(group) ?? threadGroupIcons(threads).get(id);
   return {
     id,
     originalName: name,
     originalIcon: icon,
     name,
     mode: icon?.kind ?? "lucide",
-    color: icon && icon.kind !== "emoji" ? icon.color : "blue",
+    color: icon && icon.kind !== "emoji" && icon.kind !== "project" ? icon.color : "blue",
     iconName: icon?.kind === "lucide" ? icon.name : undefined,
     emoji: icon?.kind === "emoji" ? icon.emoji : "",
     letters: icon?.kind === "monogram" ? icon.text : projectMonogram(name),
+    iconProject:
+      icon?.kind === "project"
+        ? { environmentId: icon.environmentId, projectId: icon.projectId }
+        : undefined,
   };
 }
 
-export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThreadShell[]) {
+/**
+ * True when at least one unarchived member of `groupId` lives on a server that supports storing
+ * `iconProject`. When false, every member's server would strip `iconProject` on save.
+ */
+export function threadGroupSupportsProjectIcons(
+  groupId: string,
+  threads: readonly EnvironmentThreadShell[],
+  supportsProjectIcons: (environmentId: EnvironmentId) => boolean,
+): boolean {
+  return threadGroupEditTargets(threads, groupId).some((thread) =>
+    supportsProjectIcons(thread.environmentId),
+  );
+}
+
+export function threadGroupEdits(
+  draft: ThreadGroupEditorDraft,
+  threads: readonly EnvironmentThreadShell[],
+  options?: {
+    /** Whether a member's server stores `iconProject`. Defaults to true when omitted. */
+    readonly supportsProjectIcons?: ((environmentId: EnvironmentId) => boolean) | undefined;
+  },
+) {
   const next = editedThreadGroup(draft);
   if (!next) return [];
-  const keepIcon = sameThreadGroup(next, { ...next, icon: draft.originalIcon });
+  const keepIcon = sameThreadGroup(next, withThreadGroupIcon(next, draft.originalIcon));
   return threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
     const live = thread.group!;
     const name = next.name === draft.originalName ? live.name : next.name;
-    const group = { ...(keepIcon ? live : next), name };
+    // Older servers strip `iconProject` and would also clear any manual icon; leave their icon intact.
+    const preserveMemberIcon =
+      keepIcon ||
+      (next.iconProject !== undefined &&
+        options?.supportsProjectIcons !== undefined &&
+        !options.supportsProjectIcons(thread.environmentId));
+    const group = preserveMemberIcon ? { ...live, name } : { ...next, name };
     return sameThreadGroup(live, group) ? [] : [{ thread, group }];
   });
 }
 
-export function editedThreadGroup(draft: Draft): ThreadGroup | null {
+export function editedThreadGroup(draft: ThreadGroupEditorDraft): ThreadGroup | null {
   const name = threadGroupName(draft.name);
   if (!name) return null;
   const { id, mode: kind, color, originalIcon } = draft;
+  if (kind === "project") {
+    return draft.iconProject ? { id, name, iconProject: draft.iconProject } : { id, name };
+  }
   if (kind === "lucide") {
     return draft.iconName
       ? { id, name, icon: { kind, name: draft.iconName, color } }

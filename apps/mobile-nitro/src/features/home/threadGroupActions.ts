@@ -18,7 +18,7 @@ import { msg, part, plural } from "gt-i18n";
 import { m } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope } from "../../state/server.ts";
+import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { alert, confirm, impactHaptic, prompt } from "../../ui/uikit.ts";
 import * as Actions from "./threadListActions.ts";
@@ -137,7 +137,11 @@ export function threadGroupDraft(group: ThreadGroup) {
 }
 
 export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>) {
-  const changes = threadGroupEdits(draft, liveThreads());
+  const changes = threadGroupEdits(draft, liveThreads(), {
+    supportsProjectIcons: (environmentId) =>
+      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+        .capabilities.threadGroupProjectIcons === true,
+  });
   const targets = changes.map(({ thread }) => thread);
   if (targets.length === 0 || !canChange(targets)) return;
   impactHaptic();

@@ -412,13 +412,13 @@ export function HomeScreen(props: HomeScreenProps) {
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
   );
-  const projectByKey = (() => {
+  const projectByKey = useMemo(() => {
     const map = new Map<string, EnvironmentProject>();
-    for (const project of props.projects) {
+    for (const project of projects) {
       map.set(scopedProjectKey(project.environmentId, project.id), project);
     }
     return map;
-  })();
+  }, [projects]);
 
   const projectScopeKey = props.selectedProjectKey;
   // An archived project's filter reads as all projects, matching the filter menu.
@@ -543,6 +543,7 @@ export function HomeScreen(props: HomeScreenProps) {
     projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
+    projectByKey,
     projectTitleByKey: searchProjectTitleByKey,
     ...(searchEnvironmentLabelById === undefined
       ? {}
@@ -734,6 +735,16 @@ export function HomeScreen(props: HomeScreenProps) {
       return (
         <ThreadListGroupHeader
           heading={item.heading}
+          iconProjectFallbacks={
+            item.heading.iconProject
+              ? projectIconFallbacksByKey.get(
+                  scopedProjectKey(
+                    item.heading.iconProject.environmentId,
+                    item.heading.iconProject.id,
+                  ),
+                )
+              : undefined
+          }
           sharedWakeLabelText={item.sharedWakeLabelText}
           {...threadGroupHeadingPermissions({
             heading: item.heading,

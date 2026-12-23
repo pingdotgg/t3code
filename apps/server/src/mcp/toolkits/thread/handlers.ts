@@ -9,6 +9,8 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  threadGroupIconOf,
+  withThreadGroupIcon,
 } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
@@ -28,6 +30,7 @@ import {
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import * as Project from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -555,15 +558,48 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
-      const icon =
-        input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
+      if (input.action === "group" && input.group?.icon && input.group?.iconProject) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Specify either `icon` or `iconProject`, not both.",
+        });
+      }
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const requestedIcon = input.group?.iconProject
+        ? {
+            kind: "project" as const,
+            environmentId: input.group.iconProject.environmentId ?? scope.environmentId,
+            projectId: input.group.iconProject.projectId,
+          }
+        : input.group?.icon;
+      if (
+        input.action === "group" &&
+        requestedIcon?.kind === "project" &&
+        requestedIcon.environmentId === scope.environmentId
+      ) {
+        const projects = yield* Project.ProjectService;
+        const found = yield* projects
+          .getById(requestedIcon.projectId)
+          .pipe(Effect.mapError(unavailable));
+        if (Option.isNone(found)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The project for `iconProject` was not found.",
+          });
+        }
+      }
+      const preservedIcon =
+        current?.id === input.group?.id ? threadGroupIconOf(current) : undefined;
       const result = yield* threads
         .dispatch(
           input.action === "group" && input.group
             ? {
                 ...common,
                 type: "thread.group.set",
-                group: { ...input.group, ...(icon ? { icon } : {}) },
+                group: withThreadGroupIcon(
+                  { id: input.group.id, name: input.group.name },
+                  requestedIcon ?? preservedIcon,
+                ),
                 expectedGroup: current,
               }
             : { ...common, type: "thread.group.set", group: null },

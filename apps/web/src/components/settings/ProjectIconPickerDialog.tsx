@@ -94,7 +94,7 @@ function IconGrid({
   onSelect,
 }: {
   readonly names: ReadonlyArray<string>;
-  readonly selected: string;
+  readonly selected: string | null;
   readonly colorClassName: string;
   readonly onSelect: (name: string) => void;
 }) {
@@ -122,10 +122,12 @@ function IconGrid({
 function LucideIconPane({
   draft,
   savedIcon,
+  active,
   onDraftChange,
 }: {
   readonly draft: ProjectIconDraft;
   readonly savedIcon: string | null;
+  readonly active: boolean;
   readonly onDraftChange: (draft: ProjectIconDraft) => void;
 }) {
   const gt = useGT();
@@ -134,8 +136,9 @@ function LucideIconPane({
   const matches = filterProjectIconNames(query);
   const colorClassName = projectIconColorClassName(draft.color);
   const select = (iconName: string) => onDraftChange({ ...draft, iconName });
+  const selected = active ? draft.iconName : null;
   // A saved or picked icon outside the sections stays visible at the top.
-  const current = [...new Set([draft.iconName, savedIcon])].filter(
+  const current = [...new Set([active ? draft.iconName : null, savedIcon])].filter(
     (name): name is string => name !== null && !matches.includes(name),
   );
 
@@ -172,7 +175,7 @@ function LucideIconPane({
               matches.length > 0 ? (
                 <IconGrid
                   names={matches}
-                  selected={draft.iconName}
+                  selected={selected}
                   colorClassName={colorClassName}
                   onSelect={select}
                 />
@@ -190,7 +193,7 @@ function LucideIconPane({
                     </PickerSectionLabel>
                     <IconGrid
                       names={current}
-                      selected={draft.iconName}
+                      selected={selected}
                       colorClassName={colorClassName}
                       onSelect={select}
                     />
@@ -201,7 +204,7 @@ function LucideIconPane({
                     <PickerSectionLabel>{m(category.label)}</PickerSectionLabel>
                     <IconGrid
                       names={category.icons}
-                      selected={draft.iconName}
+                      selected={selected}
                       colorClassName={colorClassName}
                       onSelect={select}
                     />
@@ -218,12 +221,14 @@ function LucideIconPane({
 
 function EmojiPane({
   draft,
+  active,
   pickedEmoji,
   onDraftChange,
   onPickedEmojiChange,
   onKeyDown,
 }: {
   readonly draft: ProjectIconDraft;
+  readonly active: boolean;
   readonly pickedEmoji: string;
   readonly onDraftChange: (draft: ProjectIconDraft) => void;
   readonly onPickedEmojiChange: (emoji: string) => void;
@@ -248,11 +253,11 @@ function EmojiPane({
                       key={option.emoji}
                       type="button"
                       aria-label={m(option.label)}
-                      aria-pressed={draft.emoji === option.emoji}
+                      aria-pressed={active && draft.emoji === option.emoji}
                       className={cn(
                         OPTION_CLASS_NAME,
                         "text-xl",
-                        draft.emoji === option.emoji && SELECTED_OPTION_CLASS_NAME,
+                        active && draft.emoji === option.emoji && SELECTED_OPTION_CLASS_NAME,
                       )}
                       onClick={() => {
                         setCustomEmoji("");
@@ -277,7 +282,7 @@ function EmojiPane({
           value={customEmoji}
           aria-label={gt`Custom emoji`}
           placeholder={gt`Paste an emoji`}
-          aria-invalid={customEmoji.trim() !== "" && firstEmoji(customEmoji) === null}
+          aria-invalid={active && customEmoji.trim() !== "" && firstEmoji(customEmoji) === null}
           autoComplete="off"
           onChange={(event) => {
             const value = event.currentTarget.value;
@@ -302,12 +307,15 @@ function EmojiPane({
 export function ProjectIconPicker({
   draft,
   savedIcon,
+  active = true,
   onDraftChange,
   preview,
   onEnter,
 }: {
   readonly draft: ProjectIconDraft;
   readonly savedIcon: string | null;
+  /** False while an external icon choice (such as a project icon) is active instead of this picker. */
+  readonly active?: boolean;
   readonly onDraftChange: (draft: ProjectIconDraft) => void;
   readonly preview: ReactNode;
   readonly onEnter?: () => void;
@@ -341,7 +349,7 @@ export function ProjectIconPicker({
         aria-label={gt`Icon type`}
         variant="segmented"
         className="w-full *:flex-1"
-        value={[draft.mode]}
+        value={active ? [draft.mode] : []}
         onValueChange={(next) => {
           const mode = next[0];
           if (mode === "lucide" || mode === "emoji" || mode === "monogram") {
@@ -371,7 +379,7 @@ export function ProjectIconPicker({
                 key={option.value}
                 type="button"
                 aria-label={m(option.label)}
-                aria-pressed={draft.color === option.value}
+                aria-pressed={active && draft.color === option.value}
                 className="flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={() => onDraftChange({ ...draft, color: option.value })}
               >
@@ -379,7 +387,8 @@ export function ProjectIconPicker({
                   className={cn(
                     "size-3.5 rounded-full",
                     option.swatchClassName,
-                    draft.color === option.value &&
+                    active &&
+                      draft.color === option.value &&
                       "ring-2 ring-foreground/80 ring-offset-2 ring-offset-popover",
                   )}
                 />
@@ -390,10 +399,16 @@ export function ProjectIconPicker({
       ) : null}
 
       {draft.mode === "lucide" ? (
-        <LucideIconPane draft={draft} savedIcon={savedIcon} onDraftChange={onDraftChange} />
+        <LucideIconPane
+          draft={draft}
+          savedIcon={savedIcon}
+          active={active}
+          onDraftChange={onDraftChange}
+        />
       ) : draft.mode === "emoji" ? (
         <EmojiPane
           draft={draft}
+          active={active}
           pickedEmoji={pickedEmoji}
           onDraftChange={onDraftChange}
           onPickedEmojiChange={setPickedEmoji}
@@ -414,14 +429,14 @@ export function ProjectIconPicker({
             onChange={(event) => onDraftChange({ ...draft, letters: event.currentTarget.value })}
             onKeyDown={enterKeyDown}
             aria-describedby="project-monogram-hint"
-            aria-invalid={!validMonogram}
+            aria-invalid={active && !validMonogram}
             autoComplete="off"
           />
           <p
             id="project-monogram-hint"
             className={cn(
               "text-xs",
-              validMonogram ? "text-muted-foreground" : "text-destructive-foreground",
+              !active || validMonogram ? "text-muted-foreground" : "text-destructive-foreground",
             )}
           >
             <T>One or two letters or numbers.</T>

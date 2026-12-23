@@ -396,6 +396,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   chips: (left, right) => left.key === right.key,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
+    sameProjects(left.data.iconProjectFallbacks, right.data.iconProjectFallbacks) &&
     left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
     left.data.canEdit === right.data.canEdit &&
     left.data.canPin === right.data.canPin &&
@@ -960,6 +961,7 @@ function ChatsContent() {
         projectRefs,
         searchQuery: query,
         messageMatches: searchMatches,
+        projectByKey,
         projectTitleByKey: searchProjectTitleByKey,
         ...(searchEnvironmentLabelById === undefined
           ? {}
@@ -985,6 +987,7 @@ function ChatsContent() {
       projectRefs,
       query,
       searchMatches,
+      projectByKey,
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
       selectedThreadKey,
@@ -1480,6 +1483,11 @@ function ChatsContent() {
           key: entry.key,
           data: {
             heading: entry.heading,
+            iconProjectFallbacks: entry.heading.iconProject
+              ? projectIconFallbacksByKey.get(
+                  `${entry.heading.iconProject.environmentId}:${entry.heading.iconProject.id}`,
+                )
+              : undefined,
             sharedWakeLabelText: entry.sharedWakeLabelText,
             ...threadGroupHeadingPermissions({
               heading: entry.heading,

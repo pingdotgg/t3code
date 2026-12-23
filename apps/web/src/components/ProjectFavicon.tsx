@@ -3,7 +3,10 @@ import {
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
 } from "@t3tools/shared/projectFavicon";
-import type { ProjectIconOverride, ThreadGroup } from "@t3tools/contracts";
+import type {
+  ProjectIconOverride,
+  ThreadGroupIcon as ThreadGroupIconSpec,
+} from "@t3tools/contracts";
 import { FolderCodeIcon, ListTreeIcon } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { createElement, lazy, Suspense, useState } from "react";
@@ -319,10 +322,28 @@ export function ProjectIconGlyph(props: { icon: ProjectIconOverride; className: 
   return renderExplicitProjectIcon(props.icon, props.className);
 }
 
-export function ThreadGroupIcon(props: { icon: ThreadGroup["icon"]; className: string }) {
+export function ThreadGroupIcon(props: {
+  icon: ThreadGroupIconSpec | undefined;
+  project?: ProjectFaviconProject | null | undefined;
+  fallbackProjects?: ReadonlyArray<ProjectFaviconProject> | undefined;
+  fallback?: "list-tree" | "none";
+  className: string;
+}) {
+  if (props.icon?.kind === "project") {
+    if (props.project) {
+      return (
+        <ProjectFavicon
+          project={props.project}
+          {...(props.fallbackProjects ? { fallbackProjects: props.fallbackProjects } : {})}
+          className={props.className}
+        />
+      );
+    }
+    return props.fallback === "none" ? null : <ListTreeIcon className={props.className} />;
+  }
   return props.icon ? (
     <ProjectIconGlyph icon={props.icon} className={props.className} />
-  ) : (
+  ) : props.fallback === "none" ? null : (
     <ListTreeIcon className={props.className} />
   );
 }

@@ -3446,6 +3446,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.instanceOf(longMonogram, Orchestrator.OrchestratorDispatchError);
+      const projectIconGroup = {
+        ...group,
+        iconProject: { environmentId: EnvironmentId.make("env-1"), projectId },
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-group-icon-project"),
+        threadId,
+        group: projectIconGroup,
+        expectedGroup: group,
+      });
+      assert.deepEqual(shellOf(yield* orchestrator.getShellSnapshot()).group, projectIconGroup);
+      const bothIcons = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-group-both-icons"),
+          threadId,
+          group: { ...iconGroup, iconProject: projectIconGroup.iconProject },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(bothIcons, Orchestrator.OrchestratorDispatchError);
       yield* setGroup("lifecycle-group-no-icon", group);
       const groupedShell = shellOf(yield* orchestrator.getShellSnapshot());
       assert.deepEqual(groupedShell.group, group);

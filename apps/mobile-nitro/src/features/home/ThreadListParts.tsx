@@ -1,3 +1,4 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -127,6 +128,7 @@ const GROUP_PRESSABLE_LAYOUT = {
  */
 export function ThreadGroupHeader(props: {
   readonly heading: ThreadListGroupHeading;
+  readonly iconProjectFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
   readonly sharedWakeLabelText: string | undefined;
   /** Every machine under the heading lets this connection change its threads. */
   readonly canEdit: boolean;
@@ -296,9 +298,9 @@ export function ThreadGroupHeader(props: {
         paddingRight: sidebarPane ? 12 : 4,
       }}
     >
-      {heading.group.icon && heading.group.icon.kind !== "emoji" ? (
+      {heading.iconColor ? (
         <ThreadGroupTint
-          color={heading.group.icon.color}
+          color={heading.iconColor}
           heading
           end={heading.collapsed && !heading.active}
         />
@@ -313,7 +315,21 @@ export function ThreadGroupHeader(props: {
               color={mutedColor}
             />
           </View>
-          {heading.group.icon ? <ThreadGroupIcon icon={heading.group.icon} size={18} /> : null}
+          {heading.group.icon ? (
+            <ThreadGroupIcon icon={heading.group.icon} size={18} />
+          ) : heading.iconProject ? (
+            <ProjectFavicon
+              environmentId={heading.iconProject.environmentId}
+              projectTitle={heading.iconProject.title}
+              workspaceRoot={heading.iconProject.workspaceRoot}
+              faviconPath={heading.iconProject.faviconPath}
+              projectIcon={heading.iconProject.projectIcon}
+              {...(props.iconProjectFallbacks === undefined
+                ? {}
+                : { fallbackProjects: props.iconProjectFallbacks })}
+              size={18}
+            />
+          ) : null}
           <Text
             fontSize={14}
             fontWeight="medium"

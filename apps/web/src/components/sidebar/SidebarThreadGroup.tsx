@@ -1,6 +1,12 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import {
+  resolveThreadGroupIconPresentation,
+  threadGroupActiveProjectKeys,
+  threadGroupIcons,
   threadGroupPinnable,
   threadGroupPullRequestCount,
   threadGroups,
@@ -26,7 +32,13 @@ import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
-import type { ProjectIconColor, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import {
+  threadGroupIconOf,
+  withThreadGroupIcon,
+  type ProjectIconColor,
+  type ScopedProjectRef,
+  type ThreadGroup,
+} from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -43,7 +55,7 @@ import {
 } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { ThreadGroupIcon } from "../ProjectFavicon";
+import { ThreadGroupIcon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
 import {
   animateSidebarLayoutChanges,
@@ -78,6 +90,8 @@ type Thread = EnvironmentThreadShell;
 interface Outline {
   readonly id: string;
   readonly group: ThreadGroup;
+  readonly iconProject: EnvironmentProject | null;
+  readonly iconColor: ProjectIconColor | undefined;
   readonly members: readonly Thread[];
   /** The Settled page lists only some of the group's loaded settled threads. */
   readonly partial: boolean;
@@ -147,24 +161,29 @@ function sidebarOutlines(
   activeKey: string | null,
   settledThreads: readonly Thread[],
   loadedThreads: readonly Thread[],
+  projectByKey: ReadonlyMap<string, EnvironmentProject>,
 ) {
   const result = new Map<string, Outline>();
   const settledGroups = threadGroups(settledThreads);
   // A group's icon lives on its members; the first that has one shows in every section.
-  const groupIcons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
-  for (const thread of loadedThreads) {
-    if (thread.group?.icon && !groupIcons.has(thread.group.id))
-      groupIcons.set(thread.group.id, thread.group.icon);
-  }
+  const groupIcons = threadGroupIcons(loadedThreads);
+  const activeProjectKeysByGroup = threadGroupActiveProjectKeys(loadedThreads);
   for (const [section, threads] of sections) {
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       const id = `group:${section}:${groupId}`;
       const group = members[0]!.group!;
       const icon = groupIcons.get(groupId);
+      const { project: iconProject, color: iconColor } = resolveThreadGroupIconPresentation({
+        icon,
+        activeProjectKeys: activeProjectKeysByGroup.get(groupId),
+        projects: projectByKey,
+      });
       const outline = {
         id,
-        group: icon ? { ...group, icon } : group,
+        group: withThreadGroupIcon(group, icon),
+        iconProject,
+        iconColor,
         section,
         members,
         partial:
@@ -201,6 +220,8 @@ export function useSidebarOutlines(input: {
   readonly settledThreads: readonly Thread[];
   /** Every loaded thread, so a heading finds its group's icon in a closed section. */
   readonly loadedThreads: readonly Thread[];
+  /** Projects by `environmentId:projectId`, to resolve live project icons and tints. */
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
 }) {
   const { routeKey, threadKeys } = input;
   const [stored, setStored] = useLocalStorage(
@@ -223,6 +244,7 @@ export function useSidebarOutlines(input: {
     routeKey,
     input.settledThreads,
     input.loadedThreads,
+    input.projectByKey,
   );
   return {
     /** By thread key. */
@@ -262,6 +284,7 @@ export function SidebarThreadGroup(props: {
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
   tint: ProjectIconColor | undefined;
+  iconProjectFallbacks?: ReadonlyArray<ProjectFaviconProject> | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -399,7 +422,13 @@ export function SidebarThreadGroup(props: {
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
-        {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
+        <ThreadGroupIcon
+          icon={threadGroupIconOf(group)}
+          project={props.outline.iconProject}
+          fallbackProjects={props.iconProjectFallbacks}
+          fallback="none"
+          className="size-4 shrink-0"
+        />
         <SharedTooltipTrigger
           render={
             <span

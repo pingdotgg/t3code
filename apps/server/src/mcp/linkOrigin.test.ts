@@ -594,6 +594,41 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         group: { id: moved.id, name: "Shipped" },
       });
       assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
+      // Setting iconProject switches away from the manual icon and defaults environmentId to the target environment.
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: moved.id, name: "Shipped", iconProject: { projectId } },
+      });
+      assert.deepEqual(yield* groupOf(parent), {
+        id: moved.id,
+        name: "Shipped",
+        iconProject: { environmentId: agent(true).environmentId, projectId },
+      });
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: moved.id, name: "Launched" },
+      });
+      assert.deepEqual(yield* groupOf(parent), {
+        id: moved.id,
+        name: "Launched",
+        iconProject: { environmentId: agent(true).environmentId, projectId },
+      });
+      const both = yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: moved.id, name: "Launched", icon, iconProject: { projectId } },
+      });
+      assert.isTrue(both.isError);
+      assert.include(JSON.stringify(both.content), "not both");
+      const missingProject = yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: {
+          id: moved.id,
+          name: "Launched",
+          iconProject: { projectId: ProjectId.make("missing-project") },
+        },
+      });
+      assert.isTrue(missingProject.isError);
+      assert.include(JSON.stringify(missingProject.content), "not found");
 
       // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
       yield* setGroup(parent, null);

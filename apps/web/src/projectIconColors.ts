@@ -1,4 +1,4 @@
-import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts";
+import type { ProjectIconColor } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 
 export const PROJECT_ICON_COLORS: ReadonlyArray<{
@@ -150,11 +150,4 @@ const PROJECT_ICON_TINT_CLASSES = Object.fromEntries(
 
 export function projectIconTintClassName(color: ProjectIconColor): string {
   return PROJECT_ICON_TINT_CLASSES[color];
-}
-
-/** The color behind a group, or undefined for no icon or an emoji, which have no color. */
-export function groupIconColor(
-  icon: ProjectIconOverride | undefined,
-): ProjectIconColor | undefined {
-  return icon && icon.kind !== "emoji" ? icon.color : undefined;
 }
