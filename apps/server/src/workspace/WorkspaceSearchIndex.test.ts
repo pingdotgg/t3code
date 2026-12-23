@@ -1,3 +1,5 @@
+import * as NodeModule from "node:module";
+
 import { FileFinder, type GrepResult, type WatchEvent } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
@@ -53,6 +55,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("src/ ^  hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
     expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
+    expect(yield* paths("(?-x)^  hello")).toEqual(["src/app.ts"]);
     const caseSensitive = yield* searchIndex.searchContents({
       query: "^  HELLO",
       limit: 10,
@@ -646,13 +649,15 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    // fff reads files newest first, so words.md's 100 capped matches can come before notes.md.
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
-        .searchContents({ query, limit: 10, caseSensitive, wholeWord, useRegex: false })
+        .searchContents({ query, limit: 200, caseSensitive, wholeWord, useRegex: false })
         .pipe(
           Effect.map((result) =>
             result.matches
               .filter((match) => wholeWord || match.path === "notes.md")
+              .toSorted((a, b) => a.path.localeCompare(b.path) || a.lineNumber - b.lineNumber)
               .map(({ path, lineNumber, matchRanges }) => [path, lineNumber, matchRanges]),
           ),
         );
@@ -1110,6 +1115,8 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
     for (const directory of directories.filter((directory) => directory !== "late")) {
       yield* fs.makeDirectory(path.join(cwd, directory));
     }
+    // A past mtime makes adding the link change the stamp even on a coarse filesystem clock.
+    yield* fs.utimes(path.join(cwd, "linked"), 0, 0);
     yield* fs.writeFileString(path.join(cwd, "target"), "target\n");
     yield* fs.writeFileString(path.join(cwd, "kept"), "kept\n");
 
@@ -1141,10 +1148,35 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
       return entries.filter((entry) => entry.kind === "file").map((entry) => entry.path);
     });
 
-    expect(yield* listLinks).toEqual([]);
+    // The index reads folders through node:fs/promises, whose ESM exports follow this object.
+    const fsPromises: { readdir: (target: string, ...rest: Array<never>) => Promise<unknown> } =
+      NodeModule.createRequire(import.meta.url)("node:fs/promises");
+    const readdir = fsPromises.readdir;
+    const readFolders: string[] = [];
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        fsPromises.readdir = (target, ...rest) => {
+          const relative = path.relative(cwd, target);
+          if (!relative.startsWith("..")) readFolders.push(relative.split(path.sep).join("/"));
+          return readdir(target, ...rest);
+        };
+        NodeModule.syncBuiltinESMExports();
+      }),
+      () =>
+        Effect.sync(() => {
+          fsPromises.readdir = readdir;
+          NodeModule.syncBuiltinESMExports();
+        }),
+    );
 
+    expect(yield* listLinks).toEqual([]);
+    expect(readFolders.toSorted()).toEqual(["", "late", "linked", "tree", "tree/sub"]);
+
+    // The first scan's reads are reused: only the changed folder and the unreadable one are read.
+    readFolders.length = 0;
     yield* fs.symlink(path.join(cwd, "target"), path.join(cwd, "linked/link"));
     expect(yield* listLinks).toEqual(["linked/link"]);
+    expect(readFolders.toSorted(), "folders reread after one change").toEqual(["late", "linked"]);
 
     // A link's target changes outside the link's folder, and `late` could not be read before.
     yield* fs.remove(path.join(cwd, "target"));
