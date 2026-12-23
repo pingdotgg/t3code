@@ -244,6 +244,69 @@ it.effect(
   },
 );
 
+it.effect("retries a worktree setup on the picked instance when the first one is disabled", () => {
+  const threadId = ThreadId.make("thread:retry-picked-instance");
+  const disabled = ProviderInstanceId.make("codex_work");
+  const picked = ProviderInstanceId.make("codex_personal");
+  const layer = makeLayer({
+    adapters: [makeStubAdapter(disabled), makeStubAdapter(picked)],
+    settings: {
+      providerInstances: {
+        [disabled]: { driver: "codex", enabled: false },
+        [picked]: { driver: "codex", enabled: true },
+      },
+    },
+  });
+
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId: ProjectId.make("project:retry-picked-instance"),
+      title: "Retry",
+      modelSelection: { instanceId: disabled, model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      initialMessage: {
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "Original request",
+        attachments: [],
+        workspaceStrategy: { type: "worktree", baseRef: "main" },
+      },
+    });
+    const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+    yield* orchestrator.dispatch({
+      type: "prepared-run.fail",
+      commandId: CommandId.make(`${threadId}:fail`),
+      threadId,
+      runId,
+      failure: { class: "unknown", message: "Setup cancelled.", code: null, retryable: null },
+    });
+    const retry = { type: "prepared-run.retry", threadId, runId } as const;
+
+    const error = yield* Effect.flip(
+      threads.dispatch({ ...retry, commandId: CommandId.make(`${threadId}:retry`) }),
+    );
+    expect(error).toMatchObject({ instanceId: disabled });
+    yield* threads.dispatch({
+      ...retry,
+      commandId: CommandId.make(`${threadId}:retry-picked`),
+      modelSelection: { instanceId: picked, model: "gpt-5.4" },
+    });
+    expect((yield* orchestrator.getThreadProjection(threadId)).runs[0]).toMatchObject({
+      status: "preparing",
+      providerInstanceId: picked,
+    });
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect.each([
   { label: "fails a send that starts a turn", running: false },
   { label: "still steers a running turn", running: true },

@@ -928,7 +928,10 @@ const make = Effect.gen(function* () {
                 : assertProviderInstanceEnabled({
                     projectId: projection.thread.projectId,
                     commandId: command.commandId,
-                    instanceId: run.providerInstanceId,
+                    instanceId:
+                      (command.type === "prepared-run.retry"
+                        ? command.modelSelection?.instanceId
+                        : undefined) ?? run.providerInstanceId,
                   });
             }),
           );

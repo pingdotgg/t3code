@@ -69,6 +69,8 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
@@ -903,6 +905,10 @@ function WorkspacePreparationRetryButton(props: {
       );
     },
   );
+  const threadModelSelection = useAtomValue(
+    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
+    (thread) => thread?.projection.thread.modelSelection,
+  );
   const gt = useGT();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
   const [busy, setBusy] = useState(false);
@@ -917,9 +923,16 @@ function WorkspacePreparationRetryButton(props: {
         onPress={() => {
           setBusy(true);
           void Haptics.selectionAsync();
+          const modelSelection =
+            getComposerDraftSnapshot(scopedThreadKey(props.environmentId, props.threadId))
+              .modelSelection ?? threadModelSelection;
           void retry({
             environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: props.runId },
+            input: {
+              threadId: props.threadId,
+              runId: props.runId,
+              ...(modelSelection === undefined ? {} : { modelSelection }),
+            },
           }).finally(() => setBusy(false));
         }}
         icon="arrow.clockwise"

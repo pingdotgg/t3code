@@ -3,6 +3,7 @@ import {
   pendingWorktreeSetupStage,
   WORKTREE_SETUP_STAGE_ORDER,
   type EnvironmentId,
+  type ModelSelection,
   type RunId,
   type ScopedThreadRef,
   type ThreadId,
@@ -39,6 +40,8 @@ export function useWorktreeSetup(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly serverProjection: ThreadStructure | null;
   readonly activityRun: Thread["latestRun"] | null;
+  /** The composer's model, which a retried setup starts on. */
+  readonly modelSelection: ModelSelection | null;
   readonly localPreparing: boolean;
   readonly sendQueuesBehindSetup: boolean;
   readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
@@ -50,6 +53,7 @@ export function useWorktreeSetup(input: {
     threadRef,
     serverProjection,
     activityRun,
+    modelSelection,
     localPreparing,
     sendQueuesBehindSetup,
     userMessages,
@@ -193,7 +197,11 @@ export function useWorktreeSetup(input: {
     retryingWorkspacePreparationRunIds.add(runId);
     void retryWorkspacePreparation({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, runId },
+      input: {
+        threadId: threadRef.threadId,
+        runId,
+        ...(modelSelection === null ? {} : { modelSelection }),
+      },
     }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });
   // Failed bootstrap deletes threads and terminals; expose terminals only for active threads.

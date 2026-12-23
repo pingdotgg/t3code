@@ -329,7 +329,9 @@ export class ThreadLaunchService extends Context.Service<
         >,
     ) => Effect.Effect<ThreadLaunchWorkspaceStrategy, ThreadLaunchBaseRefRequiredError>;
     readonly retryPreparation: (
-      input: ThreadLaunchPreparationInput,
+      input: ThreadLaunchPreparationInput & {
+        readonly modelSelection?: ModelSelection | undefined;
+      },
     ) => Effect.Effect<
       Orchestrator.OrchestratorV2DispatchResult,
       | Orchestrator.OrchestratorV2Error
@@ -1989,6 +1991,7 @@ const make = Effect.gen(function* () {
           commandId: input.commandId,
           threadId: input.threadId,
           runId: input.runId,
+          ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         })
         .pipe(Effect.provideService(WorktreeSetupTracker.WorkspaceRetryStopped, retry.isStopped));
       yield* prepareRun(input);

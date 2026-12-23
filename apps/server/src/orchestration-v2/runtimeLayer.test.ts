@@ -4597,6 +4597,61 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect.each([
+    { instanceId: modelSelection.instanceId, model: "gpt-5.4-mini" },
+    { instanceId: alternateInstanceId, model: "gpt-5.4" },
+  ])("retrying a failed worktree setup starts on the picked $instanceId $model", (picked) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make(`retry-setup-on-${picked.instanceId}-${picked.model}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make("retry-setup-project"),
+        title: "Retry",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        initialMessage: {
+          messageId: MessageId.make(`${threadId}:first`),
+          text: "Original request",
+          attachments: [],
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+      });
+      const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+      yield* orchestrator.dispatch({
+        type: "prepared-run.fail",
+        commandId: CommandId.make(`${threadId}:fail`),
+        threadId,
+        runId,
+        failure: { class: "unknown", message: "Setup cancelled.", code: null, retryable: null },
+      });
+      yield* orchestrator.dispatch({
+        type: "prepared-run.retry",
+        commandId: CommandId.make(`${threadId}:retry`),
+        threadId,
+        runId,
+        modelSelection: picked,
+      });
+      const { thread, runs, attempts, providerThreads } =
+        yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(thread.modelSelection, picked);
+      assert.include(runs[0], { status: "preparing", providerInstanceId: picked.instanceId });
+      assert.deepEqual(runs[0]?.modelSelection, picked);
+      assert.equal(attempts[0]?.providerInstanceId, picked.instanceId);
+      assert.equal(
+        providerThreads.find((row) => row.id === runs[0]?.providerThreadId)?.providerInstanceId,
+        picked.instanceId,
+      );
+    }),
+  );
+
   it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
     Effect.gen(function* () {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;

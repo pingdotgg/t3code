@@ -308,6 +308,7 @@ export interface ReorderQueuedRunInput extends ThreadCommandInput {
 }
 
 export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
+  readonly modelSelection?: ModelSelection;
   readonly runId: RunId;
 }
 
@@ -1340,6 +1341,7 @@ export const retryWorkspacePreparation = Effect.fn("EnvironmentCommands.retryWor
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       runId: input.runId,
+      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
     });
   },
 );

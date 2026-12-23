@@ -1950,6 +1950,10 @@ export default function ChatView(props: ChatViewProps) {
     threadRef: activeThreadRef,
     serverProjection,
     activityRun: activeActivityRun,
+    modelSelection:
+      (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
+      activeThread?.modelSelection ??
+      null,
     localPreparing: isLocallyPreparingWorktree,
     sendQueuesBehindSetup,
     // Include optimistic sends to retire the row before the server echo.
