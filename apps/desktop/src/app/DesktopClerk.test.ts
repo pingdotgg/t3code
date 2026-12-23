@@ -177,6 +177,7 @@ describe("DesktopClerk", () => {
         "requestSingleInstanceLock",
         "on:second-instance",
         "on:open-url",
+        "on:open-file",
         "createClerkBridge",
       ]);
       assert.deepEqual(storageMock.mock.calls, [
@@ -301,13 +302,14 @@ describe("DesktopClerk", () => {
       listeners.get("second-instance")?.({}, ["t3", first]);
       listeners.get("second-instance")?.({}, ["t3", second]);
       listeners.get("open-url")?.({ preventDefault: () => undefined }, launchPair);
+      listeners.get("open-file")?.({ preventDefault: () => undefined }, "/tmp/page.html");
       assert.deepEqual(received, []);
 
       yield* clerk.configure();
       listeners.get("second-instance")!({}, ["t3", later]);
       yield* Effect.promise(() => delivered.promise);
 
-      assert.deepEqual(received, [launchPair, first, second, later]);
+      assert.deepEqual(received, [launchPair, "file:///tmp/page.html", first, second, later]);
     }).pipe(
       Effect.scoped,
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
