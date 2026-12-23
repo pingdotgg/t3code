@@ -3127,7 +3127,7 @@ describe("AcpRegistryAdapterV2", () => {
         );
         yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
         const itemIds = new Set<string>();
-        for (const optionId of ["option_1", "option_0"]) {
+        for (const optionId of ["option_1", null]) {
           const seen = yield* session.until(
             (event) =>
               event.type === "turn_item.updated" &&
@@ -3136,6 +3136,7 @@ describe("AcpRegistryAdapterV2", () => {
           );
           const request = seen.findLast((event) => event.type === "runtime_request.updated");
           assert.equal(request?.runtimeRequest.kind, "user_input");
+          assert.deepInclude(request?.runtimeRequest.responseCapability, { supportsDismiss: true });
           const item = seen.at(-1)!;
           if (item.type !== "turn_item.updated" || item.turnItem.type !== "user_input_request") {
             throw new Error("Missing question");
@@ -3148,7 +3149,9 @@ describe("AcpRegistryAdapterV2", () => {
           );
           yield* session.runtime.respondToRuntimeRequest({
             requestId: item.turnItem.requestId,
-            answers: { [question.id]: optionId },
+            ...(optionId === null
+              ? { decision: "cancel" as const }
+              : { answers: { [question.id]: optionId } }),
           });
           let answer: unknown;
           while (answer === undefined) {
@@ -3157,7 +3160,10 @@ describe("AcpRegistryAdapterV2", () => {
             };
             answer = frame.result?.outcome;
           }
-          assert.deepEqual(answer, { outcome: "selected", optionId });
+          assert.deepEqual(
+            answer,
+            optionId === null ? { outcome: "cancelled" } : { outcome: "selected", optionId },
+          );
         }
         assert.equal(itemIds.size, 2);
         assert.equal((yield* session.terminal).status, "completed");

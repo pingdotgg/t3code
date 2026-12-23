@@ -1358,6 +1358,7 @@ function isEmptyRecord(value: unknown): boolean {
 
 export interface AcpPermissionQuestion {
   readonly question: OrchestrationV2UserInputQuestion;
+  readonly supportsDismiss?: boolean;
   readonly respond: (
     answers: ProviderUserInputAnswers,
   ) => EffectAcpSchema.RequestPermissionResponse | undefined;
@@ -1393,6 +1394,8 @@ export function extractAcpPermissionQuestion(
         return { value: option.optionId, label, description: label };
       }),
     },
+    // Every choice may grant something, so the user must be able to refuse them all.
+    supportsDismiss: true,
     respond: (answers) => {
       const answer = answers[id];
       const selected = options.find((option) => option.optionId === answer);

@@ -269,6 +269,24 @@ describe("pending v2 questions", () => {
       },
     ]);
   });
+
+  it.each([true, undefined])("offers to dismiss a live question only when it can: %s", (can) => {
+    const live = {
+      ...projection,
+      runtimeRequests: projection.runtimeRequests.map((request) => ({
+        ...request,
+        responseCapability: {
+          type: "live" as const,
+          providerSessionId: ProviderSessionId.make("live-session"),
+          supportsDismiss: can,
+        },
+      })),
+      turnItems: projection.turnItems.map((item) =>
+        item.type === "user_input_request" ? { ...item, responseMode: undefined } : item,
+      ),
+    };
+    expect(derivePendingThreadRequests(live).userInputs[0]?.dismissible).toBe(can === true);
+  });
 });
 
 type QuestionItem = Extract<
