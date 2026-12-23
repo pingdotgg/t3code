@@ -820,6 +820,13 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
   );
 
   expect(userClipboardData.getData("text/plain")).toBe(userMessageText);
+  // Chips are buttons, which the rich text copy drops as controls.
+  const pasted = new DOMParser().parseFromString(
+    userClipboardData.getData("text/html"),
+    "text/html",
+  );
+  expect(pasted.body.textContent).toBe(`Check ${terminalRecord.label} please`);
+  expect(pasted.querySelector("button, svg")).toBeNull();
   expect(
     decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
       ?.records,
