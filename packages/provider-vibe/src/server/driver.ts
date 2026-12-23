@@ -47,6 +47,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotSettings";
 import { VIBE_PROVIDER, resolveVibeInstanceEnvironment } from "./appServerSupport.ts";
 import { vibeUsageReader, type VibeUsageEnv } from "./usage.ts";
+import { makeVibeVoiceTranscription } from "./voiceTranscription.ts";
 
 const decodeVibeSettings = Schema.decodeSync(VibeSettings);
 const DRIVER_KIND = VIBE_PROVIDER;
@@ -255,6 +256,11 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       },
       orchestrationAdapter,
       textGeneration,
+      voiceTranscription: makeVibeVoiceTranscription({
+        settings: effectiveConfig,
+        environment: processEnv,
+        spawner,
+      }),
     } satisfies ProviderInstance;
   }),
 };

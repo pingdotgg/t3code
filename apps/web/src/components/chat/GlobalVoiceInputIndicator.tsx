@@ -1,4 +1,5 @@
 import { useGT, useMessages } from "gt-react";
+import { MicIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
@@ -24,7 +25,9 @@ import { VoiceLevelLine } from "./VoiceLevelLine";
 export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean }) {
   const gt = useGT();
   const m = useMessages();
-  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const destination = useVoiceTranscriptionDestination();
+  const { session } = useRetainedVoiceInputSession(destination);
+  const providerNative = destination.providerInstanceId !== undefined;
   const { state, target } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   // The draft's own composer shows this note while it is on screen; off screen it shows here.
@@ -64,8 +67,8 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             </span>
           </Button>
         ) : (
-          // The level is the whole face of the pill, drawn as the composer's but shorter, so it
-          // clears the header; the thread it records into is its tooltip.
+          // Browser capture draws its level as the pill face. Provider-native sessions show a mic
+          // instead because they publish no levels; the thread remains the tooltip.
           <SharedTooltipTrigger
             render={
               <Button
@@ -80,12 +83,16 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             label={threadLabel}
           >
             <span className="sr-only">{threadLabel}</span>
-            <VoiceLevelLine
-              subscribe={session.subscribeLevel}
-              history={session.getLevelHistory()}
-              fadeEdges="symmetric"
-              className={cn(VOICE_LEVEL_PILL_METER, "w-28 text-foreground")}
-            />
+            {providerNative ? (
+              <MicIcon aria-hidden className="size-4" />
+            ) : (
+              <VoiceLevelLine
+                subscribe={session.subscribeLevel}
+                history={session.getLevelHistory()}
+                fadeEdges="symmetric"
+                className={cn(VOICE_LEVEL_PILL_METER, "w-28 text-foreground")}
+              />
+            )}
           </SharedTooltipTrigger>
         )}
         {heardNothing ? (

@@ -1,7 +1,7 @@
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { type SpeechStreamEvent } from "@t3tools/contracts";
-import { openSpeechStream } from "./stream.ts";
+import { ProviderInstanceId, type SpeechStreamEvent } from "@t3tools/contracts";
+import { openProviderSpeechStream, openSpeechStream } from "./stream.ts";
 
 class TestSocket extends EventTarget {
   sent: (string | Uint8Array)[] = [];
@@ -48,6 +48,32 @@ function connect(
     expect(socket.sent).toHaveLength(0);
   }
   socket.receive({ type: "ready" });
+  return { socket, abort, onText, onError, stream };
+}
+
+async function connectProvider() {
+  const socket = new TestSocket();
+  const abort = new AbortController();
+  const onText = vi.fn();
+  const onError = vi.fn();
+  const stream = openProviderSpeechStream({
+    url: "wss://environment.test/ws/voice",
+    providerInstanceId: ProviderInstanceId.make("vibe"),
+    language: "en",
+    signal: abort.signal,
+    canSend: () => true,
+    onText,
+    onError,
+    createSocket: () => socket as unknown as WebSocket,
+  });
+  socket.dispatchEvent(new Event("open"));
+  expect(JSON.parse(socket.sent.shift() as string)).toEqual({
+    type: "providerStart",
+    providerInstanceId: "vibe",
+    language: "en",
+  });
+  socket.receive({ type: "ready" });
+  await stream.ready;
   return { socket, abort, onText, onError, stream };
 }
 
@@ -144,4 +170,57 @@ it("sends negotiated PCM16 in merged frames and accepts acknowledgements without
   socket.receive({ type: "finished", text: "hello" });
   await expect(final).resolves.toBe("hello");
   expect(onText).not.toHaveBeenCalled();
+});
+
+it("renders provider deltas and resolves the final transcript after providerFinish", async () => {
+  const { socket, stream, onText } = await connectProvider();
+  socket.receive({
+    type: "update",
+    revision: 1,
+    text: { committed: "hello", tentative: "" },
+  });
+  socket.receive({
+    type: "update",
+    revision: 2,
+    text: { committed: "hello world", tentative: "" },
+  });
+  expect(onText.mock.calls.map(([text]) => text)).toEqual([
+    { committed: "hello", tentative: "" },
+    { committed: "hello world", tentative: "" },
+  ]);
+  const final = stream.finish();
+  expect(socket.sent.at(-1)).toBe('{"type":"providerFinish"}');
+  socket.receive({ type: "finished", text: "hello world" });
+  await expect(final).resolves.toBe("hello world");
+  expect(socket.closed).toBe(true);
+});
+
+it("cancels provider capture without reporting a second error", async () => {
+  const { socket, abort, stream, onError } = await connectProvider();
+  abort.abort();
+  expect(socket.closed).toBe(true);
+  await expect(stream.finish()).rejects.toThrow("cancelled");
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it("surfaces provider transcription errors", async () => {
+  const { socket, stream, onError } = await connectProvider();
+  socket.receive({ type: "error", message: "No microphone" });
+  await expect(stream.finish()).rejects.toThrow("No microphone");
+  expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "No microphone" }));
+});
+
+it("allows a quiet provider recording but times out a stalled stop", async () => {
+  vi.useFakeTimers();
+  try {
+    const { socket, stream } = await connectProvider();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(socket.closed).toBe(false);
+    const final = stream.finish();
+    await vi.advanceTimersByTimeAsync(120_000);
+    await expect(final).rejects.toThrow("stopped responding");
+    expect(socket.closed).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });

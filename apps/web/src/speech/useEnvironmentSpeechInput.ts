@@ -41,7 +41,10 @@ import {
   useClientSettingsHydrated,
 } from "../hooks/useSettings";
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useEnvironmentProvidersIgnoringCheckedAt,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
@@ -153,8 +156,8 @@ type HookInput = {
 /**
  * Dictation audio leaves this device only for the environment the person chose, and the
  * recording is abandoned the moment that choice changes or its connection drops. Apple Speech
- * ("device") and `localDefaultEnvironmentId`, the environment on this same machine, keep audio
- * on the device; the latter becomes a grant only on a mic press.
+ * ("device"), provider-native capture, and `localDefaultEnvironmentId` keep audio on this machine;
+ * the latter becomes a grant only on a mic press.
  */
 export function useVoiceTranscriptionDestination() {
   const gt = useGT();
@@ -190,13 +193,29 @@ export function useVoiceTranscriptionDestination() {
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-  const supported = useAtomValue(
+  const providerDestination =
+    hydrated && grant?.destination.kind === "provider" ? grant.destination : undefined;
+  const providerInstanceId = providerDestination?.providerInstanceId;
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const nativeProvider =
+    providerInstanceId && environmentId
+      ? providersByEnvironment
+          .get(environmentId)
+          ?.find((candidate) => candidate.instanceId === providerInstanceId)
+      : undefined;
+  const presentationSupported = useAtomValue(
     environmentPresentationAtom,
     (presentation) =>
       presentation?.serverConfig?.environment.capabilities[
         provider ? "cloudVoiceTranscription" : "voiceTranscription"
       ] === true,
   );
+  const supported = providerInstanceId
+    ? clientHost &&
+      nativeProvider?.enabled === true &&
+      nativeProvider.installed &&
+      nativeProvider.supportsVoiceTranscription === true
+    : presentationSupported;
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
     ...(hydrated && choice === null && primaryIsClientHost && primaryTranscribes
@@ -208,12 +227,15 @@ export function useVoiceTranscriptionDestination() {
     ...(device ? { device: true, onDevice: appleSpeechAvailable } : {}),
     ...(provider ? { cloudProvider: provider } : {}),
     ...(model ? { cloudModel: model } : {}),
+    ...(providerInstanceId ? { providerInstanceId } : {}),
     grantId: grant?.id ?? null,
     label: device
       ? APPLE_SPEECH_LABEL
       : provider && environmentLabel !== null
         ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`
-        : environmentLabel,
+        : providerInstanceId && environmentLabel !== null
+          ? gt`${{ provider: nativeProvider?.displayName ?? "Provider" }} via ${{ environment: environmentLabel }}`
+          : environmentLabel,
     prepared: supported && canDictate ? connection : null,
   };
 }
@@ -231,6 +253,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const grantId = destination.grantId;
   const cloudProvider = destination.cloudProvider;
   const cloudModel = destination.cloudModel;
+  const providerInstanceId = destination.providerInstanceId;
   const draftSupportsCleanup = useAtomValue(
     environmentPresentations.presentationAtom(input.environmentId),
     (presentation) => {
@@ -266,6 +289,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     onDevice,
     cloudProvider,
     cloudModel,
+    providerInstanceId,
   });
   const snapshot = useVoiceInputSessionSnapshot(session);
   const owns = snapshot.target?.ownerKey === input.ownerKey;
@@ -285,8 +309,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     state.errorCode === "transcription-failed" &&
     !snapshot.target?.attachRecording;
   const rawAudio = voiceInputBlocksSubmission(state)
-    ? Boolean(snapshot.target?.attachRecording)
-    : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
+    ? providerInstanceId === undefined && Boolean(snapshot.target?.attachRecording)
+    : providerInstanceId === undefined &&
+      !retryingDictation &&
+      rawAudioChoice === true &&
+      input.acceptsAudio === true;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
@@ -307,6 +334,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     cleanupPrepared,
     session,
     destinationSession,
+    providerInstanceId,
     rawAudio,
   };
   const latestRef = useRef(latest);
@@ -337,7 +365,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
   useEffect(() => {
-    if (rawAudio || !prepared || cloudProvider) return;
+    if (rawAudio || !prepared || cloudProvider || providerInstanceId) return;
     let disposed = false;
     void probeSpeechStatus(prepared)
       .then((value) => {
@@ -349,8 +377,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return () => {
       disposed = true;
     };
-  }, [prepared, cloudProvider, rawAudio]);
-  const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
+  }, [prepared, cloudProvider, providerInstanceId, rawAudio]);
+  const currentStatus =
+    !cloudProvider && !providerInstanceId && status?.prepared === prepared ? status.value : null;
   const setupModelId = setup.model?.id;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls download progress while setup owns an active model download
@@ -633,7 +662,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!destinationSession) return;
-    if (rawAudioChoice === null && input.acceptsAudio) {
+    if (rawAudioChoice === null && input.acceptsAudio && !providerInstanceId) {
       setRawAudioChoice(false);
       toastManager.add({
         type: "info",
@@ -647,7 +676,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     }
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
-    if (onDevice || cloudProvider) {
+    if (onDevice || cloudProvider || providerInstanceId) {
       await destinationSession.start(createTarget());
       return;
     }
@@ -732,7 +761,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false)
       : onDevice ||
         (prepared !== null &&
-          (cloudProvider !== undefined ||
+          (providerInstanceId !== undefined ||
+            cloudProvider !== undefined ||
             (status?.prepared === prepared && status.value?.supported !== false)));
   const { inline: inlineSetup, ...setupState } = setup;
   return {
@@ -740,8 +770,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       (rawAudio || destinationReady) &&
       !busyElsewhere &&
       typeof navigator !== "undefined" &&
-      Boolean(navigator.mediaDevices?.getUserMedia) &&
-      typeof AudioWorkletNode !== "undefined",
+      (providerInstanceId !== undefined ||
+        (Boolean(navigator.mediaDevices?.getUserMedia) && typeof AudioWorkletNode !== "undefined")),
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,
@@ -788,7 +818,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     start,
     rawAudio,
     prewarm: useStableCallback(() => {
-      if (rawAudio || !grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle")
+      if (
+        rawAudio ||
+        !grantId ||
+        !prepared ||
+        cloudProvider ||
+        providerInstanceId ||
+        onDevice ||
+        state.phase !== "idle"
+      )
         return;
       // A cached missing-model status can predate a model selection; the environment decides.
       if (currentStatus?.supported === false) return;
@@ -804,9 +842,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         dropGrantedPress(owner);
         const current = latestRef.current.session;
         const target = current?.getSnapshot().target;
-        return target?.ownerKey === owner && Boolean(target.attachRecording) === rawAudio
-          ? current
-          : null;
+        const attaching =
+          latestRef.current.providerInstanceId === undefined && Boolean(target?.attachRecording);
+        return target?.ownerKey === owner && attaching === rawAudio ? current : null;
       };
       return {
         stop: () => bound()?.stop() ?? Promise.resolve(),

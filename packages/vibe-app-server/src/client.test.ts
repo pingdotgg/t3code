@@ -75,6 +75,24 @@ const fakeServer = (
               },
             },
           });
+        case "voice/transcribeStart":
+          return yield* serverLine(input, {
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { ok: true },
+          });
+        case "voice/transcribeStop":
+          return yield* serverLine(input, {
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { ok: true, text: "" },
+          });
+        case "voice/transcribeCancel":
+          return yield* serverLine(input, {
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { ok: true },
+          });
         case "session/stop":
           return yield* serverLine(input, {
             jsonrpc: "2.0",
@@ -250,6 +268,17 @@ describe("VibeAppServerClient over in-memory stdio", () => {
           sessionId: "s1",
           extraInstructions: "Keep decisions",
         });
+        expect(yield* client.voiceTranscribeStart({ sessionId: "s1", language: "en" })).toEqual({
+          ok: true,
+        });
+        expect(yield* client.voiceTranscribeStop({ sessionId: "s1" })).toEqual({
+          ok: true,
+          text: "",
+        });
+        expect(yield* client.voiceTranscribeCancel({ sessionId: "s1" })).toEqual({ ok: true });
+        expect(
+          seenRequests.find((request) => request.method === "voice/transcribeStart")?.params,
+        ).toEqual({ sessionId: "s1", language: "en" });
 
         // JSON-RPC error surfaces as a typed request error with method attached.
         const outcome = yield* Effect.result(client.sessionStop({ sessionId: "s1" }));

@@ -4,12 +4,16 @@ import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { openProviderSpeechStream } from "@t3tools/client-runtime/voice-input";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   type EnvironmentSpeechModel,
   type ProjectId,
+  type ServerProvider,
   type SpeechCustomWords,
   type SpeechPostProcessingOptions,
   type SpeechTranscriptionOptions,
@@ -17,6 +21,10 @@ import {
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import {
+  ComposerDictationLevel,
+  ComposerDictationLevelPill,
+} from "../components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
@@ -32,6 +40,8 @@ const mocks = vi.hoisted(() => ({
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
   settings: {} as Record<string, unknown>,
   connected: new Set<string>(),
+  clientHost: new Set<string>(),
+  providersByEnvironment: new Map<string, ServerProvider[]>(),
   voiceCapable: new Set<string>(),
   cloudVoiceCapable: new Set<string>(),
   canDictate: new Set<string>(),
@@ -50,6 +60,9 @@ const mocks = vi.hoisted(() => ({
   platforms: [] as string[],
   microphoneRequests: [] as string[],
   transcribeCalls: [] as string[],
+  nativeStarts: [] as Array<{ providerInstanceId: string; language: string }>,
+  nativeFinishes: [] as string[],
+  nativeCancels: 0,
   cleanupCalls: [] as string[],
   cleanupDraft: vi.fn(),
   cleanupOptions: [] as SpeechPostProcessingOptions[],
@@ -79,9 +92,12 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
-vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
+vi.mock("../state/clientHostEnvironment", () => ({
+  useIsClientHostEnvironment: (id: string | null) => id !== null && mocks.clientHost.has(id),
+}));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
+  useEnvironmentProvidersIgnoringCheckedAt: () => mocks.providersByEnvironment,
 }));
 vi.mock("../state/presentation", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -142,6 +158,24 @@ vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromi
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
+  getEnvironmentSpeechStreamUrl: (prepared: PreparedConnection) =>
+    Effect.succeed(`wss://${prepared.environmentId}/ws/voice`),
+  openProviderSpeechStream: (input: Parameters<typeof openProviderSpeechStream>[0]) => {
+    mocks.nativeStarts.push(input);
+    return {
+      ready: Promise.resolve(),
+      finish: async () => {
+        mocks.nativeFinishes.push(input.providerInstanceId);
+        const next = mocks.transcripts.shift() ?? "dictated";
+        if (next instanceof Error) throw next;
+        input.onText({ committed: next, tentative: "" });
+        return next;
+      },
+      cancel: () => {
+        mocks.nativeCancels++;
+      },
+    };
+  },
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
     Effect.sync(() => {
       mocks.statusRequests.push(prepared.environmentId);
@@ -253,6 +287,8 @@ function setup(options: { readonly destination?: string | null } = {}) {
   chooseTranscriptCleanup(false);
   mocks.primaryEnvironmentId = "primary-env";
   mocks.connected = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
+  mocks.clientHost.clear();
+  mocks.providersByEnvironment = new Map();
   mocks.voiceCapable = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
   mocks.cloudVoiceCapable.clear();
   mocks.canDictate = new Set(mocks.voiceCapable);
@@ -270,6 +306,9 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.platforms = [];
   mocks.microphoneRequests = [];
   mocks.transcribeCalls = [];
+  mocks.nativeStarts = [];
+  mocks.nativeFinishes = [];
+  mocks.nativeCancels = 0;
   mocks.cleanupCalls = [];
   mocks.cleanupDraft.mockClear();
   mocks.cleanupOptions = [];
@@ -288,6 +327,32 @@ function setDestination(environmentId: string | null) {
   );
 }
 
+function nativeProvider(instanceId = "vibe"): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make("vibe"),
+    displayName: "Vibe",
+    enabled: true,
+    installed: true,
+    supportsVoiceTranscription: true,
+    version: "3.2.9",
+    status: "ready",
+    auth: { status: "authenticated", type: "vibe", label: "Vibe" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+}
+
+function setNativeDestination(environmentId: string, instanceId = "vibe") {
+  chooseAudioDestination({
+    kind: "provider",
+    environmentId: environmentId as EnvironmentId,
+    providerInstanceId: ProviderInstanceId.make(instanceId),
+  });
+}
+
 function Probe(props: {
   readonly projectId?: string;
   readonly projectName?: string;
@@ -296,6 +361,8 @@ function Probe(props: {
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
+  readonly showLevels?: boolean;
+  readonly presented?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -303,6 +370,7 @@ function Probe(props: {
     projectName: props.projectName,
     cleanup: props.cleanup,
     ownerKey: props.ownerKey ?? "draft",
+    presented: props.presented,
     acceptsAudio: props.acceptsAudio === true,
     attachAudio: mocks.committed,
     persistentDraft: props.persistent
@@ -324,18 +392,28 @@ function Probe(props: {
     mocks.voice = value;
     mocks.renders++;
   });
-  return props.showWizard ? (
-    <VoiceInputSetup
-      {...value.setup}
-      environmentId={value.transcriptionEnvironmentId}
-      status={value.status}
-      onOpenChange={value.setup.setOpen}
-      onRetryCatalog={value.setup.retryCatalog}
-      onDownload={value.setup.download}
-      onCancelDownload={value.setup.cancelDownload}
-      onStartRecording={value.setup.startRecording}
-    />
-  ) : null;
+  return (
+    <>
+      {props.showWizard ? (
+        <VoiceInputSetup
+          {...value.setup}
+          environmentId={value.transcriptionEnvironmentId}
+          status={value.status}
+          onOpenChange={value.setup.setOpen}
+          onRetryCatalog={value.setup.retryCatalog}
+          onDownload={value.setup.download}
+          onCancelDownload={value.setup.cancelDownload}
+          onStartRecording={value.setup.startRecording}
+        />
+      ) : null}
+      {props.showLevels ? (
+        <>
+          <ComposerDictationLevel ownerKey={props.ownerKey ?? "draft"} live />
+          <ComposerDictationLevelPill ownerKey={props.ownerKey ?? "draft"} live />
+        </>
+      ) : null}
+    </>
+  );
 }
 
 function expectNoAudioSent() {
@@ -386,6 +464,82 @@ it.each([true])(
     expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
   },
 );
+
+it("shows level meters for browser-captured dictation", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe showLevels />);
+  expect(screen.container.querySelectorAll("canvas")).toHaveLength(2);
+});
+
+it("uses declared provider-native dictation on this machine without browser capture", async () => {
+  setup();
+  mocks.clientHost.add("env-a");
+  mocks.providersByEnvironment.set("env-a", [nativeProvider()]);
+  setNativeDestination("env-a");
+  await using screen = await render(<Probe acceptsAudio showLevels />);
+  expect(mocks.voice.available).toBe(true);
+  expect(mocks.voice.rawAudio).toBe(false);
+  expect(mocks.voice.transcriptionEnvironmentId).toBe("env-a");
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  expect(screen.container.childElementCount).toBe(0);
+  expect(mocks.nativeStarts).toMatchObject([{ providerInstanceId: "vibe", language: "auto" }]);
+  expect(mocks.statusRequests).toEqual([]);
+  expect(mocks.microphoneRequests).toEqual([]);
+  expect(mocks.platforms).toEqual([]);
+  await act(() => mocks.voice.stop());
+  expect(mocks.nativeFinishes).toEqual(["vibe"]);
+  expect(mocks.nativeCancels).toBe(0);
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+});
+
+it("shows provider-native global status without a level meter", async () => {
+  setup();
+  mocks.clientHost.add("env-a");
+  mocks.providersByEnvironment.set("env-a", [nativeProvider()]);
+  setNativeDestination("env-a");
+  await using screen = await render(
+    <>
+      <Probe presented={false} />
+      <GlobalVoiceInputIndicator />
+    </>,
+  );
+  await act(() => mocks.voice.start());
+  await expect.element(screen.getByRole("button", { name: "Untitled thread" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+  expect(screen.container.querySelector("canvas")).toBeNull();
+  await act(() => mocks.voice.cancel());
+});
+
+it.each([
+  ["remote", false, true],
+  ["undeclared", true, false],
+])("refuses native dictation when the provider is %s", async (_, local, capable) => {
+  setup();
+  if (local) mocks.clientHost.add("env-a");
+  if (capable) mocks.providersByEnvironment.set("env-a", [nativeProvider()]);
+  setNativeDestination("env-a");
+  await using _screen = await render(<Probe />);
+  expect(mocks.voice.available).toBe(false);
+  await act(() => mocks.voice.start());
+  expectNoAudioSent();
+  expect(mocks.nativeStarts).toEqual([]);
+});
+
+it("cancels provider-native capture without committing a transcript", async () => {
+  setup();
+  mocks.clientHost.add("env-a");
+  mocks.providersByEnvironment.set("env-a", [nativeProvider()]);
+  setNativeDestination("env-a");
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  await act(() => mocks.voice.cancel());
+  expect(mocks.voice.state.phase).toBe("idle");
+  expect(mocks.nativeCancels).toBe(1);
+  expect(mocks.nativeFinishes).toEqual([]);
+  expect(mocks.committed).not.toHaveBeenCalled();
+});
 
 it.each([
   ["is disconnected", () => mocks.connected.delete("env-a")],

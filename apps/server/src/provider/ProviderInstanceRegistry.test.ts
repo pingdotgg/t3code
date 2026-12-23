@@ -327,7 +327,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("tells clients which instances can investigate a checkout", () =>
+  it.effect("tells clients which instances can investigate a checkout or record dictation", () =>
     Effect.gen(function* () {
       const reader = ProviderInstanceId.make("reader");
       const writer = ProviderInstanceId.make("writer");
@@ -336,7 +336,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         driverKind: ProviderDriverKind.make("writerOnly"),
         create: (input) =>
           CodexDriver.create(input).pipe(
-            Effect.map(({ investigatesCheckout: _, ...instance }) => instance),
+            Effect.map(({ investigatesCheckout: _, ...instance }) => ({
+              ...instance,
+              voiceTranscription: { start: () => Effect.die("unused in this test") },
+            })),
           ),
       };
       const { registry } = yield* makeProviderInstanceRegistry({
@@ -345,15 +348,20 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           [reader]: { driver: CodexDriver.driverKind, enabled: false, config: makeCodexConfig({}) },
           [writer]: {
             driver: writerDriver.driverKind,
-            enabled: false,
-            config: makeCodexConfig({}),
+            enabled: true,
+            config: makeCodexConfig({ enabled: true }),
           },
         },
       });
       const readerSnapshot = yield* (yield* registry.getInstance(reader))!.snapshot.getSnapshot;
-      const writerSnapshot = yield* (yield* registry.getInstance(writer))!.snapshot.getSnapshot;
+      const writerInstance = yield* registry.getInstance(writer);
+      expect(writerInstance?.enabled).toBe(true);
+      expect(writerInstance?.voiceTranscription).toBeDefined();
+      const writerSnapshot = yield* writerInstance!.snapshot.getSnapshot;
       expect(readerSnapshot.investigatesCheckout).toBe(true);
       expect(writerSnapshot.investigatesCheckout).toBe(false);
+      expect(readerSnapshot.supportsVoiceTranscription).toBeUndefined();
+      expect(writerSnapshot.supportsVoiceTranscription).toBe(true);
     }).pipe(Effect.provide(layerTest)),
   );
 

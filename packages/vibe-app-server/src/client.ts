@@ -131,6 +131,25 @@ const SessionCompactResult = Schema.Struct({
   sessionLog: Schema.optional(Schema.Unknown),
 });
 
+const VoiceTranscribeStartResult = Schema.Struct({
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const VoiceTranscribeStopResult = Schema.Struct({
+  ok: Schema.Boolean,
+  text: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const VoiceTranscribeCancelResult = Schema.Struct({
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export const VoiceTranscriptionDelta = Schema.Struct({
+  text: Schema.optional(Schema.NullOr(Schema.String)),
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type VoiceTranscriptionDelta = typeof VoiceTranscriptionDelta.Type;
+
 type ServerRequestHandler = (
   method: string,
   params: unknown,
@@ -234,6 +253,15 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
         sessionId: input.sessionId,
         extraInstructions: input.extraInstructions ?? "",
       }),
+    voiceTranscribeStart: (input: { sessionId: string; language?: string | undefined }) =>
+      typed("voice/transcribeStart", VoiceTranscribeStartResult, {
+        sessionId: input.sessionId,
+        language: input.language ?? "auto",
+      }),
+    voiceTranscribeStop: (input: { sessionId: string }) =>
+      typed("voice/transcribeStop", VoiceTranscribeStopResult, input),
+    voiceTranscribeCancel: (input: { sessionId: string }) =>
+      typed("voice/transcribeCancel", VoiceTranscribeCancelResult, input),
     turnStart: (input: {
       sessionId: string;
       message: ReadonlyArray<unknown>;

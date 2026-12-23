@@ -268,9 +268,12 @@ export function ComposerDictationLevel(props: {
    */
   size?: "row" | "pill" | "compact";
 }) {
-  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const destination = useVoiceTranscriptionDestination();
+  const { session } = useRetainedVoiceInputSession(destination);
   const { target } = useVoiceInputSessionSnapshot(session);
   const owns = session !== null && target?.ownerKey === props.ownerKey;
+  // Provider-native capture does not publish microphone levels.
+  if (destination.providerInstanceId !== undefined) return null;
   // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
   return (
     <VoiceLevelLine
@@ -291,6 +294,8 @@ export function ComposerDictationLevel(props: {
 }
 
 export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
+  const destination = useVoiceTranscriptionDestination();
+  if (destination.providerInstanceId !== undefined) return null;
   return (
     <div
       className={cn(

@@ -51,7 +51,8 @@
     "./server/textGenerationUtils": "./src/server/textGenerationUtils.ts",
     "./server/threadTitleContext": "./src/server/threadTitleContext.ts",
     "./server/usage": "./src/server/usage.ts",
-    "./server/usageLimits": "./src/server/usageLimits.ts"
+    "./server/usageLimits": "./src/server/usageLimits.ts",
+    "./server/voiceTranscription": "./src/server/voiceTranscription.ts"
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",

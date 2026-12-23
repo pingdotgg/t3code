@@ -1,5 +1,6 @@
 import {
   SPEECH_MAX_OPTIONS_BYTES,
+  type CloudSpeechProvider,
   type SpeechCustomWords,
   type SpeechAudioEncoding,
   type SpeechBenchmarkTier,
@@ -113,13 +114,24 @@ export function recommendSpeechModels(
 }
 
 // Only offer explicit hints understood by all cloud APIs; other languages can still be detected.
-export const cloudSpeechLanguages = {
+const cloudSpeechLanguages = {
   supportsLanguageDetection: true,
   languages:
     "ar bg ca cs da de el en es fa fi fr hi hr hu id it ja ko mk ms nl pl pt ro ru sk sv th tr uk ur vi zh".split(
       " ",
     ),
 };
+
+// Mistral rejects requests that name a language it has no hint for, so those stay automatic.
+const mistralSpeechLanguages = {
+  ...cloudSpeechLanguages,
+  languages: cloudSpeechLanguages.languages.filter(
+    (language) => language !== "hr" && language !== "ur",
+  ),
+};
+
+export const cloudSpeechLanguagesFor = (provider: CloudSpeechProvider) =>
+  provider === "mistral" ? mistralSpeechLanguages : cloudSpeechLanguages;
 
 /** Resolve the language the model can produce from the requested language. */
 export function effectiveSpeechLanguage(

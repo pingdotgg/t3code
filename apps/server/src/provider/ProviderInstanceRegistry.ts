@@ -102,7 +102,7 @@ function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): bool
 }
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
-// instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
+// instance kept live restamps what it reports. Clients learn host capabilities here too.
 const withLivePresentation = (
   instance: ProviderInstance,
   created: ProviderInstanceConfig,
@@ -114,6 +114,8 @@ const withLivePresentation = (
       ...snapshot,
       investigatesCheckout: instance.investigatesCheckout === true,
     };
+    if (instance.enabled && instance.voiceTranscription) next.supportsVoiceTranscription = true;
+    else delete next.supportsVoiceTranscription;
     for (const key of ["displayName", "accentColor"] as const) {
       const value = current[key];
       if (value === created[key]) continue;
