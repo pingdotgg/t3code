@@ -1135,17 +1135,21 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const resetRenewalRetry = Effect.sync(() => {
     renewalRetry = { notBefore: 0, waitMillis: FIRST_RENEWAL_RETRY_MILLIS };
   });
-  const tryRenewal = renew().pipe(
-    Effect.ensuring(
-      Effect.map(Clock.currentTimeMillis, (now) => {
-        const { waitMillis } = renewalRetry;
-        renewalRetry = {
-          notBefore: now + waitMillis,
-          waitMillis: Math.min(2 * waitMillis, LONGEST_RENEWAL_RETRY_MILLIS),
-        };
-      }),
-    ),
-  );
+  const tryRenewal = Effect.suspend(() => {
+    const started = renewalRetry;
+    return renew().pipe(
+      Effect.ensuring(
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          // The app was opened while this try was still being cancelled.
+          if (renewalRetry !== started) return;
+          renewalRetry = {
+            notBefore: now + started.waitMillis,
+            waitMillis: Math.min(2 * started.waitMillis, LONGEST_RENEWAL_RETRY_MILLIS),
+          };
+        }),
+      ),
+    );
+  });
   /** Milliseconds until the held rows are due; undefined when the server cannot renew them. */
   const renewalDelay = Effect.gen(function* () {
     const heldOrigin = yield* Ref.get(origin);
