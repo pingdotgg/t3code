@@ -73,16 +73,21 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Exit from "effect/Exit";
+import * as HttpServer from "effect/http/HttpServer";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { CDPSession, Download, FileChooser, Frame, Page } from "playwright-core";
 
+import * as AssetAccess from "../assets/AssetAccess.ts";
+import type * as AssetSigner from "../assets/AssetSigner.ts";
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -626,6 +631,16 @@ const make = Effect.gen(function* () {
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const runSyncExit = Effect.runSyncExitWith(yield* Effect.context<never>());
   const launchServices = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>();
+  const runAssetPromise = Effect.runPromiseWith(yield* Effect.context<AssetSigner.AssetSigner>());
+  const { address } = yield* HttpServer.HttpServer;
+  const listenOrigin = NetAddress.isInetAddress(address)
+    ? `http://${loopbackUrlHostForAddress(address)}:${address.port}`
+    : null;
+  // Clients put this server's file links on the origin they use, which this machine may not reach.
+  const redirectAsset =
+    listenOrigin === null
+      ? null
+      : (url: string) => runAssetPromise(AssetAccess.rebaseSignedAssetUrl(url, listenOrigin));
   // sudo resets the environment, so the command has to name this server's home.
   const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
     "--base-dir",
@@ -1373,11 +1388,22 @@ const make = Effect.gen(function* () {
       caughtUp: Promise.resolve(),
     };
     if (!desktop)
-      cdp.on("Fetch.authRequired", (event) =>
-        requestAuth(tab, event.requestId, event.authChallenge),
-      );
+      cdp.on("Fetch.authRequired", (event) => {
+        if (event.resourceType === "Document")
+          return requestAuth(tab, event.requestId, event.authChallenge);
+        // Asset interception also covers subresources, which never prompt.
+        void cdp
+          .send("Fetch.continueWithAuth", {
+            requestId: event.requestId,
+            authChallengeResponse: { response: "Default" },
+          })
+          .catch(constVoid);
+      });
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
-    await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
+    await installPdfDocumentNavigation(cdp, {
+      handleAuthRequests: !desktop,
+      redirectAsset: desktop ? null : redirectAsset,
+    });
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
@@ -1580,6 +1606,11 @@ const make = Effect.gen(function* () {
     updateFileChooserInterception(tab);
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
+    // A popup's first request precedes interception, so one for this server's file may have failed.
+    const failedUrl = adopted
+      ? (await cdp.send("Page.getFrameTree")).frameTree.frame.unreachableUrl
+      : undefined;
+    const failedAssetUrl = failedUrl && (await redirectAsset?.(failedUrl)) ? failedUrl : undefined;
     const key = tabKey(tab.threadId, tab.tabId);
     if (closedPendingTabs.delete(key)) {
       if (desktop) {
@@ -1597,16 +1628,18 @@ const make = Effect.gen(function* () {
     if (desktop || adopted)
       void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
     // Existing desktop and popup PDFs can start loading before interception attaches.
-    if (
-      snapshot.navStatus._tag === "Loading" &&
+    const url =
+      failedAssetUrl ??
+      (snapshot.navStatus._tag === "Loading" &&
       ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
-    ) {
+        ? snapshot.navStatus.url
+        : undefined);
+    if (url !== undefined) {
       tab.loading = true;
-      const initialUrl = URL.parse(snapshot.navStatus.url);
+      const initialUrl = URL.parse(url);
       if (initialUrl) initialUrl.hash = "";
       tab.pendingInitialRequestUrl = initialUrl?.href ?? null;
       const options = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
-      const url = snapshot.navStatus.url;
       tab.initialNavigation = settleOnAuth(tab, () =>
         ((desktop || adopted) && page.url() === url
           ? page.reload(options)

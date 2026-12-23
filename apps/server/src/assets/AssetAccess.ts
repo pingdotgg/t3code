@@ -1007,10 +1007,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
-export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
-  token: string,
-  relativePath: string,
-) {
+const verifyAssetToken = Effect.fn("AssetAccess.verifyAssetToken")(function* (token: string) {
   const [encodedPayload, signature] = token.split(".");
   if (!encodedPayload || !signature) return null;
 
@@ -1023,6 +1020,30 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   const claims = decodeClaims(encodedPayload);
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
+  return { claims, encodedPayload };
+});
+
+/** Where `url` loads from on `origin`, or undefined unless this server signed it for another origin. */
+export const rebaseSignedAssetUrl = Effect.fn("AssetAccess.rebaseSignedAssetUrl")(function* (
+  url: string,
+  origin: string,
+) {
+  const parsed = URL.parse(url);
+  if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.origin === origin) return undefined;
+  if (!parsed.pathname.startsWith(`${ASSET_ROUTE_PREFIX}/`)) return undefined;
+  const [token = ""] = parsed.pathname.slice(ASSET_ROUTE_PREFIX.length + 1).split("/", 1);
+  if (!(yield* verifyAssetToken(token))) return undefined;
+  return `${origin}${parsed.pathname}${parsed.search}`;
+});
+
+export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
+  token: string,
+  relativePath: string,
+) {
+  const asset = yield* verifyAssetToken(token);
+  if (!asset) return null;
+  const { claims, encodedPayload } = asset;
+  const signer = yield* AssetSigner.AssetSigner;
 
   if (claims.kind === "attachment") {
     const config = yield* ServerConfig.ServerConfig;

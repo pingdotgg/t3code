@@ -493,7 +493,9 @@ const dependencies = Layer.mergeAll(
   }),
   PreviewAgentActivity.layer,
   fakeContextsLayer,
+  AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
 ).pipe(
+  Layer.provideMerge(NodeHttpServer.layer(NodeHttp.createServer, { port: 0, host: "127.0.0.1" })),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
@@ -4370,7 +4372,11 @@ it.live(
         );
         realContextOverride = yield* Effect.promise(() => chromiumBrowser.newContext());
         yield* HttpServer.serveEffect(
-          Effect.succeed(HttpServerResponse.html("<title>report</title><h1>report</h1>")),
+          Effect.succeed(
+            HttpServerResponse.html(
+              '<title>report</title><a target="_blank" href="child.html">child</a>',
+            ),
+          ),
         );
         const signer = yield* AssetSigner.AssetSigner;
         const payload = base64UrlEncode(
@@ -4385,31 +4391,33 @@ it.live(
         const token = `${payload}.${yield* signer.sign(payload)}`;
         const manager = yield* Manager.PreviewManager;
         const events = yield* manager.subscribeEvents;
-        yield* manager.open({
-          threadId: scope.thread.threadId,
-          runtime: "server",
-          url: `https://unreachable.invalid/api/assets/${token}/report.html`,
+        const settle = Effect.gen(function* () {
+          let settled = yield* PubSub.take(events);
+          while (
+            settled.type !== "failed" &&
+            (settled.type !== "navigated" || settled.snapshot.navStatus._tag === "Loading")
+          )
+            settled = yield* PubSub.take(events);
+          return settled;
         });
-        let settled = yield* PubSub.take(events);
-        while (
-          settled.type !== "failed" &&
-          (settled.type !== "navigated" || settled.snapshot.navStatus._tag === "Loading")
-        )
-          settled = yield* PubSub.take(events);
-        expect(settled).toMatchObject({
+        const loaded = (url: string) => ({
           type: "navigated",
-          snapshot: { navStatus: { _tag: "Success", title: "report" } },
+          snapshot: { navStatus: { _tag: "Success", title: "report", url } },
         });
+        const base = `https://unreachable.invalid/api/assets/${token}`;
+        const open = (url: string) =>
+          manager.open({ threadId: scope.thread.threadId, runtime: "server", url });
+        yield* open(`${base}/report.html`);
+        expect(yield* settle).toMatchObject(loaded(`${base}/report.html`));
+
+        // A popup's first request goes out before the tab can redirect it.
+        const [page] = realContextOverride.pages();
+        yield* Effect.promise(() => page!.click("a"));
+        expect(yield* settle).toMatchObject(loaded(`${base}/child.html`));
+
+        // Another site's link with the same path is not this server's to answer.
+        yield* open(`${base}x/report.html`);
+        expect(yield* settle).toMatchObject({ type: "failed" });
       }),
-    ).pipe(
-      Effect.provide(
-        ServerBrowser.layer.pipe(
-          Layer.provideMerge(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
-          Layer.provideMerge(
-            NodeHttpServer.layer(NodeHttp.createServer, { port: 0, host: "127.0.0.1" }),
-          ),
-          Layer.provideMerge(dependencies),
-        ),
-      ),
-    ),
+    ).pipe(Effect.provide(layer)),
 );

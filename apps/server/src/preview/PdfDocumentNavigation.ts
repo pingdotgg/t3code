@@ -13,19 +13,26 @@ export const isPdfAssetUrl = (url: string) => {
 };
 
 /**
- * A session has one `Fetch.enable`, so HTTP auth challenges share it. Chromium
- * raises `Fetch.authRequired` only for requests a pattern intercepts.
+ * A session has one `Fetch.enable`, so HTTP auth challenges and asset redirects
+ * share it. Chromium raises `Fetch.authRequired` only for requests a pattern intercepts.
  */
 export async function installPdfDocumentNavigation(
   cdp: CDPSession,
-  { handleAuthRequests }: { readonly handleAuthRequests: boolean },
+  {
+    handleAuthRequests,
+    redirectAsset,
+  }: {
+    readonly handleAuthRequests: boolean;
+    /** Where to load an asset request from instead; the page keeps the URL it asked for. */
+    readonly redirectAsset: ((url: string) => Promise<string | undefined>) | null;
+  },
 ) {
   const nativeViewer = await cdp.send("Runtime.evaluate", {
     expression: "navigator.pdfViewerEnabled",
     returnByValue: true,
   });
   const interceptPdfs = nativeViewer.result?.value !== true;
-  if (!interceptPdfs && !handleAuthRequests) return;
+  if (!interceptPdfs && !handleAuthRequests && !redirectAsset) return;
   const { frameTree } = await cdp.send("Page.getFrameTree");
   // The shell cannot open PDFs. Commit a document at the original URL so the
   // client can embed its signed bytes while Back and Forward keep working.
@@ -33,6 +40,12 @@ export async function installPdfDocumentNavigation(
     const { requestId, request, frameId } = event;
     const proceed = () => cdp.send("Fetch.continueRequest", { requestId });
     void (async () => {
+      // Only a response-stage pause carries a status or an error.
+      if (event.responseStatusCode === undefined && event.responseErrorReason === undefined) {
+        const url = await redirectAsset?.(request.url);
+        await cdp.send("Fetch.continueRequest", url ? { requestId, url } : { requestId });
+        return;
+      }
       if (
         !interceptPdfs ||
         request.method !== "GET" ||
@@ -75,7 +88,7 @@ export async function installPdfDocumentNavigation(
       });
     })().catch(() => proceed().catch(constVoid));
   });
-  // Only document navigations pause; the client's PDF fetch gets the original bytes.
+  // Only document responses pause; the client's PDF fetch gets the original bytes.
   await cdp.send("Fetch.enable", {
     patterns: [
       ...(interceptPdfs
@@ -89,6 +102,9 @@ export async function installPdfDocumentNavigation(
         : []),
       ...(handleAuthRequests
         ? [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" } as const]
+        : []),
+      ...(redirectAsset
+        ? [{ urlPattern: "*/api/assets/*", requestStage: "Request" } as const]
         : []),
     ],
     handleAuthRequests,

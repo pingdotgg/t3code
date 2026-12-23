@@ -1,4 +1,8 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer takes a node:http server.
+import * as NodeHttp from "node:http";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
@@ -180,6 +184,7 @@ const layerRoot = Layer.mergeAll(
   NativeTelemetryClient.layerTest(),
   layerCloudManagedEndpointRuntime,
   Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable),
+  NodeHttpServer.layer(NodeHttp.createServer, { port: 0, host: "127.0.0.1" }),
 );
 
 const layerBase = Layer.mergeAll(
