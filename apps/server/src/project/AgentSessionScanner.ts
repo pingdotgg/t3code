@@ -61,6 +61,8 @@ import {
 
 const TRANSCRIPT_PREFIX_BYTES = 32 * 1024;
 
+const isTranscriptJsonLimitError = Schema.is(TranscriptJsonLimitError);
+
 class TranscriptParseError extends Schema.TaggedError<TranscriptParseError>()(
   "TranscriptParseError",
   { filePath: Schema.String, cause: Schema.Defect() },
@@ -1169,10 +1171,8 @@ export const make = Effect.gen(function* () {
     for (const project of projects) {
       const root = path.resolve(expandHomePath(project.workspaceRoot, homeDir));
       roots.add(normalizeProjectPathForComparison(root));
-      // The symlink re-checks compare real paths, and macOS keeps /tmp at /private/tmp.
-      if (isScratchPath(root)) {
-        roots.add(normalizeProjectPathForComparison(yield* realPathOf(root)));
-      }
+      // The symlink re-checks compare real paths: a project may link to home, and macOS keeps /tmp at /private/tmp.
+      roots.add(normalizeProjectPathForComparison(yield* realPathOf(root)));
     }
     return { projects, roots };
   });
@@ -1737,7 +1737,11 @@ export const make = Effect.gen(function* () {
     ).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Could not read imported transcript", { filePath, cause }).pipe(
-          Effect.as(null),
+          Effect.as(
+            cause._tag === "TranscriptParseError" && isTranscriptJsonLimitError(cause.cause)
+              ? ("limit" as const)
+              : null,
+          ),
         ),
       ),
     );

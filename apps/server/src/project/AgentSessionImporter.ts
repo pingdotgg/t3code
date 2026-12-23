@@ -25,7 +25,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Number from "effect/Number";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -51,9 +50,7 @@ const CLAUDE_SESSION_ID_PATTERN =
 type ImportOutcome = "imported" | "existing" | "thread-diverged" | "thread-deleting" | "failed";
 type ImportSkipReason =
   | AgentSessionScanner.AgentSessionSkipReason
-  | "thread-diverged"
-  | "thread-deleting"
-  | "failed";
+  | Exclude<ImportOutcome, "imported" | "existing">;
 
 class AgentSessionUnresumableSessionError extends Schema.TaggedError<AgentSessionUnresumableSessionError>()(
   "AgentSessionUnresumableSessionError",
@@ -231,8 +228,12 @@ const make = Effect.gen(function* () {
     const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
+    let skippedCount = 0;
     const skipped = new Map<ImportSkipReason, number>();
-    const skip = (reason: ImportSkipReason) => skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
+    const skip = (reason: ImportSkipReason) => {
+      skippedCount += 1;
+      skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
+    };
 
     yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
@@ -520,14 +521,13 @@ const make = Effect.gen(function* () {
         }
       }),
     );
-    if (skipped.size > 0) {
+    if (skippedCount > 0) {
       yield* Effect.logWarning("Skipped agent sessions during import", {
         projectId: input.projectId,
         skipped: Object.fromEntries(skipped),
       });
     }
 
-    const skippedCount = Number.sumAll(skipped.values());
     return { importedCount, skippedCount } satisfies AgentSessionImportResult;
   });
 
