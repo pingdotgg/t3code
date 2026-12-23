@@ -72,6 +72,9 @@ const onFileHandle = (patch: (handle: NodeFSP.FileHandle, flags: unknown) => voi
   );
 };
 
+// An rclone mount without a cache opens a read-write handle and then fails every read from it.
+const unreadable = () => Object.assign(new Error("EIO"), { code: "EIO" });
+
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.makeTempDirectoryScoped({
@@ -666,7 +669,39 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    it.effect("keeps a file that replaces the saved one while the save compares it", () =>
+    it.effect.each([
+      {
+        name: "is replaced by another file after the save read it",
+        when: "read",
+        act: (file: string) => fsPromises.rename(`${file}.tmp`, file),
+        left: { "notes.md": "agent edit\n" },
+      },
+      {
+        name: "is replaced by another file while the save writes",
+        when: "truncate",
+        act: (file: string) => fsPromises.rename(`${file}.tmp`, file),
+        left: { "notes.md": "agent edit\n" },
+      },
+      {
+        name: "is moved away after the save read it",
+        when: "read",
+        act: (file: string) => fsPromises.rename(file, `${file}.moved`),
+        left: { "notes.md.moved": "original\n" },
+      },
+      {
+        name: "is written in place after the save read it",
+        when: "read",
+        act: (file: string) => fsPromises.appendFile(file, "agent edit\n"),
+        left: { "notes.md": "original\nagent edit\n" },
+      },
+      {
+        name: "is replaced where one handle cannot both read and write",
+        when: "read",
+        separateHandles: true,
+        act: (file: string) => fsPromises.rename(`${file}.tmp`, file),
+        left: { "notes.md": "agent edit\n" },
+      },
+    ])("reports a conflict and keeps a file that $name", ({ when, act, left, separateHandles }) =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fileSystem = yield* FileSystem.FileSystem;
@@ -676,18 +711,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* writeTextFile(cwd, "notes.md", "original\n");
         yield* writeTextFile(cwd, "notes.md.tmp", "agent edit\n");
 
-        // An agent renames its file over the saved one as soon as the save has read it.
-        let replaced = false;
-        yield* onFileHandle((handle) => {
+        let acted = false;
+        const actOnce = async () => {
+          if (acted) return;
+          acted = true;
+          await act(file);
+        };
+        yield* onFileHandle((handle, flags) => {
+          const readWrite =
+            typeof flags === "number" && (flags & fsPromises.constants.O_RDWR) !== 0;
           const read = handle.read.bind(handle);
           handle.read = (async (buffer: Buffer, ...rest: Array<number>) => {
+            if (separateHandles && readWrite) throw unreadable();
             const result = await read(buffer, ...rest);
-            if (!replaced && buffer.toString() === "original\n") {
-              replaced = true;
-              await fsPromises.rename(`${file}.tmp`, file);
-            }
+            if (when === "read" && buffer.toString() === "original\n") await actOnce();
             return result;
           }) as typeof handle.read;
+          const truncate = handle.truncate.bind(handle);
+          handle.truncate = async (length) => {
+            if (when === "truncate") await actOnce();
+            return truncate(length);
+          };
         });
 
         const save = workspaceFileSystem.writeFile({
@@ -697,10 +741,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           ifRevisions: [fileContentRevision("original\n")],
         });
 
-        // The draft went to the file that is gone, so the editor must not take it as saved.
         expect((yield* Effect.flip(save))._tag).toBe("WorkspaceFileChangedError");
-        expect(replaced).toBe(true);
-        expect(yield* fileSystem.readFileString(file)).toBe("agent edit\n");
+        expect(acted).toBe(true);
+        for (const [name, contents] of Object.entries(left)) {
+          expect(yield* fileSystem.readFileString(path.join(cwd, name))).toBe(contents);
+        }
       }),
     );
 
@@ -719,11 +764,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             ifRevisions: [fileContentRevision("one\n")],
           });
 
-        // An rclone mount without a cache opens such a handle and then fails every read from it.
         yield* onFileHandle((handle, flags) => {
           if (typeof flags !== "number" || (flags & fsPromises.constants.O_RDWR) === 0) return;
-          handle.read = (() =>
-            Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" }))) as typeof handle.read;
+          handle.read = (() => Promise.reject(unreadable())) as typeof handle.read;
         });
 
         yield* save("two\n");

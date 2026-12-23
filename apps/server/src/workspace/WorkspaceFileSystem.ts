@@ -724,34 +724,25 @@ export const make = Effect.gen(function* () {
   ) {
     const realTargetPath = target.realTargetPath;
     const readInput = { ...input, allowMissing: true };
-    const readAs = { ...target, outsideRoot: false };
     const changed = new WorkspaceFileChangedError({
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
       resolvedPath: realTargetPath,
     });
-    const isExpected = (disk: ProjectReadFileResult) =>
-      disk.exists !== false &&
-      !disk.truncated &&
-      accepted.includes(fileContentRevision(disk.contents));
+    const failed = (operation: "open" | "write-file", cause: unknown) =>
+      new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+        operationPath: realTargetPath,
+        operation,
+        cause,
+      });
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const withBom = (startsWithBom: boolean) =>
       startsWithBom && !input.contents.startsWith(UTF8_BOM)
         ? UTF8_BOM + input.contents
         : input.contents;
-
-    // One handle cannot read and write a read-only file, or any file on a mount that only takes a
-    // handle for each (rclone without a cache). Those compare and write as before, so a change
-    // still shows as one and a save still arrives.
-    const replaceByPath = Effect.gen(function* () {
-      const expected = yield* readTarget(readInput, readAs, SAVE_COMPARE_MAX_BYTES).pipe(
-        Effect.map(isExpected),
-        Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
-      );
-      if (!expected) return yield* changed;
-      const startsWithBom = yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath));
-      return yield* writePath(input, realTargetPath, withBom(startsWithBom));
-    });
 
     if (yield* isServerInternalPath(realTargetPath)) {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
@@ -759,35 +750,87 @@ export const make = Effect.gen(function* () {
         relativePath: input.relativePath,
       });
     }
-    return yield* Effect.acquireUseRelease(
+
+    const open = (access: number) =>
       Effect.promise(() =>
         NodeFSP.open(
           realTargetPath,
           // A symlink swapped in after the check is not followed, and a FIFO does not hang the save.
-          NodeFS.constants.O_RDWR |
-            (NodeFS.constants.O_NOFOLLOW ?? 0) |
-            (NodeFS.constants.O_NONBLOCK ?? 0),
+          access | (NodeFS.constants.O_NOFOLLOW ?? 0) | (NodeFS.constants.O_NONBLOCK ?? 0),
         ).catch((cause: NodeJS.ErrnoException) => cause),
-      ),
+      );
+    // Closing waits for a read the OS never answers, so the save does not wait for the close.
+    const release = (opened: NodeFSP.FileHandle | Error) =>
+      opened instanceof Error
+        ? Effect.void
+        : Effect.forkDetach(Effect.promise(() => opened.close().catch(() => undefined)));
+
+    // The file may have been written, moved or replaced after it was read. This is the last look
+    // before the write destroys it; a write that lands after it is still lost. A changed size or
+    // time only has the text read again: an rclone mount moves the time by itself after a write.
+    const compare = Effect.fnUntraced(function* (handle: NodeFSP.FileHandle) {
+      for (let rereads = 0; ; rereads++) {
+        const disk = yield* inFileReadLane(
+          readInput,
+          realTargetPath,
+          readHandle(
+            readInput,
+            { relativePath: target.relativePath, outsideRoot: false },
+            realTargetPath,
+            handle,
+            SAVE_COMPARE_MAX_BYTES,
+          ),
+        ).pipe(Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.fail(changed) }));
+        if (disk.file.truncated || !accepted.includes(fileContentRevision(disk.file.contents))) {
+          return yield* changed;
+        }
+        const [now, atPath] = yield* Effect.promise(() =>
+          Promise.all([
+            handle.stat().catch(() => null),
+            NodeFSP.lstat(realTargetPath).catch(() => null),
+          ]),
+        );
+        if (now === null || atPath?.ino !== disk.stat.ino) return yield* changed;
+        const settled = now.size === disk.stat.size && now.mtimeMs === disk.stat.mtimeMs;
+        if (settled || rereads === 2) return disk;
+      }
+    });
+
+    // One handle cannot read and write a read-only file, or any file on a mount that only takes a
+    // handle for each (rclone without a cache). Those compare through one and truncate on opening
+    // the other, so a file put at the path between the two is still replaced.
+    const replaceByPath = Effect.acquireUseRelease(
+      open(NodeFS.constants.O_RDONLY),
+      Effect.fnUntraced(function* (opened) {
+        if (opened instanceof Error) {
+          return yield* opened.code === "ENOENT" ? changed : failed("open", opened);
+        }
+        const disk = yield* compare(opened);
+        yield* Effect.promise(() => opened.close().catch(() => undefined));
+        yield* writePath(input, realTargetPath, withBom(disk.startsWithBom));
+      }),
+      release,
+    );
+
+    return yield* Effect.acquireUseRelease(
+      open(NodeFS.constants.O_RDWR),
       Effect.fnUntraced(function* (opened) {
         if (opened instanceof Error) {
           return yield* opened.code === "ENOENT" ? changed : replaceByPath;
         }
-        const disk = yield* inFileReadLane(
-          readInput,
-          realTargetPath,
-          readHandle(readInput, readAs, realTargetPath, opened, SAVE_COMPARE_MAX_BYTES).pipe(
-            Effect.catchTags({
-              WorkspaceFileSystemOperationError: () => Effect.succeed(null),
-              WorkspaceBinaryFileError: () => Effect.fail(changed),
-            }),
+        const disk = yield* compare(opened).pipe(
+          Effect.catchIf(
+            // A read the OS never answers would not answer the other handle either.
+            (error) =>
+              error._tag === "WorkspaceFileSystemOperationError" &&
+              !Cause.isTimeoutError(error.cause),
+            () => Effect.succeed(null),
           ),
         );
         if (disk === null) {
           yield* Effect.promise(() => opened.close().catch(() => undefined));
           return yield* replaceByPath;
         }
-        if (!isExpected(disk.file)) return yield* changed;
         const bytes = Buffer.from(withBom(disk.startsWithBom));
         const stillAtPath = yield* Effect.tryPromise({
           try: async () => {
@@ -801,31 +844,19 @@ export const make = Effect.gen(function* () {
               );
               offset += bytesWritten;
             }
-            const [current] = await Promise.all([
+            const [atPath] = await Promise.all([
               NodeFSP.lstat(realTargetPath).catch(() => null),
               opened.close(),
             ]);
-            return current?.ino === disk.stat.ino && current.dev === disk.stat.dev;
+            return atPath?.ino === disk.stat.ino;
           },
-          catch: (cause) =>
-            new WorkspaceFileSystemOperationError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-              operationPath: realTargetPath,
-              operation: "write-file",
-              cause,
-            }),
+          catch: (cause) => failed("write-file", cause),
           // An interrupted write goes on in the OS, so the lock is kept until it is done.
         }).pipe(Effect.uninterruptible);
         // The text went to a file that was replaced or removed meanwhile, so it is not saved.
         if (!stillAtPath) return yield* changed;
       }),
-      // Closing waits for a read the OS never answers, so the save does not wait for the close.
-      (opened) =>
-        opened instanceof Error
-          ? Effect.void
-          : Effect.forkDetach(Effect.promise(() => opened.close().catch(() => undefined))),
+      release,
     );
   });
 
