@@ -31,6 +31,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -1291,6 +1292,50 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ["model", "gemini-test-low"],
         ]);
         yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "offers thinking levels of unselected models after a chat session without a manual refresh",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
+        });
+        const levelsOf = (snapshot: ServerProvider, slug: string) =>
+          snapshot.models
+            .find((model) => model.slug === slug)
+            ?.capabilities?.optionDescriptors?.flatMap((descriptor) =>
+              descriptor.id === "thought_level" && descriptor.type === "select"
+                ? descriptor.options.map((option) => option.id)
+                : [],
+            ) ?? [];
+        const discovered = yield* Stream.toPull(
+          h.instance.snapshot.streamChanges.pipe(
+            Stream.filter((snapshot) => levelsOf(snapshot, "gemini-test-high").length > 0),
+          ),
+        );
+
+        const threadId = ThreadId.make("thread-antigravity-unselected-levels");
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-unselected-" }),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-unselected-levels"),
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+        // Discovery may finish after the session opens, so allow it real time.
+        yield* discovered.pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(levelsOf(snapshot, "gemini-test-low")).toContain("high");
+        expect(levelsOf(snapshot, "gemini-test-high")).toEqual(["low", "medium", "high"]);
       }),
   );
 
