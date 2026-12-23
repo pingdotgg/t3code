@@ -2955,6 +2955,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             >;
           }
         >();
+        const unloadingThreads = new Set<ProviderThreadId>();
         const goalActivations = new Map<
           string,
           { stopped: boolean; wakeObjective: string | undefined }
@@ -8771,6 +8772,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (
                 attempt > maxAttempts ||
                 (previous !== undefined && retryRemainingMs(previous, now) <= retryDelayMs) ||
+                unloadingThreads.has(context.providerThread.id) ||
                 (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
               )
                 return false;
@@ -10381,10 +10383,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
-              const endTurns = Effect.gen(function* () {
+              const endTurns = Effect.fnUntraced(function* (onlyRetries: boolean) {
+                // The permit waits for a retry that is just being scheduled.
+                const turns = yield* turnTerminalizationPermit.withPermits(1)(Ref.get(activeTurns));
                 const completedAt = yield* DateTime.now;
-                for (const context of (yield* Ref.get(activeTurns)).values()) {
-                  if (context.providerThread.id !== unloadInput.providerThread.id) continue;
+                for (const context of turns.values()) {
+                  if (
+                    context.providerThread.id !== unloadInput.providerThread.id ||
+                    (onlyRetries && context.turnRetryPending === undefined)
+                  )
+                    continue;
                   yield* finalizeCodexTurn({
                     context,
                     nativeTurnId: context.nativeTurnId,
@@ -10393,18 +10401,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   });
                 }
               });
-              // A waiting retry must not start while the unload is in flight. It can still claim its
-              // turn before this ends it, so the check for a starting retry comes after.
-              yield* endTurns;
-              // Detach finds no running turn to stop while a retry starts, and Force stop can
-              // unload one thread while the shared session stays alive.
+              // No retry may start while the unload is in flight. A running turn stays open until
+              // Codex confirms the unload: it can still send output, and Stop needs it on a failure.
+              unloadingThreads.add(unloadInput.providerThread.id);
+              yield* endTurns(true);
+              // A waiting retry can claim its turn before it is ended above. Detach also finds no
+              // running turn to stop while a retry starts.
               const retry = turnContinuations.get(nativeThreadId);
               if (retry?.context.turnRetryPending !== undefined) {
                 yield* Deferred.fail(retry.stop, retryStopped);
                 yield* Deferred.fail(retry.unloaded, retryStopped);
                 yield* Deferred.await(retry.context.turnRetryPending);
-                // Codex may have accepted the retry before it could be stopped.
-                yield* endTurns;
               }
               sessionApprovals.delete(nativeThreadId);
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
@@ -10442,10 +10449,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // No turn/completed arrives for an unloaded thread, so a turn left open here
               // would stay open for the life of the session.
               yield* endOrphanTurn(nativeThreadId);
-              yield* endTurns;
+              yield* endTurns(false);
             },
             (effect, unloadInput) =>
               effect.pipe(
+                Effect.ensuring(
+                  Effect.sync(() => unloadingThreads.delete(unloadInput.providerThread.id)),
+                ),
                 Effect.mapError((cause) =>
                   cause._tag === "ProviderAdapterProtocolError"
                     ? cause
