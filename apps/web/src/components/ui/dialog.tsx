@@ -147,7 +147,7 @@ function useHasOpened(open: boolean): boolean {
   const [hasOpened, setHasOpened] = useState(open);
   if (open && !hasOpened) setHasOpened(true);
   return hasOpened;
-  }
+}
 
 /**
  * For a dialog whose root mounts only once used: `null` until `open` is first true, then the
