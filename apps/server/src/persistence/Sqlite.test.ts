@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -109,6 +110,31 @@ it.effect("keeps database and WAL/SHM files owner-only (0600) on creation and re
       yield* fs.chmod(filePath, 0o644);
     }
     yield* openAndAssertPrivate(2);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("refuses to open a shared database when it cannot make it private", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dbPath = path.join(yield* fs.makeTempDirectoryScoped(), "statev2.sqlite");
+    yield* fs.writeFileString(dbPath, "");
+    yield* fs.chmod(dbPath, 0o644);
+    const denied = PlatformError.systemError({
+      _tag: "PermissionDenied",
+      module: "FileSystem",
+      method: "chmod",
+    });
+    const recorded = makeRecordingSqliteClientLayer();
+    const open = Effect.void.pipe(
+      Effect.provide(SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(recorded.layer))),
+      Effect.provideService(FileSystem.FileSystem, { ...fs, chmod: () => Effect.fail(denied) }),
+    );
+    assert.equal(yield* Effect.flip(open), denied);
+    assert.isEmpty(recorded.opened);
+    yield* fs.chmod(dbPath, 0o600);
+    yield* open;
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

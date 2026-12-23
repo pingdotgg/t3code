@@ -175,7 +175,9 @@ const makeLayerFromPath = <E, R>(
     if (resolved === undefined) {
       const error = missingDatabaseError(dbPath);
       if (error) return yield* error;
-    } else if (yield* fs.exists(`${resolved}-wal`)) {
+    }
+    yield* ensurePrivateDatabaseFiles(fs, dbPath);
+    if (resolved !== undefined && (yield* fs.exists(`${resolved}-wal`))) {
       yield* checkDatabaseFile(dbPath, { sqliteClientLayer }).pipe(
         // On contention the worker waits up to five seconds without blocking the event loop.
         Effect.catchIf(isDatabaseBusy, () =>
@@ -184,7 +186,6 @@ const makeLayerFromPath = <E, R>(
         Effect.mapError(openError),
       );
     }
-    yield* ensurePrivateDatabaseFiles(fs, dbPath);
     return Layer.provideMerge(
       makeSetup(dbPath),
       sqliteClientLayer({

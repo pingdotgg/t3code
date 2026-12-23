@@ -1,8 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 
-const DATABASE_FILE_SUFFIXES = ["", "-wal", "-shm"] as const;
+const restrictFile = Effect.fn("Persistence.restrictFile")(function* (
+  fs: FileSystem.FileSystem,
+  path: string,
+) {
+  const info = yield* fs.stat(path);
+  if (info.type !== "File" || (info.mode & 0o077) === 0) return;
+  yield* fs.chmod(path, info.mode & 0o700);
+});
 
 /** Strips group/other bits on the database and WAL/SHM sidecars while keeping owner bits (e.g. 0400). */
 export const restrictDatabaseFilePermissions = Effect.fn(
@@ -10,22 +16,14 @@ export const restrictDatabaseFilePermissions = Effect.fn(
 )(function* (fs: FileSystem.FileSystem, dbPath: string) {
   if (dbPath === ":memory:") return;
   // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
-  const resolvedPath = yield* fs.realPath(dbPath).pipe(Effect.orElseSucceed(() => dbPath));
-  for (const suffix of DATABASE_FILE_SUFFIXES) {
-    const candidate = `${resolvedPath}${suffix}`;
-    const info = yield* fs.stat(candidate).pipe(Effect.option);
-    if (Option.isNone(info) || info.value.type !== "File") continue;
-    if ((info.value.mode & 0o077) === 0) continue;
-    yield* fs.chmod(candidate, info.value.mode & 0o700).pipe(
+  const resolvedPath = yield* fs.realPath(dbPath);
+  yield* restrictFile(fs, resolvedPath);
+  // Sidecars can disappear when the last connection closes.
+  for (const suffix of ["-wal", "-shm"]) {
+    yield* restrictFile(fs, `${resolvedPath}${suffix}`).pipe(
       Effect.catchIf(
         (error) => error.reason._tag === "NotFound",
         () => Effect.void,
-      ),
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not restrict database file permissions.", {
-          path: candidate,
-          cause,
-        }),
       ),
     );
   }
@@ -39,11 +37,11 @@ export const ensurePrivateDatabaseFiles = Effect.fn("Persistence.ensurePrivateDa
   function* (fs: FileSystem.FileSystem, dbPath: string) {
     if (dbPath === ":memory:") return;
     // Skip opening an existing file to avoid releasing POSIX locks held on it.
-    if (!(yield* fs.exists(dbPath).pipe(Effect.orElseSucceed(() => false)))) {
-      yield* Effect.scoped(fs.open(dbPath, { flag: "a", mode: 0o600 })).pipe(
-        Effect.asVoid,
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not pre-create private database file.", { path: dbPath, cause }),
+    if (!(yield* fs.exists(dbPath))) {
+      yield* Effect.scoped(fs.open(dbPath, { flag: "wx", mode: 0o600 })).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.void,
         ),
       );
     }

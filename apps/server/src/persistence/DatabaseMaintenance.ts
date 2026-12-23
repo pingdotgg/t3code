@@ -363,8 +363,8 @@ const make = Effect.gen(function* () {
       if (!sameDatabase(target.file, file)) {
         return yield* new DatabaseRepairChangedError({ path: databasePath });
       }
-      yield* checkBeforeMaintenance(resolved);
       yield* restrictDatabaseFilePermissions(fs, resolved);
+      yield* checkBeforeMaintenance(resolved);
       // Never create an empty database if the inspected file disappears before open.
       const filename = `${NodeURL.pathToFileURL(resolved).href}?mode=rw`;
       const result = yield* Effect.gen(function* () {
