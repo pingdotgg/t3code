@@ -4935,7 +4935,7 @@ export default function ChatView(props: ChatViewProps) {
           surfaces={renderedRightPanelSurfaces}
           selectionScope={activeThreadKey}
           environmentId={activeThreadRef.environmentId}
-          workspaceRoot={gitCwd}
+          workspaceRoot={activeWorkspaceRoot ?? null}
           projectRoot={activeProjectCwd}
           activeSurfaceId={renderedRightPanelSurface?.id ?? null}
           pendingSurfaceIds={pendingFileSurfaceIds}
