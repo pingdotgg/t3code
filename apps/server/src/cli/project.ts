@@ -529,9 +529,9 @@ const projectAddCommand = Command.make("add", {
             projectId: existingProject.id,
             archived: false,
             ...(title === undefined ? {} : { title }),
-            ...(added.length === 0
+            ...(named.length === 0
               ? {}
-              : { trackedFolders: [...kept, ...added], trackFolders: added }),
+              : { trackedFolders: [...kept, ...added], trackFolders: named }),
           });
           const unarchived = `Unarchived project ${existingProject.id} (${title ?? existingProject.title}) at ${workspaceRoot}.`;
           return added.length === 0
@@ -569,14 +569,14 @@ const projectAddCommand = Command.make("add", {
           workspaceRoot,
           ...(named.length === 0 ? {} : { trackedFolders: named }),
         });
-        // Creating a project lists these as found, so naming one has to add it.
-        const chosen = named.filter((folder) => found.some((other) => other.path === folder.path));
-        if (chosen.length > 0) {
+        // Creating a project saves these unmarked, and one a scan finds, now or later, would then
+        // count as found.
+        if (named.length > 0) {
           yield* dispatch({
             type: "project.update",
             commandId: CommandId.make(yield* projectCommandUuid),
             projectId,
-            trackFolders: chosen,
+            trackFolders: named,
           });
         }
         const added = `Added project ${projectId} (${title}) at ${workspaceRoot}.`;
