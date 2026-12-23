@@ -51,6 +51,7 @@ agentvela thread send "$id" "Now fix it" --wait
 agentvela thread send "$id" "Start over: review the diff" --fresh
 agentvela thread show "$id"
 agentvela thread configure "$id" --provider codex --model gpt-5.5
+agentvela thread settle "$id"
 agentvela thread list
 ```
 
@@ -59,3 +60,4 @@ agentvela thread list
 - `agentvela thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t3_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
 - To start a fresh provider session in the same thread, pass `--fresh` to `agentvela thread send`. The composer's `/clear` does not work here: `agentvela thread send` passes it to the provider as ordinary message text.
 - `agentvela thread list` shows a thread that asked a question as `needs input`. `agentvela thread send` answers that question instead of queuing a new turn. With `--fresh` it exits with an error until the question is answered.
+- `agentvela thread settle` moves a finished thread out of the active list, as Settle does in the app. A new message brings it back, or run `agentvela thread unsettle`.

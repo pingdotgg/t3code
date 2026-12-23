@@ -26,11 +26,11 @@ See [Install](./install.md#command-line) for building `agentvela` from source an
 
 ## Threads, projects, and workflows
 
-| Command              | Description                                                                                                                                                                                                                       |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agentvela thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-agentvela-thread). |
-| `agentvela project`  | Manage projects on the host (e.g. `agentvela project add <path> --track <folder>`).                                                                                                                                               |
-| `agentvela workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                            |
+| Command              | Description                                                                                                                                                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentvela thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `settle`, `unsettle`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-agentvela-thread). |
+| `agentvela project`  | Manage projects on the host (e.g. `agentvela project add <path> --track <folder>`).                                                                                                                                                                     |
+| `agentvela workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                                                  |
 
 ## Environments, auth, themes, and policy
 
