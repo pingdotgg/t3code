@@ -195,7 +195,7 @@ export function managedCapabilityDenial(
 }
 
 export const backgroundCompactionDescription = msg(
-  "Summarize the conversation in the background before the context fills, so the agent doesn’t stop to compact. Uses extra tokens. Works with Codex (CLI 0.163+), Claude, Pi and OpenCode.",
+  "Summarize in the background before the context fills, so the agent doesn’t stop to compact. Uses extra tokens. Works with Codex 0.163+, Claude, Pi, OpenCode 1.x, and 2.3.1+ after a server restart.",
 );
 
 export const deleteOldToolCallsDescription = msg(
@@ -203,11 +203,11 @@ export const deleteOldToolCallsDescription = msg(
 );
 
 export const mcpGatewayDescription = msg(
-  "Sign in to MCP servers once in T3 Code, and every agent can use them without keeping your token. Once T3 Code knows a command server’s tools, Claude can wait until first use to start it.",
+  "Sign in to MCP servers once in T3 Code, and supported agents can use them without your token. Once T3 Code knows the tools, Claude starts command servers on first use. Applies on agent restart.",
 );
 
 export const promptSuggestionsDescription = msg(
-  "Suggest a next message in the empty composer after a turn, where the provider supports it. Tab accepts it on web and desktop, Space on mobile. Each is an extra cached request on your plan.",
+  "Suggest a next message after a turn, where supported. Tab accepts it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart.",
 );
 
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string | Msg> = {
