@@ -37,6 +37,7 @@
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",
+    "./text-generator-catalog": "./src/textGeneratorCatalog.ts",
     "./speech-model-search": "./src/speechModelSearch.ts",
     "./upload-progress": "./src/uploadProgress.ts",
     "./image-attachment-size": "./src/imageAttachmentSize.ts",

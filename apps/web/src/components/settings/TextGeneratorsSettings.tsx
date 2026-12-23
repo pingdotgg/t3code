@@ -10,6 +10,11 @@ import {
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
+import {
+  discoveredModelsForConfig,
+  textGeneratorConfigKey,
+  type DiscoveredTextGeneratorModels,
+} from "@t3tools/client-runtime/text-generator-catalog";
 import { AsyncResult } from "effect/reactivity";
 import { formatEnvironmentQueryError } from "~/state/query";
 import * as Option from "effect/Option";
@@ -24,16 +29,13 @@ import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
   checkTextGeneratorConfig,
-  discoveredModelsForConfig,
   rereadTextGeneratorModels,
   nextTextGeneratorId,
   refreshTextGeneratorModels,
-  textGeneratorConfigKey,
   testTextGeneratorModel,
   useTextGenerationTargets,
   useTextGeneratorModels,
   TEXT_GENERATOR_PRESETS,
-  type DiscoveredTextGeneratorModels,
   type TextGeneratorPreset,
   textGeneratorBrand,
   textGeneratorDisplayName,
@@ -73,6 +75,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const decodeTextGenerator = Schema.decodeUnknownOption(TextGeneratorConfig);
+const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
 type Saved = { readonly id: ProviderInstanceId; readonly config: TextGeneratorConfig };
 type Editing = Saved | "new";
@@ -345,6 +348,12 @@ function TextGeneratorWizard({
   const configValue = Option.isSome(config) ? config.value : null;
   const configKey = configValue === null ? null : textGeneratorConfigKey(configValue);
   const discoveredModels = discoveredModelsForConfig(discovered, configValue);
+  const canReuseDiscovered =
+    configValue !== null &&
+    typeof configValue.apiKey === "string" &&
+    configValue.apiKey !== SECRET_REDACTED &&
+    configKey !== null &&
+    discovered?.key === configKey;
   const name = Option.isSome(config)
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
@@ -373,10 +382,9 @@ function TextGeneratorWizard({
     setChecking(true);
     setCheckError(null);
     // The form is disabled while this runs, so the checked config is the one saved below.
-    const result =
-      configKey !== null && discovered?.key === configKey
-        ? { models: discovered.models }
-        : await checkTextGeneratorConfig(environmentId, id, config.value);
+    const result = canReuseDiscovered
+      ? { models: discovered.models }
+      : await checkTextGeneratorConfig(environmentId, id, config.value);
     setChecking(false);
     if ("error" in result) {
       setCheckError(result.error);
@@ -742,15 +750,20 @@ function TextGeneratorModelList({
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
+  const prepared = models.map((model) => ({
+    model,
+    parametersText:
+      model.parameters === undefined ? null : (JSON.stringify(model.parameters, null, 2) ?? ""),
+  }));
   const needle = foldSearchText(query.trim());
   const shown = needle
-    ? models.filter(
-        (model) =>
+    ? prepared.filter(
+        ({ model, parametersText }) =>
           foldSearchText(model.id).includes(needle) ||
           foldSearchText(model.name).includes(needle) ||
-          foldSearchText(JSON.stringify(model.parameters) ?? "").includes(needle),
+          foldSearchText(parametersText ?? "").includes(needle),
       )
-    : models;
+    : prepared;
   return (
     <div className="grid gap-2">
       {models.length > 8 ? (
@@ -781,35 +794,51 @@ function TextGeneratorModelList({
           </p>
         ) : (
           <ul role="list" aria-label={gt`Models`}>
-            {shown.map((model) => (
-              <li key={model.id}>
-                <div className="grid gap-2 px-3 py-2 text-sm">
-                  <span className="grid min-w-0 flex-1">
-                    <span className="truncate">{model.name}</span>
-                    {model.name !== model.id ? (
-                      <span className="truncate font-mono text-xs text-muted-foreground">
-                        {model.id}
-                      </span>
-                    ) : null}
-                  </span>
-                  {model.parameters !== undefined ? (
-                    <details className="min-w-0">
-                      <summary
-                        aria-label={model.name}
-                        className="cursor-pointer text-xs font-medium text-muted-foreground"
-                      />
-                      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/40 p-2 font-mono text-2xs leading-relaxed">
-                        {JSON.stringify(model.parameters, null, 2)}
-                      </pre>
-                    </details>
-                  ) : null}
-                </div>
-              </li>
+            {shown.map(({ model, parametersText }) => (
+              <TextGeneratorModelRow key={model.id} model={model} parametersText={parametersText} />
             ))}
           </ul>
         )}
       </div>
     </div>
+  );
+}
+
+function TextGeneratorModelRow({
+  model,
+  parametersText,
+}: {
+  readonly model: TextGeneratorModel;
+  readonly parametersText: string | null;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <li>
+      <div className="grid gap-2 px-3 py-2 text-sm">
+        <span className="grid min-w-0 flex-1">
+          <span className="truncate">{model.name}</span>
+          {model.name !== model.id ? (
+            <span className="truncate font-mono text-xs text-muted-foreground">{model.id}</span>
+          ) : null}
+        </span>
+        {parametersText !== null ? (
+          <details className="min-w-0" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+            <summary
+              aria-label={gt`View ${{ name: model.name }} parameters`}
+              className="cursor-pointer text-xs font-medium text-muted-foreground"
+            >
+              <T>Parameters</T>
+            </summary>
+            {expanded ? (
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/40 p-2 font-mono text-2xs leading-relaxed">
+                {parametersText}
+              </pre>
+            ) : null}
+          </details>
+        ) : null}
+      </div>
+    </li>
   );
 }
 

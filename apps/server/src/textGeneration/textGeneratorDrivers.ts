@@ -1,4 +1,8 @@
-import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts";
+import {
+  TrimmedNonEmptyString,
+  type TextGeneratorKind,
+  type TextGeneratorModel,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -136,27 +140,48 @@ const dedupeModels = (models: Iterable<TextGeneratorModel>) => {
   return byId.values();
 };
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+const ModelCatalogEntry = Schema.StructWithRest(
+  Schema.Struct({
+    id: TrimmedNonEmptyString,
+    name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    display_name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+);
+const decodeModelCatalogEntry = Schema.decodeUnknownEffect(ModelCatalogEntry);
 
-const readModel = (entry: unknown): TextGeneratorModel | undefined => {
-  if (!isRecord(entry) || typeof entry.id !== "string") return undefined;
-  const id = entry.id.trim();
-  if (!id) return undefined;
-  const name = [entry.name, entry.display_name].find(
-    (value): value is string => typeof value === "string" && value.trim().length > 0,
+const readModel = (entry: unknown) =>
+  decodeModelCatalogEntry(entry).pipe(
+    Effect.flatMap((decoded) => {
+      const name = [decoded.name, decoded.display_name].find(
+        (value): value is string => typeof value === "string" && value.trim().length > 0,
+      );
+      const parameters = Object.fromEntries(
+        Object.entries(decoded).filter(
+          ([key]) => key !== "id" && key !== "name" && key !== "display_name",
+        ),
+      );
+      return Effect.succeed({
+        id: decoded.id,
+        name: name?.trim() || decoded.id,
+        ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+      } satisfies TextGeneratorModel);
+    }),
   );
-  const parameters = Object.fromEntries(
-    Object.entries(entry).filter(
-      ([key]) => key !== "id" && key !== "name" && key !== "display_name",
-    ),
-  );
-  return {
-    id,
-    name: name?.trim() || id,
-    ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
-  };
-};
+
+const readModels = Effect.fn("TextGenerator.readModels")(function* (
+  label: string,
+  entries: ReadonlyArray<unknown>,
+) {
+  const [models, failures] = yield* Effect.partition(entries, readModel);
+  if (entries.length > 0 && models.length === 0) {
+    return yield* new TextGeneratorRequestError({
+      detail: `${label} returned model entries without usable string IDs.`,
+      cause: failures[0],
+    });
+  }
+  return models;
+});
 
 const ChatCompletion = Schema.Struct({
   choices: Schema.Array(
@@ -200,15 +225,15 @@ const openAICompatible: TextGeneratorDriver = {
     let request = HttpClientRequest.get(endpoint(connection, "/models"));
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
     return sendJson(label, request, OpenAIModelListResponse).pipe(
-      Effect.map((list) => {
-        const entries: ReadonlyArray<unknown> = isRecord(list)
-          ? Array.isArray(list.data)
+      Effect.flatMap((list) => {
+        const entries: ReadonlyArray<unknown> = Array.isArray(list)
+          ? list
+          : "data" in list
             ? list.data
-            : []
-          : Array.isArray(list)
-            ? list
             : [];
-        return sortModels(dedupeModels(entries.flatMap((entry) => readModel(entry) ?? [])));
+        return readModels(label, entries).pipe(
+          Effect.map((models) => sortModels(dedupeModels(models))),
+        );
       }),
       withTimeout(label, LIST_MODELS_TIMEOUT),
     );
@@ -281,10 +306,8 @@ const anthropic: TextGeneratorDriver = {
           anthropicRequest(request, connection.apiKey),
           AnthropicModelPage,
         );
-        for (const entry of result.data) {
-          const model = readModel(entry);
-          if (model) models.set(model.id, model);
-        }
+        const pageModels = yield* readModels(label, result.data);
+        for (const model of pageModels) models.set(model.id, model);
         if (!result.has_more || !result.last_id || result.last_id === after) break;
         after = result.last_id;
       }

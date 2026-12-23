@@ -1,11 +1,11 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
-
 import {
   discoveredModelsForConfig,
-  nextTextGeneratorId,
   textGeneratorConfigKey,
-} from "./textGenerators";
+} from "@t3tools/client-runtime/text-generator-catalog";
+import { describe, expect, it } from "vite-plus/test";
+
+import { nextTextGeneratorId } from "./textGenerators";
 
 describe("discovered text generator models", () => {
   it("reuses a catalog only for the config that fetched it", () => {

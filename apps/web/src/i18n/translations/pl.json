@@ -11513,6 +11513,9 @@
   "0faf99576edf98ea": "Dodaj generator tekstu",
   "cb48e98d00817f82": "Pisze tytuły wątków, komunikaty commitów i inne krótkie teksty bez uruchamiania agenta kodującego. Twój klucz API jest przechowywany w tym środowisku.",
   "cb36fd455e309749": "Usługa",
+  "4125a3ad55d1b013": "Fetching",
+  "6f5b987e562ee37f": "Fetch models",
+  "4c6db7030541841f": [["count", "plural", { "one": [["count"], " upstream model found"], "other": [["count"], " upstream models found"] }]],
   "88f5cba93a760f4f": "Klucz API (opcjonalnie)",
   "ffbf921b3789f430": "np. Mój model lokalny",
   "bae6d4da2ef6cb25": [
@@ -11528,6 +11531,7 @@
     ]
   ],
   "62ed9af1f3e53073": "Zapisz i kontynuuj",
+  "aba3e24f1fa246d8": ["View ", ["name"], " parameters"],
   "a08041ce01ad26cd": "Szukaj modeli",
   "9ad488fdfbc6d6b0": ["Nie udało się wczytać modeli ", ["name"]],
   "58515932773d9d0e": ["Modele ", ["name"]],
@@ -11555,6 +11559,7 @@
   "ab87d14b862648c5": "Ten generator tekstu już nie istnieje.",
   "9d9bb2b3999c408b": [{ "i": 1, "v": "v" }, " odpowiedziało. Działa."],
   "74718b8533319acb": "Podąża za modelem generowania tekstu",
+  "909abb4f1fbd0695": "Parameters",
   "b2ae5ae37b088f1b": "Brak pasujących modeli.",
   "726e44c1a56e4a44": "Tło",
   "89d6e86f80c8fc6b": "Tło paska narzędzi",

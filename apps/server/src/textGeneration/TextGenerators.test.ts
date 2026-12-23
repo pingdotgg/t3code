@@ -340,6 +340,37 @@ it.effect("keeps upstream model parameters for OpenAI-compatible and Anthropic c
 
 it.effect.each([
   {
+    kind: "openaiCompatible",
+    reply: { data: [{ name: "missing id" }] },
+  },
+  {
+    kind: "anthropic",
+    reply: { data: [{ display_name: "missing id" }], has_more: false },
+  },
+] as const)("rejects $kind catalogs without readable model IDs", ({ kind, reply }) =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json(reply));
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ apiKey: "secret" })),
+    );
+    const failure = yield* generators
+      .listModels({
+        id: ProviderInstanceId.make(`${kind}-invalid`),
+        config: {
+          kind,
+          baseUrl: `https://${kind}.test/v1`,
+          apiKey: "secret",
+          enabled: true,
+        },
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip);
+
+    expect(failure.detail).toContain("without usable string IDs");
+  }),
+);
+
+it.effect.each([
+  {
     name: "skips gemini and minimax substrings",
     models: ["gemini-2.5-pro", "minimax-m2.5", "gpt-4o-mini"],
     expected: "gpt-4o-mini",
