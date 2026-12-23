@@ -23,6 +23,7 @@ import { useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { continueThreadBrowserTabs } from "../../state/preview";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
 import type { ThreadSidePanel } from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
@@ -115,6 +116,7 @@ export function ThreadHandoffCard({
     title: thread.title,
   });
   const screenFocused = useIsFocused();
+  const { panes } = useWorkspacePaneState();
   // A machine the user switched off is not followed; this copy stays.
   const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   const follow = useEffectEvent((reachable: boolean, focused: boolean, off: boolean) => {
@@ -124,7 +126,9 @@ export function ThreadHandoffCard({
       const from = scopeThreadRef(thread.environmentId, thread.id);
       const to = scopeThreadRef(moved.environmentId, moved.threadId);
       void continueThreadBrowserTabs(from, to);
-      const { mode, target } = movedSidePanel(sidePanel, to);
+      // A target opens the pane, so one the user has hidden stays behind.
+      const shown = panes.auxiliaryPaneVisible ? sidePanel : { ...sidePanel, target: null };
+      const { mode, target } = movedSidePanel(shown, to);
       navigation.dispatch(
         StackActions.replace("Thread", {
           ...to,
