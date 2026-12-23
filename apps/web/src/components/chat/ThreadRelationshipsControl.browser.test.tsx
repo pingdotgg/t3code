@@ -442,3 +442,53 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
   const placeholderTooltip = await waitForTooltip("Placeholder child");
   expect(placeholderTooltip).not.toContain("Child task ended with status completed");
 });
+
+it("keeps the latest batch of finished agents in view after a later turn launches none", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const finished = (id: string, title: string, runId: string) => ({
+    id: NodeId.make(id),
+    threadId: projection.thread.id,
+    runId,
+    parentNodeId: NodeId.make("parent"),
+    origin: "provider_native",
+    createdBy: "agent",
+    driver: "claudeAgent",
+    providerInstanceId: projection.thread.providerInstanceId,
+    providerThreadId: null,
+    childThreadId: ThreadId.make(id),
+    nativeTaskRef: null,
+    prompt: title,
+    title,
+    model: null,
+    status: "completed",
+    result: null,
+    startedAt: projection.thread.updatedAt,
+    completedAt: projection.thread.updatedAt,
+    updatedAt: projection.thread.updatedAt,
+  });
+  state.projection = {
+    ...projection,
+    runs: [1, 2, 3].map((ordinal) => ({
+      id: `run-${ordinal}`,
+      ordinal,
+      status: "completed",
+      startedAt: projection.thread.updatedAt,
+    })),
+    subagents: [
+      finished("older-child", "Older agent", "run-1"),
+      finished("latest-child", "Latest agent", "run-2"),
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name: /Previous agents/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Older agent/ }).all()).toHaveLength(0);
+  await expect.element(screen.getByRole("button", { name: /Latest agent/ })).toBeVisible();
+});
