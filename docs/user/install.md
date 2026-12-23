@@ -4,7 +4,15 @@ T3 Code runs coding agents on your computer (or server) and lets you control the
 
 ## Requirements
 
-You need at least one installed, authenticated coding agent (provider) before starting a thread. You can launch T3 Code first and set up providers from the [Welcome page](./welcome-page.md) or **Settings → Providers**.
+You need at least one ready coding agent (provider) before starting a thread. You can launch T3 Code first and set up providers from the [Welcome page](./welcome-page.md) or **Settings → Providers**. Without a subscription, **Start free** on the Welcome page installs OpenCode and uses its free models.
+
+Projects need Git. Threads without a project work without it.
+
+- **macOS**: Git comes with Apple's Command Line Tools (`xcode-select --install`).
+- **Windows**: Install [Git for Windows](https://git-scm.com/download/win). Claude Code runs its commands in the Git Bash it includes.
+- **Linux**: Install `git`, and `curl` for agents installed with their vendor's script.
+
+The Welcome page lists whichever of these is missing and can install it for you.
 
 ## Command line
 

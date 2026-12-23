@@ -1083,6 +1083,42 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+/** A host tool that setup or an agent needs; `developerTools` is macOS's command line tools. */
+export const HostPrerequisiteKind = Schema.Literals([
+  "developerTools",
+  "git",
+  "gitBash",
+  "curl",
+  "npm",
+]);
+export type HostPrerequisiteKind = typeof HostPrerequisiteKind.Type;
+
+/**
+ * How to get a missing tool: a command to run in a terminal on the host, or a page to download it
+ * from. A `needsAdmin` command asks for an administrator password, so clients only offer to copy it.
+ */
+export const HostPrerequisiteFix = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("command"),
+    command: TrimmedNonEmptyString,
+    needsAdmin: Schema.Boolean,
+  }),
+  Schema.Struct({ type: Schema.Literal("download"), url: TrimmedNonEmptyString }),
+]);
+export type HostPrerequisiteFix = typeof HostPrerequisiteFix.Type;
+
+export const HostPrerequisite = Schema.Struct({
+  kind: HostPrerequisiteKind,
+  fix: HostPrerequisiteFix,
+});
+export type HostPrerequisite = typeof HostPrerequisite.Type;
+
+/** Only what is missing; an empty list means the host has what setup needs. */
+export const HostPrerequisitesResult = Schema.Struct({
+  missing: ForwardCompatibleArray(HostPrerequisite),
+});
+export type HostPrerequisitesResult = typeof HostPrerequisitesResult.Type;
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,

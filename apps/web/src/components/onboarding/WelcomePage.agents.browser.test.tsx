@@ -79,12 +79,14 @@ function liveAtom(map: Map<string, unknown>, instanceId: string) {
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   type Target = { input: { instanceId: string } };
+  const prerequisites = Atom.make(AsyncResult.success({ missing: [] }));
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => state.providers) as never,
       configValueAtom: (() => state.config) as never,
+      hostPrerequisites: (() => prerequisites) as never,
       providerInstallState: ((target: Target) =>
         liveAtom(state.installs, target.input.instanceId)) as never,
       providerAuthState: ((target: Target) =>

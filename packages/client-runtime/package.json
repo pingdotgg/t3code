@@ -388,6 +388,10 @@
       "types": "./src/state/projects.ts",
       "default": "./src/state/projects.ts"
     },
+    "./state/first-agent": {
+      "types": "./src/state/firstAgent.ts",
+      "default": "./src/state/firstAgent.ts"
+    },
     "./state/provider-instance-display": {
       "types": "./src/state/providerInstanceDisplay.ts",
       "default": "./src/state/providerInstanceDisplay.ts"

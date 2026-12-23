@@ -13917,5 +13917,21 @@
   "cc6ed6f03686e2c4": ["Cancel ", ["provider"], " install"],
   "d8f78e87d83ce2d9": ["Install ", ["provider"]],
   "e0ba31a8b02bd1a8": "Turn on",
-  "00170ec99e166656": "Install"
+  "00170ec99e166656": "Install",
+  "749f81b1d89cd097": "Could not start OpenCode.",
+  "e625a094867f5c98": "No agent is ready yet",
+  "a75c4649c3509cfe": "Sign in to an agent below.",
+  "d70dbbcd1f84f563": "Start free on OpenCode's free models, which OpenCode provides with rate limits. No account needed. Or sign in to an agent below.",
+  "6ef0c995425afc44": "OpenCode has no free models right now. Sign in to an agent below instead.",
+  "33b83a2e3d8fa8c1": "Start free",
+  "387b7f47456b4440": [
+    ["computer"],
+    " needs ",
+    ["tools"],
+    ". Install it from the Welcome page on that computer."
+  ],
+  "a9d523f85c7f9a14": "No agent is ready yet",
+  "76ace80721e7e2e8": "Sign in to an agent below.",
+  "c8c2075c3857e8da": "OpenCode has no free models right now. Sign in to an agent below instead.",
+  "56c38ab93ae99142": "Start free on OpenCode's free models, which OpenCode provides with rate limits. No account needed. Or sign in to an agent below."
 }
