@@ -5367,6 +5367,7 @@
   "576dfa37e05731fb": "Abrir fork",
   "1e18736c5a0b0c8f": ["em ", ["environment"]],
   "173bb3a942561a0e": "Nova sessão",
+  "1ab7245a1a413ac2": "Contexto mesclado de volta. Sua próxima mensagem vai incluí-lo.",
   "e068ab7312d3a55a": "Transferência de contexto pendente",
   "50f167ba2a9765f4": "Transferência de contexto",
   "37c5c772522019f5": ["Thread criada · ", { "i": 1, "v": "v" }],
@@ -7552,7 +7553,16 @@
   "3d6039f3e56f6448": "Aguardando o estado do host",
   "e1a0ce2e00552177": "Acompanhando",
   "ec8cd2e1f02440f1": ["Pilha de ", ["size"], " no ", ["host"], ": mesclar uma camada também integra as que estão abaixo dela."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "solicitações de alteração encadeadas", "mr": "merge requests encadeados", "other": "pull requests encadeados" }], " pelo branch base."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ", ["terms", "select", { "cr": "solicitações de alteração encadeadas", "mr": "merge requests encadeados", "other": "pull requests encadeados" }], " pelo branch base."],
+        "other": [["count"], " ", ["terms", "select", { "cr": "solicitações de alteração encadeadas", "mr": "merge requests encadeados", "other": "pull requests encadeados" }], " pelo branch base."]
+      }
+    ]
+  ],
   "3050b8972fc460c8": ["Ações do #", ["number"]],
   "37cf0f199f9afac1": "Parar de acompanhar",
   "7d81dfc4935197f7": "Acompanhar alterações",
@@ -12694,6 +12704,12 @@
   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
+  "76d971e4bb0bb02c": "O login do T3 Connect não carregou.",
+  "55253b2649fa3c7a": "O login do T3 Connect deste dispositivo não carregou",
+  "c2ab471c74abf17c": "Recarregue ou reinicie o T3 Code neste dispositivo.",
+  "9e2a4250338e7b0b": "Se ainda não carregar, entre no T3 Connect novamente em Configurações.",
+  "b32762d16cdfa7a3": "O login do T3 Connect não carregou",
+  "1ac67990326d3510": ["Recarregue para reconectar ", ["environment"], "."],
   "8077d6efcae6cf94": "Carregando issues",
   "cd87cdd348f8dc82": "Não foi possível carregar as issues",
   "8d152cc8a5489b5d": "Valor",

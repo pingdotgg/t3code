@@ -4909,6 +4909,7 @@
   "576dfa37e05731fb": "Open fork",
   "1e18736c5a0b0c8f": ["on ", ["environment"]],
   "173bb3a942561a0e": "New session",
+  "1ab7245a1a413ac2": "Context merged back. Your next message will include it.",
   "e068ab7312d3a55a": "Context handoff pending",
   "50f167ba2a9765f4": "Context handoff",
   "37c5c772522019f5": ["Created thread · ", { "i": 1, "v": "v" }],
@@ -7063,7 +7064,13 @@
   "3d6039f3e56f6448": "Waiting for host state",
   "e1a0ce2e00552177": "Watching",
   "ec8cd2e1f02440f1": [["host"], " stack of ", ["size"], ": merging a layer lands the ones below it."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], " chained by base branch."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " ", ["terms", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], " chained by base branch."], "other": [["count"], " ", ["terms", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], " chained by base branch."] }
+    ]
+  ],
   "3050b8972fc460c8": ["Actions for #", ["number"]],
   "37cf0f199f9afac1": "Stop watching",
   "7d81dfc4935197f7": "Watch for changes",
@@ -12203,6 +12210,12 @@
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
+  "76d971e4bb0bb02c": "The T3 Connect sign-in did not load.",
+  "55253b2649fa3c7a": "This device's T3 Connect sign-in did not load",
+  "c2ab471c74abf17c": "Reload or restart T3 Code on this device.",
+  "9e2a4250338e7b0b": "If it still does not load, sign in to T3 Connect again in Settings.",
+  "b32762d16cdfa7a3": "T3 Connect sign-in did not load",
+  "1ac67990326d3510": ["Reload to reconnect ", ["environment"], "."],
   "8077d6efcae6cf94": "Loading issues",
   "cd87cdd348f8dc82": "Could not load issues",
   "8d152cc8a5489b5d": "Value",

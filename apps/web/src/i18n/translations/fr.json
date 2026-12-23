@@ -5434,6 +5434,7 @@
   "576dfa37e05731fb": "Ouvrir le fork",
   "1e18736c5a0b0c8f": ["sur ", ["environment"]],
   "173bb3a942561a0e": "Nouvelle session",
+  "1ab7245a1a413ac2": "Contexte fusionné. Votre prochain message l’inclura.",
   "e068ab7312d3a55a": "Transfert de contexte en attente",
   "50f167ba2a9765f4": "Transfert de contexte",
   "37c5c772522019f5": ["Fil créé · ", { "i": 1, "v": "v" }],
@@ -7639,7 +7640,16 @@
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
   "e1a0ce2e00552177": "Surveillance",
   "ec8cd2e1f02440f1": ["Pile ", ["host"], " de ", ["size"], " : fusionner une couche intègre aussi celles du dessous."],
-  "82f90776dbf36695": [["size"], " ", ["terms", "select", { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }], " chaînées par branche de base."],
+  "183ff20025514abd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ", ["terms", "select", { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }], " chaînées par branche de base."],
+        "other": [["count"], " ", ["terms", "select", { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }], " chaînées par branche de base."]
+      }
+    ]
+  ],
   "3050b8972fc460c8": ["Actions pour #", ["number"]],
   "37cf0f199f9afac1": "Arrêter la surveillance",
   "7d81dfc4935197f7": "Surveiller les changements",
@@ -12803,6 +12813,12 @@
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
+  "76d971e4bb0bb02c": "La connexion T3 Connect ne s’est pas chargée.",
+  "55253b2649fa3c7a": "La connexion T3 Connect de cet appareil ne s’est pas chargée",
+  "c2ab471c74abf17c": "Rechargez ou redémarrez T3 Code sur cet appareil.",
+  "9e2a4250338e7b0b": "Si elle ne se charge toujours pas, reconnectez-vous à T3 Connect dans les Paramètres.",
+  "b32762d16cdfa7a3": "La connexion T3 Connect ne s’est pas chargée",
+  "1ac67990326d3510": ["Rechargez pour reconnecter ", ["environment"], "."],
   "8077d6efcae6cf94": "Chargement des tickets",
   "cd87cdd348f8dc82": "Impossible de charger les tickets",
   "8d152cc8a5489b5d": "Valeur",
