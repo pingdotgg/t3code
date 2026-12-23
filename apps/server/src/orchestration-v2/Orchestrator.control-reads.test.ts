@@ -30,6 +30,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -45,6 +46,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -1273,6 +1275,455 @@ it.effect("settles only the stopped run's background work, once", () =>
       `${commandItem(3)}:running`,
     ]);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "thread.background-work.settle uses the awaiting parent provider thread for native subagents and preserves live children",
+  () =>
+    Effect.gen(function* () {
+      const otherInstanceId = ProviderInstanceId.make("claudeAgent");
+      const codexHasPendingWork = yield* Ref.make(true);
+      const makeStubAdapter = (
+        id: ProviderInstanceId,
+        driver: ProviderDriverKind,
+        hasPendingBackgroundWorkForThread?: () => Effect.Effect<boolean>,
+      ): ProviderAdapter.ProviderAdapter["Service"] => ({
+        instanceId: id,
+        driver,
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        openSession: (input) =>
+          Effect.map(DateTime.now, (openedAt) => ({
+            instanceId: id,
+            driver,
+            providerSessionId: input.providerSessionId,
+            providerSession: {
+              id: input.providerSessionId,
+              driver,
+              providerInstanceId: id,
+              status: "ready" as const,
+              model: input.modelSelection.model,
+              cwd: input.runtimePolicy.cwd ?? process.cwd(),
+              capabilities: CodexProviderCapabilities,
+              lastError: null,
+              createdAt: openedAt,
+              updatedAt: openedAt,
+            },
+            events: Stream.never,
+            ensureThread: () => Effect.die("unused"),
+            resumeThread: () => Effect.die("unused"),
+            startTurn: () => Effect.die("unused"),
+            steerTurn: () => Effect.die("unused"),
+            interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: () => Effect.void,
+            readThreadSnapshot: () => Effect.die("unused"),
+            rollbackThread: () => Effect.die("unused"),
+            forkThread: () => Effect.die("unused"),
+            ...(hasPendingBackgroundWorkForThread === undefined
+              ? {}
+              : { hasPendingBackgroundWorkForThread }),
+          })),
+      });
+      const liveSessionLayer = Layer.mergeAll(
+        layerDatabase,
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerDatabase),
+        ),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "settle-shared-session-native-subagent" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            makeStubAdapter(instanceId, ProviderDriverKind.make("codex"), () =>
+              Ref.get(codexHasPendingWork),
+            ),
+            makeStubAdapter(otherInstanceId, ProviderDriverKind.make("claudeAgent")),
+          ]),
+          { databaseLayer: layerDatabase, runEffectWorker: false },
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:settle-native-subagent");
+        const childThreadId = ThreadId.make("thread:subagent:settle-native-child");
+        const sharedSessionId = ProviderSessionId.make("provider-session:codex:shared");
+        const otherSessionId = ProviderSessionId.make("provider-session:claude:live");
+        const parentProviderThreadId = ProviderThreadId.make("provider-thread:codex-parent");
+        const childProviderThreadId = ProviderThreadId.make("provider-thread:codex-child");
+        const otherProviderThreadId = ProviderThreadId.make("provider-thread:claude-other");
+        const run1Id = RunId.make("run:settle-native:1");
+        const attempt1Id = RunAttemptId.make("attempt:settle-native:1");
+        const rootNode1Id = NodeId.make("node:settle-native:1");
+        const turn1Id = ProviderTurnId.make("provider-turn:settle-native:1");
+        const subagentNodeId = NodeId.make("node:settle-native:subagent");
+        const subagentItemId = TurnItemId.make("turn-item:settle-native:subagent");
+        const otherRunId = RunId.make("run:settle-native:other");
+        const otherAttemptId = RunAttemptId.make("attempt:settle-native:other");
+        const otherNodeId = NodeId.make("node:settle-native:other");
+        const otherTurnId = ProviderTurnId.make("provider-turn:settle-native:other");
+        const otherCommandItemId = TurnItemId.make("turn-item:settle-native:other-command");
+        const runtimePolicy = {
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          cwd: process.cwd(),
+        };
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-settle-native"),
+          threadId,
+          projectId: ProjectId.make("project:settle-native"),
+          title: "Shared session native subagent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* sessions.open({
+          threadId,
+          providerSessionId: sharedSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* sessions.open({
+          threadId,
+          providerSessionId: otherSessionId,
+          modelSelection: { instanceId: otherInstanceId, model: "claude-sonnet-4-6" },
+          runtimePolicy,
+        });
+
+        for (const providerThread of [
+          {
+            id: parentProviderThreadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            providerSessionId: sharedSessionId,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle" as const,
+            firstRunOrdinal: 2,
+            lastRunOrdinal: 2,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: otherProviderThreadId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerInstanceId: otherInstanceId,
+            providerSessionId: otherSessionId,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle" as const,
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ]) {
+          yield* projections.apply({
+            id: EventId.make(`settle-native:pt:${providerThread.id}`),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: providerThread,
+          });
+        }
+        yield* projections.apply({
+          id: EventId.make("settle-native:run:other"),
+          type: "run.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: otherRunId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: otherInstanceId,
+            modelSelection: { instanceId: otherInstanceId, model: "claude-sonnet-4-6" },
+            providerThreadId: otherProviderThreadId,
+            userMessageId: MessageId.make("message:settle-native:other"),
+            rootNodeId: otherNodeId,
+            activeAttemptId: otherAttemptId,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("settle-native:attempt:other"),
+          type: "run-attempt.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: otherAttemptId,
+            runId: otherRunId,
+            attemptOrdinal: 1,
+            rootNodeId: otherNodeId,
+            providerInstanceId: otherInstanceId,
+            providerThreadId: otherProviderThreadId,
+            providerTurnId: otherTurnId,
+            reason: "initial",
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("settle-native:turn:other"),
+          type: "provider-turn.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: otherTurnId,
+            providerThreadId: otherProviderThreadId,
+            nodeId: otherNodeId,
+            runAttemptId: otherAttemptId,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("settle-native:run:1"),
+          type: "run.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: run1Id,
+            threadId,
+            ordinal: 2,
+            providerInstanceId: instanceId,
+            modelSelection,
+            providerThreadId: parentProviderThreadId,
+            userMessageId: MessageId.make("message:settle-native:1"),
+            rootNodeId: rootNode1Id,
+            activeAttemptId: attempt1Id,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("settle-native:attempt:1"),
+          type: "run-attempt.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: attempt1Id,
+            runId: run1Id,
+            attemptOrdinal: 1,
+            rootNodeId: rootNode1Id,
+            providerInstanceId: instanceId,
+            providerThreadId: parentProviderThreadId,
+            providerTurnId: turn1Id,
+            reason: "initial",
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("settle-native:turn:1"),
+          type: "provider-turn.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: turn1Id,
+            providerThreadId: parentProviderThreadId,
+            nodeId: rootNode1Id,
+            runAttemptId: attempt1Id,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("settle-native:subagent:node"),
+          type: "node.updated",
+          threadId,
+          runId: run1Id,
+          occurredAt: now,
+          payload: {
+            id: subagentNodeId,
+            threadId,
+            runId: run1Id,
+            parentNodeId: rootNode1Id,
+            rootNodeId: rootNode1Id,
+            kind: "subagent",
+            status: "running",
+            countsForRun: false,
+            providerThreadId: childProviderThreadId,
+            providerTurnId: turn1Id,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: now,
+            completedAt: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("settle-native:subagent:record"),
+          type: "subagent.updated",
+          threadId,
+          runId: run1Id,
+          occurredAt: now,
+          payload: {
+            id: subagentNodeId,
+            threadId,
+            runId: run1Id,
+            parentNodeId: rootNode1Id,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            providerThreadId: childProviderThreadId,
+            childThreadId,
+            nativeTaskRef: null,
+            prompt: "",
+            title: "/root/worker",
+            model: null,
+            status: "running",
+            result: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("settle-native:subagent:item"),
+          type: "turn-item.updated",
+          threadId,
+          runId: run1Id,
+          occurredAt: now,
+          payload: {
+            id: subagentItemId,
+            threadId,
+            runId: run1Id,
+            nodeId: subagentNodeId,
+            providerThreadId: childProviderThreadId,
+            providerTurnId: turn1Id,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 10,
+            status: "running",
+            title: "/root/worker",
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "subagent",
+            subagentId: subagentNodeId,
+            origin: "provider_native",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            childThreadId,
+            prompt: "",
+            result: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("settle-native:other:item"),
+          type: "turn-item.updated",
+          threadId,
+          runId: otherRunId,
+          occurredAt: now,
+          payload: {
+            id: otherCommandItemId,
+            threadId,
+            runId: otherRunId,
+            nodeId: otherNodeId,
+            providerThreadId: otherProviderThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "running",
+            title: "Unrelated live Claude shell",
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "command_execution",
+            input: "sleep 60",
+          },
+        });
+
+        // 1. Stopping an unrelated provider thread keeps the live Codex native subagent intact
+        //    even though the child provider thread is not projected on the parent thread.
+        yield* orchestrator.dispatch({
+          type: "thread.background-work.settle",
+          commandId: CommandId.make("stop-other-provider"),
+          threadId,
+          providerThreadId: otherProviderThreadId,
+          providerTurnId: otherTurnId,
+        });
+        const afterOtherStop = yield* projections.getThreadProjection(threadId);
+        assert.equal(
+          afterOtherStop.turnItems.find((item) => item.id === subagentItemId)?.status,
+          "running",
+        );
+
+        // 2. Stopping the Codex parent thread while its adapter still reports active child work
+        //    does not prematurely interrupt the live child turn.
+        yield* orchestrator.dispatch({
+          type: "thread.background-work.settle",
+          commandId: CommandId.make("stop-parent-while-child-live"),
+          threadId,
+          providerThreadId: parentProviderThreadId,
+          providerTurnId: turn1Id,
+        });
+        const whileChildLive = yield* projections.getThreadProjection(threadId);
+        assert.equal(
+          whileChildLive.turnItems.find((item) => item.id === subagentItemId)?.status,
+          "running",
+        );
+
+        // 3. Once the Codex adapter reports no live background work, Stop settles the orphaned
+        //    native subagent so the thread can be settled.
+        yield* Ref.set(codexHasPendingWork, false);
+        yield* orchestrator.dispatch({
+          type: "thread.background-work.settle",
+          commandId: CommandId.make("stop-settle-native"),
+          threadId,
+          providerThreadId: parentProviderThreadId,
+          providerTurnId: turn1Id,
+        });
+        const projection = yield* projections.getThreadProjection(threadId);
+        assert.equal(
+          projection.turnItems.find((item) => item.id === subagentItemId)?.status,
+          "interrupted",
+        );
+        assert.equal(
+          projection.subagents.find((subagent) => subagent.id === subagentNodeId)?.status,
+          "interrupted",
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("settle-after-stop"),
+          threadId,
+        });
+      }).pipe(Effect.scoped, Effect.provide(liveSessionLayer));
+    }),
 );
 
 it.effect("wakes the parent once when its delegated task asks a question", () =>

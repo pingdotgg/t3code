@@ -3500,3 +3500,189 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
     );
   }),
 );
+
+it.effect.each(["manual_shutdown", "runtime_error"] as const)(
+  "ProviderSessionManagerV2 settles a native subagent whose item carries its child provider thread on %s",
+  (releaseReason) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make(
+          `thread-provider-session-manager-child-pt-subagent-${releaseReason}`,
+        );
+        const childThreadId = ThreadId.make(`thread:subagent:child-pt-${releaseReason}`);
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const parentProviderThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-parent-${releaseReason}`,
+        });
+        const childProviderThreadId = idAllocator.derive.providerThread({
+          driver: CODEX_DRIVER,
+          nativeThreadId: `native-child-${releaseReason}`,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const rootNodeId = idAllocator.derive.rootNode({ runId });
+        const subagentNodeId = idAllocator.derive.nodeFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: `call:child-pt-${releaseReason}`,
+        });
+        const subagentItemId = idAllocator.derive.turnItemFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: `call:child-pt-${releaseReason}`,
+        });
+
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: parentProviderThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: makeRun(threadId, runId, now, {
+                status: "completed",
+                providerThreadId: parentProviderThread.id,
+              }),
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "node.updated",
+              threadId,
+              runId,
+              nodeId: subagentNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: subagentNodeId,
+                threadId,
+                runId,
+                parentNodeId: rootNodeId,
+                rootNodeId,
+                kind: "subagent",
+                status: "running",
+                countsForRun: false,
+                providerThreadId: childProviderThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              runId,
+              nodeId: subagentNodeId,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id: subagentNodeId,
+                threadId,
+                runId,
+                parentNodeId: rootNodeId,
+                origin: "provider_native",
+                createdBy: "agent",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: childProviderThreadId,
+                childThreadId,
+                nativeTaskRef: null,
+                prompt: "",
+                title: "/root/worker",
+                model: null,
+                status: "running",
+                result: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              nodeId: subagentNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: subagentItemId,
+                threadId,
+                runId,
+                nodeId: subagentNodeId,
+                providerThreadId: childProviderThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "running",
+                title: "/root/worker",
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "subagent",
+                subagentId: subagentNodeId,
+                origin: "provider_native",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                childThreadId,
+                prompt: "",
+                result: null,
+              },
+            },
+          ],
+        });
+
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* manager.release({ providerSessionId, reason: releaseReason });
+
+        const projection = yield* projectionStore.getThreadProjection(threadId);
+        assert.equal(
+          projection.subagents.find((subagent) => subagent.id === subagentNodeId)?.status,
+          "interrupted",
+        );
+        assert.equal(
+          projection.turnItems.find((item) => item.id === subagentItemId)?.status,
+          "interrupted",
+        );
+        const run = projection.runs.find((candidate) => candidate.id === runId);
+        if (releaseReason === "runtime_error") {
+          assert.isTrue(
+            (run?.restartCancelledBackgroundWork ?? []).some(
+              (work) => work.kind === "subagent" && work.label === "/root/worker",
+            ),
+          );
+        } else {
+          assert.isEmpty(run?.restartCancelledBackgroundWork ?? []);
+        }
+      }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
+    }),
+);

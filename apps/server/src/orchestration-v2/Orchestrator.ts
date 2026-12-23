@@ -115,6 +115,7 @@ import {
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
+import { awaitingProviderThreadId } from "./RestartBackgroundNote.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
@@ -15480,30 +15481,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       liveness.set(providerThreadId, live);
       return live;
     });
+    const reportedBackgroundWork = new Map<string, boolean>();
     const stillReportsBackgroundWork = Effect.fnUntraced(function* (
       providerThread: OrchestrationV2ProviderThread,
     ) {
-      if (providerThread.providerSessionId == null) return false;
+      const known = reportedBackgroundWork.get(providerThread.id);
+      if (known !== undefined) return known;
+      if (providerThread.providerSessionId == null) {
+        reportedBackgroundWork.set(providerThread.id, false);
+        return false;
+      }
       const session = yield* providerSessions
         .get(providerThread.providerSessionId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
       if (Option.isNone(session) || session.value.hasPendingBackgroundWorkForThread === undefined) {
+        reportedBackgroundWork.set(providerThread.id, false);
         return false;
       }
-      return yield* (
+      const reported = yield* (
         session.value
           .hasPendingBackgroundWorkForThread(providerThread)
           // A failed probe cannot confirm that the work ended.
           .pipe(Effect.catchCause(() => Effect.succeed(true)))
       );
+      reportedBackgroundWork.set(providerThread.id, reported);
+      return reported;
     });
+    const stoppedProviderThread =
+      input.stoppedProviderThreadId === null
+        ? undefined
+        : input.projection.providerThreads.find(
+            (candidate) => candidate.id === input.stoppedProviderThreadId,
+          );
     for (const item of pendingBackgroundTurnItems({
       turnItems: input.projection.turnItems,
       runs: input.projection.runs,
     })) {
       const itemRunOrdinal = item.runId === null ? undefined : runOrdinals.get(item.runId);
       if (itemRunOrdinal !== undefined && itemRunOrdinal > input.throughRunOrdinal) continue;
-      const providerThreadId = item.providerThreadId ?? null;
+      const run = input.projection.runs.find((candidate) => candidate.id === item.runId);
+      const providerThreadId = awaitingProviderThreadId(item, input.projection.runs) ?? null;
       if (
         providerThreadId !== null &&
         providerThreadId !== input.stoppedProviderThreadId &&
@@ -15511,7 +15528,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      const run = input.projection.runs.find((candidate) => candidate.id === item.runId);
+      // Native subagents such as Codex's store the child's provider thread id on the parent's item.
+      // Interrupting a completed parent turn does not stop a child turn that is still live on the
+      // shared session, so keep it running while the adapter still reports active background work.
+      if (
+        providerThreadId === input.stoppedProviderThreadId &&
+        item.providerThreadId !== input.stoppedProviderThreadId &&
+        stoppedProviderThread !== undefined &&
+        (yield* stillReportsBackgroundWork(stoppedProviderThread))
+      ) {
+        continue;
+      }
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: input.command.threadId,

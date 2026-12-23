@@ -1407,6 +1407,15 @@ export const layerWithOptions = (
                     turnItemStatuses: activeTurnItemStatuses,
                   })).turnItems
                 : [];
+            const openItemRunIds = [
+              ...new Set(openItems.flatMap((item) => (item.runId === null ? [] : [item.runId]))),
+            ];
+            const openItemRuns =
+              openItemRunIds.length === 0
+                ? []
+                : (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                    runIds: openItemRunIds,
+                  })).runs;
             for (const providerThread of sessionThreads) {
               const noteLostWork =
                 input.reason === "runtime_error" && providerThread.ownerNodeId === null;
@@ -1422,7 +1431,7 @@ export const layerWithOptions = (
                 lostItems: noteLostWork
                   ? openItems.filter(
                       (item) =>
-                        item.providerThreadId === providerThread.id &&
+                        awaitingProviderThreadId(item, openItemRuns) === providerThread.id &&
                         (item.type !== "subagent" || item.origin === "provider_native"),
                     )
                   : [],
@@ -1574,6 +1583,21 @@ export const layerWithOptions = (
               turnItemStatuses: activeTurnItemStatuses,
             },
           );
+          const candidateRunIds = [
+            ...new Set([
+              ...subagents.flatMap((subagent) => (subagent.runId === null ? [] : [subagent.runId])),
+              ...turnItems.flatMap((item) => (item.runId === null ? [] : [item.runId])),
+            ]),
+          ];
+          const candidateRuns =
+            candidateRunIds.length === 0
+              ? []
+              : (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                  runIds: candidateRunIds,
+                })).runs;
+          const runProviderThreadById = new Map(
+            candidateRuns.map((run) => [run.id, run.providerThreadId]),
+          );
           const cutOff = subagents.filter((subagent) => {
             if (
               subagent.origin !== "provider_native" ||
@@ -1590,7 +1614,10 @@ export const layerWithOptions = (
             const item = turnItems.find(
               (candidate) => candidate.type === "subagent" && candidate.subagentId === subagent.id,
             );
-            return item === undefined || item.providerThreadId === providerThreadId;
+            return (
+              item === undefined ||
+              awaitingProviderThreadId(item, candidateRuns) === providerThreadId
+            );
           });
           if (cutOff.length === 0) return { subagents: [], turnItems, nodes: [] };
           const { nodes } = yield* projectionStore.getThreadRecords(threadId, ["nodes"], {
@@ -1602,7 +1629,9 @@ export const layerWithOptions = (
               !subagent.parked ||
               nodes.some(
                 (node) => node.id === subagent.id && node.providerThreadId === providerThreadId,
-              ),
+              ) ||
+              (subagent.runId !== null &&
+                runProviderThreadById.get(subagent.runId) === providerThreadId),
           );
           return { subagents: owned, turnItems, nodes };
         });
