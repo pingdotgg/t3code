@@ -132,9 +132,8 @@ function laterUsageLimitReset(
 
 /**
  * When usage-limit recovery may resume `run`: the provider's reset when it is after the run
- * ended. A continuation refused with no later reset waits for the reset it was sent ahead of, or
- * retries after a backoff, giving up after the last step; any other limited run without a later
- * reset has nothing to wait for.
+ * ended. A continuation refused with no later reset retries after a backoff, giving up after
+ * the last step; any other limited run without a later reset has nothing to wait for.
  */
 export function usageLimitRecoveryResetAt(
   run: OrchestrationV2Run | null,
@@ -144,15 +143,8 @@ export function usageLimitRecoveryResetAt(
   const limit = run === null ? null : laterUsageLimitReset(run, turnItems);
   if (run === null || limit === null) return null;
   if (limit.resetAt !== null) return limit.resetAt;
-  const chain = usageLimitContinuationChain(run, runs);
-  const sourceResetAt = chain[1] && laterUsageLimitReset(chain[1], turnItems)?.resetAt;
-  if (
-    sourceResetAt &&
-    Date.parse(sourceResetAt) > DateTime.toEpochMillis(run.completedAt ?? run.requestedAt)
-  )
-    return sourceResetAt;
   let refusals = 0;
-  for (const current of chain) {
+  for (const current of usageLimitContinuationChain(run, runs)) {
     if (current.usageLimitContinuationOfRunId === undefined) break;
     const refused = laterUsageLimitReset(current, turnItems);
     if (refused === null || refused.resetAt !== null) break;
