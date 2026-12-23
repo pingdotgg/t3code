@@ -416,7 +416,7 @@ function ProviderAccount({
         void run(() => cancelInstall({ environmentId, input: { instanceId, operationId } }));
       }}
     />
-  ) : !provider.installed && provider.setup?.canInstall ? (
+  ) : !provider.installed && !isProviderCheckPending(provider) && provider.setup?.canInstall ? (
     <ControlPill
       variant="primary"
       label={gt`Install`}

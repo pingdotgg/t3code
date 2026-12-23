@@ -434,7 +434,7 @@ function ProviderAccount(props: {
             );
           }}
         />
-      ) : !provider.installed && provider.setup?.canInstall ? (
+      ) : !provider.installed && !isProviderCheckPending(provider) && provider.setup?.canInstall ? (
         <ActionRow
           icon="arrow.down.circle"
           title={m(msg`Install ${{ provider: name }}`)}

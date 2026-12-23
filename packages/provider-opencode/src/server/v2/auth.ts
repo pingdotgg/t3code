@@ -324,7 +324,7 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
               if (!message || message === lastMessage) return Effect.void;
               lastMessage = message;
               // Commands give us free text, including device codes in provider-specific formats.
-              const link = /https?:\/\/[^\s<>"']+/i.exec(message)?.[0];
+              const link = /https?:\/\/[^\s<>"'`]+(?<![.,;:!?)\]}])/i.exec(message)?.[0];
               const url = link && URL.parse(link);
               return context.setInstructions(
                 message,
