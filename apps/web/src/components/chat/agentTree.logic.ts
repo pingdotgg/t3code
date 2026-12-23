@@ -56,6 +56,17 @@ export function agentTaskText(titleOrPrompt: string): string {
   return formatSubagentDisplayTitle(titleOrPrompt.replace(DELEGATED_ROLE, ""));
 }
 
+/** Drops a trailing "(Opus)" the card already shows as its model; other parentheses stay. */
+export function stripModelTag(task: string, modelLabel: string, modelSlug: string | null): string {
+  const tag = /\s*\(([^()]+)\)$/.exec(task);
+  if (!tag) return task;
+  const name = tag[1]!.trim().toLowerCase();
+  const named = `${modelLabel} ${modelSlug ?? ""}`.toLowerCase().split(/[\s/:-]+/);
+  return name.split(/[\s-]+/).every((word) => named.includes(word))
+    ? task.slice(0, tag.index)
+    : task;
+}
+
 export function isAgentFinished(agent: {
   readonly status: string;
   readonly completedAt: unknown;

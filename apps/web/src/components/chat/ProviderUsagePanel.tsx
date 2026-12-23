@@ -5,6 +5,7 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { useGT } from "gt-react";
+import { Fragment } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useQuotaRefresh } from "../../hooks/useQuotaRefresh";
@@ -13,6 +14,7 @@ import { cn } from "../../lib/utils";
 import { environmentPresentations } from "../../state/presentation";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ScrollArea } from "../ui/scroll-area";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { providerUsageWindows } from "./ThreadDetailsUsage.logic";
 
@@ -55,11 +57,11 @@ export function ProviderUsagePanel() {
                 </h4>
                 {windows.map((window) => {
                   const displayed = usageLimitDisplayPercent(window.remainingPercent, showUsed);
-                  return (
-                    <div
-                      key={window.id}
-                      className="col-span-3 grid h-5 grid-cols-subgrid items-center"
-                    >
+                  const timeLeft = window.paceRemainingPercent;
+                  const tick =
+                    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+                  const row = (
+                    <div className="col-span-3 grid h-5 grid-cols-subgrid items-center">
                       <span className="max-w-28 truncate text-muted-foreground">
                         {window.label}
                       </span>
@@ -78,9 +80,23 @@ export function ProviderUsagePanel() {
                           )}
                           style={{ width: `${displayed}%` }}
                         />
+                        {tick !== null ? (
+                          // Where the bar would end if usage kept pace with the time left.
+                          <span
+                            className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground forced-colors:outline"
+                            style={{ left: `clamp(1px, ${tick}%, calc(100% - 1px))` }}
+                          />
+                        ) : null}
                       </span>
                       <span className="text-end font-medium tabular-nums">{displayed}%</span>
                     </div>
+                  );
+                  if (timeLeft === null) return <Fragment key={window.id}>{row}</Fragment>;
+                  return (
+                    <Tooltip key={window.id}>
+                      <TooltipTrigger render={row} />
+                      <TooltipPopup>{gt`${{ timeLeft }}% of the window left`}</TooltipPopup>
+                    </Tooltip>
                   );
                 })}
               </div>
