@@ -849,19 +849,15 @@ export const layer: Layer.Layer<
           nodeId: run.rootNodeId,
           updatedAt: now,
         };
-        const itemId = idAllocator.derive.userTurnItem({ messageId: message.id });
         const item: OrchestrationV2TurnItem = {
           ...Struct.omit(delivered, ["role", "streaming", "createdAt"]),
-          id: itemId,
+          id: idAllocator.derive.userTurnItem({ messageId: message.id }),
           providerThreadId: run.providerThreadId,
           providerTurnId: null,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: yield* turnItemPositions.allocate({
-            threadId,
-            turnItemId: itemId,
-            runId: run.id,
-          }),
+          // The write places it after the run's other items.
+          ordinal: 0,
           status: "completed",
           title: null,
           startedAt: now,
@@ -890,7 +886,7 @@ export const layer: Layer.Layer<
             occurredAt: now,
           });
       }
-      yield* eventSink.write({ events });
+      if (events.length > 0) yield* eventSink.write({ events });
     });
 
     /**
@@ -3502,9 +3498,11 @@ export const layer: Layer.Layer<
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
+          // A resume has no text of its own; any other start may have steers joined to it.
+          const ownText = turnInput.resume ? userText : turnInput.message.text;
           const requestText =
-            turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const text = slashCommand ? userText : withInlineContext(context, requestText);
+            turnInput.resume && prompted && ownText === "" ? RESUME_PROMPT : ownText;
+          const text = slashCommand ? ownText : withInlineContext(context, requestText);
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -3523,9 +3521,9 @@ export const layer: Layer.Layer<
                       ? {}
                       : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
                   },
-                  ...(text === userText
+                  ...(text === ownText
                     ? {}
-                    : { inlineContextLength: text.length - userText.length }),
+                    : { inlineContextLength: text.length - ownText.length }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.

@@ -67,6 +67,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     const waiting = runs
       .filter((queued) => queued.steerWhenReadyRunId === run.id)
       .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal));
+    if (waiting.length === 0) return { steers, promptText, attachments };
     const messages = yield* store.getMessagesById(
       run.threadId,
       waiting.map((queued) => queued.userMessageId),
