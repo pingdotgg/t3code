@@ -251,6 +251,8 @@ type ThreadRouteScreenRouteProps = StaticScreenProps<{
   readonly threadId?: string;
   readonly draft?: NewTaskDraftRouteParams;
   readonly inspector?: ThreadInspectorTarget;
+  /** The inspector pane it opens on, as the thread had it on the machine it moved from. */
+  readonly inspectorMode?: ThreadInspectorMode;
   readonly prompt?: string | string[];
 }>;
 
@@ -908,7 +910,9 @@ function ThreadRouteContent(
     environmentIdRaw !== null && threadId !== null ? `${environmentIdRaw}:${threadId}` : null;
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
-  const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
+  const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(
+    params.inspectorMode ?? null,
+  );
   const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
   const inspectorMode = (() => {
     if (previewTarget) return "preview";
@@ -1676,6 +1680,7 @@ function ThreadRouteContent(
         }
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
+        sidePanel={{ mode: chosenInspectorMode, target: previewTarget ?? null }}
         selectedThreadDetailRef={selectedThreadDetailRef}
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
         onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}

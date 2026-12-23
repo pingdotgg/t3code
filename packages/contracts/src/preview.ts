@@ -205,6 +205,11 @@ export const PreviewOpenInput = Schema.Struct({
   colorScheme: Schema.optional(PreviewAppearancePreference),
   zoomFactor: Schema.optional(PreviewZoomFactor),
   reveal: Schema.optional(Schema.Boolean),
+  /**
+   * Names the tab this one continues after its thread moved here. Every client that showed the
+   * tab asks, so while the first answer is open the others get that same tab.
+   */
+  continues: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
 });
 export type PreviewOpenInput = typeof PreviewOpenInput.Type;
 
