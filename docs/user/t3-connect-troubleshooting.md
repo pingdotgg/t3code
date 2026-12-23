@@ -43,6 +43,14 @@ The host is connected to the AgentVela Connect server, but requests to the local
 
 Fix: restart AgentVela on the host (`agentvela service restart` for the background service), then run `agentvela relay status`. If an older session is stuck on the server, kick it with `agent-vela-relay admin tunnels kick <environmentId> --token <admin-token>` (or select **Kick** in **Administration**).
 
+## AgentVela on the host returned an error
+
+The host answered but couldn't complete the request. A full disk on the host is one cause.
+
+1. Check that the host has free disk space.
+2. Restart AgentVela on the host (`agentvela service restart` for a background service).
+3. If it keeps failing, copy the diagnostics from **Details** and look for the trace ID in AgentVela's log on the host.
+
 ## Sign-in, account, or link problems
 
 - **The host is linked to a different AgentVela Connect account or server.** On the host, run `agentvela relay unlink` and `agentvela relay logout`, then `agentvela relay login --url <relay-url>` and `agentvela relay link`.

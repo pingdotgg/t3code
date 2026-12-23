@@ -133,6 +133,8 @@ function headline(
       return resolve(msg("{host} is not linked to your AgentVela Connect account", { host }));
     case "relay_error":
       return resolve(msg("The AgentVela Connect server returned an error"));
+    case "server_error":
+      return resolve(msg("AgentVela on {host} returned an error", { host }));
     case "tunnel_pending":
       return resolve(msg("{host}'s tunnel is still being set up", { host }));
     case "tunnel_not_enabled":
@@ -204,7 +206,7 @@ function steps(
       ];
     case "sign_in_missing":
       return [
-        resolve(msg("Reload or restart T3 Code on this device.")),
+        resolve(msg("Reload or restart AgentVela on this device.")),
         resolve(msg("If it still does not load, sign in to AgentVela Connect again in Settings.")),
       ];
     case "approval_pending": {
@@ -319,6 +321,16 @@ function steps(
       return [
         resolve(msg("Wait a few minutes. AgentVela retries on its own.")),
         resolve(msg("If it keeps failing, copy the diagnostics and report it.")),
+      ];
+    case "server_error":
+      return [
+        resolve(msg("Retry. If it keeps failing, restart AgentVela on {host}.", { host })),
+        resolve(
+          msg(
+            "If that doesn't help, copy the diagnostics and check AgentVela's log on {host} for the trace ID.",
+            { host },
+          ),
+        ),
       ];
     case "tunnel_not_enabled":
       return [
@@ -453,6 +465,8 @@ function helpSection(
     case "timeout":
     case "unknown":
       return "the-hosts-tunnel-is-offline";
+    case "server_error":
+      return "agentvela-on-the-host-returned-an-error";
     case "origin_unreachable":
     case "invalid_response":
       return "the-tunnel-works-but-agentvela-does-not-answer";
