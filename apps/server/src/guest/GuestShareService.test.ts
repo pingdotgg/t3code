@@ -2,21 +2,22 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
-  ChatAttachmentId,
   CommandId,
   EventId,
-  GUEST_SHARE_TTL_MS,
-  type GuestStreamEvent,
   MessageId,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { GUEST_SHARE_TTL_MS } from "@t3tools/contracts/guestShare";
+import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import type {
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";

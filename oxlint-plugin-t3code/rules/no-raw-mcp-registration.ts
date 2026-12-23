@@ -27,7 +27,7 @@ const registrationMessage = (name: string) =>
   `${name} registers on /mcp without the access checks McpToolAccess declares. ${HOW}`;
 const importMessage = `Only McpHttpServer may use Effect's McpServer: a registration anywhere else skips the access checks McpToolAccess declares. ${HOW}`;
 const testImportMessage =
-  'Tests import McpServer only as `import { McpServer } from "effect/ai"`, so a registration on it is reported.';
+  'Tests import McpServer only as `import * as McpServer from "effect/ai/McpServer"`, so a registration on it is reported.';
 
 const literalString = (node: unknown): Option.Option<string> =>
   Option.flatMap(unwrapExpression(node), (expression) => {
@@ -62,14 +62,17 @@ export default defineRule({
         const source = literalString(node.source);
         if (Option.isNone(source)) return;
         const exposes = node.specifiers.some((specifier) => {
-          if (specifier.type !== "ImportSpecifier") return exposesMcpServer(source);
+          if (specifier.type !== "ImportSpecifier") {
+            const isTestNamespace =
+              isTest &&
+              specifier.type === "ImportNamespaceSpecifier" &&
+              source.value === MCP_SERVER_MODULE &&
+              namesMcpServer(specifier.local);
+            return exposesMcpServer(source) && !isTestNamespace;
+          }
           if (specifier.importKind === "type") return false;
           if (source.value === MCP_SERVER_MODULE) return true;
-          return (
-            AI_MODULES.has(source.value) &&
-            namesMcpServer(specifier.imported) &&
-            !(isTest && namesMcpServer(specifier.local))
-          );
+          return AI_MODULES.has(source.value) && namesMcpServer(specifier.imported);
         });
         if (exposes) context.report({ node, message: isTest ? testImportMessage : importMessage });
       },
