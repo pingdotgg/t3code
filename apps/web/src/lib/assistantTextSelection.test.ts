@@ -332,6 +332,16 @@ describe("findAssistantCitationText", () => {
     expect(findAssistantCitationText("quote / quote", selector("quote"))).toBeNull();
   });
 
+  it("finds a quote from mobile, which shows raised and lowered numbers as script digits", () => {
+    const text = "Holds 106 entries of H2O, 10-3 each. Also 106.";
+    expect(
+      findAssistantCitationText(
+        text,
+        selector("10⁶", { prefix: "Holds ", suffix: " entries of H₂O, 10⁻³ each." }),
+      ),
+    ).toEqual({ start: 6, end: 9 });
+  });
+
   it("matches multiline code after indentation, tabs, and line endings change", () => {
     const quote = "if (ready) {\r\n    run();\r\n}";
     expect(

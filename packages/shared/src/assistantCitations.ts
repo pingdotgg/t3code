@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { withPlainScriptNumbers } from "./scriptNumber.ts";
 
 const CITATION_PROTOCOL = "t3-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
@@ -221,12 +222,26 @@ export function findAssistantCitationText(
   text: string,
   selector: AssistantTextSelector,
 ): { start: number; end: number } | null {
-  const normalized = normalizeWhitespace(text);
-  const quote = normalizeWhitespace(selector.text);
+  // Mobile shows `10<sup>6</sup>` as `10⁶`, while web's text holds `106`.
+  return (
+    findNormalizedText(text, selector, normalizeWhitespace) ??
+    findNormalizedText(text, selector, (value) =>
+      withPlainScriptNumbers(normalizeWhitespace(value)),
+    )
+  );
+}
+
+function findNormalizedText(
+  text: string,
+  selector: AssistantTextSelector,
+  normalize: (value: string) => string,
+): { start: number; end: number } | null {
+  const normalized = normalize(text);
+  const quote = normalize(selector.text);
   if (quote.trim().length === 0) return null;
 
-  const prefix = normalizeWhitespace(selector.prefix);
-  const suffix = normalizeWhitespace(selector.suffix);
+  const prefix = normalize(selector.prefix);
+  const suffix = normalize(selector.suffix);
   const matchesContext = (start: number, end: number) =>
     normalized.slice(Math.max(0, start - prefix.length), start) === prefix &&
     normalized.slice(end, end + suffix.length) === suffix;

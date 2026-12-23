@@ -9,3 +9,11 @@ export function scriptNumber(tagName: string, text: string): string | null {
   const glyphs = tag === "sup" ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻" : "₀₁₂₃₄₅₆₇₈₉₊₋";
   return text.replace(/\S/gu, (char) => glyphs[/\d/u.test(char) ? +char : char === "+" ? 10 : 11]!);
 }
+
+/**
+ * `text` with script digits and signs written plain, for comparing it with text that shows them
+ * raised by style. Each character stays one character, so offsets hold.
+ */
+export function withPlainScriptNumbers(text: string): string {
+  return text.replace(/[⁰¹²³⁴-⁹⁺⁻₀-₉₊₋−]/gu, (char) => char.normalize("NFKC").replace("−", "-"));
+}
