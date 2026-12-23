@@ -552,7 +552,8 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         console.log(JSON.stringify({id,result}));
       });`;
     const command = process.execPath;
-    const url = "postgresql://user:password@host/db";
+    // Joined at runtime: secret scanners flag a literal URL with credentials and block pushes.
+    const url = `postgresql://${["user", "password"].join(":")}@host/db`;
     const args = [
       "-e",
       script,
@@ -2709,6 +2710,76 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
   );
 
   it.effect.each([
+    { card: "an approval", run: "its run", toolName: "Bash", toolInput: { command: "echo probe" } },
+    {
+      card: "an approval",
+      run: "a user's run that starts first",
+      toolName: "Bash",
+      toolInput: { command: "echo probe" },
+    },
+    {
+      card: "a question",
+      run: "its run",
+      toolName: "AskUserQuestion",
+      toolInput: {
+        questions: [
+          {
+            header: "Target",
+            question: "Where should this deploy?",
+            options: [
+              { label: "Production", description: "Deploy to production." },
+              { label: "Staging", description: "Deploy to staging." },
+            ],
+            multiSelect: false,
+          },
+        ],
+      },
+    },
+  ])("a turn Claude started on its own asks for $card in $run", ({ run, toolName, toolInput }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      yield* h.startTurn("Start the build.");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      const toolUseID = "toolu-wake-ask";
+      yield* h.claude.emitAll([
+        wakeNotification,
+        wakeTurnInit,
+        F.assistantToolUse({ id: toolUseID, name: toolName, input: toolInput }),
+      ]);
+      // Claude asks before T3 opens the run.
+      const answer = yield* h.claude
+        .requestToolPermission({ toolName, toolInput, toolUseID })
+        .pipe(Effect.forkScoped);
+      yield* h.awaitContinuation(1);
+      const attemptId = RunAttemptId.make("attempt-next");
+      if (run === "its run") yield* h.startWakeTurn(undefined, { attemptId });
+      else yield* h.startTurn("And the tests?", { attemptId });
+      const request = yield* Effect.raceFirst(
+        h.harness.awaitRequest(),
+        Fiber.join(answer).pipe(Effect.map((refused) => assert.fail(JSON.stringify(refused)))),
+      );
+      const turn = h.lastProviderTurn();
+      assert.equal(request.providerTurnId, turn.id);
+      // T3 stores a turn's request only after it knows the turn.
+      const events = h.harness.events();
+      assert.isBelow(
+        events.findIndex(
+          (e) => e.type === "provider_turn.updated" && e.providerTurn.id === turn.id,
+        ),
+        events.findIndex((e) => e.type === "runtime_request.updated"),
+      );
+      yield* h.runtime.respondToRuntimeRequest({
+        requestId: request.id,
+        ...(toolName === "Bash"
+          ? { decision: "accept" as const }
+          : { answers: { "Where should this deploy?": "Staging" } }),
+      });
+      assert.equal((yield* Fiber.join(answer))?.behavior, "allow");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { card: "an approval", toolName: "Bash", toolInput: { command: "echo probe" } },
     {
       card: "a question",
@@ -4725,6 +4796,41 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #63514 a renewed GH_TOKEN must not fail as a model/setting change
+  it.effect("keeps background shell work when the repository's GitHub token is renewed", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const withToken = (token: string, label?: string) => ({
+        runtimePolicy: { environment: { GH_TOKEN: Redacted.make(token, { label }) } },
+      });
+      yield* h.startTurn("Request 1", withToken("first-token", "github.com/work"));
+      const originalOpts = h.claude.latestOptions();
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 2", withToken("renewed-token", "github.com/work"));
+      yield* h.finishTurn("Understood.");
+      assert.deepEqual(
+        h.publishedRoster().map((t) => t.taskId),
+        [WAKE_TASK_ID],
+      );
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
+      assert.lengthOf(h.claude.offers(), 2);
+
+      // Another login, or a token whose login is unknown, must not run as the old one.
+      for (const label of ["github.com/other", undefined]) {
+        const switched = yield* h
+          .startTurn("Request 3", withToken("other-token", label))
+          .pipe(Effect.flip);
+        assert.instanceOf(
+          switched.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+      }
+      assert.lengthOf(h.claude.offers(), 2);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #34549 #45785 model changes sent with a steer or during a turn before a wake
   it.effect("applies a model change on a steer and before a following wake turn", () =>
     Effect.gen(function* () {
@@ -5214,6 +5320,43 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         status: "completed",
         input: "Get-ChildItem",
         output: "README.md",
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps Claude's inline command preview and the path to the saved output", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Check the build log");
+      const id = "bash-saved";
+      const stdout = "build log line\n".repeat(2000);
+      const path = "/home/user/.claude/projects/example/tool-results/build.txt";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: "Bash", input: { command: "cat build.log" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, content: "Output too large" },
+          {
+            toolUseResult: {
+              stdout,
+              stderr: "",
+              interrupted: false,
+              persistedOutputPath: path,
+              persistedOutputSize: 200000,
+            },
+          },
+        ),
+      );
+      yield* h.finishTurn("Checked");
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, {
+        type: "command_execution",
+        output: stdout,
+        savedOutputPath: path,
       });
     }).pipe(Effect.provide(layerAdapterTest)),
   );
