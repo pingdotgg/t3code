@@ -749,8 +749,8 @@ export const make = Effect.gen(function* () {
         }
       }
       for (const run of runs) {
-        // Keep a worktree setup retryable like Stop does, both before checkout binds
-        // the worktree and while a blocking setup script is running.
+        // Keep worktree setup retryable like Stop does. Cancelling it would lose the prompt when
+        // a setup script was cut, or let the next send start in the project checkout.
         const status =
           run.status === "preparing" && run.workspacePreparation?.type === "worktree"
             ? "interrupted"

@@ -4361,7 +4361,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["checkout", "setup"] as const)("retry worktree after %s restart", (phase) =>
+  it.effect.each(["checkout", "setup"] as const)("restart in worktree %s keeps Retry", (phase) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
@@ -4449,8 +4449,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const retried = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(retried.runs[0]?.status, "preparing");
-      if (phase === "checkout")
+      if (phase === "checkout") {
         assert.include(retried.runs[1], { status: "queued", queueHeld: false });
+      }
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
