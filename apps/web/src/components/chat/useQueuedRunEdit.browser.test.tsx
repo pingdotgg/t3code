@@ -1,15 +1,10 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  ChatAttachmentId,
-  ComposerContextId,
-  MessageId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -180,6 +175,7 @@ function Harness(props: {
       ],
       props.messages,
     ),
+    openQuestionCount: 0,
     promptRef: props.composer?.promptRef ?? { current: "" },
     composerRef: props.composer?.composerRef ?? { current: null },
   });
