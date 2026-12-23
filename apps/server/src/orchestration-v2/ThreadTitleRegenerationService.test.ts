@@ -586,9 +586,11 @@ describe("ThreadTitleRegenerationService", () => {
   it.effect("clears the initial title marker within a minute when the provider hangs", () =>
     Effect.gen(function* () {
       // Text generation runners give up on their own only after 180 seconds.
+      const attempts = yield* Queue.unbounded<void>();
       const harness = makeHarness({
         generateTitle: () =>
-          Effect.sleep("180 seconds").pipe(
+          Queue.offer(attempts, undefined).pipe(
+            Effect.andThen(Effect.sleep("180 seconds")),
             Effect.andThen(
               Effect.fail(
                 new TextGenerationError({
@@ -617,6 +619,7 @@ describe("ThreadTitleRegenerationService", () => {
         const fiber = yield* Effect.forkChild(
           service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
         );
+        yield* Queue.take(attempts);
         yield* TestClock.adjust("1 minute");
         const projection = yield* threads.getThreadProjection(threadId);
         yield* Fiber.interrupt(fiber);
