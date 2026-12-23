@@ -318,7 +318,12 @@ export type DetailRoutes = AddProjectRoutes & {
   };
 };
 
-export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
+export type ServerSettingsPage =
+  | "threads"
+  | "profile-rules"
+  | "source-control"
+  | "worktrees"
+  | "maintenance";
 
 export type SettingsRoutes = {
   Settings: undefined;

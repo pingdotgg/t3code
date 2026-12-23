@@ -246,6 +246,7 @@ function restartTarget(input: {
   readonly decision: PlacementProfileDecision;
   readonly failedAt: number;
   readonly usageLimitResetAt: number;
+  readonly limitLifted: boolean;
   readonly now: number;
 }): ModelSelection | null {
   const other = () =>
@@ -253,6 +254,8 @@ function restartTarget(input: {
       (entry) => !sameEntry(entry.selection, input.current) && placementAcceptsNewWork(entry),
     )?.selection ?? null;
   if (input.cause !== "usage_limit") return input.decision.next;
+  const own = input.decision.ranked.find((entry) => sameEntry(entry.selection, input.current));
+  if (input.limitLifted && own && placementAcceptsNewWork(own)) return own.selection;
   if (Number.isFinite(input.usageLimitResetAt)) {
     return input.usageLimitResetAt <= input.now ? input.decision.next : other();
   }
@@ -279,6 +282,8 @@ export function evaluateDelegateRestart(input: {
   >;
   readonly failedAt: number;
   readonly usageLimitResetAt: number;
+  /** The account that stopped the run may take work again before that reset. */
+  readonly limitLifted?: boolean;
   readonly decision: PlacementProfileDecision;
   readonly policy: PlacementPolicy;
   readonly history: ReadonlyArray<RestartRecord>;
@@ -308,7 +313,19 @@ export function evaluateDelegateRestart(input: {
     };
   }
   const current = thread.modelSelection;
+  const to = restartTarget({
+    cause,
+    current,
+    decision,
+    failedAt,
+    usageLimitResetAt: input.usageLimitResetAt,
+    limitLifted: input.limitLifted === true,
+    now,
+  });
+  const resumesHere =
+    input.limitLifted === true && cause === "usage_limit" && to !== null && sameEntry(to, current);
   if (
+    !resumesHere &&
     cause === "usage_limit" &&
     (entryWaitsForReset(decision, current, policy, now) ||
       (input.usageLimitResetAt > now &&
@@ -322,21 +339,14 @@ export function evaluateDelegateRestart(input: {
   ) {
     return { type: "waiting_for_reset" };
   }
-  const to = restartTarget({
-    cause,
-    current,
-    decision,
-    failedAt,
-    usageLimitResetAt: input.usageLimitResetAt,
-    now,
-  });
   // Another account fixes a spent or unroutable one at once; waiting only lets its parent move on.
   const movesOffAccount =
     to !== null &&
     (cause === "usage_limit" || cause === "unroutable_model") &&
     !sameEntry(to, current);
   const anchor = Math.max(recent.at(-1)?.at ?? failedAt, failedAt);
-  const readyAt = anchor + (movesOffAccount ? 0 : RESTART_BACKOFF_MS[recent.length]!);
+  const readyAt =
+    anchor + (movesOffAccount || resumesHere ? 0 : RESTART_BACKOFF_MS[recent.length]!);
   if (now < readyAt) return { type: "backoff", readyAt };
   if (to === null) return { type: "waiting_for_capacity" };
   const attempt = recent.length + 1;
