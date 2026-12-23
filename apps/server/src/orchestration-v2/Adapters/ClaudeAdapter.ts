@@ -16360,6 +16360,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
             closingExisting !== null ? closingExisting.nativeThreadId : null;
+          // While its exit waits to be handled, the work it lost has to be reported from here.
+          const hasUnhandledExit = Effect.suspend(() =>
+            closingExisting === null || !closingExisting.streamEnded || closingExisting.stopping
+              ? Effect.succeed(false)
+              : Effect.map(Deferred.isDone(closingExisting.closed), (handled) => !handled),
+          );
           for (const [originId, adoptedId] of clearedNativeSessions) {
             if (
               originId === nativeThreadId ||
@@ -16381,6 +16387,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 closingExisting.nativeThreadId,
                 {
                   status: "idle",
+                  exitedUnexpectedly: yield* hasUnhandledExit,
                 },
               );
             }
@@ -16510,6 +16517,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     yield* clearWakeStateForNativeThread(nativeThreadId);
                     yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
                       status: "idle",
+                      exitedUnexpectedly: yield* hasUnhandledExit,
                     });
                   })
                 : Effect.void,
@@ -16532,6 +16540,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
             status: "active",
+            exitedUnexpectedly: yield* hasUnhandledExit,
           });
           const closed = yield* Deferred.make<void, never>();
           // A new process reads its own compaction point; the old one's is not carried over.
@@ -16597,6 +16606,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* markOpenedNativeThread(nativeThreadId);
           }
           const newestTaskRuns = new Map<string, string>();
+          const crashed = yield* hasUnhandledExit;
+          const crashedSubagentIds = new Set(
+            [...(yield* Ref.get(sessionSubagentsByTaskId))].flatMap(([taskId, { task }]) =>
+              task.status === "failed" || (crashed && task.status === "running") ? [taskId] : [],
+            ),
+          );
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
@@ -16714,7 +16729,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       }
                     }
                   }
-                  yield* handleSdkMessage({ query: querySession, message });
+                  // A new process reports subagents lost in a crash as stopped, as if T3 had asked.
+                  const lostInCrash =
+                    message.type === "system" &&
+                    (message.subtype === "task_started" ||
+                      message.subtype === "task_notification") &&
+                    crashedSubagentIds.delete(message.task_id) &&
+                    message.subtype === "task_notification" &&
+                    message.status === "stopped";
+                  yield* handleSdkMessage({
+                    query: querySession,
+                    message: lostInCrash ? { ...message, status: "failed" as const } : message,
+                  });
                   if (isInit) {
                     const turn = yield* Ref.get(activeTurn);
                     if (turn !== null) yield* announceAutoFallback(turn, context);
