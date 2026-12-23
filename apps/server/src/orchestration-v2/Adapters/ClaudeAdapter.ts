@@ -3210,10 +3210,9 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.
 const CLAUDE_T3_MCP_SERVER = "t3-code";
 
-// Their descriptions cost about 1,600 tokens per session in Claude Code 2.1.357. Agents find other
-// T3 threads with T3's thread tools, and T3 has no view for ReportFindings and no status line.
+// Their descriptions cost about 1,000 tokens per session in Claude Code 2.1.354, and T3 has no view
+// for ReportFindings and no status line.
 const CLAUDE_DISALLOWED_BUILT_INS: ReadonlyArray<string> = [
-  "ListAgents",
   "ReportFindings",
   "Agent(statusline-setup)",
 ];

@@ -897,7 +897,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         ...ClaudeAdapter.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
         ...ClaudeAdapter.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
       ],
-      disallowedTools: ["ListAgents", "ReportFindings", "Agent(statusline-setup)"],
+      disallowedTools: ["ReportFindings", "Agent(statusline-setup)"],
       mcpServers: T3_MCP_SERVERS,
     });
     assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD));
@@ -1008,7 +1008,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     });
     assert.deepEqual<unknown>(overrides, {
       allowedTools: [ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD],
-      disallowedTools: ["ListAgents", "ReportFindings", "Agent(statusline-setup)"],
+      disallowedTools: ["ReportFindings", "Agent(statusline-setup)"],
       mcpServers: {
         supabase: {
           type: "stdio",
