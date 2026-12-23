@@ -1,4 +1,8 @@
-import { EnvironmentAuthInvalidError, EnvironmentScopeRequiredError } from "@t3tools/contracts";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentInternalError,
+  EnvironmentScopeRequiredError,
+} from "@t3tools/contracts";
 import {
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
@@ -17,6 +21,7 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
+import { RemoteEnvironmentAuthTimeoutError } from "../rpc/http.ts";
 
 const backoff = (lastFailure: ConnectionAttemptError): SupervisorConnectionState => ({
   ...AVAILABLE_CONNECTION_STATE,
@@ -65,6 +70,30 @@ describe("presentConnectionDiagnosis", () => {
       "tunnel:ok",
       "server:failed",
     ]);
+  });
+
+  it("tells a host that answered with an internal error apart from one that did not answer", () => {
+    const failure = mapRemoteDpopEnvironmentError(
+      new EnvironmentInternalError({
+        code: "internal_error",
+        reason: "internal_error",
+        traceId: "trace-500",
+      }),
+      "direct",
+    );
+    const diagnosis = diagnose(backoff(failure), "direct");
+    expect(diagnosis?.headline).toBe("T3 Code on Mac mini returned an error");
+    expect(diagnosis?.steps.join(" ")).not.toContain("Make sure T3 Code is running");
+    expect(diagnosis?.facts).toContainEqual(["HTTP status", "500"]);
+    expect(diagnosis?.facts).toContainEqual(["Trace ID", "trace-500"]);
+
+    const unreachable = mapRemoteDpopEnvironmentError(
+      new RemoteEnvironmentAuthTimeoutError({ requestUrl: "http://mini/", timeoutMs: 1000 }),
+      "direct",
+    );
+    expect(diagnose(backoff(unreachable), "direct")?.headline).toBe(
+      "T3 Code on Mac mini did not answer",
+    );
   });
 
   it("stops at T3 Connect when this device cannot reach the relay", () => {
