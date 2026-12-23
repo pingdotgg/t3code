@@ -308,6 +308,12 @@ export function ComposerShortcutsSettingsSection() {
     const handleStorage = (event: StorageEvent) => {
       if (event.key === COMPOSER_SHORTCUTS_WRITE_TOKEN_STORAGE_KEY || event.key === null) {
         if (shortcutMutationGeneration === clearGeneration) {
+          if (
+            clearWriteToken !== null &&
+            readComposerShortcutsProvenanceToken() === clearWriteToken
+          ) {
+            return;
+          }
           closeComposerShortcutsUndo();
         }
       }
