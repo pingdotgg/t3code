@@ -30,7 +30,7 @@ export function NumberField(props: NumberFieldProps) {
       />
       <AppText
         textRole="body"
-        className="min-w-8 text-center"
+        className={props.unit ? "min-w-10 text-center" : "min-w-8 text-center"}
         style={{ fontVariant: ["tabular-nums"] }}
         accessibilityLabel={gt`${{ label: props.label }}: ${{ value: props.formatValue?.(props.value) ?? shown }}`}
         accessibilityLiveRegion="polite"
