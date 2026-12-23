@@ -217,7 +217,7 @@ function ensureWordsInitialized(): boolean {
 }
 
 /** apps/web's markdownMathRanges: the formulas Words reads in `text`, as source offsets. */
-const MATH_CANDIDATE = /[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/;
+const MATH_CANDIDATE = /[$\\]|(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/;
 
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!MATH_CANDIDATE.test(text) || !ensureWordsInitialized()) return [];
