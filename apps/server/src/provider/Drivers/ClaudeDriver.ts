@@ -79,6 +79,14 @@ const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const CAPABILITIES_PROBE_TTL = Duration.minutes(5);
 
+const EXTERNAL_BACKENDS: ReadonlySet<string | undefined> = new Set([
+  "bedrock",
+  "cloudProvider",
+  "customEndpoint",
+]);
+const externalBackend = (authType: string | undefined) =>
+  EXTERNAL_BACKENDS.has(authType) ? authType : undefined;
+
 const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilitiesProbe => {
   const result = { ...capabilities };
   delete result.usage;
@@ -358,8 +366,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
-      const current = yield* readCurrentSnapshot;
-      const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       const probed = yield* probeClaudeCapabilities(
         effectiveConfig,
@@ -373,7 +379,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const capabilities = probed.success;
       const { auth: account, usesSavedOAuth } = yield* resolveAuth(capabilities);
       const { email, workspaceId, type, label } = account;
-      const auth = { email, workspaceId, type, label };
+      // Read after the probe, because a full check can switch the backend while it runs.
+      const current = yield* readCurrentSnapshot;
+      const version = current?.version ?? undefined;
+      // Only a full check replaces the models and endpoint that belong to a backend.
+      const switchedBackend = externalBackend(type) !== externalBackend(current?.auth.type);
+      const auth = switchedBackend ? undefined : { email, workspaceId, type, label };
       const switchedAccount =
         (email !== undefined &&
           current?.auth.email !== undefined &&
@@ -381,14 +392,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         (workspaceId !== undefined &&
           current?.auth.workspaceId !== undefined &&
           workspaceId !== current.auth.workspaceId);
-      if (switchedAccount) {
+      if (switchedAccount || switchedBackend) {
         yield* Ref.set(lastGoodCapabilities, undefined);
         yield* Cache.invalidateAll(capabilitiesProbeCache);
       }
       if (!capabilities.usage) {
         return {
           usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" }),
-          auth,
+          ...(auth ? { auth } : {}),
         };
       }
       const usageLimits = yield* recordClaudeUsageResponse(scopedLimitNames, {
@@ -402,7 +413,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           : undefined;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
-        auth,
+        ...(auth ? { auth } : {}),
       };
     }).pipe(
       Effect.provideService(HttpClient.HttpClient, httpClient),

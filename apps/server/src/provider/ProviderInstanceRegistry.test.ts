@@ -614,7 +614,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "initialization failed" } }) + "\\n");',
           "      return;",
           "    }",
-          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [{ name: state.command, description: "", argumentHint: "" }], agents: [], models: [], output_style: "default", available_output_styles: ["default"], account: { email: state.email, subscriptionType: "pro", tokenSource: "oauth" } } } }) + "\\n");',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [{ name: state.command, description: "", argumentHint: "" }], agents: [], models: state.models ?? [], output_style: "default", available_output_styles: ["default"], account: { email: state.email, subscriptionType: "pro", tokenSource: "oauth", apiProvider: state.apiProvider } } } }) + "\\n");',
           "    return;",
           "  }",
           '  if (subtype === "get_usage") {',
@@ -637,6 +637,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         readonly command: string;
         readonly email: string;
         readonly utilization?: number;
+        readonly apiProvider?: string;
+        readonly models?: ReadonlyArray<Record<string, string>>;
       }) => fs.writeFileString(probeStatePath, JSON.stringify(state));
       const readProbeCount = fs.readFileString(probeLogPath).pipe(
         Effect.map((content) => content.trim().split("\n").filter(Boolean).length),
@@ -772,6 +774,29 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(warmSwitch.auth.workspaceId).toBe("org-c");
       expect(warmSwitch.usageLimits?.windows[0]?.usedPercent).toBe(10);
       expect(yield* readProbeCount).toBe(fullUsageProbeCount + 1);
+
+      // A limits-only refresh leaves the backend, and the models it serves, to the next full check.
+      const firstParty = { fail: false, command: "recovered", email: "account-b@example.com" };
+      const privateModel = "private-bedrock-deployment";
+      yield* setProbeState({
+        ...firstParty,
+        apiProvider: "bedrock",
+        models: [{ value: privateModel, displayName: privateModel, description: "" }],
+      });
+      yield* claude!.snapshot.refreshUsage!();
+      expect((yield* claude!.snapshot.getSnapshot).auth).toEqual(warmSwitch.auth);
+      const bedrock = yield* claude!.snapshot.refresh;
+      expect(bedrock.auth.type).toBe("bedrock");
+      expect(bedrock.models.map(({ slug }) => slug)).toContain(privateModel);
+
+      yield* setProbeState(firstParty);
+      yield* claude!.snapshot.refreshUsage!();
+      const limitsOnly = yield* claude!.snapshot.getSnapshot;
+      expect(limitsOnly.auth).toEqual(bedrock.auth);
+      expect(limitsOnly.models).toEqual(bedrock.models);
+      const switchedBack = yield* claude!.snapshot.refresh;
+      expect(switchedBack.auth.type).toBe("pro");
+      expect(switchedBack.models.map(({ slug }) => slug)).not.toContain(privateModel);
     }).pipe(Effect.provide(layerTest)),
   );
 
