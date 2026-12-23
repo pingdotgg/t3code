@@ -10,6 +10,7 @@ import {
   FinderIcon,
   type Icon,
   KiroIcon,
+  QoderIcon,
   TraeIcon,
   VisualStudioCode,
   VisualStudioCodeInsiders,
@@ -83,6 +84,11 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
     {
       Icon: DevinIcon,
       value: "devin",
+      kind: "brand",
+    },
+    {
+      Icon: QoderIcon,
+      value: "qoder",
       kind: "brand",
     },
     {

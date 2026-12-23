@@ -26,6 +26,8 @@ const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   "vscode-insiders": ["Visual Studio Code - Insiders"],
   // `Antigravity.app` is the separate Hub, not the IDE.
   antigravity: ["Antigravity IDE"],
+  // Some IDE builds ship as Qoder.app; a bundle without the IDE launcher is ignored later.
+  qoder: ["Qoder IDE", "Qoder"],
   idea: ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"],
   pycharm: ["PyCharm", "PyCharm CE"],
   rider: ["Rider", "JetBrains Rider"],
@@ -85,6 +87,48 @@ const isIdeLauncher = Effect.fn("editor.isIdeLauncher")(function* (command: stri
     .pipe(Effect.orElseSucceed(() => false));
 });
 
+const qoderInstallFromLauncher = (path: Path.Path, launcher: string) => {
+  const parent = path.dirname(path.dirname(launcher));
+  // macOS launchers live in Contents/Resources/app/bin; the install is the .app bundle.
+  return /[\\/]resources[\\/]app$/i.test(parent)
+    ? path.dirname(path.dirname(path.dirname(parent)))
+    : parent;
+};
+
+const isQoderIdeInstall = Effect.fn("editor.isQoderIdeInstall")(function* (
+  install: string,
+  platform: NodeJS.Platform,
+  isWsl: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
+  if (platform === "darwin") {
+    if (
+      !(yield* exists(path.join(install, "Contents/Resources/app/bin/code"))) ||
+      !(yield* exists(path.join(install, "Contents/Resources/app/out/cli.js")))
+    ) {
+      return false;
+    }
+    const plist = yield* fs
+      .readFileString(path.join(install, "Contents", "Info.plist"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    const bundleId = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1];
+    // `Qoder.app` is also the standalone App (`com.qoder.app`); the IDE is `com.qoder.ide`.
+    return (
+      bundleId === "com.qoder.ide" ||
+      (bundleId === undefined && path.basename(install) === "Qoder IDE.app")
+    );
+  }
+  if (!(yield* exists(path.join(install, "resources", "app")))) return false;
+  for (const binary of platform === "win32" || isWsl
+    ? ["Qoder IDE.exe", "Qoder.exe"]
+    : ["qoder-ide"]) {
+    if (yield* exists(path.join(install, binary))) return true;
+  }
+  return false;
+});
+
 // IDE installers put bin (idea.bat beside idea64.exe) on PATH. Launched detached, each piped
 // line of the .bat opens its own console window, so start the executable instead.
 const resolveJetBrainsWindowsLauncher = Effect.fn("editor.resolveJetBrainsWindowsLauncher")(
@@ -113,6 +157,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
   const probeCursor = editor.id === "cursor" && platform !== "win32";
+  const preferQoderIde = editor.id === "qoder";
   // Under WSL the Windows launcher downloads Cursor Server before it answers `--version`, and a
   // killed probe leaves the archive behind. A launcher in the IDE's install layout is not run.
   const isWsl =
@@ -131,7 +176,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       if (firstCommand === undefined && matches.length > 0) firstCommand = command;
     }
     if (firstCommand !== undefined) return Option.some({ command: firstCommand, baseArgs });
-  } else if (!preferBundle && !preferZeditor && !probeCursor) {
+  } else if (!preferBundle && !preferZeditor && !probeCursor && !preferQoderIde) {
     for (const command of editor.commands) {
       // Launch the uncached match that was classified, so a newer PATH entry cannot swap it.
       if (editor.id === "kiro") {
@@ -176,7 +221,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
           ...(jetbrains || editor.id === "zed"
             ? [path.join(contents, "MacOS", editor.id === "zed" ? "cli" : command)]
             : [
-                path.join(contents, "Resources/app/bin", command),
+                ...(preferQoderIde ? [] : [path.join(contents, "Resources/app/bin", command)]),
                 path.join(contents, "Resources/app/bin/code"),
               ]),
         );
@@ -220,6 +265,14 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
           }
         }
       }
+    } else if (preferQoderIde) {
+      for (const name of names) {
+        for (const root of roots) {
+          candidates.push(path.join(root, name, "bin", "code.cmd"));
+          // Older installs used the Qoder folder; qoder.cmd may hand off to the CLI.
+          if (name === "Qoder") candidates.push(path.join(root, name, "bin", `${command}.cmd`));
+        }
+      }
     } else {
       const name =
         editor.id === "vscode"
@@ -259,11 +312,22 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       for (const name of ["zeditor", "zed"]) {
         candidates.push(name, ...dirs.map((dir) => path.join(dir, name)));
       }
+    } else if (preferQoderIde) {
+      candidates.push(
+        path.join("/usr/share", "qoder-ide", "bin", "code"),
+        path.join("/usr/share", "qoder", "bin", "code"),
+        path.join("/usr/share", "qoder", "bin", "qoder"),
+      );
     } else {
       for (const dir of dirs) {
         for (const name of editor.commands) candidates.push(path.join(dir, name));
       }
     }
+  }
+
+  // PATH `qoder` may be the standalone CLI, or the IDE bridge that hands off to it.
+  if (preferQoderIde) {
+    candidates.push(...(yield* resolveCommandPaths("qoder", { env, until: () => false })));
   }
 
   if (preferBundle) candidates.push(...editor.commands);
@@ -297,6 +361,27 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     for (const resolved of matches) {
       if (resolved === null || rejected.has(resolved)) continue;
       const probed = probeCursor || (probeZed && path.basename(candidate) === "zed");
+      if (preferQoderIde) {
+        const real = yield* fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
+        const install = qoderInstallFromLauncher(path, real);
+        if (!(yield* isQoderIdeInstall(install, platform, isWsl))) {
+          rejected.add(resolved);
+          continue;
+        }
+        const native = yield* resolveCommandPath(
+          platform === "darwin"
+            ? path.join(install, "Contents/Resources/app/bin/code")
+            : path.join(install, "bin", platform === "win32" ? "code.cmd" : "code"),
+          { env },
+        );
+        if (native !== null) return Option.some({ command: native, baseArgs });
+        const folder = path.basename(install);
+        if ((folder === "Qoder" || folder === "qoder") && /qoder(\.cmd)?$/i.test(real)) {
+          return Option.some({ command: resolved, baseArgs });
+        }
+        rejected.add(resolved);
+        continue;
+      }
       const accepted =
         !probed ||
         (probeCursor && isWsl && (yield* isIdeLauncher(resolved))) ||

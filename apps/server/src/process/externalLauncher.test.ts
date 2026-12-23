@@ -1218,7 +1218,7 @@ const withSystemBin = (path: Path.Path, systemBin: string): Path.Path => ({
   join: (...parts) =>
     path.join(
       ...parts.map((part) =>
-        ["/Applications", "/usr/local/bin", "/usr/bin", "/snap/bin"].includes(part)
+        ["/Applications", "/usr/local/bin", "/usr/bin", "/snap/bin", "/usr/share"].includes(part)
           ? systemBin
           : part,
       ),
@@ -1473,7 +1473,7 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-const writeKiroScripts = Effect.fn(function* (files: ReadonlyArray<string>) {
+const writeEditorScripts = Effect.fn(function* (files: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   for (const file of files) {
@@ -1492,7 +1492,7 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
     const [bundled, cli, router] = [path.join(bin, "kiro"), `${home}/cli/kiro`, `${home}/r/kiro`];
     // Homebrew links its kiro command to the bundle's `code` shim.
     const brew = path.join(home, "brew/kiro");
-    yield* writeKiroScripts([bundled, path.join(bin, "code"), cli]);
+    yield* writeEditorScripts([bundled, path.join(bin, "code"), cli]);
     yield* fs.makeDirectory(path.dirname(brew));
     yield* fs.makeDirectory(path.dirname(router));
     yield* fs.symlink(path.join(bin, "code"), brew);
@@ -1699,48 +1699,196 @@ it.effect("starts a Windows command shim for unicode paths with cmd metacharacte
   }),
 );
 
-it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.cmd" }] as const)(
-  "discovers and opens Devin on $platform",
-  ({ platform, install }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-devin-editor-" });
-      const executable = path.join(home, install);
-      yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
-      yield* fs.writeFileString(executable, "#!/bin/sh\n");
-      yield* fs.chmod(executable, 0o755);
-      let spawned: ChildProcess.StandardCommand | undefined;
-      yield* Effect.gen(function* () {
-        const launcher = yield* ExternalLauncher.ExternalLauncher;
-        assert.include(yield* launcher.resolveAvailableEditors(), "devin");
-        yield* launcher.launchEditor({
-          editor: "devin",
-          cwd: "/workspace with spaces/file.ts:12:4",
-        });
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            platform,
-            env: { HOME: home, LOCALAPPDATA: home, PATH: "", PATHEXT: ".CMD" },
-            path: withSystemBin(path, path.join(home, "system-bin")),
-            onSpawn: (command) => {
-              spawned = command;
-            },
-          }),
-        ),
+for (const { editor, platform, executable, install } of [
+  {
+    editor: "devin",
+    platform: "win32",
+    executable: "Programs/Devin/bin/devin-desktop.cmd",
+    install: undefined,
+  },
+  {
+    editor: "qoder",
+    platform: "win32",
+    executable: "Programs/Qoder IDE/bin/code.cmd",
+    install: "Programs/Qoder IDE",
+  },
+  {
+    editor: "qoder",
+    platform: "darwin",
+    executable: "Applications/Qoder IDE.app/Contents/Resources/app/bin/code",
+    install: "Applications/Qoder IDE.app",
+  },
+  {
+    editor: "qoder",
+    platform: "linux",
+    executable: "system-bin/qoder-ide/bin/code",
+    install: "system-bin/qoder-ide",
+  },
+] as const) {
+  it.effect.skipIf(windowsHost && platform !== "win32")(
+    `discovers and opens ${editor} on ${platform}`,
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-devin-editor-" });
+        const launcher = path.join(home, executable);
+        yield* writeEditorScripts([launcher]);
+        if (install !== undefined) yield* writeQoderIdeInstall(path.join(home, install), platform);
+        let spawned: ChildProcess.StandardCommand | undefined;
+        yield* Effect.gen(function* () {
+          const service = yield* ExternalLauncher.ExternalLauncher;
+          assert.include(yield* service.resolveAvailableEditors(), editor);
+          yield* service.launchEditor({
+            editor,
+            cwd: "/workspace with spaces/file.ts:12:4",
+          });
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              platform,
+              env: { HOME: home, LOCALAPPDATA: home, PATH: "", PATHEXT: ".CMD" },
+              path: withSystemBin(path, path.join(home, "system-bin")),
+              onSpawn: (command) => {
+                spawned = command;
+              },
+            }),
+          ),
+        );
+        assert.ok(spawned);
+        if (platform === "win32") {
+          assert.include(spawned.command, launcher.replaceAll(" ", "^ "));
+          assert.include(spawned.command, '^"--goto^" ^"/workspace^ with^ spaces/file.ts:12:4^"');
+          assert.equal(spawned.options.shell, true);
+        } else {
+          assert.equal(spawned.command, yield* fs.realPath(launcher));
+          assert.deepEqual(spawned.args, ["--goto", "/workspace with spaces/file.ts:12:4"]);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+}
+
+const writeQoderIdeInstall = Effect.fn(function* (
+  install: string,
+  platform: "darwin" | "linux" | "win32",
+  bundleId?: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (platform === "darwin") {
+    yield* fs.makeDirectory(path.join(install, "Contents/Resources/app/out"), { recursive: true });
+    yield* fs.writeFileString(path.join(install, "Contents/Resources/app/out/cli.js"), "");
+    if (bundleId !== undefined) {
+      yield* fs.writeFileString(
+        path.join(install, "Contents/Info.plist"),
+        `<plist><dict><key>CFBundleIdentifier</key><string>${bundleId}</string></dict></plist>`,
       );
-      assert.ok(spawned);
-      if (platform === "win32") {
-        assert.include(spawned.command, executable);
-        assert.include(spawned.command, '^"--goto^" ^"/workspace^ with^ spaces/file.ts:12:4^"');
-        assert.equal(spawned.options.shell, true);
-      } else {
-        assert.equal(spawned.command, executable);
-        assert.deepEqual(spawned.args, ["--goto", "/workspace with spaces/file.ts:12:4"]);
-      }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
+    }
+    return;
+  }
+  yield* fs.makeDirectory(path.join(install, "resources/app"), { recursive: true });
+  yield* fs.writeFileString(
+    path.join(install, platform === "win32" ? "Qoder IDE.exe" : "qoder-ide"),
+    "",
+  );
+});
+
+const resolveQoder = (
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  path: Path.Path,
+  home: string,
+) =>
+  resolveEditorCommand(
+    EDITORS.find((editor) => editor.id === "qoder")!,
+    env,
+  ).pipe(
+    Effect.provideService(HostProcess.Platform, platform),
+    Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+  );
+
+for (const { platform, kind } of [
+  { platform: "win32", kind: "cli" },
+  { platform: "win32", kind: "cli-before-ide" },
+  { platform: "win32", kind: "no-code" },
+  { platform: "darwin", kind: "app" },
+  { platform: "darwin", kind: "cli-before-ide" },
+  { platform: "linux", kind: "cli" },
+  { platform: "linux", kind: "cli-before-ide" },
+] as const) {
+  it.effect.skipIf(windowsHost && platform !== "win32")(
+    `resolves Qoder ${kind} on ${platform}`,
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-qoder-path-" });
+        const ide =
+          kind === "app"
+            ? path.join(home, "Applications/Qoder.app")
+            : platform === "darwin"
+              ? path.join(home, "Custom/Qoder IDE.app")
+              : path.join(home, kind === "no-code" ? "Programs/Qoder IDE" : "Custom Qoder");
+        const bin =
+          platform === "darwin"
+            ? path.join(ide, "Contents/Resources/app/bin")
+            : path.join(ide, "bin");
+        const native = path.join(bin, platform === "win32" ? "code.cmd" : "code");
+        const bridge = path.join(bin, platform === "win32" ? "qoder.cmd" : "qoder");
+        const cliDir = path.join(home, "cli");
+        const ideBin = path.join(home, "ide-bin");
+        const vscodeDir = path.join(home, "vscode");
+        if (kind === "app") {
+          yield* writeEditorScripts([native]);
+          yield* writeQoderIdeInstall(ide, "darwin", "com.qoder.app");
+        } else if (kind !== "cli") {
+          if (kind !== "no-code") yield* writeEditorScripts([native]);
+          yield* writeEditorScripts([bridge]);
+          yield* writeQoderIdeInstall(ide, platform);
+        }
+        if (kind === "cli" || kind === "cli-before-ide") {
+          yield* writeEditorScripts([
+            path.join(cliDir, platform === "win32" ? "qoder.cmd" : "qoder"),
+          ]);
+        }
+        if (kind === "cli-before-ide") {
+          if (platform === "win32") {
+            yield* writeEditorScripts([path.join(vscodeDir, "code.cmd")]);
+          } else {
+            yield* fs.makeDirectory(ideBin, { recursive: true });
+            yield* fs.symlink(bridge, path.join(ideBin, "qoder"));
+          }
+        }
+        const delimiter = platform === "win32" ? ";" : ":";
+        const idePath = platform === "win32" ? bin : ideBin;
+        const PATH =
+          kind === "cli"
+            ? cliDir
+            : kind === "cli-before-ide"
+              ? [cliDir, ...(platform === "win32" ? [vscodeDir] : []), idePath].join(delimiter)
+              : path.join(home, "empty");
+        const resolved = yield* resolveQoder(
+          platform,
+          {
+            HOME: home,
+            LOCALAPPDATA: kind === "no-code" ? home : path.join(home, "empty-local"),
+            PATH,
+            PATHEXT: ".CMD",
+          },
+          path,
+          home,
+        );
+        if (kind === "cli" || kind === "app" || kind === "no-code") {
+          assert.equal(Option.isNone(resolved), true);
+          return;
+        }
+        assert.deepEqual(
+          Option.map(resolved, ({ command }) => command),
+          Option.some(yield* fs.realPath(native)),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+}
 
 // IDEA's installer puts bin on PATH; there `idea` resolves through PATHEXT to idea.bat, whose
 // per-line pipes open one console window each when it runs detached.
