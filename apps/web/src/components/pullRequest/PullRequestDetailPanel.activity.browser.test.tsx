@@ -8,7 +8,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -25,6 +25,7 @@ const harness = vi.hoisted(() => ({
     Atom.Writable<AsyncResult.AsyncResult<PullRequestActivity, unknown>>
   >(),
   command: vi.fn(),
+  access: "granted" as "granted" | "unknown" | "denied",
 }));
 
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
@@ -32,7 +33,8 @@ vi.mock(import("~/hooks/useHandleNewThread"), () => ({
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
-  useEnvironmentScope: () => true,
+  useEnvironmentScope: () => harness.access === "granted",
+  useEnvironmentScopeDenied: (id: string | null) => id !== null && harness.access === "denied",
   readEnvironmentScope: () => true,
 }));
 vi.mock(import("~/state/sourceControlActions"), async (original) => ({
@@ -307,4 +309,41 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   await screen.rerender(renderPanel(2, false));
   await expect.element(screen.getByRole("heading", { name: "Pull request #2" })).toBeVisible();
   await expect.element(screen.getByText("Original comment body")).not.toBeInTheDocument();
+});
+
+it("keeps an open comment form through a reconnect that cannot confirm access, until access is denied", async () => {
+  harness.detailAtoms.set(
+    3,
+    Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(makeDetail(3)),
+    ),
+  );
+  harness.activityAtoms.set(
+    3,
+    Atom.make<AsyncResult.AsyncResult<PullRequestActivity, unknown>>(
+      AsyncResult.success(makeActivity("Existing comment")),
+    ),
+  );
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => {
+    harness.access = "granted";
+  });
+  await using screen = await render(renderPanel(3, false));
+  await userEvent.click(screen.getByRole("button", { name: "Comment on pull request" }));
+  // The composer popup is portalled outside the rendered tree.
+  const form = page.getByRole("textbox", { name: "Comment on this pull request" });
+  await userEvent.fill(form, "Looks good");
+  const element = form.element();
+  const submit = page.getByRole("button", { name: "Comment", exact: true });
+  await expect.element(submit).toBeEnabled();
+
+  // Unmounting the form would discard its dictation.
+  harness.access = "unknown";
+  await screen.rerender(renderPanel(3, false));
+  await expect.element(submit).toBeDisabled();
+  expect(form.element()).toBe(element);
+
+  harness.access = "denied";
+  await screen.rerender(renderPanel(3, false));
+  await expect.element(form).not.toBeInTheDocument();
 });

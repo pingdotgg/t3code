@@ -233,6 +233,7 @@ export function ReviewThreadCard({
   thread,
   workspaceRoot,
   canReply,
+  accessUnknown,
   canResolve,
   canReact,
   environmentId,
@@ -254,6 +255,8 @@ export function ReviewThreadCard({
   thread: PullRequestReviewThread;
   workspaceRoot: string;
   canReply: boolean;
+  /** The environment has not confirmed write access: nothing is sent, and a dictation is kept. */
+  accessUnknown: boolean;
   canResolve: boolean;
   canReact: boolean;
   environmentId: EnvironmentId;
@@ -332,7 +335,7 @@ export function ReviewThreadCard({
 
   const send = async (text: string) => {
     const trimmed = trimCommentBody(text);
-    if (trimmed.length === 0 || pending || sendingRef.current) return;
+    if (trimmed.length === 0 || pending || accessUnknown || sendingRef.current) return;
     sendingRef.current = true;
     const result = await settlePromise(() => onReply(trimmed));
     sendingRef.current = false;
@@ -518,6 +521,7 @@ export function ReviewThreadCard({
                 textareaRef={replyRef}
                 onTextChange={setReply}
                 disabled={pending}
+                environmentUnavailable={accessUnknown}
               >
                 {(speech) => (
                   <div className="mt-2">
@@ -534,7 +538,7 @@ export function ReviewThreadCard({
                         onValueChange={setReply}
                         onKeyDown={submitKeys({
                           value: reply,
-                          pending,
+                          pending: pending || accessUnknown,
                           allowEmpty: speech.blocksSubmission,
                           onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
                           onCancel: () =>
@@ -543,7 +547,10 @@ export function ReviewThreadCard({
                       />
                     </TextFieldDictationCover>
                     <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-                      <TextFieldSpeechControls speech={speech} disabled={pending} />
+                      <TextFieldSpeechControls
+                        speech={speech}
+                        disabled={pending || accessUnknown}
+                      />
                       <Button size="xs" variant="ghost" onClick={() => setReplying(false)}>
                         <T>Cancel</T>
                       </Button>
@@ -552,6 +559,7 @@ export function ReviewThreadCard({
                         disabled={
                           speech.preparing ||
                           pending ||
+                          accessUnknown ||
                           (!speech.blocksSubmission && reply.trim().length === 0)
                         }
                         onClick={() => speech.submitAfterDictation((text) => void send(text))}

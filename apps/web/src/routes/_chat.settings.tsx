@@ -31,6 +31,8 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
+import { useVoiceTranscriptionDestination } from "../speech/useEnvironmentSpeechInput";
+import { useTranscriptionTestHeld } from "../speech/voiceInputSession";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
   const { changedSettingLabels, restoreDefaults } = useSettingsRestore(onRestored);
@@ -131,15 +133,12 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         <p className="text-sm text-muted-foreground">{scope.message}</p>
       </SettingsPageContainer>
     );
-  if (scope.kind === "environment" && configPending) {
-    return (
+  const notice =
+    scope.kind !== "environment" ? null : configPending ? (
       <SettingsPageContainer>
         <SettingsLoadingNotice />
       </SettingsPageContainer>
-    );
-  }
-  if (scope.kind === "environment" && connectedEnvironments.length === 0) {
-    return (
+    ) : connectedEnvironments.length === 0 ? (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">
           <T>
@@ -147,9 +146,16 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
           </T>
         </p>
       </SettingsPageContainer>
-    );
-  }
-  return children;
+    ) : null;
+  if (pathname === "/settings/voice")
+    return <VoiceSettingsBoundary notice={notice}>{children}</VoiceSettingsBoundary>;
+  return notice ?? children;
+}
+
+/** Leaving the page discards a model test's recording, so a reconnect must not replace it. */
+function VoiceSettingsBoundary({ notice, children }: { notice: ReactNode; children: ReactNode }) {
+  const testHeld = useTranscriptionTestHeld(useVoiceTranscriptionDestination());
+  return notice !== null && !testHeld ? notice : children;
 }
 
 function SettingsContentLayout() {

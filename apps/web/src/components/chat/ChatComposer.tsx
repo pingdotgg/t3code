@@ -2360,7 +2360,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
   const dictationBlocked =
-    useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope) ||
+    useEnvironmentScopeDenied(
+      canOperateThread ? null : environmentId,
+      AuthOrchestrationOperateScope,
+    ) ||
     projectSelectionRequired ||
     isComposerApprovalState ||
     activePendingIsResponding ||

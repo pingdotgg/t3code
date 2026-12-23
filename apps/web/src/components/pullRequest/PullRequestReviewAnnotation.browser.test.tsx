@@ -32,6 +32,7 @@ it("leaves IME keys in a review reply to the composition", async () => {
       thread={thread}
       workspaceRoot="/workspace"
       canReply
+      accessUnknown={false}
       canResolve={false}
       canReact={false}
       environmentId={EnvironmentId.make("environment")}
@@ -112,6 +113,7 @@ it("keeps the indentation of a reply that opens with indented code", async () =>
       thread={thread}
       workspaceRoot="/workspace"
       canReply
+      accessUnknown={false}
       canResolve={false}
       canReact={false}
       environmentId={EnvironmentId.make("environment")}
@@ -143,6 +145,7 @@ it("keeps a reply typed while the previous one was sending", async () => {
       thread={{ ...thread, id: "typing-while-sending" }}
       workspaceRoot="/workspace"
       canReply
+      accessUnknown={false}
       canResolve={false}
       canReact={false}
       environmentId={EnvironmentId.make("environment")}

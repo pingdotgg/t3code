@@ -1,7 +1,7 @@
 import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
-  VoiceTranscriptionError,
+  requireVoiceConnection,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -41,7 +41,7 @@ import {
   useRawAudioChoice,
 } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
-import { translatableError, translatableMessage } from "@t3tools/client-runtime/errors";
+import { translatableError } from "@t3tools/client-runtime/errors";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -217,16 +217,7 @@ export class VoiceInputSession {
     const platform = key.environmentId
       ? createBrowserVoiceInputPlatform({
           ...platformInput,
-          getPrepared: () => {
-            if (!this.connection)
-              throw new VoiceTranscriptionError({
-                code: "transcription-failed",
-                ...translatableMessage(
-                  msg("Connection lost. Your recording is saved; retry once reconnected."),
-                ),
-              });
-            return this.connection;
-          },
+          getPrepared: () => requireVoiceConnection(this.connection),
           cloudProvider: key.cloudProvider,
           cloudModel: key.cloudModel,
           onText: (preview) => {
@@ -569,18 +560,23 @@ export function useRetainedVoiceInputSession(input: {
   const chosen =
     input.grantId !== null && (onDevice || (input.environmentId !== null && input.denied !== true));
   const chosenEnvironmentId = onDevice ? null : input.environmentId;
-  const chosenSession = useSyncExternalStore(subscribeRegistry, () =>
-    chosen
-      ? findSession({
-          environmentId: chosenEnvironmentId,
-          grantId: input.grantId,
-          cloudProvider,
-          cloudModel,
-        })
-      : null,
-  );
+  const connected = onDevice || prepared !== null;
+  const destinationSession = useSyncExternalStore(subscribeRegistry, () => {
+    if (chosen) {
+      const session = findSession({
+        environmentId: chosenEnvironmentId,
+        grantId: input.grantId,
+        cloudProvider,
+        cloudModel,
+      });
+      if (session || connected) return session;
+    }
+    return rawAudio === true
+      ? findSession({ environmentId: null, grantId: null, cloudProvider, cloudModel })
+      : null;
+  });
   // A session starts only while connected, but a dropped connection does not end one.
-  const usable = chosen && (onDevice || prepared !== null || chosenSession !== null);
+  const usable = chosen && (connected || (destinationSession?.key.grantId ?? null) !== null);
   const environmentId = usable ? chosenEnvironmentId : null;
   const grantId = usable ? input.grantId : null;
   const ready = usable || rawAudio === true;
@@ -595,11 +591,8 @@ export function useRetainedVoiceInputSession(input: {
   }, [ready, environmentId, grantId, cloudProvider, cloudModel]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the destination's current connection to the shared session
   useEffect(() => {
-    chosenSession?.setConnection(prepared);
-  }, [chosenSession, prepared]);
-  const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
-    ready ? findSession({ environmentId, grantId, cloudProvider, cloudModel }) : null,
-  );
+    if (usable) destinationSession?.setConnection(prepared);
+  }, [usable, destinationSession, prepared]);
   return { session: recording ?? destinationSession, destinationSession };
 }
 
@@ -638,6 +631,20 @@ export function useVoiceInputSessionActivity<T>(
   return useSyncExternalStore(owns && session ? session.subscribeActivity : noSubscription, () =>
     select(owns && session ? session.getActivity() : SILENT_ACTIVITY),
   );
+}
+
+// One key for the only model test on screen: the settings scope can resolve to another environment
+// while this one reconnects, and a new owner would discard the recording.
+export const TRANSCRIPTION_TEST_OWNER_KEY = "voice-model-test";
+
+/** Whether the model test in Voice settings holds a recording, or a failed one it can retry. */
+export function useTranscriptionTestHeld(
+  destination: Parameters<typeof useRetainedVoiceInputSession>[0],
+): boolean {
+  const { state, target } = useVoiceInputSessionSnapshot(
+    useRetainedVoiceInputSession(destination).session,
+  );
+  return target?.ownerKey === TRANSCRIPTION_TEST_OWNER_KEY && state.phase !== "idle";
 }
 
 // Editors register the owner they show, so the indicator appears only while its draft is off screen.

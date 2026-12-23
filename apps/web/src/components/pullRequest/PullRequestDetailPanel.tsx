@@ -534,6 +534,7 @@ export function PullRequestDetailPanel({
   });
   const {
     canWriteSourceControl,
+    accessUnknown,
     detailQuery,
     activityQuery,
     activity,
@@ -2535,6 +2536,7 @@ export function PullRequestDetailPanel({
                     threadRef={threadRef}
                     reference={reference}
                     detail={detail}
+                    accessUnknown={accessUnknown}
                     selectedCommitOid={selectedCodeCommitOid}
                     onSelectedCommitChange={selectCodeCommit}
                     pendingFinding={handoff}
@@ -2569,6 +2571,7 @@ export function PullRequestDetailPanel({
             reference={reference}
             detail={detail}
             shownHeadSha={shownHeadSha}
+            accessUnknown={accessUnknown}
             actionPending={actionPending}
             onCommentAction={performCommentAction}
             onCommented={refreshDetail}

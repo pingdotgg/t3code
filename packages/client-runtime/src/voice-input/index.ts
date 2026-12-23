@@ -48,6 +48,8 @@ export {
   VOICE_AUDIO_GRANT_STORAGE_KEY,
   voiceAudioGrantSavedKey,
 } from "./destination.ts";
+export { createEnvironmentTranscriber, requireVoiceConnection } from "./environmentTranscriber.ts";
+export { makeVoiceRecordingGrantAtom } from "./recordingGrant.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,

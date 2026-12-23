@@ -1,6 +1,6 @@
 import type { SpeechUpload } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
-import { createEnvironmentTranscriber } from "./environmentTranscriber";
+import { createEnvironmentTranscriber } from "./environmentTranscriber.ts";
 
 it("never uploads a recording whose grant changed while the phone decoded it", async () => {
   let grant = 1;
@@ -75,4 +75,20 @@ it("uploads an odd-length M4A intact and rechecks the grant after reading it", a
   });
   expect(upload).toHaveBeenCalledTimes(1);
   expect(decode).not.toHaveBeenCalled();
+});
+
+it("rejects a recording that decodes to an odd number of PCM bytes", async () => {
+  const upload = vi.fn(async () => "unused");
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => true,
+    prepare: async () => "auto",
+    decode: async () => new Uint8Array([1, 2, 3]),
+    upload,
+  });
+  const options = { signal: new AbortController().signal };
+  const recording = await transcriber.prepare(options);
+  await expect(recording.transcribe("/tmp/test.m4a", options)).rejects.toThrow(
+    "This recording couldn’t be read",
+  );
+  expect(upload).not.toHaveBeenCalled();
 });

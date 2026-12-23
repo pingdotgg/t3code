@@ -19,11 +19,13 @@ import {
   prewarmEnvironmentSpeech,
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
+  createEnvironmentTranscriber,
+  makeVoiceRecordingGrantAtom,
+  requireVoiceConnection,
 } from "@t3tools/client-runtime/voice-input";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -39,7 +41,6 @@ import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
-import { createEnvironmentTranscriber } from "./environmentTranscriber";
 import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantStorage";
 
 const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(Atom.keepAlive);
@@ -50,13 +51,10 @@ export const voiceGrantAtom = Atom.make((get) => {
   return AsyncResult.getOrElse(get(storedGrant), () => null);
 });
 
-/** The grant a recording belongs to: a reconnect keeps it, losing permission on its host ends it. */
-export const voiceRecordingGrantAtom = Atom.make((get) => {
-  const grant = get(voiceGrantAtom);
-  if (!grant) return null;
-  const session = get(environmentSession.sessionStateAtom(grant.destination.environmentId));
-  return sessionDeniesScope(session, AuthOrchestrationOperateScope) ? undefined : grant;
-});
+export const voiceRecordingGrantAtom = makeVoiceRecordingGrantAtom(
+  voiceGrantAtom,
+  environmentSession.sessionStateAtom,
+);
 
 let choiceRevision = 0;
 
@@ -190,17 +188,7 @@ function environmentTranscriber(
   const mode = voiceM4aMode(prepared.descriptor?.capabilities);
   const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
   // Read per request: a reconnect replaces the connection, but not the chosen environment.
-  const connection = () => {
-    const current = currentConnection();
-    if (!current)
-      throw new VoiceTranscriptionError({
-        code: "transcription-failed",
-        ...translatableMessage(
-          msg("Connection lost. Your recording is saved; retry once reconnected."),
-        ),
-      });
-    return current;
-  };
+  const connection = () => requireVoiceConnection(currentConnection());
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {

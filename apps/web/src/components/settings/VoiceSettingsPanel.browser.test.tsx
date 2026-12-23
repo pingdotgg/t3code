@@ -6,10 +6,16 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
+import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import {
+  VOICE_AUDIO_GRANT_STORAGE_KEY,
+  type VoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import { capture } from "../../../test/microphone";
 import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
@@ -18,7 +24,8 @@ import {
   useEnvironmentSpeechInput,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
-import { useEnvironmentScope } from "../../state/session";
+import { environmentPresentations } from "../../state/presentation";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { toastManager } from "../ui/toast";
 import {
   SettingsScopeProvider,
@@ -730,4 +737,105 @@ it("keeps Refresh microphones live while a project is selected", async () => {
   const refresh = screen.getByRole("button", { name: "Refresh microphones" });
   await expect.element(refresh).toBeInTheDocument();
   expect(refresh.element().closest("[inert]")).toBeNull();
+});
+
+it("keeps a model test's recording when its environment reconnects", async () => {
+  using microphone = capture();
+  const environmentId = EnvironmentId.make("voice-reconnect");
+  const target = new PrimaryConnectionTarget({
+    environmentId,
+    label: "Test environment",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const connect = (): PreparedConnection => ({
+    ...target,
+    target,
+    socketUrl: target.wsBaseUrl,
+    httpAuthorization: null,
+  });
+  const model: EnvironmentSpeechModel = {
+    id: "tiny",
+    name: "Tiny",
+    description: "",
+    size: 100,
+    languages: ["en"],
+    accuracy: 1,
+    speed: 1,
+    recommended: false,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: false,
+    active: true,
+    state: "installed",
+  };
+  const status = {
+    supported: true,
+    state: "ready",
+    modelId: model.id,
+    model: model.name,
+    size: model.size,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    acceleration: "cpu",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    gpuDevices: [],
+  } satisfies EnvironmentSpeechStatus;
+  let catalogReads = 0;
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
+    if (url.pathname === "/api/voice/models") {
+      catalogReads += 1;
+      return Promise.resolve(Response.json({ models: [model] }));
+    }
+    if (url.pathname.endsWith("/transcribe"))
+      return Promise.resolve(Response.json({ text: "Still here." }));
+    return fetch(input, init);
+  });
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => window.localStorage.removeItem(VOICE_AUDIO_GRANT_STORAGE_KEY));
+  window.localStorage.setItem(
+    VOICE_AUDIO_GRANT_STORAGE_KEY,
+    JSON.stringify({ id: "test", destination: { kind: "environment", environmentId } }),
+  );
+  const presentation = Atom.make({
+    entry: { target },
+    serverConfig: { environment: { capabilities: { voiceTranscription: true } } },
+  });
+  using _presentation = vi
+    .spyOn(environmentPresentations, "presentationAtom")
+    .mockReturnValue(presentation as never);
+  using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  let prepared: PreparedConnection | null = connect();
+  using _connection = vi
+    .mocked(usePreparedConnection)
+    .mockImplementation((id) =>
+      id === environmentId ? Option.fromNullishOr(prepared) : Option.none(),
+    );
+  const panel = () => (
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>
+  );
+  await using screen = await render(panel());
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
+  const stop = screen.getByRole("button", { name: "Stop voice input" });
+  await expect.element(stop).toBeVisible();
+  microphone.feed(new Float32Array([0.1, 0.2]));
+
+  prepared = null;
+  await screen.rerender(panel());
+  await expect.element(stop).toBeVisible();
+  const readsBefore = catalogReads;
+  prepared = connect();
+  await screen.rerender(panel());
+  await vi.waitFor(() => expect(catalogReads).toBeGreaterThan(readsBefore));
+  await userEvent.click(stop);
+  await expect
+    .element(screen.getByRole("status", { name: "Test transcript" }))
+    .toHaveTextContent("Still here.");
 });

@@ -32,6 +32,7 @@ export function PullRequestCommentForm({
   active,
   reference,
   detail,
+  accessUnknown,
   actionPending,
   textareaRef,
   onCommentAction,
@@ -43,6 +44,8 @@ export function PullRequestCommentForm({
   active: boolean;
   reference: PullRequestRef;
   detail: PullRequestDetailView;
+  /** The environment has not confirmed write access: nothing is sent, and a dictation is kept. */
+  accessUnknown: boolean;
   actionPending: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onCommentAction: (
@@ -69,6 +72,7 @@ export function PullRequestCommentForm({
     textareaRef,
     onTextChange: setBody,
     disabled: !active || locked,
+    environmentUnavailable: accessUnknown,
   });
   const { cancel } = speech;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards a recording when the hidden form can no longer be submitted
@@ -87,7 +91,7 @@ export function PullRequestCommentForm({
 
   const submit = async (action: "comment" | "close" | "reopen", text: string) => {
     const trimmed = trimCommentBody(text);
-    if (trimmed.length === 0 || submitting !== null || actionPending) return;
+    if (trimmed.length === 0 || submitting !== null || actionPending || accessUnknown) return;
     setSubmitting(action);
     if (action !== "comment") {
       const result = await onCommentAction(trimmed, action);
@@ -121,7 +125,10 @@ export function PullRequestCommentForm({
   const submitAfterDictation = (action: "comment" | "close" | "reopen") =>
     speech.submitAfterDictation((text) => void submit(action, text));
   const submitDisabled =
-    speech.preparing || (body.trim().length === 0 && !speech.blocksSubmission) || locked;
+    speech.preparing ||
+    (body.trim().length === 0 && !speech.blocksSubmission) ||
+    locked ||
+    accessUnknown;
 
   return (
     <div className="space-y-2">
@@ -162,7 +169,7 @@ export function PullRequestCommentForm({
         />
       </TextFieldDictationCover>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <TextFieldSpeechControls speech={speech} disabled={locked} />
+        <TextFieldSpeechControls speech={speech} disabled={locked || accessUnknown} />
         {followUpAction === null ? null : (
           <Button
             size="xs"

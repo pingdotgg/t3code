@@ -66,6 +66,7 @@ export function PullRequestReviewForm({
   approvalAdvisory,
   requestChangesSummaryRequired,
   textareaRef,
+  accessUnknown,
   pending,
   onPendingChange,
   onSubmitted,
@@ -82,6 +83,8 @@ export function PullRequestReviewForm({
   approvalAdvisory: boolean;
   requestChangesSummaryRequired: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
+  /** The environment has not confirmed write access: nothing is sent, and a dictation is kept. */
+  accessUnknown: boolean;
   pending: boolean;
   onPendingChange: (pending: boolean) => void;
   onSubmitted: () => void;
@@ -103,6 +106,7 @@ export function PullRequestReviewForm({
     textareaRef,
     onTextChange: (text) => setSummary(reviewKey, text),
     disabled: !active || pending,
+    environmentUnavailable: accessUnknown,
   });
   const { cancel } = speech;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards a recording when the hidden form can no longer be submitted
@@ -120,7 +124,8 @@ export function PullRequestReviewForm({
 
   const submit = async (verdict: (typeof VERDICTS)[number], text: string) => {
     const submittedComments = usePullRequestReviewStore.getState().drafts[reviewKey] ?? [];
-    if (pending || !canSubmit(verdict.value, text, submittedComments.length)) return;
+    if (pending || accessUnknown || !canSubmit(verdict.value, text, submittedComments.length))
+      return;
     const submittedBody = text;
     onPendingChange(true);
     const result = await submitReview({
@@ -185,7 +190,12 @@ export function PullRequestReviewForm({
             if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
             if (
               selectedVerdict !== undefined &&
-              isCommentSubmitShortcut(event, body, pending || speech.preparing, true)
+              isCommentSubmitShortcut(
+                event,
+                body,
+                pending || accessUnknown || speech.preparing,
+                true,
+              )
             ) {
               event.preventDefault();
               event.stopPropagation();
@@ -200,7 +210,7 @@ export function PullRequestReviewForm({
         </p>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-        <TextFieldSpeechControls speech={speech} disabled={pending} />
+        <TextFieldSpeechControls speech={speech} disabled={pending || accessUnknown} />
         {offered.length > 1 ? (
           <Select
             value={selectedVerdict?.value ?? null}
@@ -232,6 +242,7 @@ export function PullRequestReviewForm({
           disabled={
             speech.preparing ||
             pending ||
+            accessUnknown ||
             selectedVerdict === undefined ||
             (!canSubmit(selectedVerdict.value, body, comments.length) && !speech.blocksSubmission)
           }

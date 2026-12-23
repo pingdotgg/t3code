@@ -25,6 +25,9 @@ type PreparedBrowserTranscription = PreparedVoiceTranscription & {
   readonly streaming?: VoiceStreamingSession & { readonly feed: (pcm: Float32Array) => void };
 };
 
+/** Stands for a streamed take, which becomes a Blob only if its stream is lost while finishing. */
+const STREAMED_TAKE_URI = "streamed-take:";
+
 export function createBrowserPcmCapture(
   input: {
     readonly getMicrophoneId: () => string | Promise<string>;
@@ -45,6 +48,7 @@ export function createBrowserPcmCapture(
   let stream: MediaStream | undefined;
   let recordingUri: string | null = null;
   let chunks: Float32Array<ArrayBuffer>[] = [];
+  let streamedTake: Float32Array<ArrayBuffer>[] = [];
   let audioContext: AudioContext | undefined;
   let worklet: AudioWorkletNode | undefined;
   let signal: AbortSignal | undefined;
@@ -87,6 +91,7 @@ export function createBrowserPcmCapture(
       captureSignal.throwIfAborted();
       if (recordingUri) URL.revokeObjectURL(recordingUri);
       recordingUri = null;
+      streamedTake = [];
       chunks = [];
       const microphoneId = await input.getMicrophoneId();
       captureSignal.throwIfAborted();
@@ -204,7 +209,10 @@ export function createBrowserPcmCapture(
       worklet.port.postMessage("stop");
       try {
         await pending;
-        if (chunks.length) {
+        if (chunks.length && feed) {
+          streamedTake = chunks;
+          recordingUri = STREAMED_TAKE_URI;
+        } else if (chunks.length) {
           const blob = new Blob(chunks, { type: "application/octet-stream" });
           recordingUri = URL.createObjectURL(blob);
         }
@@ -220,6 +228,7 @@ export function createBrowserPcmCapture(
     cancelRecording: cleanupCapture,
     deleteRecording: (uri: string) => {
       URL.revokeObjectURL(uri);
+      if (uri === STREAMED_TAKE_URI) streamedTake = [];
       if (recordingUri === uri) recordingUri = null;
     },
     transcriber: {
@@ -277,7 +286,13 @@ export function createBrowserPcmCapture(
           async transcribe(uri, transcriptionOptions) {
             const prepared = (await pending) ?? (await begin(transcriptionOptions));
             destination = prepared;
-            return prepared.transcribe(uri, transcriptionOptions);
+            if (uri !== STREAMED_TAKE_URI) return prepared.transcribe(uri, transcriptionOptions);
+            const url = URL.createObjectURL(new Blob(streamedTake));
+            try {
+              return await prepared.transcribe(url, transcriptionOptions);
+            } finally {
+              URL.revokeObjectURL(url);
+            }
           },
         };
       },

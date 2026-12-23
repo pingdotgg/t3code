@@ -101,6 +101,10 @@ import {
   APPLE_SPEECH_LABEL,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
+import {
+  TRANSCRIPTION_TEST_OWNER_KEY,
+  useTranscriptionTestHeld,
+} from "../../speech/voiceInputSession";
 import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
@@ -693,7 +697,8 @@ function CleanupModelRow() {
   );
 }
 
-function useVoiceModels(prepared: PreparedConnection | null) {
+/** `keepCatalog` holds the last catalog through a reconnect, so the model test on it stays mounted. */
+function useVoiceModels(prepared: PreparedConnection | null, keepCatalog: boolean) {
   const m = useMessages();
   const gt = useGT();
   const canManage = useEnvironmentScope(prepared?.environmentId ?? null, AuthSettingsWriteScope);
@@ -707,8 +712,10 @@ function useVoiceModels(prepared: PreparedConnection | null) {
     setActionConnection(prepared);
     setBusy(false);
     setRequestedDownload(null);
-    setModels([]);
-    setStatus(null);
+    if (!keepCatalog) {
+      setModels([]);
+      setStatus(null);
+    }
     setLoadFailed(false);
   }
   const epoch = useRef(0);
@@ -1315,7 +1322,7 @@ function TranscriptionTest(props: {
     environmentId: props.environmentId,
     projectId: props.projectId,
     projectName: props.projectName,
-    ownerKey: JSON.stringify([props.environmentId, props.projectId]),
+    ownerKey: TRANSCRIPTION_TEST_OWNER_KEY,
     cleanup: false,
     readDraft: () => ({
       text: draftRef.current,
@@ -1458,7 +1465,6 @@ export function VoiceSettingsPanel() {
   const prepared = destination.cloudProvider
     ? null
     : (destination.prepared ?? localDefaultPrepared);
-  const catalog = useVoiceModels(prepared);
 
   const microphoneRefreshId = useRef(0);
   const refreshMicrophones = useStableCallback(async () => {
@@ -1482,13 +1488,22 @@ export function VoiceSettingsPanel() {
     mediaDevices.addEventListener("devicechange", onChange);
     return () => mediaDevices.removeEventListener("devicechange", onChange);
   }, [refreshMicrophones]);
-  const modelStatus = catalog.status;
   const target = settingsScope?.target;
   const members = settingsScope?.scope.members;
   const project =
     members?.find(
       (member) => member.environmentId === target?.environmentId && member.id === target.projectId,
     ) ?? members?.[0];
+
+  const [lastPrepared, setLastPrepared] = useState(prepared);
+  if (prepared !== null && prepared !== lastPrepared) setLastPrepared(prepared);
+  const catalogConnection = prepared ?? lastPrepared;
+  // Unmounting the test discards its recording, so its catalog outlives a dropped connection.
+  const testHeld = useTranscriptionTestHeld(destination);
+  const holdsTest = testHeld && lastPrepared?.environmentId === destination.environmentId;
+  const catalog = useVoiceModels(prepared, holdsTest);
+  const modelStatus = catalog.status;
+  const browserConnection = holdsTest ? catalogConnection : prepared;
 
   const order = microphoneOrder(settings);
   const selectedMicrophone = preferredMicrophoneId(order, microphones);
@@ -1989,14 +2004,14 @@ export function VoiceSettingsPanel() {
             />
             {prepared ? <SpeechEngineRows prepared={prepared} catalog={catalog} /> : null}
           </AdvancedGroup>
-          {prepared && modelStatus ? (
+          {browserConnection && modelStatus ? (
             <AdvancedGroup title={gt`Models`}>
               <SpeechModelBrowser
-                key={prepared.environmentId}
-                prepared={prepared}
+                key={browserConnection.environmentId}
+                prepared={browserConnection}
                 catalog={catalog}
                 testEnvironmentId={
-                  project?.environmentId ?? target?.environmentId ?? prepared.environmentId
+                  project?.environmentId ?? target?.environmentId ?? browserConnection.environmentId
                 }
                 projectId={project?.id ?? null}
                 projectName={project?.title ?? null}

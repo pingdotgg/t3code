@@ -102,7 +102,10 @@ export function readEnvironmentScope(
   );
 }
 
-/** Unlike `!useEnvironmentScope`, stays false until the host has answered without the scope. */
+/**
+ * Unlike `!useEnvironmentScope`, stays false until the host has answered without the scope.
+ * Pass null while the scope is granted, which skips the subscription.
+ */
 export function useEnvironmentScopeDenied(
   environmentId: EnvironmentId | null,
   scope: AuthEnvironmentScope,

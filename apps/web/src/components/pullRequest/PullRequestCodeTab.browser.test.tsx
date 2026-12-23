@@ -267,6 +267,7 @@ const tabIn =
   ) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
+      accessUnknown={false}
       environmentId={environmentId}
       reference={detail}
       detail={{
@@ -459,6 +460,7 @@ it("keeps an unfinished inline comment when a background refresh changes another
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
+      accessUnknown={false}
       environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
@@ -525,6 +527,7 @@ it("keeps an unsent reply to a review conversation when a background refresh cha
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
+      accessUnknown={false}
       environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
@@ -596,6 +599,7 @@ it("keeps an unsaved edit to a review comment when a background refresh changes 
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
+      accessUnknown={false}
       environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
@@ -711,6 +715,7 @@ it("places the plus right after the file count while more diff pages remain", as
   await using screen = await render(
     <PullRequestCodeTab
       scrollerRef={() => {}}
+      accessUnknown={false}
       environmentId={environmentId}
       reference={partialDetail}
       detail={partialDetail}

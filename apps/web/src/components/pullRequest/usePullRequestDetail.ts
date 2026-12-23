@@ -13,7 +13,7 @@ import { useState } from "react";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import {
   newestDisplayedPullRequestSummary,
   newestPullRequestSummary,
@@ -82,6 +82,10 @@ export function usePullRequestDetail(
   const loadActivity = options?.loadActivity ?? true;
   const scopeKey = `${environmentId}:${pullRequestRefKey(reference)}`;
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const writeDenied = useEnvironmentScopeDenied(
+    canWriteSourceControl ? null : environmentId,
+    AuthSourceControlWriteScope,
+  );
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
@@ -209,9 +213,10 @@ export function usePullRequestDetail(
             : {
                 ...coreDetail.viewerPermissions,
                 actions: [],
-                comment: false,
+                // Unmounting an editor discards its dictation, so only a real denial takes these away.
+                comment: !writeDenied && coreDetail.viewerPermissions.comment,
                 resolve: false,
-                verdicts: [],
+                verdicts: writeDenied ? [] : coreDetail.viewerPermissions.verdicts,
                 requestReviewers: false,
                 updateMethods: [],
                 labels: false,
@@ -250,6 +255,7 @@ export function usePullRequestDetail(
   if (stableDetail !== shownDetail) setShownDetail(stableDetail);
   return {
     canWriteSourceControl,
+    accessUnknown: !canWriteSourceControl && !writeDenied,
     detailQuery,
     activityQuery,
     activity,

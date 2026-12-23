@@ -479,7 +479,10 @@ export function IssueDetailPanel({
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
-  const writeDenied = useEnvironmentScopeDenied(environmentId, AuthSourceControlWriteScope);
+  const writeDenied = useEnvironmentScopeDenied(
+    canWrite ? null : environmentId,
+    AuthSourceControlWriteScope,
+  );
   const projects = useProjects();
   const cwd =
     projects.find((p) => p.environmentId === environmentId && p.id === reference.projectId)

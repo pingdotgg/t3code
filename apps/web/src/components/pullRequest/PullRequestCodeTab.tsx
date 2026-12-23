@@ -489,6 +489,7 @@ function PullRequestCodeTab({
   threadRef = null,
   reference,
   detail,
+  accessUnknown,
   selectedCommitOid,
   onSelectedCommitChange,
   pendingFinding,
@@ -508,6 +509,8 @@ function PullRequestCodeTab({
   threadRef?: ScopedThreadRef | null;
   reference: PullRequestRef;
   detail: PullRequestDetailView;
+  /** The environment has not confirmed write access: nothing is sent, and a dictation is kept. */
+  accessUnknown: boolean;
   selectedCommitOid: string | null;
   onSelectedCommitChange: (oid: string | null) => void;
   pendingFinding?: string | null;
@@ -1367,6 +1370,7 @@ function PullRequestCodeTab({
       thread={thread}
       workspaceRoot={detail.workspaceRoot}
       canReply={review.reply}
+      accessUnknown={accessUnknown}
       canResolve={review.resolve && canResolvePullRequestThread(detail, thread)}
       canReact={detail.capabilities.reactions === true}
       environmentId={environmentId}

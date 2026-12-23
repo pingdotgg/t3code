@@ -193,7 +193,10 @@ export function useVoiceTranscriptionDestination() {
   );
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const denied = useEnvironmentScopeDenied(
+    canDictate ? null : environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
