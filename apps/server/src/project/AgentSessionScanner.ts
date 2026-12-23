@@ -94,11 +94,12 @@ const MAX_METADATA_OPERATIONS_PER_SOURCE = MAX_TRANSCRIPTS_PER_SOURCE * 4;
 const MAX_METADATA_RECORDS_PER_SOURCE = 100_000;
 const MAX_METADATA_RECORDS_PER_TRANSCRIPT = 1_000;
 const RECENT_THREAD_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-// Screenshot-heavy transcripts can reach GiB; select fields while streaming to avoid allocating payloads.
-const MAX_IMPORTED_TRANSCRIPT_BYTES = 4 * 1024 * 1024 * 1024;
+// Screenshot-heavy transcripts can pass 8 GiB; select fields while streaming to avoid allocating payloads.
+// The byte limits below bound read time, not memory, which MAX_IMPORT_HISTORY_BYTES bounds.
+const MAX_IMPORTED_TRANSCRIPT_BYTES = 32 * 1024 * 1024 * 1024;
 const MAX_IMPORTED_MESSAGES = 200;
 const MAX_IMPORT_HISTORY_BYTES = 32 * 1024 * 1024;
-const MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024;
+const MAX_IMPORT_BYTES = 32 * 1024 * 1024 * 1024;
 const MAX_IMPORT_TRANSCRIPTS = 100;
 const MAX_IMPORT_RECORDS = 100_000;
 

@@ -45,5 +45,5 @@ T3 Code scans directories used by Claude Code, Codex, and Pi (turn on Pi under *
 Conversation import is best-effort:
 
 - Keeps the first user prompt and the most recent visible user/assistant messages (up to 200 messages total), omitting tool activity and attachments.
-- Skips malformed/empty sessions, files over 4 GiB, sessions over 32 MiB of kept text/metadata, or sessions with over 100,000 records.
-- Each import pass reads up to 100 conversations and 4 GiB per project. Reopen the Welcome page and select the project in **Review all** to continue importing a larger batch; already-imported conversations are skipped.
+- Skips malformed/empty sessions, files over 32 GiB, sessions over 32 MiB of kept text/metadata, or sessions with over 100,000 records.
+- Each import pass reads up to 100 conversations and 32 GiB per project. Reopen the Welcome page and select the project in **Review all** to continue importing a larger batch; already-imported conversations are skipped.
