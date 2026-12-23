@@ -20,6 +20,7 @@ import {
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
+import { pastedSecretReference } from "../secretRequest.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -28,6 +29,7 @@ import {
   buildThreadFeed,
   createWorkRowCopyCoordinator,
   formatItemCopyText,
+  formatItemFullDetail,
   resolveWorkRowCopyText,
   workEntryRowLabel,
   threadFeedCompactionLabels,
@@ -831,6 +833,27 @@ describe("buildThreadFeed", () => {
     expect(formatItemCopyText(projected(question, 0), question)).toBe(copied);
     expect(feed[0]?.type === "activity-group" && feed[0].activities[0]?.getCopyText()).toBe(copied);
     expect(buildThreadFeed([projected(reply, 0)])[0]?.type).toBe("message");
+  });
+
+  it("copies an answered question with its saved key's file reference, and shows its name", () => {
+    const reference = pastedSecretReference("STAGING_KEY", `/srv/secrets/files/${"0".repeat(32)}`);
+    const question: OrchestrationV2TurnItem = {
+      ...base("question", "2026-06-20T00:00:01.000Z", 0),
+      type: "user_input_request",
+      requestId: RuntimeRequestId.make("request-key"),
+      questions: [{ id: "key", header: "Key", question: "Which key?", options: [] }],
+      questionAnswer: {
+        requestId: RuntimeRequestId.make("request-key"),
+        answers: { key: `Use ${reference}` },
+        attachmentsByQuestionId: {},
+      },
+    };
+    const row = projected(question, 0);
+    const copied = `Which key?\nUse ${reference}`;
+    expect(formatItemCopyText(row, question)).toBe(copied);
+    const [group] = buildThreadFeed([row]);
+    expect(group?.type === "activity-group" && group.activities[0]?.getCopyText()).toBe(copied);
+    expect(formatItemFullDetail(row, question)).toBe("Which key?\nUse STAGING_KEY");
   });
 
   it.each([false, true])(

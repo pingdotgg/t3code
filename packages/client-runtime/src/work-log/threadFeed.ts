@@ -965,18 +965,36 @@ function toWorkLogEntry(
   }
 }
 
+/** An answered question as text. A copy keeps each saved key's file reference, as stored. */
+function questionAnswerDetail(
+  item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>,
+  answer: Parameters<typeof getQuestionAnswerHistory>[0],
+  resolve: M,
+  copy: boolean,
+): string {
+  return getQuestionAnswerHistory(answer, item.questions, resolve)
+    .entries.map(({ question, text, parts, attachments }) =>
+      [
+        question,
+        copy && parts
+          ? parts.map((part) => (typeof part === "string" ? part : part.reference)).join("")
+          : text,
+        ...attachments.map((file) => file.name),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    )
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export function formatItemFullDetail(
   row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
   resolve: M = mSource,
 ): string {
   if (item.type === "user_input_request" && item.questionAnswer) {
-    return getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve)
-      .entries.map(({ question, text, attachments }) =>
-        [question, text, ...attachments.map((file) => file.name)].filter(Boolean).join("\n"),
-      )
-      .filter(Boolean)
-      .join("\n\n");
+    return questionAnswerDetail(item, item.questionAnswer, resolve, false);
   }
   return JSON.stringify(
     {
@@ -1000,7 +1018,7 @@ export function formatItemCopyText(
     return `${item.markdown.trimEnd()}\n`;
   }
   if (item.type === "user_input_request" && item.questionAnswer) {
-    return formatItemFullDetail(row, item, resolve);
+    return questionAnswerDetail(item, item.questionAnswer, resolve, true);
   }
   const summary = itemSummary(item, itemToolPresentation(item, resolve), resolve);
   const detail = item.type === "notification" ? null : itemPreview(item, resolve);
@@ -1184,6 +1202,9 @@ function toFeedActivity(
   });
   const getCopyText = memoizeValue(() => {
     if (item.type === "proposed_plan") return `${item.markdown.trimEnd()}\n`;
+    if (item.type === "user_input_request" && item.questionAnswer) {
+      return questionAnswerDetail(item, item.questionAnswer, resolve, true);
+    }
     if (workEntry.questionAnswer) return getFullDetail() ?? "";
     return [summary, detail, getFullDetail()]
       .filter(

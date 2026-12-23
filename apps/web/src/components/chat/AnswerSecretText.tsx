@@ -50,7 +50,6 @@ export function copyAnswerSecretReferences(event: ClipboardEvent<HTMLElement>) {
     return selection.toString();
   };
   let text = "";
-  let html = "";
   for (const range of ranges) {
     const rest = range.cloneRange();
     for (const key of keys) {
@@ -61,17 +60,6 @@ export function copyAnswerSecretReferences(event: ClipboardEvent<HTMLElement>) {
       rest.setStartAfter(key);
     }
     text += shown(rest);
-    const copied = ownerDocument.createElement("div");
-    const ancestor = range.commonAncestorContainer;
-    const within = (ancestor instanceof Element ? ancestor : ancestor.parentElement)?.closest(
-      "[data-answer-secret]",
-    );
-    if (within) copied.textContent = within.getAttribute("data-answer-secret");
-    else copied.append(range.cloneContents());
-    for (const key of copied.querySelectorAll("[data-answer-secret]")) {
-      key.replaceWith(key.getAttribute("data-answer-secret") ?? "");
-    }
-    html += copied.innerHTML;
   }
   selection.removeAllRanges();
   if (ranges.length === 1 && anchorNode && focusNode) {
@@ -81,5 +69,9 @@ export function copyAnswerSecretReferences(event: ClipboardEvent<HTMLElement>) {
   }
   event.preventDefault();
   event.clipboardData.setData("text/plain", text);
-  event.clipboardData.setData("text/html", html);
+  // Written from that text, so a rich paste holds what was selected and nothing hidden under it.
+  const html = ownerDocument.createElement("div");
+  html.style.whiteSpace = "pre-wrap";
+  html.textContent = text;
+  event.clipboardData.setData("text/html", html.outerHTML);
 }

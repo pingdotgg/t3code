@@ -1042,6 +1042,10 @@ describe("MessagesTimeline work rows", () => {
       "STAGING_KEY",
       `/srv/t3/userdata/secrets/files/${"0123456789abcdef".repeat(2)}`,
     );
+    const hiddenReference = pastedSecretReference(
+      "OLD_KEY",
+      `/srv/t3/userdata/secrets/files/${"f".repeat(32)}`,
+    );
     const answered = (id: string, text: string, answer: string) =>
       v2Item("user_input_request", {
         id,
@@ -1059,11 +1063,15 @@ describe("MessagesTimeline work rows", () => {
       deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: [
           answered("first", "Which region?", "Frankfurt, as before"),
+          answered("folded", "Which old key?", `Not ${hiddenReference}`),
           answered("second", "Which staging key?", `Use ${reference} today`),
         ],
         optimisticMessages: [],
       }),
+      // Find keeps the folded answer's body in the page, hidden.
+      { findExpanded: true },
     );
+    expect(screen.container.querySelector("[hidden] [data-answer-secret]")).not.toBeNull();
     await click(screen.button(/Which region\?/));
     await click(screen.button(/Which staging key\?/));
     const answerText = (text: string) =>
@@ -1077,10 +1085,11 @@ describe("MessagesTimeline work rows", () => {
     const plain = await answerText("Frankfurt");
     const keyed = await answerText("STAGING_KEY");
     const copy = async () => {
-      let copied: { text: string; claimed: boolean } | undefined;
+      let copied: { text: string; html: string; claimed: boolean } | undefined;
       const read = (event: ClipboardEvent) => {
         copied = {
           text: event.clipboardData?.getData("text/plain") ?? "",
+          html: event.clipboardData?.getData("text/html") ?? "",
           claimed: event.defaultPrevented,
         };
       };
@@ -1096,9 +1105,13 @@ describe("MessagesTimeline work rows", () => {
     expect(across?.claimed).toBe(true);
     expect(across?.text).toMatch(/^Frankfurt, as before\n/);
     expect(across?.text).toContain(`Use ${reference} today`);
+    // The folded answer between them was not selected visibly, in either format.
+    const rich = new DOMParser().parseFromString(across?.html ?? "", "text/html").body.textContent;
+    expect(rich).toBe(across?.text);
+    expect(rich).not.toContain("OLD_KEY");
     // A selection without a key stays the browser's own copy.
     selection.selectAllChildren(plain);
-    expect(await copy()).toEqual({ text: "", claimed: false });
+    expect(await copy()).toEqual({ text: "", html: "", claimed: false });
     selection.removeAllRanges();
   });
 });
