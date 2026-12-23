@@ -976,6 +976,15 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           expect(yield* maintenance.lookupLatestVersion ?? Effect.succeed(null)).toBe("1.5.18");
         }
 
+        // An expired version must not make a model or session read launch mise.
+        const versions = yield* ProviderLatestVersions.ProviderLatestVersions;
+        yield* versions.invalidateAll;
+        const launchesBeforeRead = h.launches.length;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.latestVersion).toBe(
+          "1.5.18",
+        );
+        expect(h.launches).toHaveLength(launchesBeforeRead);
+
         // The manifest can be ahead of what mise allows under minimum_release_age.
         h.controls.selected = { ...h.controls.selected, version: "1.5.18" };
         yield* h.instance.snapshot.refresh;
