@@ -3939,7 +3939,26 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
       ),
     );
 
-    const window = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const window = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 10 }).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    const [query, params] = statements.find(([text]) =>
+      text.includes("orchestration_v2_projection_context_handoffs AS handoff"),
+    )!;
+    const sql = yield* SqlClient.SqlClient;
+    const plan = yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+      params,
+    );
+    // Covering: SQLite never loads the stored bodies to answer it.
+    assert.include(
+      plan.map((row) => row.detail).join("\n"),
+      "USING COVERING INDEX orchestration_v2_projection_context_handoffs_window_idx",
+    );
     const windowHandoffs = window.projection.contextHandoffs;
     assert.deepEqual(
       windowHandoffs.map((row) => row.id),

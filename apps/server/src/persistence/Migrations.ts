@@ -511,10 +511,11 @@ const migrationEntries = [
     () => import("./Migrations/177_ProviderAutoUpdateReleases.ts"),
   ],
   [178, "ScheduledTaskCreatedFrom", () => import("./Migrations/178_ScheduledTaskCreatedFrom.ts")],
+  [179, "ContextHandoffWindowIndex", () => import("./Migrations/179_ContextHandoffWindowIndex.ts")],
   [
-    179,
+    180,
     "ScopedMessageSearchThreadTriggers",
-    () => import("./Migrations/179_ScopedMessageSearchThreadTriggers.ts"),
+    () => import("./Migrations/180_ScopedMessageSearchThreadTriggers.ts"),
   ],
 ] as const;
 
