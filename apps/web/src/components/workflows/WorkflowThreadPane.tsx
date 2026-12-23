@@ -74,11 +74,12 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   );
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
-  // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
+  // The diff panel, terminal drawer, and side panel belong to the full thread view, so they lead there.
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
     openToolDiff: openFull,
     runShellCommand: openFull,
+    showPanel: openFull,
   };
   if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
   return shell === null ? (

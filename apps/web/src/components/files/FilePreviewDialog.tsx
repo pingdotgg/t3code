@@ -1,4 +1,4 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -7,7 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
-import { type KeyboardEvent as ReactKeyboardEvent, Suspense, useEffect, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, Suspense, useState } from "react";
 
 import type { DraftId } from "../../composerDraftStore";
 import { readLocalStorageValue, writeLocalStorageValue } from "../../hooks/useLocalStorage";
@@ -27,7 +27,7 @@ import {
 } from "../chat/ChatOverlayHosts";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { FileLinkOpenerContext } from "./fileLinkOpener";
+import { type FileLinkOpener, FileLinkOpenerContext } from "./fileLinkOpener";
 import {
   isMarkdownPreviewFile,
   RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
@@ -95,14 +95,17 @@ export function openFileLinkFromChat(
   threadRef: ScopedThreadRef,
   relativePath: string,
   line: number | undefined,
+  options?: { readonly forcePanel?: boolean; readonly onOpenPanel?: (() => void) | undefined },
 ): void {
   const panels = useRightPanelStore.getState();
   if (
+    options?.forcePanel ||
     getClientSettings().fileLinkOpenTarget === "panel" ||
     relativePath === "." ||
     /[\\/]$/.test(relativePath)
   ) {
     panels.openFile(threadRef, relativePath, line);
+    options?.onOpenPanel?.();
     return;
   }
   // A side chat's links open over the thread whose panel holds it.
@@ -115,27 +118,20 @@ export function openFileLinkFromChat(
   });
 }
 
-function didUserOpenRightPanel(
-  state: ReturnType<typeof useRightPanelStore.getState>,
-  previous: ReturnType<typeof useRightPanelStore.getState>,
-  threadKey: string,
-): boolean {
-  const changed = (
-    field: "byThreadKey" | "userActionRevisionByThreadKey" | "closeRevisionByThreadKey",
-  ) => state[field][threadKey] !== previous[field][threadKey];
-  return (
-    Boolean(state.byThreadKey[threadKey]?.isOpen) &&
-    changed("byThreadKey") &&
-    changed("userActionRevisionByThreadKey") &&
-    !changed("closeRevisionByThreadKey")
-  );
-}
-
 // Anything the dialog's content opens in the side panel (a folder, a diff, a browser tab) would
 // land behind the dialog, so the dialog gives way to it.
 useRightPanelStore.subscribe((state, previous) => {
   const threadKey = appAtomRegistry.get(filePreviewDialogAtom)?.threadKey;
-  if (threadKey !== undefined && didUserOpenRightPanel(state, previous, threadKey)) {
+  if (threadKey === undefined) return;
+  const changed = (
+    field: "byThreadKey" | "userActionRevisionByThreadKey" | "closeRevisionByThreadKey",
+  ) => state[field][threadKey] !== previous[field][threadKey];
+  if (
+    state.byThreadKey[threadKey]?.isOpen &&
+    changed("byThreadKey") &&
+    changed("userActionRevisionByThreadKey") &&
+    !changed("closeRevisionByThreadKey")
+  ) {
     closeThreadOverlay(filePreviewDialogAtom);
   }
 });
@@ -155,7 +151,6 @@ export function FilePreviewDialogHost(props: {
   readonly workspaceMutationId: string | null;
 }) {
   const { threadRef, workspaceRoot, projectName, panelOnThreadPage } = props;
-  const { environmentId, threadId } = threadRef;
   const file = useThreadOverlay(filePreviewDialogAtom, scopedThreadKey(threadRef));
   const open = file !== null && workspaceRoot !== undefined && projectName !== null;
   const doc = useOwnerWindow().document;
@@ -166,23 +161,23 @@ export function FilePreviewDialogHost(props: {
     if (open) setOpener(readOpener(doc));
   }
   const navigate = useNavigate();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to panel opens for an embedded thread whose side panel lives on its full page
-  useEffect(() => {
-    if (!panelOnThreadPage) return;
-    const targetRef = scopeThreadRef(environmentId, threadId);
-    const targetKey = scopedThreadKey(targetRef);
-    return useRightPanelStore.subscribe((state, previous) => {
-      if (didUserOpenRightPanel(state, previous, targetKey)) {
-        void navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(targetRef),
-        });
-      }
-    });
-  }, [environmentId, navigate, panelOnThreadPage, threadId]);
+  const showPanel = () => {
+    if (panelOnThreadPage) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(threadRef),
+      });
+    }
+  };
   const openPanelFile = (relativePath: string, line?: number) => {
     useRightPanelStore.getState().openFile(threadRef, relativePath, line);
+    showPanel();
   };
+  const openDialogFileLink: FileLinkOpener = (targetRef, relativePath, line, options) =>
+    openFileLinkFromChat(targetRef, relativePath, line, {
+      ...options,
+      onOpenPanel: showPanel,
+    });
   const openInPanel = (relativePath: string, line: number | undefined) => {
     // The panel remembers its own Markdown view; keep the one being read.
     if (line === undefined && isMarkdownPreviewFile(relativePath)) {
@@ -233,7 +228,7 @@ export function FilePreviewDialogHost(props: {
                 <T>Open in panel</T>
               </Button>
             </div>
-            <FileLinkOpenerContext value={openFileLinkFromChat}>
+            <FileLinkOpenerContext value={openDialogFileLink}>
               <Suspense fallback={null}>
                 <FilePreviewPanel
                   dialog
@@ -249,7 +244,7 @@ export function FilePreviewDialogHost(props: {
                   relativePath={file.relativePath}
                   revealLine={file.line ?? null}
                   revealRequestId={file.revealRequestId}
-                  onOpenFile={(path) => openFileLinkFromChat(threadRef, path, undefined)}
+                  onOpenFile={(path) => openDialogFileLink(threadRef, path, undefined)}
                   onNavigateFolder={(path) => openPanelFile(path || ".")}
                   folderTrail={undefined}
                   onPendingChange={props.onPendingChange}

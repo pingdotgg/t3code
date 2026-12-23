@@ -290,7 +290,7 @@ import {
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
-import { FileLinkOpenerContext } from "../files/fileLinkOpener";
+import { type FileLinkOpener, FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -669,6 +669,7 @@ export interface ChatComposerProps {
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
   onExpandImage: (preview: ExpandedImagePreview) => void;
   onFileOpen: (attachment: ChatFileAttachment) => void;
+  fileLinkOpener?: FileLinkOpener;
 }
 
 const LazyComposerAddProviderDialog = lazy(() =>
@@ -833,6 +834,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setThreadError,
     onExpandImage,
     onFileOpen,
+    fileLinkOpener = openFileLinkFromChat,
     editingQueuedAttachments,
     removedEditingQueuedAttachments,
     onRemoveEditingQueuedAttachment,
@@ -5106,7 +5108,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
                 {pendingUserInputs.length > 0 ? (
-                  <FileLinkOpenerContext value={openFileLinkFromChat}>
+                  <FileLinkOpenerContext value={fileLinkOpener}>
                     <ComposerPendingUserInputPanel
                       pendingUserInputs={pendingUserInputs}
                       cwd={gitCwd ?? undefined}

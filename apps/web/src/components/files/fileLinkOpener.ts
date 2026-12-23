@@ -3,10 +3,11 @@ import { createContext } from "react";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 
-type FileLinkOpener = (
+export type FileLinkOpener = (
   threadRef: ScopedThreadRef,
   relativePath: string,
   line: number | undefined,
+  options?: { readonly forcePanel?: boolean },
 ) => void;
 
 /** The side panel, unless the surface hosts the file dialog: a link elsewhere would open nothing. */

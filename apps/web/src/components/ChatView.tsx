@@ -66,6 +66,7 @@ import {
   ThreadRightPanelSurfaceContent,
   ThreadWorkspaceMutationIdProvider,
 } from "./chat/ThreadWorkspaceReaders";
+import { openFileLinkFromChat } from "./files/FilePreviewDialog";
 import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
@@ -4046,6 +4047,18 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const handleUnreadyDroppedImagesStable = useStableCallback(handleUnreadyDroppedImages);
+  const openChatFileLink = (
+    targetRef: ScopedThreadRef,
+    relativePath: string,
+    line: number | undefined,
+    options?: { readonly forcePanel?: boolean },
+  ) =>
+    openFileLinkFromChat(targetRef, relativePath, line, {
+      ...options,
+      onOpenPanel: parentPanel?.showPanel,
+    });
+  const openChatFileLinkStable = useStableCallback(openChatFileLink);
+  const chatFileLinkOpener = parentPanel?.showPanel ? openChatFileLinkStable : openFileLinkFromChat;
   // Above the early return, where React Compiler can cache it for the side chat pane.
   const sideChatParentPanel = {
     hostRef: scopeThreadRef(environmentId, threadId),
@@ -4392,6 +4405,7 @@ export default function ChatView(props: ChatViewProps) {
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}
+                  fileLinkOpener={chatFileLinkOpener}
                   onFileDownload={downloadFileAttachmentStable}
                   markdownCwd={gitCwd ?? undefined}
                   resolvedTheme={resolvedTheme}
@@ -4671,6 +4685,7 @@ export default function ChatView(props: ChatViewProps) {
                                 setThreadError={setThreadError}
                                 onExpandImage={onExpandDraftImage}
                                 onFileOpen={openFileAttachmentStable}
+                                fileLinkOpener={chatFileLinkOpener}
                                 editingQueuedAttachments={queuedRunEdit.editingAttachments}
                                 removedEditingQueuedAttachments={
                                   queuedRunEdit.removedEditingAttachments

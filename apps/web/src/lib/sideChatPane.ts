@@ -32,6 +32,8 @@ export interface SideChatParentPanel {
   readonly hostRef: ScopedThreadRef;
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
   readonly runShellCommand: (command: string) => void;
+  /** Opens the full thread page when the embedded view has no side panel of its own. */
+  readonly showPanel?: () => void;
 }
 
 /**

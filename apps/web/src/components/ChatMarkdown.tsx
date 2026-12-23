@@ -787,6 +787,7 @@ function useChatMarkdownState(
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const markdownRef = useRef<HTMLElement>(null);
   const mediaRequestId = useRef(0);
+  const fileOpenScopeId = useRef(0);
   const mediaScopeKey = [
     threadRef?.environmentId,
     threadRef?.threadId,
@@ -809,13 +810,14 @@ function useChatMarkdownState(
     setMediaScope(mediaScopeKey);
     setLocalMedia(null);
   }
-  // Layout cleanup blocks stale requests from reaching onImageExpand before paint.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- layout cleanup invalidates media requests still loading for the old scope before paint
+  // Layout cleanup blocks stale requests from reaching onImageExpand or openFileLink before paint.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- layout cleanup invalidates media and file requests still loading for the old scope before paint
   useLayoutEffect(
     () => () => {
       mediaRequestId.current += 1;
+      fileOpenScopeId.current += 1;
     },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Leaving the scope invalidates media requests still loading for it.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Leaving the scope invalidates requests still loading for it.
     [mediaScopeKey],
   );
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -1196,9 +1198,9 @@ function useChatMarkdownState(
   ) => {
     if (!threadRef) return;
     if (isDirectory) {
-      useRightPanelStore
-        .getState()
-        .openFile(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd));
+      openFileLink(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd), undefined, {
+        forcePanel: true,
+      });
       return;
     }
     const openAt = (path: string) =>
@@ -1215,9 +1217,11 @@ function useChatMarkdownState(
     const panelRef = rightPanelHostRef(threadRef);
     const panelKey = scopedThreadKey(panelRef);
     const userActionRevision = useRightPanelStore.getState().markUserAction(panelRef);
+    const scopeId = fileOpenScopeId.current;
     void (async () => {
       const match = await findWorkspaceFileMatch(fileLinkMeta);
       if (
+        fileOpenScopeId.current !== scopeId ||
         scopedThreadKey(rightPanelHostRef(threadRef)) !== panelKey ||
         useRightPanelStore.getState().getUserActionRevision(panelRef) !== userActionRevision
       )

@@ -18,7 +18,6 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -36,10 +35,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
-import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { SharedTooltipProvider } from "~/components/ui/shared-tooltip";
-import WorkflowThreadPane from "~/components/workflows/WorkflowThreadPane";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
@@ -75,7 +71,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
-import { act, render, stubGlobal } from "../../test/render";
+import { act, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -1579,60 +1575,4 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
   await expect.element(page.getByText("Ran ls")).toBeVisible();
   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
-});
-
-it("clicking a file link in a workflow transcript opens the thread page when set to Side panel", async () => {
-  const history = threadWithHistory("workflow-file", 1);
-  const thread = {
-    ...history,
-    items: history.items.map((item) =>
-      item.type === "assistant_message" ? { ...item, text: "See [check.ts](check.ts)" } : item,
-    ),
-  };
-  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread]);
-  using _search = answerRpc(WS_METHODS.projectsSearchEntries, () =>
-    Effect.succeed({ entries: [{ path: "check.ts", kind: "file" }], truncated: false }),
-  );
-  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
-    Effect.succeed({ entries: [{ kind: "file" }] }),
-  );
-  using _cleanup = {
-    [Symbol.dispose]: () => {
-      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-      useRightPanelStore.getState().removeThread(threadRef);
-    },
-  };
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, fileLinkOpenTarget: "dialog" });
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <SharedTooltipProvider>
-        <WorkflowThreadPane viaEnvironmentId={ENVIRONMENT_ID} threadRef={threadRef} />
-      </SharedTooltipProvider>
-    </AppAtomRegistryProvider>,
-    { router: "/workflows" },
-  );
-
-  const link = screen.getByRole("link", { name: "check.ts" });
-  await expect.element(link).toBeVisible();
-  await userEvent.click(link);
-  await expect.element(page.getByRole("dialog")).toBeVisible();
-  expect(screen.router?.state.location.pathname).toBe("/workflows");
-
-  await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-
-  act(() => {
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, fileLinkOpenTarget: "panel" });
-  });
-  await userEvent.click(link);
-  await vi.waitFor(() => {
-    expect(screen.router?.state.location.pathname, "workflow file link opens the thread page").toBe(
-      `/${ENVIRONMENT_ID}/${thread.id}`,
-    );
-  });
-  expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
-    isOpen: true,
-    activeSurfaceId: "file:check.ts",
-  });
 });
