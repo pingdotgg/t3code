@@ -2,7 +2,7 @@ import type {
   ChatGptHandoffState,
   ProviderAuthState,
   ProviderInstallState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerSetup";
 
 const RUNNING_INSTALL_PHASES = new Set(["downloading", "extracting", "verifying"]);
 

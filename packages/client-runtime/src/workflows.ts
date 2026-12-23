@@ -1,8 +1,8 @@
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { IssueRef } from "@t3tools/contracts/issue";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import {
-  type IssueRef,
-  type PullRequestRef,
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
   WorkflowReferenceKind,
@@ -15,7 +15,7 @@ import {
   type WorkflowRunSubject,
   type WorkflowStep,
   type WorkflowSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";

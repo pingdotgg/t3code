@@ -2,7 +2,7 @@ import {
   readSavedUserInputDrafts,
   removeEnvironmentUserInputDrafts,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
 
 import { createDeferredStorage } from "./lib/storage";

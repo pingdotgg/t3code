@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  IsoDateTime,
-  SourceControlProviderKind,
-  type PullRequestActivity,
-  type PullRequestActor,
-} from "@t3tools/contracts";
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestActivity, PullRequestActor } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { DEFAULT_ACTIVITY_FILTER, filterPullRequestActivity } from "./pullRequestActivityFilter.ts";
 
 const date = IsoDateTime.make("2026-10-11T00:00:00.000Z");

@@ -15,11 +15,9 @@ import {
   type SecretSettingDraft,
   settingSecretSources,
 } from "@t3tools/client-runtime/secret-request";
-import {
-  isSecretReference,
-  type ProviderInstanceConfig,
-  type SecretReference,
-} from "@t3tools/contracts";
+import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard } from "react-native";
