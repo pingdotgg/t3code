@@ -76,7 +76,7 @@ function middleEllipsis(text: string): string {
   if (characters.length <= SUBTITLE_MAX_CHARS) return text;
   const head = graphemeCutIndex(characters, Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2));
   let tail = characters.length - Math.floor((SUBTITLE_MAX_CHARS - 1) / 2);
-  while (graphemeCutIndex(characters, tail) !== tail) tail += 1;
+  while (graphemeCutIndex(characters, tail, true) !== tail) tail += 1;
   return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
 }
 

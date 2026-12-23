@@ -1903,7 +1903,10 @@ export function splitSearchText(
   const getTable = () => (table ??= buildGraphemeOffsets(text));
   let cursor = 0;
   for (const range of ranges) {
-    const start = Math.max(cursor, graphemeBoundary(text, range.start, false, getTable));
+    // An earlier highlight widened over this one: skip it without walking its cluster again.
+    if (range.end <= cursor) continue;
+    const start =
+      range.start <= cursor ? cursor : graphemeBoundary(text, range.start, false, getTable);
     const end = graphemeBoundary(text, range.end, true, getTable);
     if (end <= start) continue;
     if (start > cursor) {

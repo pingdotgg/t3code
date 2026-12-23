@@ -391,7 +391,7 @@ function firstGraphemes(value: string, count: number): string {
   let end = 0;
   for (let taken = 0; taken < count && end < characters.length; taken += 1) {
     end += 1;
-    while (end < characters.length && graphemeCutIndex(characters, end) !== end) {
+    while (end < characters.length && graphemeCutIndex(characters, end, true) !== end) {
       end += 1;
     }
   }

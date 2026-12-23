@@ -1,5 +1,6 @@
 import type { PullRequestSummary, ThreadPullRequestLink } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { joinsPrecedingLetter } from "@t3tools/shared/graphemes";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
@@ -233,6 +234,21 @@ function splitsFlag(value: string, offset: number): boolean {
   return before % 2 === 1 && REGIONAL_INDICATOR.test(value.slice(offset, offset + 2));
 }
 
+// Moves a cut back to the start of a letter whose marks or joined second half (Sinhala conjunct,
+// two-character sara am) would otherwise be left behind it.
+function letterStart(value: string, end: number): number {
+  for (;;) {
+    if (end > 0 && /^\p{M}/u.test(value.slice(end, end + 2))) {
+      end = value.slice(0, end).search(/\P{M}?\p{M}*$/u);
+    } else if (joinsPrecedingLetter(value, end)) {
+      // Sinhala: back over both joiners to the first consonant. Sara am: back to its nikhahit.
+      end -= value[end]! < "\u0E00" ? 3 : 1;
+    } else {
+      return end;
+    }
+  }
+}
+
 export function truncateEnd(value: string, maxLength: number): string {
   if (value.length <= maxLength) {
     return value;
@@ -250,9 +266,38 @@ export function truncateEnd(value: string, maxLength: number): string {
       break;
     }
   }
-  if (/^\p{M}/u.test(value.slice(end))) {
-    end = value.slice(0, end).search(/\P{M}?\p{M}*$/u);
-  }
+  end = letterStart(value, end);
   if (splitsFlag(value, end)) end -= 2;
   return `${value.slice(0, Math.max(0, end)).trimEnd()}…`;
+}
+
+/** `value` with its middle replaced by an ellipsis so it fits `maxLength`, keeping letters whole. */
+export function truncateMiddle(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+
+  const headLength = Math.ceil((maxLength - 1) / 2);
+  const tailStart = value.length - Math.floor((maxLength - 1) / 2);
+  let headEnd = splitsSurrogatePair(value, headLength) ? headLength - 1 : headLength;
+  let tailFrom = splitsSurrogatePair(value, tailStart) ? tailStart + 1 : tailStart;
+  for (const match of value.matchAll(EMOJI_SEQUENCE)) {
+    const start = match.index;
+    if (start >= tailStart) break;
+    const end = start + match[0].length;
+    if (start < headLength && headLength < end) headEnd = start;
+    if (tailStart < end) tailFrom = end;
+  }
+  // Drop a letter that crosses the head cut, so the head never grows.
+  headEnd = letterStart(value, headEnd);
+  if (splitsFlag(value, headEnd)) headEnd -= 2;
+  if (splitsFlag(value, tailFrom)) tailFrom += 2;
+  const marks = /[\p{M}\u200d]*/uy;
+  do {
+    if (joinsPrecedingLetter(value, tailFrom)) tailFrom += 1;
+    marks.lastIndex = tailFrom;
+    marks.test(value);
+    tailFrom = marks.lastIndex;
+  } while (joinsPrecedingLetter(value, tailFrom));
+  return `${value.slice(0, headEnd)}…${value.slice(tailFrom)}`;
 }

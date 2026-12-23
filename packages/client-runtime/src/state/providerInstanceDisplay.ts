@@ -34,7 +34,8 @@ const hasVisibleGlyph = (text: string) => /[^\p{M}\u200d]/u.test(text);
 export function providerInstanceGlyphs(text: string): string[] {
   const characters = Array.from(text);
   const ends = [...characters.keys(), characters.length].filter(
-    (end) => end > 0 && (end === characters.length || graphemeCutIndex(characters, end) === end),
+    (end) =>
+      end > 0 && (end === characters.length || graphemeCutIndex(characters, end, true) === end),
   );
   return ends
     .map((end, index) => characters.slice(ends[index - 1] ?? 0, end).join(""))

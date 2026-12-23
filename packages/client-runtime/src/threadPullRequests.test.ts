@@ -21,6 +21,7 @@ import {
   resolveThreadPullRequestBadge,
   threadPullRequestKeysEqual,
   truncateEnd,
+  truncateMiddle,
 } from "./threadPullRequests.ts";
 
 // Remove ES2023 array methods to match Hermes on mobile.
@@ -496,5 +497,20 @@ describe("linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, and truncateEnd
     expect(truncateEnd("abc👩‍👩‍👧‍👦xyz", 7)).toBe("abc…");
     expect(truncateEnd("abc🇺🇸def", 6)).toBe("abc…");
     expect(truncateEnd("cafe\u0301 test", 5)).toBe("caf…");
+  });
+
+  it("truncates before a Sinhala conjunct or a two-character sara am that does not fit", () => {
+    const conjunct = "\u0DC1\u0DCA\u200D\u0DBB\u0DD3";
+    const saraAm = "\u0E17\u0E4D\u0E32";
+    expect(truncateEnd(`abc ${conjunct}xxxx`, 8)).toBe("abc…");
+    expect(truncateEnd(`abc ${saraAm}xxxx`, 7)).toBe("abc…");
+    expect(truncateEnd(`Open · ${"a".repeat(33)}${conjunct} long title`, 44)).toBe(
+      `Open · ${"a".repeat(33)}…`,
+    );
+    expect(truncateMiddle(`aaaaaa${conjunct}-branch-name-x`, 18)).toBe("aaaaaa…h-name-x");
+    expect(truncateMiddle(`branch-name-xx-${conjunct}aaaaaa`, 18)).toBe("branch-na…aaaaaa");
+    expect(truncateMiddle(`branch-name-xx-${saraAm}aaaaaaa`, 18)).toBe("branch-na…aaaaaaa");
+    expect(truncateMiddle("feature/short", 18)).toBe("feature/short");
+    expect(truncateMiddle("feature/a-long-branch-name", 18)).toBe("feature/a…nch-name");
   });
 });
