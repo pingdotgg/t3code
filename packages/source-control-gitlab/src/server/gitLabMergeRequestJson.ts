@@ -1181,13 +1181,17 @@ export function gitLabAwardName(content: PullRequestReactionContent): string {
   return GITLAB_AWARD_BY_CONTENT[content];
 }
 
-export const AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String, $firstPage: Boolean!) {
+export const AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String, $approverCursor: String, $readNotes: Boolean!, $readApprovers: Boolean!) {
   currentUser { username }
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
-      approvedBy(first: 100) @include(if: $firstPage) { nodes { username } }
+      diffHeadSha
+      approvedBy(first: 100, after: $approverCursor) @include(if: $readApprovers) {
+        pageInfo { hasNextPage endCursor }
+        nodes { username }
+      }
       awardEmoji { nodes { name user { username } } }
-      notes(first: 100, after: $cursor) {
+      notes(first: 100, after: $cursor) @include(if: $readNotes) {
         pageInfo { hasNextPage endCursor }
         nodes { id author { username bot } lastEditedAt lastEditedBy { username } resolved awardEmoji { nodes { name user { username } } } }
       }
@@ -1218,6 +1222,17 @@ const RawAwardEmojiNodesSchema = Schema.optional(
   ),
 );
 
+const ActivityPageInfo = Schema.optional(
+  Schema.Struct({
+    hasNextPage: Schema.optional(Schema.Boolean),
+    endCursor: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+);
+
+function nextActivityCursor(info: typeof ActivityPageInfo.Type) {
+  return info?.hasNextPage ? trimmed(info.endCursor) : null;
+}
+
 const RawAwardEmojiPageSchema = Schema.Struct({
   data: Schema.Struct({
     currentUser: Schema.optional(
@@ -1227,9 +1242,11 @@ const RawAwardEmojiPageSchema = Schema.Struct({
       Schema.Struct({
         mergeRequest: Schema.NullOr(
           Schema.Struct({
+            diffHeadSha: Schema.optional(Schema.NullOr(Schema.String)),
             approvedBy: Schema.optional(
               Schema.NullOr(
                 Schema.Struct({
+                  pageInfo: ActivityPageInfo,
                   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(RawUserSchema))),
                 }),
               ),
@@ -1238,12 +1255,7 @@ const RawAwardEmojiPageSchema = Schema.Struct({
             notes: Schema.optional(
               Schema.NullOr(
                 Schema.Struct({
-                  pageInfo: Schema.optional(
-                    Schema.Struct({
-                      hasNextPage: Schema.optional(Schema.Boolean),
-                      endCursor: Schema.optional(Schema.NullOr(Schema.String)),
-                    }),
-                  ),
+                  pageInfo: ActivityPageInfo,
                   nodes: Schema.Array(
                     Schema.NullOr(
                       Schema.Struct({
@@ -1342,6 +1354,8 @@ export interface GitLabAwardEmojiPage {
   readonly editedAtByNoteId: ReadonlyMap<string, string>;
   readonly botLogins: ReadonlySet<string>;
   readonly approverLogins: ReadonlySet<string>;
+  readonly approvalHeadSha: string | null;
+  readonly nextApproverCursor: string | null;
   readonly nextCursor: string | null;
 }
 
@@ -1372,14 +1386,15 @@ export function decodeAwardEmojiJson(
     const editedAt = textEditedAt(node);
     if (editedAt !== null) editedAtByNoteId.set(id, editedAt);
   }
-  const pageInfo = mergeRequest?.notes?.pageInfo;
   return Result.succeed({
     reactions: toReactions(mergeRequest?.awardEmoji, viewer),
     reactionsByNoteId,
     editedAtByNoteId,
     botLogins,
     approverLogins,
-    nextCursor: pageInfo?.hasNextPage === true ? (trimmed(pageInfo.endCursor) ?? null) : null,
+    approvalHeadSha: trimmed(mergeRequest?.diffHeadSha),
+    nextApproverCursor: nextActivityCursor(mergeRequest?.approvedBy?.pageInfo),
+    nextCursor: nextActivityCursor(mergeRequest?.notes?.pageInfo),
   });
 }
 

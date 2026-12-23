@@ -1005,6 +1005,9 @@ const make = Effect.gen(function* () {
                       ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                       path: comment.path,
                       reviewState: comment.reviewState,
+                      ...(comment.approvalConfirmed === undefined
+                        ? {}
+                        : { approvalConfirmed: comment.approvalConfirmed }),
                     })),
                   }
                 : {}),

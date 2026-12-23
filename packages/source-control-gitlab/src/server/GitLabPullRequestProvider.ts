@@ -452,12 +452,14 @@ export const make = Effect.gen(function* () {
             editedAtByNoteId: new Map<string, string>(),
             botLogins: new Set<string>(),
             approverLogins: new Set<string>(),
+            approvalHeadSha: null,
           }),
           // Fresh, not the cached detail: refs from before a push would mark every thread outdated.
           recoverRead(
             cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
               Effect.map((mergeRequest) => ({
                 url: mergeRequest.url,
+                headSha: mergeRequest.headSha ?? mergeRequest.diffRefs?.headSha,
                 diffRefs: mergeRequest.diffRefs,
               })),
             ),
@@ -470,6 +472,11 @@ export const make = Effect.gen(function* () {
         Effect.map(
           ([notes, commits, discussions, awards, detail]): ProviderChangeRequestActivity => {
             const noteUrl = (id: string) => (detail === null ? null : `${detail.url}#note_${id}`);
+            // GitLab returns commits newest first and decodeCommitsJson reverses them.
+            const sameHead =
+              awards.approvalHeadSha !== null &&
+              awards.approvalHeadSha === commits.at(-1)?.oid &&
+              (detail?.headSha === undefined || detail.headSha === awards.approvalHeadSha);
             const findingIds = new Set(discussions.overviewFindingIds);
             const edited = (id: string) => {
               const editedAt = awards.editedAtByNoteId.get(id);
@@ -495,6 +502,7 @@ export const make = Effect.gen(function* () {
                 ...(comment.reviewState === "APPROVED"
                   ? {
                       approvalConfirmed:
+                        sameHead &&
                         comment.author !== null &&
                         awards.approverLogins.has(comment.author.login.toLowerCase()),
                     }

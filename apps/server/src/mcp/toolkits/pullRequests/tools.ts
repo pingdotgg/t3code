@@ -681,6 +681,12 @@ export const ReadPullRequestResult = Schema.Struct({
             kind: PullRequestCommentKind,
             path: Schema.NullOr(Schema.String),
             reviewState: Schema.NullOr(Schema.String),
+            approvalConfirmed: Schema.optional(
+              Schema.Boolean.annotate({
+                description:
+                  "Whether the host confirms the author still approves. When false, treat APPROVED as history only.",
+              }),
+            ),
           }),
         ),
       ),

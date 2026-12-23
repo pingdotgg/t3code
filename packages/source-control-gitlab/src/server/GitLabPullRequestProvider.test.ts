@@ -636,7 +636,7 @@ describe("optional activity reads", () => {
     reviewState: null,
   };
   const commit = {
-    oid: "abc",
+    oid: "head2",
     messageHeadline: "Keep this commit",
     committedDate: "2026-07-01T00:00:00Z",
   };
@@ -687,6 +687,7 @@ describe("optional activity reads", () => {
         editedAtByNoteId: new Map(),
         botLogins: new Set<string>(),
         approverLogins: new Set(["julius"]),
+        approvalHeadSha: currentRefs.headSha,
       }),
   };
   const context = {
@@ -731,6 +732,7 @@ describe("optional activity reads", () => {
 
   it.effect("keeps approval history when a push resets only some approvals", () =>
     Effect.gen(function* () {
+      let commits = [commit];
       const approvals = ["Sasha", "Julius"].map((login) => ({
         ...comment,
         id: login,
@@ -745,6 +747,7 @@ describe("optional activity reads", () => {
           Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
             ...reads,
             listNotes: () => Effect.succeed({ comments: approvals, truncated: false }),
+            listCommits: () => Effect.succeed(commits),
           }),
         ),
       );
@@ -753,6 +756,9 @@ describe("optional activity reads", () => {
         { id: "Sasha", reviewState: "APPROVED", approvalConfirmed: false },
         { id: "Julius", reviewState: "APPROVED", approvalConfirmed: true },
       ]);
+      commits = [commit, { ...commit, oid: "head3" }];
+      const moved = yield* provider.getChangeRequestActivity(reference);
+      expect(moved.comments[1]?.approvalConfirmed).toBe(false);
     }),
   );
 

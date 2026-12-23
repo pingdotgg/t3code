@@ -1066,7 +1066,10 @@ export function PullRequestTimelineTab({
         <ReviewVerdictEvent
           event={event}
           outcome={outcome}
-          stale={isPullRequestVerdictStale(event.at, newestCommitAt)}
+          stale={
+            event.comment?.approvalConfirmed !== true &&
+            isPullRequestVerdictStale(event.at, newestCommitAt)
+          }
           cwd={detail.workspaceRoot}
           onOpen={openOnHost}
           reactions={reactions}
