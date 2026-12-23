@@ -5,6 +5,7 @@ import {
   type GitActionMenuItem,
   getGitActionDisabledReason,
 } from "@t3tools/client-runtime/state/vcs";
+import { waitsForAutoWorktree } from "@t3tools/shared/projectSettings";
 import { msg, plural, part, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -19,6 +20,7 @@ import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { copyText } from "../../../ui/uikit.ts";
 import {
+  keepThreadLocal,
   openExistingPullRequest,
   pullThreadBranch,
   refreshThreadGitStatus,
@@ -226,6 +228,15 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             chevron
             onPress={() => openFromInspector(() => navigation.push("GitBranches", threadRef))}
           />
+          {git.shell !== null && waitsForAutoWorktree(git.shell) ? (
+            <GroupedRow
+              icon="folder"
+              title={m(msg("Work in the current checkout"))}
+              subtitle={m(msg("This thread moves to a new worktree before its first edit"))}
+              disabled={busy || !git.canOperate}
+              onPress={() => void keepThreadLocal(threadRef)}
+            />
+          ) : null}
         </GroupedSection>
         {worktreePath === null ? null : (
           <GroupedSection key="worktree" title={m(msg("Worktree"))}>

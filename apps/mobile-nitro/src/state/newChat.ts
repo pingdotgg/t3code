@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   MessageId,
   type ModelSelection,
+  type ThreadEnvMode,
   type OrchestrationMessageContext,
   ProjectId,
   type RuntimeMode,
@@ -15,7 +16,11 @@ import {
   type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
-import { resolveProjectSettings, withoutAutoEnvMode } from "@t3tools/shared/projectSettings";
+import {
+  offersAutoWorktreeForModel,
+  resolveProjectSettings,
+  withoutAutoEnvMode,
+} from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -61,6 +66,8 @@ export type NewChatDraft = {
   readonly projectId: ProjectId | null;
   /** null follows the project's default (`defaultThreadEnvMode`). */
   readonly workspaceMode: "local" | "worktree" | null;
+  /** Auto: a local start that moves to a worktree before the first edit. */
+  readonly autoWorktree?: boolean;
   /** The new worktree's base branch; null takes the checkout's current branch. */
   readonly baseBranch: string | null;
   /** null follows the project's `newWorktreesStartFromOrigin`. */
@@ -255,7 +262,7 @@ export function beginNewChatFromPullRequest(input: {
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
+  const { pullRequestReference, autoWorktree, ...rest } = current;
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
@@ -263,6 +270,7 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    ...(patch.workspaceMode === undefined && autoWorktree ? { autoWorktree } : {}),
     ...patch,
   });
 }
@@ -313,11 +321,27 @@ export function defaultNewThreadRuntimeMode(
   return projectSettingsOf(config, project).defaultRuntimeMode;
 }
 
-export function defaultWorkspaceMode(
-  config: ServerConfig | null,
-  project: EnvironmentProject | null,
-): "local" | "worktree" {
-  return withoutAutoEnvMode(projectSettingsOf(config, project).defaultThreadEnvMode ?? "local");
+/** Where the draft starts: its own pick, else the project's default, as its model allows. */
+export function newChatWorkspace(input: {
+  readonly draft: NewChatDraft;
+  readonly config: ServerConfig | null;
+  readonly project: EnvironmentProject | null;
+  readonly modelSelection: ModelSelection | null;
+  readonly canWorktree: boolean;
+}) {
+  const { draft, config, project } = input;
+  const offersAuto = input.canWorktree && offersAutoWorktreeForModel(config, input.modelSelection);
+  if (!input.canWorktree)
+    return { workspaceMode: "local" as const, autoWorktree: false, offersAuto };
+  const chosen: ThreadEnvMode =
+    draft.workspaceMode === null
+      ? (projectSettingsOf(config, project).defaultThreadEnvMode ?? "local")
+      : draft.autoWorktree
+        ? "auto"
+        : draft.workspaceMode;
+  return chosen === "auto" && offersAuto
+    ? { workspaceMode: "local" as const, autoWorktree: true, offersAuto }
+    : { workspaceMode: withoutAutoEnvMode(chosen), autoWorktree: false, offersAuto };
 }
 
 /**
@@ -363,9 +387,13 @@ export async function startNewChat(input: {
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const { workspaceMode, autoWorktree } = newChatWorkspace({
+    draft,
+    config,
+    project,
+    modelSelection,
+    canWorktree,
+  });
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const startFromOrigin =
@@ -399,6 +427,7 @@ export async function startNewChat(input: {
     projectTitle: project.title,
     projectCwd: project.workspaceRoot,
     workspaceMode,
+    ...(autoWorktree ? { autoWorktree: true } : {}),
     branch,
     startFromOrigin,
     ...(workspaceMode === "worktree" && draft.repositories !== null

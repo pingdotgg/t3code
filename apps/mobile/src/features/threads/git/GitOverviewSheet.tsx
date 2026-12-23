@@ -1,3 +1,11 @@
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { useEnvironmentScope } from "../../../state/session";
+import { threadEnvironment } from "../../../state/threads";
+import { useAtomCommand } from "../../../state/use-atom-command";
 import * as Dialog from "../../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
 import {
@@ -7,7 +15,8 @@ import {
   requiresDefaultBranchConfirmation,
 } from "@t3tools/client-runtime/state/vcs";
 import type { ThreadRepositorySection } from "@t3tools/client-runtime/state/thread-repositories";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { waitsForAutoWorktree } from "@t3tools/shared/projectSettings";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
@@ -115,6 +124,10 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const gitState = useSelectedThreadGitState(repository);
   const gitActions = useSelectedThreadGitActions(repository);
   const { canWriteSourceControl, canChangeThreadBranch } = gitActions;
+  const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
 
   const gitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
@@ -372,6 +385,18 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     return undefined;
   };
 
+  const keepLocal = async () => {
+    const result = await updateThreadMetadata({
+      environmentId,
+      input: { threadId, autoWorktree: false },
+    });
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    Dialog.alert(
+      gt`Could not switch to the current checkout`,
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
+    );
+  };
+
   const behindCount = gitStatus.data?.behindCount ?? 0;
 
   const openRepository = (section: ThreadRepositorySection) => {
@@ -526,6 +551,15 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                   )
                 }
               />
+              {selectedThread !== null && waitsForAutoWorktree(selectedThread) ? (
+                <ListRow
+                  icon="folder"
+                  label={gt`Work in the current checkout`}
+                  description={gt`This thread moves to a new worktree before its first edit`}
+                  disabled={busy || !canOperateThread}
+                  onPress={() => void keepLocal()}
+                />
+              ) : null}
               {linkedPrActions.canLink ? (
                 <ListRow
                   icon="link"

@@ -113,6 +113,13 @@ const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
     title: msg("New worktree"),
     description: msg("Give each new thread a separate checkout."),
   },
+  {
+    value: "auto",
+    title: msg("Auto"),
+    description: msg(
+      "Start in the current checkout and move to a new worktree before the first edit.",
+    ),
+  },
 ];
 
 const RUNTIME_MODE_CHOICES: ReadonlyArray<Choice<RuntimeMode>> = [
@@ -467,6 +474,12 @@ export function ServerSettingsScreen() {
     null,
   );
 
+  // An older server rejects "auto" when it saves the setting.
+  const workspaceChoices = targets.every(
+    (target) => target.environment.serverConfig.environment.capabilities.autoWorktree === true,
+  )
+    ? WORKSPACE_CHOICES
+    : WORKSPACE_CHOICES.filter((choice) => choice.value !== "auto");
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const reference = displayTargets[0] ?? null;
   const canWrite =
@@ -723,7 +736,7 @@ export function ServerSettingsScreen() {
 
         {page === "threads" ? (
           <>
-            {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
+            {choices("defaultThreadEnvMode", m(msg("Default workspace")), workspaceChoices, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
             {projectSelected ? null : (

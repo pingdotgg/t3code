@@ -134,6 +134,13 @@ const WORKSPACE_CHOICES: ReadonlyArray<{
     label: msg("New worktree"),
     description: msg("Give each new thread a separate checkout."),
   },
+  {
+    mode: "auto",
+    label: msg("Auto"),
+    description: msg(
+      "Start in the current checkout and move to a new worktree before the first edit.",
+    ),
+  },
 ];
 
 const STREAMING_CHOICES: ReadonlyArray<{
@@ -223,6 +230,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const canWriteSettings =
     targets.length > 0 &&
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
+  // An older server rejects "auto" when it saves the setting.
+  const offersAutoWorkspace = targets.every(
+    (target) => target.environment.serverConfig.environment.capabilities.autoWorktree === true,
+  );
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
@@ -351,8 +362,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ) : null
                   }
                 >
-                  {WORKSPACE_CHOICES.filter(
-                    (choice) => choice.mode !== null || !projectSelected,
+                  {WORKSPACE_CHOICES.filter((choice) =>
+                    choice.mode === "auto"
+                      ? offersAutoWorkspace
+                      : choice.mode !== null || !projectSelected,
                   ).map((choice, index) => (
                     <SettingsChoiceRow
                       key={choice.mode ?? "inherit"}

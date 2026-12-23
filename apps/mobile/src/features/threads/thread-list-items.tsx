@@ -1,3 +1,4 @@
+import { offersAutoWorktreeForModel } from "@t3tools/shared/projectSettings";
 import {
   threadGroupRowLayout,
   type ThreadGroupRow,
@@ -1263,6 +1264,11 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     canChooseWorkspace: !projectDefaults.isScratch,
     defaultMode: projectDefaults.defaultWorkspaceMode,
     defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
+    offersAuto: offersAutoWorktreeForModel(
+      projectDefaults.serverConfig,
+      (isDraft ? pendingTask.draft.modelSelection : undefined) ??
+        projectDefaults.projectSettings.settings.defaultModelSelection,
+    ),
   };
   const draftBranchRefs = useBranches({
     environmentId: pendingTask.environmentId,

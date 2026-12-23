@@ -124,6 +124,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
     refreshStatusQuery,
     operationLabel: vcsActionLabelText(actionState, m),
     canWrite,
+    canOperate,
     canChangeBranch: canWrite && canOperate,
   };
 }
@@ -241,6 +242,24 @@ async function syncThreadBranch(
   return update !== null && AsyncResult.isFailure(update)
     ? AsyncResult.failure(update.cause)
     : AsyncResult.success(undefined);
+}
+
+/** Takes an Auto thread out of waiting for a worktree, so it edits in the project checkout. */
+export async function keepThreadLocal(threadRef: ScopedThreadRef): Promise<void> {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.updateMetadata,
+    {
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, autoWorktree: false },
+    },
+    { reportFailure: false },
+  );
+  if (AsyncResult.isFailure(result))
+    void showAlert(
+      m(msg("Could not switch to the current checkout")),
+      failureMessage(result, m(msg("An error occurred."))),
+    );
 }
 
 export function checkoutThreadBranch(target: ThreadGitTarget, branch: string) {

@@ -15,14 +15,26 @@ import { useMessages } from "../../i18n/messages.ts";
 import { composerDraftsAtom } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import {
+  defaultNewThreadModel,
+  type NewChatDraft,
+  newChatWorkspace,
+  projectSettingsOf,
+} from "../../state/newChat.ts";
 import { newChatFallbackProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
-import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import {
+  type ComposerSettings,
+  composerSettingsAtom,
+  environmentProjects,
+  environmentThreadShells,
+} from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+
+const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
 const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
   Atom.withLabel("nitro:new-chat:none"),
@@ -165,9 +177,19 @@ export function useNewChatContext(draft: NewChatDraft) {
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const modelSelection = useAtomValue(
+    environmentId === null
+      ? NO_SETTINGS
+      : composerSettingsAtom({ environmentId, threadId: draft.threadId }),
+    (settings) => settings.modelSelection,
+  );
+  const { workspaceMode, autoWorktree, offersAuto } = newChatWorkspace({
+    draft,
+    config,
+    project,
+    modelSelection: modelSelection ?? defaultNewThreadModel(config, project),
+    canWorktree,
+  });
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
   const startFromOrigin =
@@ -198,6 +220,8 @@ export function useNewChatContext(draft: NewChatDraft) {
     defaultBranch,
     canWorktree,
     workspaceMode,
+    autoWorktree,
+    offersAuto,
     baseBranch,
     startFromOrigin,
     repositoryChoices: repositories.choices,

@@ -4,16 +4,50 @@ import {
   fillNewTaskWorkspaceBranch,
   filterNewTaskBranches,
   resolveNewTaskBranchWorktreePath,
+  resolveNewTaskDraftWorkspace,
   resolveNewTaskWorkspaceSelection,
 } from "./new-task-context-presentation";
 
 describe("resolveNewTaskWorkspaceSelection", () => {
-  const fallback = { mode: "worktree", branch: null, worktreePath: null } as const;
+  const selection = { mode: "worktree", branch: null, worktreePath: null } as const;
 
   it("falls back to the current checkout when a non-git project defaults to worktree", () => {
-    expect(
-      resolveNewTaskWorkspaceSelection({ selection: undefined, fallback, isGitRepo: false }),
-    ).toEqual({ mode: "local", branch: null, worktreePath: null });
+    expect(resolveNewTaskWorkspaceSelection({ selection, isGitRepo: false })).toEqual({
+      mode: "local",
+      branch: null,
+      worktreePath: null,
+    });
+  });
+});
+
+describe("resolveNewTaskDraftWorkspace", () => {
+  const input = {
+    selection: undefined,
+    canChooseWorkspace: true,
+    defaultMode: "auto",
+    defaultModeSettled: true,
+    offersAuto: true,
+    isGitRepo: true,
+    branches: [{ name: "main", current: true, isDefault: true }],
+    projectCwd: "/repo",
+  } as const;
+  const auto = { mode: "local", autoWorktree: true, branch: null, worktreePath: null } as const;
+
+  it("starts Auto in the checkout, and in a new worktree where the provider lacks it", () => {
+    const worktree = { mode: "worktree", branch: "main", worktreePath: null };
+    expect(resolveNewTaskDraftWorkspace(input)).toEqual(auto);
+    expect(resolveNewTaskDraftWorkspace({ ...input, offersAuto: false })).toEqual(worktree);
+    expect(resolveNewTaskDraftWorkspace({ ...input, selection: auto, offersAuto: false })).toEqual(
+      worktree,
+    );
+  });
+
+  it("starts a plain folder in place", () => {
+    expect(resolveNewTaskDraftWorkspace({ ...input, isGitRepo: false })).toEqual({
+      mode: "local",
+      branch: null,
+      worktreePath: null,
+    });
   });
 });
 

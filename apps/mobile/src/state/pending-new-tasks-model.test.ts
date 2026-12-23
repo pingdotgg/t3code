@@ -22,6 +22,7 @@ const localDefault: PendingDraftProjectDefaults = {
   canChooseWorkspace: true,
   defaultMode: "local",
   defaultModeSettled: true,
+  offersAuto: true,
 };
 const worktreeDefault: PendingDraftProjectDefaults = { ...localDefault, defaultMode: "worktree" };
 const resolve = (
@@ -66,6 +67,14 @@ describe("resolvePendingDraftBranch", () => {
     // A local default starts on the checkout without naming a branch, as on main.
     expect(pendingDraftBranchNeedsRefs(untouched, localDefault)).toBe(false);
     expect(resolve({ draft: untouched, branches, projectCwd })).toBeNull();
+    // Auto starts on the checkout too, or in a new worktree where the provider lacks it.
+    const autoDefault: PendingDraftProjectDefaults = { ...localDefault, defaultMode: "auto" };
+    expect(pendingDraftBranchNeedsRefs(untouched, autoDefault)).toBe(false);
+    const ungated = { ...autoDefault, offersAuto: false };
+    expect(pendingDraftBranchNeedsRefs(untouched, ungated)).toBe(true);
+    expect(resolve({ draft: untouched, defaults: ungated, branches, projectCwd })).toBe(
+      "origin/main",
+    );
   });
 });
 

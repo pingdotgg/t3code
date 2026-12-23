@@ -74,6 +74,8 @@ const QueuedNewChat = Schema.Struct({
   projectTitle: Schema.String,
   projectCwd: Schema.String,
   workspaceMode: Schema.Literals(["local", "worktree"]),
+  /** Auto: starts local and moves to a worktree before the first edit. */
+  autoWorktree: Schema.optional(Schema.Boolean),
   /** The checkout's branch, or a new worktree's base; null takes HEAD. */
   branch: Schema.NullOr(Schema.String),
   startFromOrigin: Schema.Boolean,
@@ -396,6 +398,9 @@ async function deliver(chat: QueuedNewChat) {
               worktreePath: workspace.worktreePath,
               createdAt: chat.createdAt,
             },
+            ...(chat.autoWorktree && !isWorktree && workspace.worktreePath === null
+              ? { autoWorktree: true }
+              : {}),
             ...(isWorktree
               ? {
                   prepareWorktree: {

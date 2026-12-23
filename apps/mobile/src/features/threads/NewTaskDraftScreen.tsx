@@ -1,3 +1,4 @@
+import { nextEnvMode } from "@t3tools/shared/projectSettings";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -115,10 +116,11 @@ const HEADING_PROJECT_SLOT = "\uE000";
 
 function NewTaskWorkspaceIcon(props: {
   readonly workspaceMode: "local" | "worktree";
+  readonly autoWorktree: boolean;
   readonly worktreePath: string | null;
   readonly size: number;
 }) {
-  if (props.workspaceMode === "local" && props.worktreePath === null) {
+  if (props.workspaceMode === "local" && !props.autoWorktree && props.worktreePath === null) {
     return (
       <SymbolView
         name="folder"
@@ -592,6 +594,7 @@ export function NewTaskDraftScreen(props: {
   const workspaceLabel = resolveNewTaskWorkspaceLabel(
     {
       workspaceMode: flow.workspaceMode,
+      autoWorktree: flow.autoWorktree,
       worktreePath: flow.selectedWorktreePath,
     },
     m,
@@ -637,7 +640,10 @@ export function NewTaskDraftScreen(props: {
         draft.modelSelection ?? null,
         selectedProject.id,
       ) ?? flow.selectedModel;
-    const workspaceSelection = flow.resolveWorkspaceSelection(draft.workspaceSelection);
+    const workspaceSelection = flow.resolveWorkspaceSelection(
+      draft.workspaceSelection,
+      modelSelection,
+    );
     const workspaceMode = workspaceSelection.mode;
     const selectedBranchName = workspaceSelection.branch;
     const initialMessageText = draft.text.trim();
@@ -934,28 +940,35 @@ export function NewTaskDraftScreen(props: {
   );
 
   const startsNewWorktree = flow.workspaceMode === "worktree";
+  const nextWorkspace = nextEnvMode(
+    flow.autoWorktree ? "auto" : flow.workspaceMode,
+    flow.offersAutoWorktree,
+  );
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
   const workspaceControls = (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
       <ComposerInlineControl
         accessibilityHint={
-          flow.workspaceMode === "local"
+          nextWorkspace === "worktree"
             ? gt`Switches to a new worktree`
-            : gt`Switches to the current checkout`
+            : nextWorkspace === "auto"
+              ? gt`Switches to Auto`
+              : gt`Switches to the current checkout`
         }
         accessibilityLabel={workspaceLabel}
         disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
         renderIcon={(size) => (
           <NewTaskWorkspaceIcon
             workspaceMode={flow.workspaceMode}
+            autoWorktree={flow.autoWorktree}
             worktreePath={flow.selectedWorktreePath}
             size={size}
           />
         )}
         label={workspaceLabel}
         maxWidth="100%"
-        onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
+        onPress={() => flow.setWorkspaceMode(nextWorkspace)}
         showChevron={false}
       />
 

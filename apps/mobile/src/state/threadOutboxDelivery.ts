@@ -551,6 +551,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
           ? {
               workspaceSelection: {
                 mode: queuedMessage.creation.workspaceMode,
+                ...(queuedMessage.creation.autoWorktree ? { autoWorktree: true } : {}),
                 branch: queuedMessage.creation.branch,
                 worktreePath: queuedMessage.creation.worktreePath,
                 pullRequestReference: queuedMessage.creation.pullRequestReference,
@@ -1249,6 +1250,7 @@ export function createThreadOutboxDelivery(): {
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           workspaceMode: workspace.workspaceMode,
+          autoWorktree: workspace.autoWorktree ?? false,
           branch: workspace.branch,
           worktreePath: workspace.worktreePath,
           startFromOrigin: workspace.startFromOrigin ?? false,

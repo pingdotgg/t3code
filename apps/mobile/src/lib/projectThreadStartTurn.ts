@@ -35,6 +35,7 @@ export interface ProjectThreadStartTurnSpec {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly workspaceMode: "local" | "worktree";
+  readonly autoWorktree?: boolean;
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly startFromOrigin: boolean;
@@ -77,6 +78,9 @@ export function buildProjectThreadStartTurnInput(
         worktreePath: isWorktree ? null : spec.worktreePath,
         createdAt: spec.createdAt,
       },
+      ...(spec.autoWorktree && !isWorktree && spec.worktreePath === null
+        ? { autoWorktree: true }
+        : {}),
       ...(isWorktree
         ? {
             prepareWorktree: {

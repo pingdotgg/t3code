@@ -1,5 +1,5 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -95,6 +95,7 @@ import {
   beginNewChatFromPullRequest,
   newChatDraftAtom,
   newChatSent,
+  newChatWorkspace,
   pendingTasksAtom,
   resetNewChat,
   selectNewChatProject,
@@ -236,4 +237,24 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("starts Auto locally only with a model that holds back edits, and forgets it on another pick", () => {
+  updateNewChat({ workspaceMode: "local", autoWorktree: true });
+  const workspace = (driver: string) =>
+    newChatWorkspace({
+      draft: appAtomRegistry.get(newChatDraftAtom)!,
+      config: {
+        environment: { capabilities: { autoWorktree: true } },
+        providers: [{ instanceId: "main", driver }],
+      } as unknown as Parameters<typeof newChatWorkspace>[0]["config"],
+      project: null,
+      modelSelection: { instanceId: ProviderInstanceId.make("main"), model: "model" },
+      canWorktree: true,
+    });
+  expect(workspace("codex")).toMatchObject({ workspaceMode: "local", autoWorktree: true });
+  expect(workspace("cursor")).toMatchObject({ workspaceMode: "worktree", autoWorktree: false });
+
+  updateNewChat({ workspaceMode: "local" });
+  expect(workspace("codex")).toMatchObject({ workspaceMode: "local", autoWorktree: false });
 });

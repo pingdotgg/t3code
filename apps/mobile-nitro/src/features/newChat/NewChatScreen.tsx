@@ -1,3 +1,4 @@
+import { nextEnvMode } from "@t3tools/shared/projectSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -176,8 +177,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     project,
     projectLabel,
   } = context;
-  const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
-    context;
+  const {
+    branchesResult,
+    branchList,
+    isGitRepo,
+    currentBranch,
+    workspaceMode,
+    autoWorktree,
+    baseBranch,
+  } = context;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
@@ -253,6 +261,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     environmentId,
     projectId: project?.id ?? null,
     workspaceMode,
+    autoWorktree,
     baseBranch,
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
@@ -384,6 +393,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     ) : null;
 
   const worktree = workspaceMode === "worktree";
+  const chooseNextWorkspace = () => {
+    const next = nextEnvMode(autoWorktree ? "auto" : workspaceMode, context.offersAuto);
+    updateNewChat(
+      next === "auto" ? { workspaceMode: "local", autoWorktree: true } : { workspaceMode: next },
+    );
+  };
   const pullRequest =
     worktree && draft.pullRequestReference
       ? sourceControlClients.parseChangeRequestUrl(draft.pullRequestReference)
@@ -457,13 +472,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const workspaceControls = (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 2 }}>
       <InlineControl
-        icon={<WorkspaceIcon worktree={worktree} />}
-        label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
-        {...(context.canWorktree
-          ? {
-              onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
-            }
-          : {})}
+        icon={<WorkspaceIcon worktree={worktree || autoWorktree} />}
+        label={
+          worktree
+            ? m(msg("New worktree"))
+            : autoWorktree
+              ? m(msg("Auto"))
+              : m(msg("Current checkout"))
+        }
+        {...(context.canWorktree ? { onPress: chooseNextWorkspace } : {})}
       />
       {worktree && (context.repositoryChoices?.length ?? 0) > 0 ? (
         <InlineControl

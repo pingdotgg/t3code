@@ -537,6 +537,8 @@ export interface ComposerDraftContent {
 
 export interface ComposerDraftWorkspaceSelection {
   readonly mode: "local" | "worktree";
+  /** Auto: starts local and moves to a worktree before the first edit. */
+  readonly autoWorktree?: boolean;
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly startFromOrigin?: boolean;
@@ -566,6 +568,7 @@ export type ComposerDraftSettingsUpdate = Pick<
 
 const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
   mode: Schema.Literals(["local", "worktree"]),
+  autoWorktree: Schema.optional(Schema.Boolean),
   branch: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
   startFromOrigin: Schema.optional(Schema.Boolean),
@@ -1514,6 +1517,8 @@ export async function removeDeliveredCloudQueuedMessage(
           editor.interactionMode !== message.interactionMode) ||
         (editor.workspaceSelection !== undefined &&
           (editor.workspaceSelection.mode !== message.creation?.workspaceMode ||
+            (editor.workspaceSelection.autoWorktree ?? false) !==
+              (message.creation?.autoWorktree ?? false) ||
             editor.workspaceSelection.branch !== message.creation?.branch ||
             editor.workspaceSelection.worktreePath !== message.creation?.worktreePath ||
             editor.workspaceSelection.pullRequestReference !==

@@ -1,3 +1,4 @@
+import type { ThreadEnvMode } from "@t3tools/contracts";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, MessageId, ProjectId } from "@t3tools/contracts";
 
@@ -50,8 +51,9 @@ function composerDraftHasUserContent(draft: ComposerDraft): boolean {
 /** A project's new-task defaults, as useNewTaskProjectDefaults resolves them. */
 export interface PendingDraftProjectDefaults {
   readonly canChooseWorkspace: boolean;
-  readonly defaultMode: "local" | "worktree";
+  readonly defaultMode: ThreadEnvMode;
   readonly defaultModeSettled: boolean;
+  readonly offersAuto: boolean;
 }
 
 /**
@@ -63,7 +65,10 @@ export function pendingDraftBranchNeedsRefs(
   defaults: PendingDraftProjectDefaults,
 ): boolean {
   const selection = defaults.canChooseWorkspace ? draft.workspaceSelection : undefined;
-  return selection === undefined ? defaults.defaultMode === "worktree" : selection.branch === null;
+  if (selection !== undefined) return selection.branch === null;
+  return (
+    defaults.defaultMode === "worktree" || (defaults.defaultMode === "auto" && !defaults.offersAuto)
+  );
 }
 
 /** The branch a draft will start on, derived the same way the new-task flow and send path do. */
@@ -79,6 +84,7 @@ export function resolvePendingDraftBranch(input: {
     canChooseWorkspace: input.defaults.canChooseWorkspace,
     defaultMode: input.defaults.defaultMode,
     defaultModeSettled: input.defaults.defaultModeSettled,
+    offersAuto: input.defaults.offersAuto,
     isGitRepo: input.isGitRepo,
     branches: input.branches,
     projectCwd: input.projectCwd,

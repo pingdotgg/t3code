@@ -1,6 +1,7 @@
 import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
+import type { ThreadEnvMode } from "@t3tools/contracts";
 import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
 import { mSource, msg, select, part } from "gt-react-native";
 
@@ -10,13 +11,12 @@ import type { ComposerDraftWorkspaceSelection } from "../../state/use-composer-d
 type WorkspaceMode = "local" | "worktree";
 
 export function resolveNewTaskWorkspaceSelection(input: {
-  readonly selection: ComposerDraftWorkspaceSelection | undefined;
-  readonly fallback: ComposerDraftWorkspaceSelection;
+  readonly selection: ComposerDraftWorkspaceSelection;
   readonly isGitRepo: boolean;
   /** A project folder that is no repository can still take a worktree of one it tracks. */
   readonly tracksGitRepositories?: boolean | undefined;
 }): ComposerDraftWorkspaceSelection {
-  const selection = input.selection ?? input.fallback;
+  const { selection } = input;
   if (input.isGitRepo) return selection;
   const mode = resolveSendEnvMode({
     requestedEnvMode: selection.mode,
@@ -25,6 +25,9 @@ export function resolveNewTaskWorkspaceSelection(input: {
   });
   return {
     mode,
+    ...(selection.autoWorktree && input.tracksGitRepositories === true
+      ? { autoWorktree: true }
+      : {}),
     branch: null,
     worktreePath: null,
     ...(selection.repositories !== undefined ? { repositories: selection.repositories } : {}),
@@ -34,10 +37,12 @@ export function resolveNewTaskWorkspaceSelection(input: {
 export function resolveNewTaskWorkspaceLabel(
   input: {
     readonly workspaceMode: WorkspaceMode;
+    readonly autoWorktree: boolean;
     readonly worktreePath: string | null;
   },
   resolve: MessageResolver = mSource,
 ): string {
+  if (input.autoWorktree) return resolve(msg("Auto"));
   if (input.workspaceMode === "worktree") {
     return resolve(msg("New worktree"));
   }
@@ -195,18 +200,32 @@ export function fillNewTaskWorkspaceBranch(input: {
 export function resolveNewTaskDraftWorkspace(input: {
   readonly selection: ComposerDraftWorkspaceSelection | undefined;
   readonly canChooseWorkspace: boolean;
-  readonly defaultMode: WorkspaceMode;
+  readonly defaultMode: ThreadEnvMode;
   readonly defaultModeSettled: boolean;
+  /** The server and provider can start an Auto thread; without them Auto takes a new worktree. */
+  readonly offersAuto: boolean;
   readonly isGitRepo: boolean;
   readonly tracksGitRepositories?: boolean | undefined;
   readonly branches: Parameters<typeof fillNewTaskWorkspaceBranch>[0]["branches"];
   readonly projectCwd: string | null;
 }): ComposerDraftWorkspaceSelection {
   const selection = input.canChooseWorkspace ? input.selection : undefined;
+  const chosen =
+    selection ??
+    ({
+      ...(input.defaultMode === "auto"
+        ? { mode: "local", autoWorktree: true }
+        : { mode: input.defaultMode }),
+      branch: null,
+      worktreePath: null,
+    } satisfies ComposerDraftWorkspaceSelection);
+  const { autoWorktree, ...withoutAuto } = chosen;
   return fillNewTaskWorkspaceBranch({
     selection: resolveNewTaskWorkspaceSelection({
-      selection,
-      fallback: { mode: input.defaultMode, branch: null, worktreePath: null },
+      selection:
+        autoWorktree && !input.offersAuto
+          ? { ...withoutAuto, mode: "worktree", branch: null, worktreePath: null }
+          : chosen,
       isGitRepo: input.isGitRepo,
       tracksGitRepositories: input.tracksGitRepositories,
     }),
