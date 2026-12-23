@@ -103,7 +103,11 @@ describe("appendTerminalOutput", () => {
   it("restores the home cursor and default pen when a cursor restore has no save", () => {
     for (const restore of ["\u001b8", "\u001b[u"]) {
       // c overwrites a at home with the default pen; the untouched b keeps its red.
-      expect(feed([`\u001b[31mab${restore}c`]).text).toBe("c\u001b[0;31mb\u001b[0m");
+      expect(feed([`\u001b[31mab\n${restore}c`]).text).toBe("c\u001b[0;31mb\u001b[0m\n");
+      // Over budget, the restore must not make trimming drop the newest rows.
+      const log = "x".repeat(16) + "\nFAIL\n";
+      expect(feed([log + restore], 16).text).toBe(feed([log, restore], 16).text);
+      expect(feed([log + restore], 16).text).toContain("FAIL");
     }
   });
 

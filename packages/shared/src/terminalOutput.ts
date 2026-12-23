@@ -995,6 +995,13 @@ class Terminal {
     return lineLength(line);
   }
 
+  /** Scrolls rows above the cursor out until the window fits the budget; returns its length. */
+  scrollOutOverBudget(): number {
+    let chars = this.lines.reduce((total, line) => total + lineLength(line), 0);
+    while (chars > this.maxChars && this.row > 0) chars -= this.scrollOut();
+    return chars;
+  }
+
   settle(text: string): void {
     this.settledTail += `${text}\n`;
     if (this.settledHead.length + this.settledTail.length > 2 * this.maxChars) {
@@ -1015,6 +1022,8 @@ class Terminal {
 
   /** DECRC/SCORC without a save restore the terminal's initial home cursor and default pen. */
   restoreInitialCursor(): void {
+    // Rows can't scroll out once the cursor is above them; trimming would then drop the newest text.
+    this.scrollOutOverBudget();
     this.moveTo(0, 0);
     this.pen = "";
   }
@@ -1411,8 +1420,7 @@ export function appendTerminalOutputScreen(
   const terminal = new Terminal(state.screen, maxChars);
   const pending = terminal.feed(input);
   let truncated = state.truncated;
-  let windowChars = terminal.lines.reduce((total, line) => total + lineLength(line), 0);
-  while (windowChars > maxChars && terminal.row > 0) windowChars -= terminal.scrollOut();
+  const windowChars = terminal.scrollOutOverBudget();
   // Lines below a cursor that moved up can't scroll out; they keep only their ends.
   if (windowChars > maxChars) {
     let budget = maxChars;

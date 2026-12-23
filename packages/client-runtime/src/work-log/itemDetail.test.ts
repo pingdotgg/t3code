@@ -397,6 +397,20 @@ describe("MCP app tool output", () => {
   });
 });
 
+it("applies cursor restores in settled command output", () => {
+  const { toolName: _toolName, ...base } = toolItem(null) as Extract<
+    OrchestrationV2TurnItem,
+    { type: "dynamic_tool" }
+  >;
+  const command = (output: string): OrchestrationV2TurnItem => ({
+    ...base,
+    type: "command_execution",
+    input: "build",
+    output,
+  });
+  expect(turnItemOutputText(command("\u001b[31mab\u001b8c"))).toBe("cb");
+});
+
 describe("file search output text", () => {
   function searchItem(
     results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],

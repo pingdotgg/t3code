@@ -6,6 +6,11 @@ import type {
 } from "@t3tools/contracts";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
+import {
+  normalizeTerminalOutput,
+  TERMINAL_OUTPUT_TAIL_CHARS,
+  terminalOutputPlainText,
+} from "@t3tools/shared/terminalOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
@@ -649,13 +654,23 @@ export function fileSearchFailureText(
     : preview;
 }
 
+// Controls beyond line breaks, tabs and SGR styles: only these need the parser to replay them.
+const TERMINAL_EDIT = /[^\t\n\r\u001b -~\xa0-\u{10ffff}]|\r(?!\n)|\u001b(?!\[[\d;:]*m)/u;
+
+function commandOutputText(output: string): string {
+  if (!TERMINAL_EDIT.test(output)) return terminalOutputPlainText(output);
+  // These readers have no "earlier output" notice, so the budget keeps the whole output.
+  const budget = Math.max(TERMINAL_OUTPUT_TAIL_CHARS, output.length);
+  return terminalOutputPlainText(normalizeTerminalOutput(output, budget).text);
+}
+
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "notification":
       return item.detail?.trim() || null;
     case "command_execution": {
-      const output = commandItemOutput(item);
-      return output?.trim() ? output : null;
+      const output = commandOutputText(commandItemOutput(item) ?? "");
+      return output.trim() ? output : null;
     }
     case "dynamic_tool":
       return item.outputOmitted === true ? null : dynamicToolOutputText(item);
