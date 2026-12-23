@@ -314,9 +314,10 @@ export function ServerUpdateAction({
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
   const permissionDenied = useEnvironmentScopeDenied(environmentId, AuthEnvironmentMaintainScope);
   const remoteUpdate = selfUpdate !== null && (!isDesktopAppUpdate || desktopAppUpdate);
+  const crossesTrack = refusedCrossing({ selfUpdate, targetVersion, channel }, serverVersion);
   const updatesDenial =
     managedUpdatesDenial(useManagedPolicy(environmentId), messages) ??
-    (remoteUpdate && permissionDenied ? messages(PERMISSION_DENIAL) : undefined);
+    (remoteUpdate && !crossesTrack && permissionDenied ? messages(PERMISSION_DENIAL) : undefined);
   const update = useServerUpdate();
   const updatesInstall =
     installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
@@ -396,7 +397,7 @@ export function ServerUpdateAction({
     );
   }
 
-  if (refusedCrossing({ selfUpdate, targetVersion, channel }, serverVersion)) {
+  if (crossesTrack) {
     return <CrossTrackNote />;
   }
 
