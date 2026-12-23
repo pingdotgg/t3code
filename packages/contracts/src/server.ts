@@ -1791,6 +1791,8 @@ export const ServerSelfUpdateInput = Schema.Struct({
   /** The target release's highest migration; the host refuses to leave Nightly without it. */
   targetDatabaseMigration: Schema.optionalKey(Schema.Int),
   stageOnly: Schema.optionalKey(Schema.Boolean),
+  /** Restart once no thread would be cut off. Servers without `serverUpdateWaitsForWork` ignore it. */
+  waitForWork: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerSelfUpdateInput = typeof ServerSelfUpdateInput.Type;
 
@@ -1799,8 +1801,23 @@ export const ServerSelfUpdateResult = Schema.Struct({
   method: ServerSelfUpdateMethod,
   updateId: Schema.optionalKey(TrimmedNonEmptyString),
   desktopUpdateToken: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Threads are working, so the server restarts itself later; see `server.getScheduledUpdate`. */
+  scheduled: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerSelfUpdateResult = typeof ServerSelfUpdateResult.Type;
+
+/** An update waiting for this server's threads. Sending `request` without `waitForWork` restarts now. */
+export const ServerScheduledUpdate = Schema.Struct({
+  request: ServerSelfUpdateInput,
+  targetVersion: TrimmedNonEmptyString,
+  /** Threads the restart would cut off, including those waiting on a person. */
+  threads: NonNegativeInt,
+  /** How many of `threads` wait for an approval or an answer. */
+  needsInput: NonNegativeInt,
+  /** Why the restart failed. The update no longer waits. */
+  failure: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerScheduledUpdate = typeof ServerScheduledUpdate.Type;
 
 export const DesktopUpdateCommitInput = Schema.Struct({
   requestId: TrimmedNonEmptyString,

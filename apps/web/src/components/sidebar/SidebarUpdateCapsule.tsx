@@ -12,6 +12,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   describeUpdateCapsule,
   formatUpdateElapsed,
+  isRunMachineBusy,
   RUN_STATUS_LABELS,
   resolveRestoredRetry,
   resolveUpdateRunMachineStatus,
@@ -91,9 +92,7 @@ export function SidebarUpdateCapsule({
   readonly onRestart?: () => Promise<void>;
 }) {
   const machines = useUpdateRunMachineViews(run, current);
-  const hasActiveMachine = machines.some(
-    ({ status }) => status !== "done" && status !== "failed" && status !== "waiting",
-  );
+  const hasActiveMachine = machines.some(({ status }) => isRunMachineBusy(status));
   const now = useNow(run.phase === "countdown" ? 1_000 : hasActiveMachine ? 30_000 : null);
   const gt = useGT();
   const m = useMessages();
@@ -217,7 +216,7 @@ export function SidebarUpdateCapsule({
                   )}
                 >
                   {m(RUN_STATUS_LABELS[status])}
-                  {status !== "done" && status !== "failed" && status !== "waiting"
+                  {isRunMachineBusy(status)
                     ? ` ${formatUpdateElapsed(now - machine.startedAt, m)}`
                     : ""}
                 </span>

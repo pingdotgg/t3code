@@ -80,6 +80,7 @@ import {
   ServerUpdateAction,
   ServerUpdateProgress,
 } from "../ServerUpdateAction";
+import { ScheduledServerUpdate } from "../ScheduledServerUpdate";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 
@@ -206,6 +207,7 @@ export function SavedBackendListRow({
   const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
   const versionMismatch = resolveServerConfigVersionMismatch(environment.serverConfig, messages);
   const serverUpdateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
+  const scheduledUpdate = useAtomValue(serverEnvironment.scheduledUpdateAtom(environmentId));
   const resumingServerUpdate =
     serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
   const status = savedBackendStatus(environment, messages);
@@ -261,6 +263,7 @@ export function SavedBackendListRow({
     enabled &&
     isConnected &&
     versionMismatch !== null &&
+    scheduledUpdate === null &&
     (serverUpdateState.status === "idle" || serverUpdateState.status === "failed");
 
   const statusTooltip = `${
@@ -368,6 +371,15 @@ export function SavedBackendListRow({
           {serverUpdateState.status !== "idle" ? (
             <div className="mt-1 max-w-md">
               <ServerUpdateProgress state={serverUpdateState} />
+            </div>
+          ) : null}
+          {scheduledUpdate !== null && isConnected ? (
+            <div className="mt-1 max-w-md">
+              <ScheduledServerUpdate
+                environmentId={environmentId}
+                serverLabel={environment.label}
+                scheduled={scheduledUpdate}
+              />
             </div>
           ) : null}
         </>

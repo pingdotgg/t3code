@@ -41,6 +41,15 @@ export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
   serverEnvironment.updateStateAtom,
 );
+export const environmentScheduledUpdatesAtom = environmentAtomList(
+  "web-environment-scheduled-updates",
+  serverEnvironment.scheduledUpdateAtom,
+);
+/** The update waiting to restart this app's own server, and on desktop the app with it. */
+export const primaryScheduledUpdateAtom = Atom.make((get) => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  return environmentId === null ? null : get(serverEnvironment.scheduledUpdateAtom(environmentId));
+}).pipe(Atom.withLabel("web-primary-scheduled-update"));
 export const updateOutdatedServer = createOutdatedServerUpdateCommand(connectionAtomRuntime);
 export const environmentServerConfigsAtom = createEnvironmentServerConfigsAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,

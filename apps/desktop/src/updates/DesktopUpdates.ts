@@ -246,6 +246,10 @@ export class DesktopUpdates extends Context.Service<
     ) => Effect.Effect<DesktopUpdateCheckResult>;
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
+    /** Offers `version` for download again when its file is gone. "refused" while another action runs. */
+    readonly forgetMissingDownload: (
+      version: string,
+    ) => Effect.Effect<"present" | "forgotten" | "refused">;
     readonly installPrepared: (
       expectedVersion: string,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
@@ -1212,6 +1216,37 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
+  const forgetMissingDownload = Effect.fn("desktop.updates.forgetMissingDownload")(function* (
+    version: string,
+  ) {
+    if (!(yield* downloadedFileMissing)) return "present" as const;
+    const admission = yield* Effect.scoped(
+      admitAfterCheck(
+        Effect.gen(function* () {
+          const current = yield* Ref.get(updateStateRef);
+          if (current.downloadedVersion !== version) return "refused" as const;
+          const activeAction = yield* Ref.get(activeUpdateActionRef);
+          if (Option.isSome(activeAction)) {
+            return activeAction.value === "check"
+              ? ("wait-for-check" as const)
+              : ("refused" as const);
+          }
+          const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
+          yield* Ref.set(updateStateRef, nextState);
+          yield* PubSub.publish(stateChanges, nextState);
+          return "admitted" as const;
+        }),
+      ),
+    );
+    if (admission === "refused") return "refused" as const;
+    yield* emitState;
+    yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
+      version,
+    });
+    return "forgotten" as const;
+  });
+
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
   ) {
@@ -1228,40 +1263,18 @@ export const make = Effect.gen(function* () {
     const retainsExpectedDownload =
       retainedVersion !== null &&
       (expectedVersion === undefined || retainedVersion === expectedVersion);
-    // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
-    if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
-      const admission = yield* Effect.scoped(
-        admitAfterCheck(
-          Effect.gen(function* () {
-            const current = yield* Ref.get(updateStateRef);
-            if (current.downloadedVersion !== retainedVersion) {
-              return "refused" as const;
-            }
-            const activeAction = yield* Ref.get(activeUpdateActionRef);
-            if (Option.isSome(activeAction)) {
-              return activeAction.value === "check"
-                ? ("wait-for-check" as const)
-                : ("refused" as const);
-            }
-            const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
-            yield* Ref.set(updateStateRef, nextState);
-            yield* PubSub.publish(stateChanges, nextState);
-            return "admitted" as const;
-          }),
-        ),
-      );
-      if (admission === "refused") {
-        return {
-          accepted: false,
-          completed: false,
-          failed: false,
-          state: yield* Ref.get(updateStateRef),
-        };
-      }
-      yield* emitState;
-      yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
-        version: retainedVersion,
-      });
+    const retainedFile = retainsExpectedDownload
+      ? yield* forgetMissingDownload(retainedVersion)
+      : ("present" as const);
+    if (retainedFile === "refused") {
+      return {
+        accepted: false,
+        completed: false,
+        failed: false,
+        state: yield* Ref.get(updateStateRef),
+      };
+    }
+    if (retainedVersion !== null && retainedFile === "forgotten") {
       const download = yield* downloadAvailableUpdate("explicit", retainedVersion);
       if (!download.completed) {
         return {
@@ -1791,6 +1804,7 @@ export const make = Effect.gen(function* () {
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),
+    forgetMissingDownload,
     installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
       return installWithExpectedVersion(expectedVersion);
     }),

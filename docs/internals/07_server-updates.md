@@ -71,6 +71,33 @@ reconnected ready state to distinguish commit from rollback. Desktop updates use
 (prepare token while connected, commit after receiving it) because installing stops the bundled
 backend.
 
+## Waiting for running threads
+
+The server decides when an update may restart it, so a waiting update survives a closed client and
+means the same on every one. A client asks with `waitForWork`. A request without it means "restart
+now", which is also what a client from before this sends: it shows its own warning and could not
+follow a restart that comes later. The waiting state lives in memory: a server that stops for another
+reason has no work left to protect, and the client offers the update again.
+
+`KeepAwake.restartBlockers` is what a restart would cut off, which is not what keeps a machine awake.
+It counts a thread waiting on a person, since recovery never continues one, and a queued message,
+since recovery pauses the queue. Both can last, so the wait must always say what it is for and offer a
+way out; there is no deadline that would cut them off anyway.
+
+Checking for work and restarting cannot be one step. The launcher waits, then copies the database
+while the old server still runs, and people often reply as soon as a thread finishes. So the server
+closes the `RestartGate` before its last check and keeps it closed until it stops. Everything that
+starts a turn passes that gate before it stores anything: orchestration commands from any source,
+thread launches and scheduled runs. What waits there is not lost, because the client still has the
+message and the scheduled run is still due after the restart. A webhook's sender rarely sends twice,
+so its request is stored and runs after the restart. Do not start the turn and leave it to recovery,
+which would hold a follow-up message in a paused queue. A new way to start a turn that
+does not end in the orchestrator's `dispatch` needs the gate too.
+
+Once the launcher accepts the update there is no deadline either: it stops the server however long the
+copy takes, so only its exit reopens the gate. The desktop app has no such window, because this server
+commits a waiting desktop update itself. A client that committed one would leave a gap after the check.
+
 ## Recovering interrupted threads
 
 - On startup, retire effects tied to the lost process before admitting new work.

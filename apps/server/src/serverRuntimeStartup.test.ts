@@ -423,6 +423,7 @@ const layerStartupDependencies = (options: {
           managed: false,
           protocol: undefined,
           requestUpdate: () => Effect.succeed("unused"),
+          disconnected: Effect.never,
           prepareTrial: () => Effect.undefined,
         }),
     ),
@@ -585,6 +586,7 @@ it.effect("parks automatic pull until activation without delaying command readin
         managed: true,
         protocol: SERVICE_LAUNCHER_PROTOCOL,
         requestUpdate: () => Effect.succeed("unused"),
+        disconnected: Effect.never,
         prepareTrial: () =>
           Deferred.succeed(prepared, undefined).pipe(
             Effect.andThen(Deferred.await(commitTrial)),
