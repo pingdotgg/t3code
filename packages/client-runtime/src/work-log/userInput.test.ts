@@ -91,5 +91,11 @@ describe("answers holding a saved key", () => {
       "Add focused tests, STAGING_KEY",
     ]);
     expect(history.preview).toBe("Use STAGING_KEY here · Add focused tests, STAGING_KEY");
+    const secret = { secret: "STAGING_KEY" };
+    expect(history.entries.map((entry) => entry.parts)).toEqual([
+      ["Use ", secret, " here"],
+      ["Add focused tests, ", secret],
+    ]);
+    expect(history.previewParts).toEqual(["Use ", secret, " here · Add focused tests, ", secret]);
   });
 });

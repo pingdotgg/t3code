@@ -8,7 +8,7 @@ import {
   WorkLogIconSlot,
   WorkLogPressable,
 } from "./work-log-layout";
-import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
+import { QuestionAnswerHistory, QuestionAnswerText } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import {
   CommandOutputNotice,
@@ -1475,7 +1475,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   {commandNotice.suffix}
                 </Text>
               </View>
-            ) : answerPreview ? (
+            ) : history && answerPreview ? (
               <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
                 <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
                   {displayText}
@@ -1487,7 +1487,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                     expanded ? "text-foreground-muted" : "text-foreground",
                   )}
                 >
-                  {answerPreview}
+                  <QuestionAnswerText parts={history.previewParts} />
                 </Text>
               </View>
             ) : (

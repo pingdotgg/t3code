@@ -2,6 +2,7 @@ import {
   type OrchestrationV2TurnItem,
   type UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
+import { splitPastedSecrets, withPastedSecretNames } from "@t3tools/shared/pastedSecretReferences";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import { mSource, msg, type M } from "gt-i18n";
 
@@ -18,18 +19,32 @@ export function getQuestionAnswerHistory(
   questions: ReturnType<typeof userInputRequestQuestions>,
   resolve: M = mSource,
 ) {
-  const entries = questionAnswerEntries(answer, questions).map(({ noneSelected, ...entry }) => ({
+  const answered = questionAnswerEntries(answer, questions).map(
+    ({ noneSelected, source, text, ...entry }) => {
+      const label = noneSelected ? noneSelectedLabel(resolve) : undefined;
+      return { ...entry, text: label ?? text, source: label ?? source };
+    },
+  );
+  const entries = answered.map(({ source, ...entry }) => ({
     ...entry,
-    text: noneSelected ? noneSelectedLabel(resolve) : entry.text,
+    parts: splitPastedSecrets(source),
   }));
-  const preview =
-    entries
-      .map((entry) => entry.text)
+  const joined =
+    answered
+      .map((entry) => entry.source)
       .filter(Boolean)
       .join(" · ") ||
     entries.flatMap((entry) => entry.attachments.map((file) => file.name)).join(", ");
-  return { entries, preview: preview.replace(/\s+/g, " ").trim() };
+  const preview = joined.replace(/\s+/g, " ").trim();
+  return {
+    entries,
+    preview: withPastedSecretNames(preview),
+    previewParts: splitPastedSecrets(preview),
+  };
 }
+
+/** An answer's text split around its saved keys; clients draw each key as a lock chip. */
+export type QuestionAnswerParts = ReturnType<typeof getQuestionAnswerHistory>["previewParts"];
 
 export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {
   return Object.values(answer.questionTextById ?? {})

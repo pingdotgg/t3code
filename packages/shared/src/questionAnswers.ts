@@ -20,10 +20,8 @@ export function getQuestionAnswerText(
   if (typeof value === "string") {
     // Options with an explicit value were submitted as that value, not their label.
     const option = question?.options.find((candidate) => candidate.value === value);
-    // Answers holding context chips or saved keys are stored in provider form.
-    return option
-      ? option.label
-      : withPastedSecretNames(composerContextProviderTextForDisplay(value));
+    // Answers holding context chips are stored in provider form.
+    return option ? option.label : composerContextProviderTextForDisplay(value);
   }
   if (Array.isArray(value)) {
     return value
@@ -101,10 +99,13 @@ export function questionAnswerEntries(
   return Array.from(ids, (id) => {
     const question = questions?.find((candidate) => candidate.id === id);
     const value = stripAttachmentPathLines(answer.answers[id], answer.attachmentsByQuestionId[id]);
+    const source = getQuestionAnswerText(value, question);
     return {
       id,
       question: answer.questionTextById?.[id] || question?.question,
-      text: getQuestionAnswerText(value, question),
+      text: withPastedSecretNames(source),
+      /** `text` with its saved-key references intact. */
+      source,
       // Shown as translated copy, not as the answer's own text.
       noneSelected: Boolean(
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0,

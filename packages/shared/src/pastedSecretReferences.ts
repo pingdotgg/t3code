@@ -19,3 +19,16 @@ export function pastedSecretReferenceFiles(text: string) {
 export function withPastedSecretNames(text: string): string {
   return text.includes("never print it)") ? text.replace(PASTED_SECRET_REFERENCE_FILE, "$1") : text;
 }
+
+/** Text split around its saved keys, for surfaces that draw each key as a chip. */
+export function splitPastedSecrets(text: string): Array<string | { readonly secret: string }> {
+  const parts: Array<string | { readonly secret: string }> = [];
+  let cursor = 0;
+  for (const { name, start, end } of pastedSecretReferenceFiles(text)) {
+    if (start > cursor) parts.push(text.slice(cursor, start));
+    parts.push({ secret: name });
+    cursor = end;
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts;
+}
