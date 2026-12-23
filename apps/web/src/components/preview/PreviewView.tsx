@@ -1098,7 +1098,9 @@ export function PreviewView({
               {isElectron && isServerTab ? (
                 <EnvironmentMachineIcon aria-hidden kind={environmentMachine} />
               ) : null}
-              {profileLocation === null ? null : <span className="sr-only">{profileLocation}</span>}
+              {profileLocation === null ? null : (
+                <span className="sr-only">, {profileLocation}</span>
+              )}
             </SharedTooltipTrigger>
           ) : null
         }
