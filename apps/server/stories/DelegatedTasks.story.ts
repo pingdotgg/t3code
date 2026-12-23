@@ -201,6 +201,45 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect("[#19351] a queued follow-up promoted to Steer settles with the turn it joined", () => {
+    const parent = Thread.ref("promoted-follow-up-parent");
+    const child = Thread.ref("promoted-follow-up-child");
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.send(child, "run the tests")),
+      Story.turnStarts(child, "run the tests"),
+      Story.when(Thread.queue(child, "check the docs too")),
+      Story.when(Thread.promoteQueued(child)),
+      Story.call(Provider.steerTurn, { threadId: child, text: "check the docs too" }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(parent, (p) => {
+        assert.deepEqual(
+          p.subagents.map((task) => task.result),
+          ["DIFF_REVIEWED", null, null],
+        );
+      }),
+
+      Story.emit(Provider.assistantMessage(child, "TESTS_AND_DOCS_CHECKED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /TESTS_AND_DOCS_CHECKED/),
+      Story.projection(parent, (p) => {
+        assert.deepEqual(
+          p.subagents.map((task) => task.status),
+          ["completed", "completed", "completed"],
+        );
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect("waits for a child's self-queued run before settling and waking the parent", () => {
     const parent = Thread.ref("self-queued-parent");
     const child = Thread.ref("self-queued-child");
