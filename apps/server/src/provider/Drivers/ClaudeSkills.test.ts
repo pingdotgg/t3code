@@ -427,6 +427,31 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
+  it.effect("discovers unregistered plugins inside the personal skills directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      const live = path.join(tempDir, "live");
+      const plugin = path.join(configDir, "skills", "demo-wrapper");
+      yield* writeSkill(live, "review", "---\ndescription: Review changes.\n---\n");
+      yield* fs.makeDirectory(path.join(plugin, ".claude-plugin"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(plugin, ".claude-plugin", "plugin.json"),
+        '{"name":"demo-tools"}',
+      );
+      yield* fs.makeDirectory(path.join(plugin, "skills"));
+      yield* fs.symlink(path.join(live, "review"), path.join(plugin, "skills", "review"));
+
+      const skills = yield* discoverClaudeSkills({ homePath: configDir });
+      assert.deepEqual(
+        skills.map(({ name, enabled, scope }) => ({ name, enabled, scope })),
+        [{ name: "demo-tools:review", enabled: true, scope: "user" }],
+      );
+    }),
+  );
+
   it.effect("discovers inline plugins from --plugin-dir launch args", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
