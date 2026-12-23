@@ -9,7 +9,6 @@ import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } 
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
-import { listedArchivedThreads } from "@t3tools/client-runtime/state/threads";
 import {
   foldSearchQuery,
   projectSearchPathTerm,
@@ -150,7 +149,7 @@ export function ArchivedThreadsPanel() {
       }),
     );
     const threads = archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
-      listedArchivedThreads(snapshot.threads).flatMap((thread) => {
+      snapshot.threads.flatMap((thread) => {
         const project = projectsByEnvironmentAndId.get(`${environmentId}:${thread.projectId}`);
         if (!project) return [];
         return [

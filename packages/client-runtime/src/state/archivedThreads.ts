@@ -1,12 +1,10 @@
 import {
   EnvironmentId,
   type OrchestrationV2ArchivedShellSnapshot,
-  type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
-import * as DateTime from "effect/DateTime";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -44,25 +42,6 @@ function parseArchivedThreadsEnvironmentKey(key: string): ReadonlyArray<Environm
     key.split(ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR),
     Arr.map((environmentId) => EnvironmentId.make(environmentId)),
   );
-}
-
-/**
- * The archive list's rows. A subagent archived with its parent comes back with it, so only the
- * parent is listed. One archived before its parent keeps its row, as restoring the parent leaves it.
- */
-export function listedArchivedThreads(
-  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-): ReadonlyArray<OrchestrationV2ThreadShell> {
-  const byId = new Map(threads.map((thread) => [thread.id, thread]));
-  return threads.filter(({ archivedAt, lineage }) => {
-    if (lineage.relationshipToParent !== "subagent" || lineage.parentThreadId === null) return true;
-    const parentArchivedAt = byId.get(lineage.parentThreadId)?.archivedAt ?? null;
-    return (
-      archivedAt === null ||
-      parentArchivedAt === null ||
-      DateTime.toEpochMillis(archivedAt) < DateTime.toEpochMillis(parentArchivedAt)
-    );
-  });
 }
 
 export function createArchivedThreadSnapshotsAtomFamily<E>(options: {

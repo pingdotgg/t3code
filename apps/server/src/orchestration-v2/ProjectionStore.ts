@@ -807,13 +807,16 @@ export interface ProjectionTimelinePage {
 
 export interface ShellSnapshotOptions {
   readonly location?: "active" | "archive";
+  /** Leaves out subagents archived with a thread that is still archived; they return with it. */
+  readonly omitArchivedWithThread?: boolean;
   readonly projectId?: ProjectId;
   readonly unsettledOnly?: boolean;
   /** Includes queued and silent runs. Check activityRunStatus on the resulting shells. */
   readonly activityCandidatesOnly?: boolean;
   /**
    * Only the threads sharing this thread's `lineage.rootThreadId`: the root, its forks, and their
-   * subagent trees. The thread may be deleted: forks keep a deleted source's root.
+   * subagent trees. The thread may be deleted: forks keep a deleted source's root. With an active
+   * `location`, an archived thread's family still has the subagents archived with it.
    */
   readonly familyOf?: ThreadId;
   readonly worktreePath?: string;
@@ -12895,6 +12898,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId?: ThreadId,
       {
         location,
+        omitArchivedWithThread = false,
         projectId,
         unsettledOnly = false,
         activityCandidatesOnly = false,
@@ -13091,10 +13095,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : sql``
             }${
               location === "active"
-                ? sql` AND t.archived_at IS NULL`
+                ? familyOf === undefined
+                  ? sql` AND t.archived_at IS NULL`
+                  : sql` AND (t.archived_at IS NULL OR ${indexedField("$.archivedWith")} = ${familyOf})`
                 : location === "archive"
                   ? sql` AND t.archived_at IS NOT NULL`
                   : sql``
+            }${
+              omitArchivedWithThread
+                ? sql` AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_threads archiver
+                    WHERE archiver.thread_id = ${indexedField("$.archivedWith")}
+                      AND archiver.archived_at IS NOT NULL
+                  )`
+                : sql``
             }${
               unsettledOnly
                 ? sql` AND ${indexedField("$.settledAt")} IS NULL AND ${indexedField("$.settledOverride")} IS NOT 'settled'`

@@ -2408,16 +2408,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const nested = yield* projectionStore
       .listLiveNestedThreads(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    const visited = new Set([threadId, ...sideChatIds]);
-    const queue = [threadId, ...sideChatIds];
-    for (let index = 0; index < queue.length; index += 1) {
-      for (const child of nested) {
-        if (child.parentThreadId !== queue[index] || visited.has(child.threadId)) continue;
-        visited.add(child.threadId);
-        queue.push(child.threadId);
-      }
+    const childIds = new Map<ThreadId, Array<ThreadId>>();
+    for (const child of nested) {
+      const siblings = childIds.get(child.parentThreadId);
+      if (siblings === undefined) childIds.set(child.parentThreadId, [child.threadId]);
+      else siblings.push(child.threadId);
     }
-    return queue.slice(1);
+    // A Set visits ids added while iterating, once each and in insertion order.
+    const visited = new Set([threadId, ...sideChatIds]);
+    for (const id of visited) {
+      for (const childId of childIds.get(id) ?? []) visited.add(childId);
+    }
+    visited.delete(threadId);
+    return [...visited];
   });
 
   const getProjectionWithPendingEvents =
@@ -5447,6 +5450,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     origin: "direct" | "cascade" | "auto-settle" = "direct",
+    archivedWith?: ThreadId,
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -6194,13 +6198,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            archivedWith,
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
         case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+          return { ...thread, archivedAt: null, archivedWith: undefined, updatedAt: now };
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
@@ -19184,22 +19189,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
-        const busy = new Set<ThreadId>();
-        // Unarchive restores the threads this parent's archive took, not ones archived before it.
+        const limit = narrowToCeiling(yield* DispatchModeLimit, runtimeModeCeiling);
+        const skipped = new Set<ThreadId>();
+        // Unarchive restores the threads this parent's archive took, not ones archived on their own.
         for (const threadId of cascadeIds) {
           const thread = yield* findThread(threadId);
-          // A busy thread still waits on the subagents below it.
-          if (thread?.lineage.parentThreadId != null && busy.has(thread.lineage.parentThreadId)) {
-            busy.add(threadId);
+          if (thread === null) continue;
+          const { archivedAt, lineage } = thread;
+          const isSubagent = lineage.relationshipToParent === "subagent";
+          // A busy thread still waits on the subagents below it, and a caller may not change a
+          // subagent above its own modes.
+          if (
+            (lineage.parentThreadId !== null && skipped.has(lineage.parentThreadId)) ||
+            (isSubagent &&
+              limit !== undefined &&
+              exceededDispatchModeLimit(limit, thread) !== undefined)
+          ) {
+            skipped.add(threadId);
             continue;
           }
-          const archivedAt = thread?.archivedAt ?? null;
           const follows =
             command.type === "thread.archive"
               ? archivedAt === null
-              : archivedAt !== null &&
-                parentArchivedAt !== null &&
-                DateTime.toEpochMillis(archivedAt) >= DateTime.toEpochMillis(parentArchivedAt);
+              : isSubagent
+                ? archivedAt !== null && thread.archivedWith === command.threadId
+                : archivedAt !== null &&
+                  parentArchivedAt !== null &&
+                  DateTime.toEpochMillis(archivedAt) >= DateTime.toEpochMillis(parentArchivedAt);
           if (!follows) continue;
           const outcome = yield* dispatchThreadMutation(
             {
@@ -19212,8 +19228,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             effects,
             // A thread with running delegated tasks stays active without blocking its parent's archive.
             "cascade",
+            isSubagent ? command.threadId : undefined,
           );
-          if (outcome === "busy") busy.add(threadId);
+          if (outcome === "busy") skipped.add(threadId);
         }
         break;
       }

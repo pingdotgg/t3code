@@ -92,6 +92,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
@@ -3198,6 +3199,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const childId = ThreadId.make("runtime-archive-nested-child");
       const grandchildId = ThreadId.make("runtime-archive-nested-grandchild");
       const earlierId = ThreadId.make("runtime-archive-nested-earlier");
+      const laterId = ThreadId.make("runtime-archive-nested-later");
+      const aboveLimitId = ThreadId.make("runtime-archive-nested-above-limit");
+      const belowSkippedId = ThreadId.make("runtime-archive-nested-below-skipped");
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("runtime-archive-nested-create"),
@@ -3208,7 +3212,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         title: "Parent",
         modelSelection,
         runtimeMode: "full-access",
-        interactionMode: "default",
+        interactionMode: "plan",
         branch: null,
         worktreePath: null,
       });
@@ -3216,7 +3220,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const subagentOf = (
         id: ThreadId,
         parentThreadId: ThreadId,
-        archivedAt: DateTime.Utc | null = null,
+        overrides: Partial<typeof parent> = {},
       ) => ({
         id: EventId.make(`${id}-created`),
         type: "thread.created" as const,
@@ -3226,7 +3230,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ...parent,
           id,
           creationSource: "provider" as const,
-          archivedAt,
+          ...overrides,
           lineage: {
             parentThreadId,
             rootThreadId: parentId,
@@ -3238,29 +3242,64 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         events: [
           subagentOf(childId, parentId),
           subagentOf(grandchildId, childId),
-          subagentOf(earlierId, parentId, DateTime.subtract(now, { seconds: 1 })),
+          subagentOf(earlierId, parentId, { archivedAt: DateTime.subtract(now, { seconds: 1 }) }),
+          subagentOf(laterId, parentId),
+          subagentOf(aboveLimitId, parentId, { interactionMode: "default" }),
+          subagentOf(belowSkippedId, aboveLimitId),
         ],
       });
 
-      yield* orchestrator.dispatch({
-        type: "thread.archive",
-        commandId: CommandId.make("runtime-archive-nested-archive"),
-        threadId: parentId,
-      });
+      const isArchived = (id: ThreadId) =>
+        orchestrator
+          .getThreadProjection(id)
+          .pipe(Effect.map(({ thread }) => thread.archivedAt !== null));
+      const setArchived = (id: ThreadId, action: "archive" | "unarchive", key: string) =>
+        orchestrator.dispatch({
+          type: `thread.${action}`,
+          commandId: CommandId.make(`runtime-archive-nested-${key}`),
+          threadId: id,
+        });
 
-      assert.isNotNull((yield* orchestrator.getThreadProjection(parentId)).thread.archivedAt);
-      assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.archivedAt);
-      assert.isNotNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.archivedAt);
+      yield* setArchived(parentId, "archive", "archive").pipe(
+        Effect.provideService(DispatchModeLimit, {
+          runtimeMode: "full-access",
+          interactionMode: "plan",
+        }),
+      );
+      for (const id of [parentId, childId, grandchildId, laterId]) {
+        assert.isTrue(yield* isArchived(id), id);
+      }
+      // The caller may not change a subagent above its modes, so that whole branch stays.
+      assert.isFalse(yield* isArchived(aboveLimitId));
+      assert.isFalse(yield* isArchived(belowSkippedId));
 
-      yield* orchestrator.dispatch({
-        type: "thread.unarchive",
-        commandId: CommandId.make("runtime-archive-nested-unarchive"),
-        threadId: parentId,
-      });
-      assert.isNull((yield* orchestrator.getThreadProjection(childId)).thread.archivedAt);
-      assert.isNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.archivedAt);
-      // The user archived this one before its parent.
-      assert.isNotNull((yield* orchestrator.getThreadProjection(earlierId)).thread.archivedAt);
+      const snapshot = (options: ProjectionStore.ShellSnapshotOptions) =>
+        orchestrator.getShellSnapshot(options).pipe(
+          Effect.map(({ threads, archivedThreads }) =>
+            [...threads, ...archivedThreads]
+              .filter((thread) => thread.lineage.rootThreadId === parentId)
+              .map((thread) => thread.id)
+              .sort(),
+          ),
+        );
+      assert.deepEqual(yield* snapshot({ location: "archive", omitArchivedWithThread: true }), [
+        earlierId,
+        parentId,
+      ]);
+      // Deleting an archived thread reads its family to find the subagents that go with it.
+      assert.includeMembers(yield* snapshot({ location: "active", familyOf: parentId }), [
+        childId,
+        grandchildId,
+      ]);
+
+      yield* setArchived(laterId, "unarchive", "later-unarchive");
+      yield* setArchived(laterId, "archive", "later-archive");
+      yield* setArchived(parentId, "unarchive", "unarchive");
+      assert.isFalse(yield* isArchived(childId));
+      assert.isFalse(yield* isArchived(grandchildId));
+      // The user archived these on their own, before and after their parent.
+      assert.isTrue(yield* isArchived(earlierId));
+      assert.isTrue(yield* isArchived(laterId));
     }),
   );
 
