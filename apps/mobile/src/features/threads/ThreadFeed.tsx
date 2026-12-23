@@ -4462,32 +4462,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     storedSize,
     availableWidth = contentWidth,
   ) => {
-    const viewedImage = resolveViewedImageAsset(path, {
-      threadId: props.threadId,
-      workspaceRoot: props.workspaceRoot,
-    });
-    const media = viewedImage
-      ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(path), {
-          environmentId: props.environmentId,
-          threadId: props.threadId,
-          workspaceRoot: props.workspaceRoot,
-          imageEmbed: true,
-        })
-      : null;
-    const actionsSource = media?.source.actionsSource;
+    const viewedImage = viewedImageSource(path, props);
     return viewedImage ? (
       <MarkdownImageAvailableWidthContext value={availableWidth}>
         <ThreadMarkdownImage
           environmentId={props.environmentId}
           resource={viewedImage.resource}
-          alt={viewedImage.alt}
+          alt={viewedImage.name}
           storedSize={storedSize}
           srcFragment={viewedImage.srcFragment}
-          actionsSource={
-            actionsSource && "resource" in actionsSource
-              ? { ...actionsSource, resource: viewedImage.resource }
-              : undefined
-          }
+          actionsSource={viewedImage.actionsSource}
           onPressPreview={onPressPreview}
         />
       </MarkdownImageAvailableWidthContext>
@@ -5755,6 +5739,36 @@ function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
   );
 }
 
+/** The thumbnail and its gallery page share this source, so a tap finds its own page. */
+function viewedImageSource(
+  path: string,
+  context: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly workspaceRoot?: string | null | undefined;
+  },
+) {
+  const { environmentId, threadId, workspaceRoot } = context;
+  const asset = resolveViewedImageAsset(path, { threadId, workspaceRoot });
+  if (!asset) return null;
+  const { resource, alt: name, srcFragment } = asset;
+  const actionsSource = resolveMarkdownMediaPreview(viewedImageMarkdownSource(path), {
+    environmentId,
+    threadId,
+    workspaceRoot,
+    imageEmbed: true,
+  })?.source.actionsSource;
+  return {
+    kind: "image" as const,
+    name,
+    environmentId,
+    resource,
+    srcFragment,
+    actionsSource:
+      actionsSource && "resource" in actionsSource ? { ...actionsSource, resource } : undefined,
+  };
+}
+
 function MessageImageGalleryScope(props: {
   entry: ThreadFeedRow;
   environmentId: EnvironmentId;
@@ -5769,6 +5783,10 @@ function MessageImageGalleryScope(props: {
           ...messageImageGallery(entry.message, { environmentId, threadId, workspaceRoot }),
           ...composerImageGallery(entry.pendingMessage?.attachments ?? [], environmentId),
         ]
-      : [];
+      : entry.type === "viewed-images"
+        ? entry.images.flatMap(({ path, pending }) =>
+            pending ? [] : (viewedImageSource(path, props) ?? []),
+          )
+        : [];
   return <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>;
 }
