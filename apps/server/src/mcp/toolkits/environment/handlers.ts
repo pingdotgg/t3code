@@ -311,6 +311,10 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         platform: descriptor.platform,
         preferences: preferences(current),
         machine: yield* machine(descriptor.alwaysOn),
+        clones: {
+          directory: current.addProjectBaseDirectory || "~",
+          byHostAndOwner: current.ghqCloneLayout,
+        },
       };
     }),
   ),

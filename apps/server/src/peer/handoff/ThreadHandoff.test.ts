@@ -24,7 +24,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -277,6 +277,15 @@ const layerOrchestration = (
   );
 };
 
+/** The snapshot storage cleanup compares a delegated checkout with. */
+const copiedEdits = (checkout: string) =>
+  git(checkout, ["branch", "--show-current"]).pipe(
+    Effect.flatMap((branch) =>
+      git(checkout, ["config", HandoffGit.copiedEditsConfigKey(branch.trim())]),
+    ),
+    Effect.map((copied) => copied.split(" ")[0]!),
+  );
+
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
 const serveBox = (
   boxRepo: string,
@@ -420,6 +429,8 @@ const makeLaptop = (
   afterSettleReadsTurns?: Effect.Effect<void>,
   // Completed once a mid-turn move watches the turn's tool calls.
   watching?: Deferred.Deferred<void>,
+  // Completed once the box registered a project for the laptop.
+  projectBrought?: Deferred.Deferred<void>,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -440,7 +451,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostReplies === undefined
+      lostReplies === undefined && projectBrought === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -451,7 +462,13 @@ const makeLaptop = (
                 call: (scope, tool, environmentId, input) =>
                   peer.call(scope, tool, environmentId, input).pipe(
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import" || tool.name === "t3_thread_launch"
+                      projectBrought !== undefined && tool.name === "t3_project_create"
+                        ? Deferred.succeed(projectBrought, undefined)
+                        : Effect.void,
+                    ),
+                    Effect.tap(() =>
+                      lostReplies !== undefined &&
+                      (tool.name === "t3_thread_import" || tool.name === "t3_thread_launch")
                         ? Ref.getAndUpdate(lostReplies, (count) => Math.max(0, count - 1)).pipe(
                             Effect.flatMap((count) =>
                               count > 0
@@ -3190,13 +3207,12 @@ it.effect("Auto sends a review to the idle box in a copy of its parent's checkou
       expect(yield* review("Review origin/main...refs/heads/t3/other.")).toBeNull();
       expect(yield* review(`Review commit ${other}.`)).toBeNull();
       expect(yield* review(`Check it against ${laptopRepo}/notes/plan.md.`)).toBeNull();
-      const draft = path.join(laptopRepo, "draft.ts");
-      yield* git(laptopRepo, ["config", "status.showUntrackedFiles", "no"]);
-      yield* fileSystem.writeFileString(draft, "export {};\n");
-      expect(yield* review("Review the change.")).toBeNull();
-      yield* fileSystem.remove(draft);
+      yield* git(laptopRepo, ["remote", "add", "upstream", path.join(root, "seed")]);
+      expect(yield* review("Review refs/remotes/upstream/main...HEAD.")).toBeNull();
       expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
 
+      yield* fileSystem.writeFileString(path.join(laptopRepo, "app.ts"), "// edited\n");
+      yield* fileSystem.writeFileString(path.join(laptopRepo, "draft.ts"), "export {};\n");
       const task = `Review origin/main...t3/feature (${parentTip}) in ${laptopRepo}, see ${laptopRepo}/app.ts:1.`;
       const { taskId } = (yield* review(task))!;
       const { subagents } = yield* a.orchestrator.getThreadProjection(threadId);
@@ -3209,9 +3225,109 @@ it.effect("Auto sends a review to the idle box in a copy of its parent's checkou
       expect(asked).toContain("HEAD is its branch t3/feature");
       expect(asked).not.toContain(laptopRepo);
       expect((yield* git(checkout, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
+      expect(yield* git(checkout, ["status", "--porcelain"])).toBe(" M app.ts\n?? draft.ts\n");
+      expect(placed.remoteChild).not.toHaveProperty("returnBranch");
+      expect(
+        (yield* git(checkout, ["diff", "--stat", `HEAD`, yield* copiedEdits(checkout)])).trim(),
+      ).toContain("2 files changed");
       expect(yield* git(checkout, ["log", "-1", "--format=%s", "origin/main"])).toBe(
         "others: pushed\n",
       );
+
+      // The review of a checkout the parent made beside its own.
+      const beside = path.join(root, "beside");
+      yield* git(laptopRepo, ["worktree", "add", "--quiet", beside, "t3/other"]);
+      expect(yield* review(`Compare ${beside} with ${laptopRepo}.`)).toBeNull();
+      const second = (yield* review(`Review the change in ${beside}.`))!;
+      const { threadId: secondThere } = (yield* a.orchestrator.getThreadProjection(
+        threadId,
+      )).subagents.find(({ id }) => id === second.taskId)!.remoteChild!;
+      const { thread } = yield* b.orchestrator.getThreadProjection(secondThere);
+      expect(yield* git(thread.worktreePath!, ["log", "-1", "--format=%s"])).toBe(
+        "other: unpushed\n",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.effect("Auto brings the project to an idle box that lacks it, for the next review", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, origin } = yield* makeRepos;
+      // A fork, which its clone on the box knows without the original as `upstream`.
+      const forkUrl = "git@github.com:me/handoff-app.git";
+      yield* git(laptopRepo, ["remote", "rename", "origin", "upstream"]);
+      yield* git(laptopRepo, ["remote", "add", "origin", forkUrl]);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          vi.stubEnv("GIT_CONFIG_COUNT", "1");
+          vi.stubEnv("GIT_CONFIG_KEY_0", `url.${origin}.insteadOf`);
+          vi.stubEnv("GIT_CONFIG_VALUE_0", forkUrl);
+        }),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(root, path.join(root, "box-state"), turns, [], {
+        ...box,
+        capabilities: { ...box.capabilities, delegatedWork: true },
+      });
+      yield* b.toolSettings.updateSettings({
+        addProjectBaseDirectory: path.join(root, "projects"),
+        ghqCloneLayout: true,
+      });
+      const brought = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Effect.never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        brought,
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      );
+      yield* a.settings.updateSettings({
+        autoPlacement: { enabled: true, weights: {}, changedAt: 1 },
+      });
+      const review = a.delegation.delegateToLeastBusy(
+        {
+          environmentId: laptop.environmentId,
+          requestNamespace: "test",
+          thread: {
+            threadId,
+            providerSessionId: "session:laptop",
+            providerInstanceId: modelSelection.instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        },
+        { task: "Review the change.", role: "review" },
+        {
+          runs: { modelSelection },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          copyOf: { cwd: laptopRepo, branch: "main" },
+        },
+      );
+
+      expect(yield* review).toBeNull();
+      yield* Deferred.await(brought);
+      const { taskId } = (yield* review)!;
+      const { subagents } = yield* a.orchestrator.getThreadProjection(threadId);
+      const { threadId: there } = subagents.find(({ id }) => id === taskId)!.remoteChild!;
+      const checkout = (yield* b.orchestrator.getThreadProjection(there)).thread.worktreePath!;
+      expect(
+        yield* git(checkout, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+      ).toBe(`${path.join(root, "projects/github.com/me/handoff-app/.git")}\n`);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

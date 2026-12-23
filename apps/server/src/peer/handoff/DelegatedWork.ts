@@ -41,6 +41,12 @@ export const delegatedBranch = (workId: string) =>
 
 export const workIdOf = (branch: string) => branch.slice(HandoffGit.DELEGATED_BRANCH_PREFIX.length);
 
+/** A checkout here that a task sent elsewhere works in a copy of. */
+export interface CopiedCheckout {
+  readonly cwd: string;
+  readonly branch: string | null;
+}
+
 /** A finished subagent's work as the environment it ran in offers it. */
 export interface OfferedWork {
   readonly attachmentId: string;
@@ -66,16 +72,20 @@ const failed = (message: string) =>
 /**
  * The git work of a subagent that runs in a linked environment: its parent's commit on the way
  * there, its own commits on the way back. Uncommitted edits stay out of the first, as in a
- * local subagent's worktree, and are kept as a last commit in the second.
+ * local subagent's worktree, unless it gets a copy of the checkout, and are kept as a last commit
+ * in the second.
  */
 export class DelegatedWork extends Context.Service<
   DelegatedWork,
   {
-    /** Uploads the commit `cwd` is on, for `t3_delegated_work` there to check out. */
+    /**
+     * Uploads the commit `cwd` is on, for `t3_delegated_work` there to check out, and what is not
+     * committed yet when asked to.
+     */
     readonly send: (
       scope: McpInvocationContext.McpThreadInvocationScope,
       environmentId: EnvironmentId,
-      input: { readonly cwd: string; readonly workId: string },
+      input: { readonly cwd: string; readonly workId: string; readonly uncommitted: boolean },
     ) => Effect.Effect<typeof OrchestrationV2ThreadHandoffBundle.Type, OrchestratorMcpFailure>;
     /**
      * Downloads what a thread there offers and puts it on the work's branch in `cwd`'s
@@ -93,11 +103,15 @@ export class DelegatedWork extends Context.Service<
       OrchestratorMcpFailure
     >;
     /**
-     * Whether a checkout of `cwd`'s commit elsewhere, next to the branches of its remotes, holds
-     * all that `task` can mean here: nothing uncommitted, and no commit, branch or ignored file it
-     * names stays behind.
+     * Whether a copy of `cwd` elsewhere, next to the branches of its remotes, holds all that `task`
+     * can mean here: no commit, branch or ignored file it names stays behind.
      */
     readonly copySuffices: (cwd: string, task: string) => Effect.Effect<boolean>;
+    /** The one other checkout of the same repository that `task` names, else `checkout`. */
+    readonly checkoutNamedIn: (
+      checkout: CopiedCheckout,
+      task: string,
+    ) => Effect.Effect<CopiedCheckout>;
     /**
      * Checks out here the commit a linked environment sent for its subagent, or returns the
      * checkout an earlier request for the same work made.
@@ -158,10 +172,10 @@ const make = Effect.gen(function* () {
   const send: DelegatedWork["Service"]["send"] = Effect.fn("DelegatedWork.send")(function* (
     scope,
     environmentId,
-    { cwd, workId },
+    { cwd, workId, uncommitted },
   ) {
     const packed = yield* git
-      .pack({ cwd, handoffId: workId, outDir: yield* tempDirectory, committedOnly: true })
+      .pack({ cwd, handoffId: workId, outDir: yield* tempDirectory, committedOnly: !uncommitted })
       .pipe(Effect.mapError((error) => refused(error.message)));
     const prepared = yield* forwarding.call(
       scope,
@@ -215,8 +229,6 @@ const make = Effect.gen(function* () {
           allowNonZeroExit: stdin !== undefined,
           ...(stdin === undefined ? {} : { stdin }),
         });
-      const status = ["status", "--porcelain", "--untracked-files=normal"];
-      if ((yield* run([...status, "--ignore-submodules=none"])).stdout !== "") return false;
       // A project in a folder of its repository would be elsewhere in the copy.
       if ((yield* run(["rev-parse", "--show-prefix"])).stdout.trim() !== "") return false;
       const named = task
@@ -229,8 +241,16 @@ const make = Effect.gen(function* () {
         if (Number(ignored.exitCode) !== 1) return false;
       }
       const words = new Set(
-        task.split(/[^\w./-]+|\.{2,}/).map((word) => word.replace(/^refs\/heads\/|\.$/g, "")),
+        task
+          .split(/[^\w./-]+|\.{2,}/)
+          .map((word) => word.replace(/^refs\/(?:heads|remotes)\/|\.$/g, "")),
       );
+      // The other clone is of `origin`, and may know no other remote.
+      const remotes = (yield* run(["remote"])).stdout.split("\n").filter(Boolean);
+      const elsewhere = remotes.filter((name) => name !== "origin").map((name) => `${name}/`);
+      if ([...words].some((word) => elsewhere.some((prefix) => word.startsWith(prefix)))) {
+        return false;
+      }
       const branches = (yield* driver.listLocalBranchNames(cwd)).filter((name) => words.has(name));
       const revisions = [
         ...branches.map((name) => `refs/heads/${name}`),
@@ -254,6 +274,37 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.as(false)),
     ),
   );
+
+  const checkoutNamedIn: DelegatedWork["Service"]["checkoutNamedIn"] = Effect.fn(
+    "DelegatedWork.checkoutNamedIn",
+  )(function* (checkout, task) {
+    const listed = yield* driver
+      .execute({
+        operation: "DelegatedWork.checkoutNamedIn",
+        cwd: checkout.cwd,
+        args: ["worktree", "list", "--porcelain"],
+      })
+      .pipe(
+        Effect.map(({ stdout }) => stdout),
+        Effect.orElseSucceed(() => ""),
+      );
+    // One checkout can lie in another, whose path a path to it starts with.
+    const checkouts = listed
+      .split("\n\n")
+      .flatMap((entry) => {
+        const cwd = /^worktree (.+)$/m.exec(entry)?.[1];
+        const branch = /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1] ?? null;
+        return cwd === undefined ? [] : [{ cwd, branch }];
+      })
+      .toSorted((left, right) => right.cwd.length - left.cwd.length);
+    let rest = task;
+    const named = checkouts.filter(({ cwd }) => {
+      const before = rest;
+      rest = withCheckoutPath(rest, cwd, "");
+      return rest !== before && cwd !== checkout.cwd;
+    });
+    return named.length === 1 ? named[0]! : checkout;
+  });
 
   const receive: DelegatedWork["Service"]["receive"] = Effect.fn("DelegatedWork.receive")(
     function* (environmentId, { cwd, workId, work }) {
@@ -388,6 +439,15 @@ const make = Effect.gen(function* () {
         bundle: { ...bundle, branch: delegatedBranch(workId) },
       });
       yield* prepared.commit ?? Effect.void;
+      // Storage cleanup keeps uncommitted work, which these edits are not: the parent has them.
+      yield* Effect.gen(function* () {
+        const operation = "DelegatedWork.prepare";
+        const cwd = prepared.worktreePath;
+        const index = (yield* driver.execute({ operation, cwd, args: ["write-tree"] })).stdout;
+        const key = HandoffGit.copiedEditsConfigKey(delegatedBranch(workId));
+        const value = `${bundle.snapshot} ${index.trim()}`;
+        yield* driver.execute({ operation, cwd, args: ["config", key, value] });
+      }).pipe(Effect.ignoreCause({ log: true }));
       // The bundle brings the parent's commits only. A diff against a stale `origin/main` would
       // show the work of others as the parent's.
       yield* driver.resolvePrimaryRemoteName(repoRoot).pipe(
@@ -420,7 +480,15 @@ const make = Effect.gen(function* () {
     (effect, { workId }) => checkouts.withLock(workId, effect),
   );
 
-  return DelegatedWork.of({ send, copySuffices, receive, prepare, discard, offer });
+  return DelegatedWork.of({
+    send,
+    copySuffices,
+    checkoutNamedIn,
+    receive,
+    prepare,
+    discard,
+    offer,
+  });
 });
 
 export const layer = Layer.effect(DelegatedWork, make).pipe(

@@ -107,6 +107,9 @@ export const MOVED_BRANCH_PREFIX = "t3code/moved/";
 /** Branches of subagents that work in a linked environment, the same name on both sides. */
 export const DELEGATED_BRANCH_PREFIX = "t3code/delegated/";
 
+/** Names the snapshot and the index tree a delegated checkout began as. Git drops it with the branch. */
+export const copiedEditsConfigKey = (branch: string) => `branch.${branch}.t3-copied-edits`;
+
 /** `cwd` has no commit to hand off. */
 export class HandoffNotARepositoryError extends Schema.TaggedError<HandoffNotARepositoryError>()(
   "HandoffNotARepositoryError",
