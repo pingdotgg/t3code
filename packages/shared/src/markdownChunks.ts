@@ -26,6 +26,8 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+// Only as many `$` close this, but the scan below takes the first `$$`.
+const LONG_MATH_OPEN = /^ {0,3}\${3}/;
 const BRACKET_MATH_OPEN = /^ {0,3}\\\[[ \t]*\r?$/;
 // A bare quoted `$$` that closes display math leaves no paragraph for the next line to continue.
 const QUOTED_MATH_FENCE = /^ {0,3}\$\$[ \t]*\r?$/;
@@ -1149,9 +1151,11 @@ function splitMarkdownBlocks(
   let quotedFence: { marker: string; depth: number } | undefined;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
-  // Quote depth of the bare `$$` that opened display math; a shallower line ends that quote.
+  // Quote depth of the bare `$$` that opened display math, or -1 after a `$$` line this scan cannot pair.
   let quotedMathDepth = 0;
   let openedDollarMath = false;
+  // Set once the renderer may disagree about which `$$` is open; no later math then ends a block.
+  let mathOutOfSync = false;
   let definitionChars = 0;
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
@@ -1398,12 +1402,12 @@ function splitMarkdownBlocks(
       // After a blank line the lines are separate blocks (code, lists), not one paragraph.
       if (blank) displayMathStart = -1;
       if (closes(continued)) {
-        // Text after the closing `$$` turns the whole block into a paragraph, even past blank lines.
         if (
           openedDollarMath &&
           (INLINE_MATH_CLOSE.test(continued) || !DISPLAY_MATH_CLOSE.test(continued))
         ) {
           openedStandaloneBlock = false;
+          mathOutOfSync = true;
         }
         if (displayMathStart >= 0 && isBodyLine !== null && INLINE_MATH_CLOSE.test(continued)) {
           for (let i = displayMathStart; i <= lineIndex; i++) {
@@ -1736,13 +1740,27 @@ function splitMarkdownBlocks(
                 ? closesAtBlankLine
                 : blockCloser(line, math);
           // Mobile's renderer reads `$$` lines as paragraph text, and a one-line `$$x$$` is inline math.
-          const opensDisplayMath: boolean = Boolean(closer) && math && mathHtmlBlocks;
+          const opensDisplayMath: boolean =
+            Boolean(closer) &&
+            math &&
+            mathHtmlBlocks &&
+            (DISPLAY_MATH_OPEN.test(line) || BRACKET_MATH_OPEN.test(line));
           openedDollarMath = opensDisplayMath && DISPLAY_MATH_OPEN.test(line);
+          if (
+            LONG_MATH_OPEN.test(line) ||
+            // Indented math can belong to a list item and end with it, which this scan does not see.
+            (opensDisplayMath && line.startsWith(" ")) ||
+            (closer === null &&
+              DISPLAY_MATH_OPEN.test(line) &&
+              !DISPLAY_MATH_CLOSE.test(line) &&
+              !INLINE_MATH_LINE.test(line))
+          ) {
+            mathOutOfSync = true;
+          }
           // An undefined closer means this line holds no fence or spanning opener.
           openedStandaloneBlock =
             Boolean(listCloser) ||
-            openedDollarMath ||
-            (opensDisplayMath && BRACKET_MATH_OPEN.test(line)) ||
+            (opensDisplayMath && !mathOutOfSync) ||
             (closer !== undefined &&
               ((FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
                 TEXT_SPANNING_BLOCKS.some(([open]) => open.test(line))));
@@ -1892,9 +1910,9 @@ function splitMarkdownBlocks(
             if (depth < quotedMathDepth) quotedMathDepth = 0;
             if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
               closesQuotedMath = quotedMathDepth > 0;
-              quotedMathDepth = closesQuotedMath ? 0 : depth;
-            } else if (quotedMathDepth > 0 && DISPLAY_MATH_CLOSE.test(quotedContent)) {
-              quotedMathDepth = 0;
+              if (quotedMathDepth >= 0) quotedMathDepth = closesQuotedMath ? 0 : depth;
+            } else if (quotedContent.includes("$$")) {
+              quotedMathDepth = -1;
             }
           }
           const quotedProse =
@@ -1911,7 +1929,7 @@ function splitMarkdownBlocks(
               (quotedProse &&
                 depth === afterQuotedTextDepth &&
                 SETEXT_UNDERLINE.test(quotedContent)));
-          if (mathHtmlBlocks && closesQuotedMath) closedQuoteLeaf = true;
+          if (mathHtmlBlocks && closesQuotedMath && !mathOutOfSync) closedQuoteLeaf = true;
           const lazyQuoteLine =
             quoted === undefined &&
             afterQuote &&

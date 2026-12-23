@@ -149,6 +149,11 @@ describe("splitMarkdown", () => {
       splitMarkdown(text, 1, { mathHtmlBlocks }).definitions;
     expect(definitions(true)).toBe("[dollar]: /a\n[bracket]: /b\n[quoted]: /c");
     expect(definitions(false)).toBe("");
+    // The renderer still has math open at these definitions.
+    for (const unpaired of ["$$$\nx\n$$", "$$\nx\n\\$$\n$$\n$$", "$$\nx\n$$ tail\n$$\n$$"]) {
+      const { definitions } = splitMarkdown(`${unpaired}\n[a]: /a`, 1, { mathHtmlBlocks: true });
+      expect(definitions).toBe("");
+    }
   });
 
   it("keeps HTML blocks and display math open across blank lines", () => {
