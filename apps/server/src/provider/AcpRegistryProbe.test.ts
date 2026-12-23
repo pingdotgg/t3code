@@ -24,6 +24,7 @@ import {
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
   probeAcpRegistryConfiguration,
+  type AcpRegistryProbeSession,
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -378,6 +379,61 @@ describe("ACP Registry probe", () => {
           expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
         ]);
       }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
+  it.live("reopens its health-probe session when the agent cannot delete it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-reopen-" });
+      const requestLogPath = NodePath.join(directory, "requests.ndjson");
+      let kept: AcpRegistryProbeSession | undefined;
+      const probe = (environment: NodeJS.ProcessEnv = {}) =>
+        probeAcpRegistryConfiguration({
+          instanceId,
+          settings: localMockSettings,
+          cwd: process.cwd(),
+          environment: { ...process.env, T3_ACP_REQUEST_LOG_PATH: requestLogPath, ...environment },
+          probeSession: {
+            get: Effect.sync(() => kept),
+            set: (session) =>
+              Effect.sync(() => {
+                kept = session;
+              }),
+          },
+        }).pipe(Effect.scoped);
+      const sessionRequests = Effect.gen(function* () {
+        const requests = (yield* fs.readFileString(requestLogPath))
+          .split("\n")
+          .filter((line) => line.length > 0)
+          .map((line): { readonly method?: string } => JSON.parse(line));
+        return requests.flatMap(({ method }) => (method?.startsWith("session/") ? [method] : []));
+      });
+
+      const first = yield* probe();
+      expect(first.probe.sessionManagement.canDelete).toBe(false);
+      expect(first.probe.currentModelId).toBe("default");
+      expect(kept).toEqual({
+        sessionId: "mock-session-1",
+        agentVersion: "0.0.0",
+        modelId: "default",
+      });
+
+      const second = yield* probe();
+      expect(second.probe).toEqual(first.probe);
+      expect(yield* sessionRequests).toEqual(["session/new", "session/resume"]);
+
+      // The user continued the session elsewhere on another model: what it reports is no longer
+      // what a new session selects, so the probe asks for a new one.
+      const third = yield* probe({ T3_ACP_REOPENED_MODEL_ID: "composer-2" });
+      expect(third.probe.currentModelId).toBe("default");
+      expect(third.probe).toEqual(first.probe);
+      expect(yield* sessionRequests).toEqual([
+        "session/new",
+        "session/resume",
+        "session/resume",
+        "session/new",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
   it.live.each([

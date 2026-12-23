@@ -17,6 +17,7 @@ import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -397,12 +399,29 @@ export interface AcpRegistryModelDiscovery {
   readonly onDiscovered: (configuration: AcpRegistryLiveConfiguration) => Effect.Effect<void>;
 }
 
+/**
+ * The probe's session on an agent that keeps sessions and cannot delete them, with the
+ * agent version and the model that session started on.
+ */
+export interface AcpRegistryProbeSession {
+  readonly sessionId: string;
+  readonly agentVersion: string | null;
+  readonly modelId: string | null;
+}
+
+export interface AcpRegistryProbeSessionStore {
+  readonly get: Effect.Effect<AcpRegistryProbeSession | undefined>;
+  readonly set: (session: AcpRegistryProbeSession | undefined) => Effect.Effect<void>;
+}
+
 export interface AcpRegistryConfigurationProbeInput {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly modelDiscovery?: AcpRegistryModelDiscovery;
+  /** Lets later probes reopen one session instead of leaving a new one in the agent's history. */
+  readonly probeSession?: AcpRegistryProbeSessionStore;
 }
 
 type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
@@ -525,20 +544,21 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
-    const openSession = Effect.gen(function* () {
-      const spawn = yield* isolateDeepSeekProbeHistory(
-        input.settings.commandPath,
-        resolved.spawn,
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "probe_failed",
-              message: "Could not prepare temporary history for the DeepSeek Harness probe.",
-              cause,
-            }),
-        ),
-      );
+    const spawn = yield* isolateDeepSeekProbeHistory(
+      input.settings.commandPath,
+      resolved.spawn,
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new AcpRegistryOperationError({
+            reason: "probe_failed",
+            message: "Could not prepare temporary history for the DeepSeek Harness probe.",
+            cause,
+          }),
+      ),
+    );
+
+    const startSession = Effect.fnUntraced(function* (reopenSessionId?: string) {
       const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
       const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
       const runtimeCoordinator = yield* Effect.serviceOption(
@@ -556,6 +576,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           },
           clientInfo: { name: "t3-code-provider-test", version: "0.0.0" },
           authenticateOnAuthRequired: false,
+          ...(reopenSessionId === undefined ? {} : { resumeSessionId: reopenSessionId }),
           onInitialized: (initializeResult) =>
             Ref.set(
               authMethodsRef,
@@ -642,11 +663,13 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const started = startResult.success;
       // Agents that persist sessions (OpenCode) would otherwise keep one empty session per probe.
       // The runtime only sends session/delete when the agent advertises it.
-      yield* Effect.addFinalizer(() =>
-        runtime
-          .deleteSession(started.sessionId)
-          .pipe(Effect.timeoutOption(PROBE_SESSION_DELETE_TIMEOUT), Effect.ignore),
-      );
+      if (reopenSessionId === undefined) {
+        yield* Effect.addFinalizer(() =>
+          runtime
+            .deleteSession(started.sessionId)
+            .pipe(Effect.timeoutOption(PROBE_SESSION_DELETE_TIMEOUT), Effect.ignore),
+        );
+      }
       const hasInitialModels = acpRegistryAdvertisesModelCatalog(
         started.sessionSetupResult.configOptions,
         started.sessionSetupResult.models,
@@ -680,20 +703,69 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         liveConfiguration,
         runtime,
       };
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: probeTimeoutMs,
-        orElse: () =>
-          Effect.fail(
-            new AcpRegistryOperationError({
-              reason: "probe_failed",
-              message: `The ACP agent did not create a test session within ${probeTimeoutMs / 1_000} seconds. Agent startup may be slow; this check retries on the next provider refresh.`,
-            }),
-          ),
-      }),
-    );
+    });
+    const openSession = (reopenSessionId?: string) =>
+      startSession(reopenSessionId).pipe(
+        Effect.timeoutOrElse({
+          duration: probeTimeoutMs,
+          orElse: () =>
+            Effect.fail(
+              new AcpRegistryOperationError({
+                reason: "probe_failed",
+                message: `The ACP agent did not create a test session within ${probeTimeoutMs / 1_000} seconds. Agent startup may be slow; this check retries on the next provider refresh.`,
+              }),
+            ),
+        }),
+      );
+    type OpenedSession = Effect.Success<ReturnType<typeof openSession>>;
+
+    // A session the agent cannot delete stays in the user's history, so it is worth keeping
+    // only when the agent can reopen it. Temporary history has nothing to keep.
+    const probeSessionStore = spawn === resolved.spawn ? input.probeSession : undefined;
+    const keptSession = ({
+      started,
+      liveConfiguration,
+    }: OpenedSession): AcpRegistryProbeSession | undefined => {
+      const capabilities = started.initializeResult.agentCapabilities;
+      return capabilities?.sessionCapabilities?.delete == null &&
+        (capabilities?.loadSession === true || capabilities?.sessionCapabilities?.resume != null)
+        ? {
+            sessionId: started.sessionId,
+            agentVersion: started.initializeResult.agentInfo?.version ?? null,
+            modelId: liveConfiguration.currentModelId,
+          }
+        : undefined;
+    };
+    const reopenSession = Effect.fnUntraced(function* (previous: AcpRegistryProbeSession) {
+      const scope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
+        Scope.close(scope, Exit.void),
+      );
+      const reopened = yield* openSession(previous.sessionId).pipe(
+        Scope.provide(scope),
+        Effect.option,
+      );
+      // The session's model is its own: once it differs from the one the session started on
+      // (the user continued it elsewhere), it no longer says what a new session would select.
+      if (Option.isSome(reopened)) {
+        const current = keptSession(reopened.value);
+        if (
+          current !== undefined &&
+          current.agentVersion === previous.agentVersion &&
+          current.modelId === previous.modelId
+        ) {
+          return reopened.value;
+        }
+      }
+      yield* Scope.close(scope, Exit.void);
+      return undefined;
+    });
     return yield* Effect.gen(function* () {
-      const session = yield* openSession;
+      const previous = probeSessionStore === undefined ? undefined : yield* probeSessionStore.get;
+      const reopened = previous === undefined ? undefined : yield* reopenSession(previous);
+      const session = reopened ?? (yield* openSession());
+      if (probeSessionStore !== undefined && reopened === undefined) {
+        yield* probeSessionStore.set(keptSession(session));
+      }
       const result: AcpRegistryConfigurationProbeResult = {
         probe: acpRegistryProbeResult(
           input.instanceId,

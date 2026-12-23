@@ -21,5 +21,6 @@ export {
   probeAcpRegistryConfiguration,
   type AcpRegistryAvailableCommands,
   type AcpRegistryLiveConfiguration,
+  type AcpRegistryProbeSession,
 } from "./server/probe.ts";
 export { makeAcpRegistryTextGeneration } from "./server/textGeneration.ts";

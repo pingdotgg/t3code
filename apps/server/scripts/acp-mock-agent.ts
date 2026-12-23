@@ -31,6 +31,8 @@ const failLoadSession = process.env.T3_ACP_FAIL_LOAD_SESSION === "1";
 const emitLoadReplay = process.env.T3_ACP_EMIT_LOAD_REPLAY === "1";
 const loadReplyDelayMs = Number(process.env.T3_ACP_LOAD_REPLY_DELAY_MS ?? "0");
 const rejectPromptUntilLoaded = process.env.T3_ACP_REJECT_PROMPT_UNTIL_LOADED === "1";
+// The model a reopened session reports, as when the user changed it in the agent's own client.
+const reopenedModelId = process.env.T3_ACP_REOPENED_MODEL_ID;
 // JSON for the `data` of an "Internal error" response to `session/new`, as
 // Antigravity sends when its runtime cannot reach its local harness.
 const newSessionErrorData =
@@ -369,6 +371,7 @@ const program = Effect.gen(function* () {
         }
         yield* publishAntigravityCommands(request.sessionId);
       }
+      if (reopenedModelId !== undefined) currentModelId = reopenedModelId;
       return {
         modes: modeState(),
         models: modelState(),
@@ -419,6 +422,7 @@ const program = Effect.gen(function* () {
         yield* Effect.sleep(`${loadReplyDelayMs} millis`);
       }
       sessionsLoading.delete(requestedSessionId);
+      if (reopenedModelId !== undefined) currentModelId = reopenedModelId;
       return { configOptions: configOptions() };
     }),
   );
