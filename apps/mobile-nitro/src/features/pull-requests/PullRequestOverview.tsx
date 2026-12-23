@@ -8,7 +8,7 @@ import type {
   PullRequestListEntry,
   PullRequestMergeMethod,
   PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -426,7 +426,7 @@ function ReviewersRow(props: {
               >
                 {review.author?.login ?? m(msg("Unknown reviewer"))}
               </Text>
-              {review.outdated ? (
+              {review.reviewState === "APPROVED" && review.outdated ? (
                 <Text fontSize={14} color={theme.secondary}>
                   {m(msg("Outdated"))}
                 </Text>
@@ -436,7 +436,9 @@ function ReviewersRow(props: {
           {props.pr.reviewers
             .filter(
               (reviewer) =>
-                !summary.reviews.some((review) => review.author?.login === reviewer.login),
+                !summary.reviews.some(
+                  (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
+                ),
             )
             .map((reviewer) => (
               <View

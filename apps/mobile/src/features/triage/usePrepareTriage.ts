@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import Constants from "expo-constants";
 
 import { authClientMetadata } from "../../lib/authClientMetadata";

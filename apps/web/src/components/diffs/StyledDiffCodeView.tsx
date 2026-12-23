@@ -19,6 +19,36 @@ export const DIFF_VIEW_UNSAFE_CSS = diffThemeCss + "\n" + styledDiffCodeViewCss;
 
 const codeViewCss = DIFF_VIEW_UNSAFE_CSS + "\n" + diffLineLabelsCss;
 
+const SCREEN_READER_MAX_LINE_CHARS = 100_000;
+
+/**
+ * With an assistive app running, Chromium describes every row of a wrapped line before it paints:
+ * a one-line file of 3 MB froze the window for 50 s. Such a line leaves a note on its number instead.
+ */
+export function useLongLineNotes(lineKinds: Readonly<Record<string, string>> = {}) {
+  const gt = useGT();
+  const note = gt`This line is too long for screen readers. Disable line wrapping to read it.`;
+  return (container: HTMLElement) => {
+    const pre = container.shadowRoot?.querySelector("pre");
+    const wraps = pre?.dataset.overflow === "wrap";
+    for (const line of pre?.querySelectorAll<HTMLElement>("[data-line]") ?? []) {
+      const tooLong = wraps && (line.textContent?.length ?? 0) > SCREEN_READER_MAX_LINE_CHARS;
+      // Rows are reused, so a line that is short again, or no longer wrapped, is given back.
+      if (!tooLong && line.ariaHidden === null) continue;
+      const hidden = tooLong ? "true" : null;
+      if (line.ariaHidden !== hidden) line.ariaHidden = hidden;
+      const kind = lineKinds[line.dataset.lineType ?? ""];
+      const label = tooLong ? (kind ? `${kind}. ${note}` : note) : null;
+      const number = line.parentElement?.previousElementSibling?.querySelector(
+        `[data-line-index="${line.dataset.lineIndex}"]`,
+      );
+      if (!number || number.ariaLabel === label) continue;
+      number.role = tooLong ? "note" : null;
+      number.ariaLabel = label;
+    }
+  };
+}
+
 export type StyledDiffCodeViewOptions<LAnnotation> = Omit<
   NonNullable<CodeViewProps<LAnnotation, undefined>["options"]>,
   "unsafeCSS" | "itemMetrics" | "layout"
@@ -41,18 +71,19 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   ...props
 }: StyledDiffCodeViewProps<LAnnotation>) {
   const gt = useGT();
+  const removed = gt({ context: "diff line, read by screen readers" })`Removed`;
+  const added = gt({ context: "diff line, read by screen readers" })`Added`;
+  const noteLongLines = useLongLineNotes({ "change-deletion": removed, "change-addition": added });
+  // Typed once for files and once for diffs, and a wrapper is called with either.
+  const onPostRender = options?.onPostRender as ((...args: unknown[]) => unknown) | undefined;
   return (
     <DiffWorkerPoolProvider>
       <CodeView<LAnnotation>
         {...props}
         style={{
           ...props.style,
-          ["--diff-removed-label" as string]: JSON.stringify(
-            gt({ context: "diff line, read by screen readers" })`Removed`,
-          ),
-          ["--diff-added-label" as string]: JSON.stringify(
-            gt({ context: "diff line, read by screen readers" })`Added`,
-          ),
+          ["--diff-removed-label" as string]: JSON.stringify(removed),
+          ["--diff-added-label" as string]: JSON.stringify(added),
         }}
         {...(viewerRef ? { ref: viewerRef } : {})}
         className={
@@ -62,6 +93,10 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
         }
         options={{
           ...options,
+          onPostRender: (container, ...rest) => {
+            noteLongLines(container);
+            return onPostRender?.(container, ...rest);
+          },
           unsafeCSS: unsafeCSSExtra ? codeViewCss + "\n" + unsafeCSSExtra : codeViewCss,
           itemMetrics: {
             diffHeaderHeight: 32,

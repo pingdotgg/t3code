@@ -1,12 +1,9 @@
-import { AuthProvidersManageScope } from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type EnvironmentId,
-  type ServerProvider,
-} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
@@ -120,7 +117,6 @@ export function AddCodexAccountDialog({
                 control={
                   <Input
                     aria-label={gt`Account name`}
-                    dir="auto"
                     value={name}
                     disabled={pending}
                     onChange={(event) => setName(event.target.value)}

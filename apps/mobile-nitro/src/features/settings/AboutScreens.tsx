@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -173,11 +173,11 @@ export function ClientStorageScreen() {
         {isAndroid
           ? m(
               msg(
-                "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
+                "This device caches each environment's thread list, opened threads, their images and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
               ),
             )
           : m(
-              msg`This device caches each environment's thread list, opened threads and server config under ${{ path: "Library/Caches/t3code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
+              msg`This device caches each environment's thread list, opened threads, their images and server config under ${{ path: "Library/Caches/t3code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
             )}
       </Note>
       <GroupedSection title={m(msg("Cached environments"))}>

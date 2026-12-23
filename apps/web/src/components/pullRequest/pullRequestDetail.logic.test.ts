@@ -1,15 +1,15 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import {
-  ProjectId,
-  type PullRequestCheck,
-  type PullRequestComment,
-  type PullRequestDetail,
-  type PullRequestDetailView,
-  type PullRequestReviewThread,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestCheck,
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestDetailView,
+  PullRequestReviewThread,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 import {
   formatComposerContextReference,
@@ -159,12 +159,19 @@ describe("review verdicts", () => {
     });
 
     expect(
-      latestPullRequestReviewOutcomes([
-        review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
-        review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
-        review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
-        review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
-      ]).map((entry) => [entry.actor?.login, entry.outcome]),
+      latestPullRequestReviewOutcomes({
+        commits: [],
+        comments: [
+          {
+            ...review("reset", "sasha", "APPROVED", "2026-07-04T00:00:00Z"),
+            approvalConfirmed: false,
+          },
+          review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
+          review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
+          review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
+          review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
+        ],
+      }).map((entry) => [entry.actor?.login, entry.outcome]),
     ).toEqual([
       ["bilal", "approved"],
       ["octocat", "changes-requested"],
@@ -1222,7 +1229,7 @@ describe("pullRequestLinkSubject", () => {
       id: "c5",
       kind: "issue-comment",
       author: null,
-      body: "Looks good :tada: but keep `:tada:` in code.",
+      body: "Looks good :tada: :warning: but keep `:tada:` in code.",
       createdAt: "2026-12-01T00:00:00Z",
       url,
       path: null,
@@ -1235,7 +1242,7 @@ describe("pullRequestLinkSubject", () => {
     });
     expect(subject).toMatchObject({
       kind: "comment",
-      excerpt: "Looks good 🎉 but keep :tada: in code.",
+      excerpt: "Looks good 🎉 ⚠\u{fe0f} but keep :tada: in code.",
     });
     expect(
       pullRequestLinkSubject(url, {

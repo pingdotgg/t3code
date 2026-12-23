@@ -6,6 +6,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -307,8 +308,7 @@ export function VideoPreviewScreen() {
   );
 }
 
-/** Native video player for workspace files, attachments, and inline markdown/forge videos. */
-export function VideoFilePreview(props: {
+interface VideoFilePreviewProps {
   readonly url: string | null;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
@@ -317,7 +317,21 @@ export function VideoFilePreview(props: {
   readonly cornerRadius?: number;
   /** A message's only video: the frame takes the video's own shape, up to this width. */
   readonly loneMaxWidth?: number;
-}) {
+}
+
+/** Native video player for workspace files, attachments, and inline markdown/forge videos. */
+export function VideoFilePreview(props: VideoFilePreviewProps) {
+  return props.inline ? <VideoFile {...props} /> : <OpenVideoFile {...props} />;
+}
+
+function OpenVideoFile(props: VideoFilePreviewProps) {
+  const file = useUnloadedAssetUrl(props.url);
+  return <VideoFile key={file.url} {...props} url={file.url} onLoaded={file.setLoaded} />;
+}
+
+function VideoFile(
+  props: VideoFilePreviewProps & { readonly onLoaded?: (loaded: boolean) => void },
+) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
@@ -462,7 +476,11 @@ export function VideoFilePreview(props: {
           autoplay={props.autoplay ?? false}
           showsControls
           layout={{ flex: 1 }}
-          onError={(message) => setError(message || openElsewhereHint(m))}
+          onReady={() => props.onLoaded?.(true)}
+          onError={(message) => {
+            props.onLoaded?.(false);
+            setError(message || openElsewhereHint(m));
+          }}
         />
       )}
       {props.media ? (

@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ModelSelection,
-  type ServerConfig,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 
 import {
   buildModelOptions,
@@ -399,6 +395,15 @@ describe("synchronized mobile model visibility", () => {
         .filter((option) => option.providerKey === other)
         .map((option) => option.selection.model),
     ).toEqual(["hidden", "first", "second", "custom"]);
+  });
+
+  it("keeps a hidden model out of implicit new-thread defaults", () => {
+    const remembered = { instanceId: provider, model: "hidden" };
+    const visible = { instanceId: provider, model: "first" };
+
+    expect(resolveDefaultableModelSelection(config, visible, null)).toEqual(visible);
+    expect(resolveDefaultableModelSelection(config, remembered, null)).toBeNull();
+    expect(resolveSelectableModelSelection(config, remembered, null)).toBeNull();
   });
 
   it("keeps a saved default alias on its catalog row and hides that row by its slug", () => {
