@@ -162,7 +162,7 @@ class ClearPending extends Command.Service<ClearPending>()("t3/ClearPendingNotif
   static readonly layer = this.toLayer(
     Effect.map(
       SystemNotifications,
-      (notifications) => () => notifications.clearPending.pipe(Effect.as(Component.noop)),
+      (notifications) => () => notifications.clearOnFocus.pipe(Effect.as(Component.noop)),
     ),
   );
 }
@@ -195,15 +195,31 @@ export class PlaySound extends Command.Service<PlaySound>()("t3/PlayNotification
 
 export class CloseThreadNotification extends Command.Service<CloseThreadNotification>()(
   "t3/CloseThreadNotification",
-  { args: { thread: ScopedThreadRef }, success: Component.Noop },
+  {
+    args: {
+      thread: ScopedThreadRef,
+      /** Another client read the thread; `active` when it is the thread open here. */
+      read: Schema.optional(Schema.Struct({ active: Schema.Boolean })),
+    },
+    success: Component.Noop,
+  },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
       SystemNotifications,
       (notifications) =>
-        ({ thread }) =>
+        ({ thread, read }) =>
           notifications
-            .closeThread(threadNotificationTag(thread.environmentId, thread.threadId))
+            .closeThread(
+              threadNotificationTag(thread.environmentId, thread.threadId),
+              read === undefined
+                ? { _tag: "opened" }
+                : {
+                    _tag: "read",
+                    shownHere:
+                      (read.active && document.hasFocus()) || isPopoutFocused(threadKey(thread)),
+                  },
+            )
             .pipe(Effect.as(Component.noop)),
     ),
   );
@@ -380,7 +396,12 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
             const ref = threadRefOf(thread);
             const prev = $.model.seen[threadKey(ref)];
             return prev !== undefined && readSince(thread, prev)
-              ? [CloseThreadNotification.make({ thread: ref })]
+              ? [
+                  CloseThreadNotification.make({
+                    thread: ref,
+                    read: { active: sameThreadRef(ref, $.props.activeThread) },
+                  }),
+                ]
               : [];
           })
         : [];
