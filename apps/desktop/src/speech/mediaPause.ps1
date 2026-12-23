@@ -13,8 +13,10 @@ $paused = @()
 foreach ($session in @((Await ($managerType::RequestAsync()) $managerType).GetSessions())) {
   try {
     if ([string]$session.GetPlaybackInfo().PlaybackStatus -ne 'Playing') { continue }
-    $paused += $session
-    $null = Await ($session.TryPauseAsync()) ([bool])
+    $refused = $false
+    # No answer in time may still mean paused, so only a refusal keeps the session off the list.
+    try { $refused = -not (Await ($session.TryPauseAsync()) ([bool])) } catch {}
+    if (-not $refused) { $paused += $session }
   } catch {}
 }
 $settledBy = [DateTime]::UtcNow.AddSeconds(2)
