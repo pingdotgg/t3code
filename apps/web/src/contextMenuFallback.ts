@@ -1,6 +1,7 @@
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import { type M, mSource, msg } from "gt-react";
 
+import { watchBack } from "./components/ui/open-popups";
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
 import { focusedThreadPopout } from "./threadPopoutStore";
 
@@ -317,12 +318,14 @@ export function showContextMenuFallback<T extends string>(
     };
 
     const dismiss = (restoreFocus = true) => cleanup(null, restoreFocus);
+    const stopWatchingBack = watchBack(dismiss);
 
     const cleanup = (result: T | null, restoreFocus = true) => {
       if (isDisposed) {
         return;
       }
       isDisposed = true;
+      stopWatchingBack();
       stopSafePolygonFromLevel(0);
       if (activeContextMenuDismiss === dismiss) {
         activeContextMenuDismiss = null;

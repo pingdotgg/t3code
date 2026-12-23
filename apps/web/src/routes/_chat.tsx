@@ -1,39 +1,13 @@
-import { Outlet, createFileRoute, redirect, useBlocker } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
-import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../components/chat/composerFocusRedirect";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { SidebarInset, useSidebar } from "../components/ui/sidebar";
-import { browserClientOs } from "../connection/clientMetadata";
+import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
-
-/** Android Back closes the top layer, then opens the thread list, before it leaves the thread. */
-function AndroidThreadBack() {
-  const { isMobile, openMobile, setOpenMobile } = useSidebar();
-  useBlocker({
-    disabled: !isMobile || openMobile,
-    enableBeforeUnload: false,
-    shouldBlockFn: ({ action }) => {
-      if (action !== "BACK") return false;
-      const layer = [...document.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)].at(-1);
-      if (!layer) {
-        setOpenMobile(true);
-        return true;
-      }
-      // Escape lets each layer apply its own dismissal, such as leaving drawing mode first.
-      const target = layer.contains(document.activeElement) ? document.activeElement : layer;
-      target?.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-      );
-      return true;
-    },
-  });
-  return null;
-}
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
@@ -50,9 +24,6 @@ function ChatRouteLayout() {
       ) : (
         <Outlet />
       )}
-      {shownTarget && !modalOpen && browserClientOs(navigator) === "Android" ? (
-        <AndroidThreadBack />
-      ) : null}
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
     </>
