@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
   connectionDiagnosisText,
+  connectionRouteId,
   type ConnectionDiagnosis,
   type EnvironmentConnectionPhase,
   type EnvironmentPresentation,
@@ -335,7 +336,9 @@ export function ConnectionEnvironmentRow(props: {
   const relay = hasRelayRoute(entry);
   const savedRoute = savedBearerRoute(entry);
   const savedUrl = (savedRoute && routeHttpBaseUrl(savedRoute)) ?? displayUrl;
-  const [urlInput, setUrlInput] = useState(savedUrl);
+  const savedRouteId = savedRoute && connectionRouteId(savedRoute.target);
+  const [draft, setDraft] = useState<{ routeId: string | undefined; url: string } | null>(null);
+  const url = draft !== null && draft.routeId === savedRouteId ? draft.url : savedUrl;
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
   const statusLabel =
@@ -352,9 +355,10 @@ export function ConnectionEnvironmentRow(props: {
   const save = async () => {
     const result = await runAtomCommand(appAtomRegistry, updateBearerConnection, {
       environmentId,
-      httpBaseUrl: urlInput.trim(),
+      httpBaseUrl: url.trim(),
     });
     if (result._tag === "Success") {
+      setDraft(null);
       props.onToggle();
       return;
     }
@@ -486,10 +490,12 @@ export function ConnectionEnvironmentRow(props: {
             </Text>
           ) : (
             <FormField
+              // The native field reads defaultValue only when it mounts.
+              key={`${savedRouteId} ${savedUrl}`}
               label="URL"
               placeholder="192.168.1.100:8080"
-              defaultValue={savedUrl}
-              onChange={setUrlInput}
+              defaultValue={url}
+              onChange={(next) => setDraft({ routeId: savedRouteId, url: next })}
             />
           )}
           <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>

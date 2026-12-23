@@ -4,6 +4,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
+  connectionRouteId,
   hostFreezeNotice,
   routeHttpBaseUrl,
   savedBearerRoute,
@@ -52,6 +53,12 @@ function connectionStatusLabel(
   );
 }
 
+/** An unsaved address and the route it was typed for. */
+export interface UrlDraft {
+  readonly routeId: string | undefined;
+  readonly url: string;
+}
+
 export function ConnectionEnvironmentRow(props: {
   readonly environment: ConnectedEnvironmentSummary;
   readonly expanded: boolean;
@@ -61,8 +68,8 @@ export function ConnectionEnvironmentRow(props: {
   readonly onRemove: (environmentId: EnvironmentId) => void;
   readonly onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   readonly onSetPinned?: (environmentId: EnvironmentId, pinned: boolean) => void;
-  readonly draftUrl?: string | undefined;
-  readonly onDraftUrlChange?: (environmentId: EnvironmentId, url: string | undefined) => void;
+  readonly draftUrl?: UrlDraft | undefined;
+  readonly onDraftUrlChange?: (environmentId: EnvironmentId, draft: UrlDraft | undefined) => void;
   readonly onUpdate: (
     environmentId: EnvironmentId,
     updates: { readonly displayUrl: string },
@@ -70,10 +77,10 @@ export function ConnectionEnvironmentRow(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [localUrl, setLocalUrl] = useState<string>();
-  const setUrl = (nextUrl: string) => {
-    setLocalUrl(nextUrl);
-    props.onDraftUrlChange?.(props.environment.environmentId, nextUrl);
+  const [localDraft, setLocalDraft] = useState<UrlDraft>();
+  const setDraft = (next: UrlDraft | undefined) => {
+    setLocalDraft(next);
+    props.onDraftUrlChange?.(props.environment.environmentId, next);
   };
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
@@ -84,11 +91,12 @@ export function ConnectionEnvironmentRow(props: {
   );
   const savedRoute = presentation === null ? undefined : savedBearerRoute(presentation.entry);
   const canRetry = savedRoute !== undefined;
+  const savedRouteId = savedRoute && connectionRouteId(savedRoute.target);
+  const draft = props.draftUrl ?? localDraft;
   const url =
-    props.draftUrl ??
-    localUrl ??
-    (savedRoute && routeHttpBaseUrl(savedRoute)) ??
-    props.environment.displayUrl;
+    draft !== undefined && draft.routeId === savedRouteId
+      ? draft.url
+      : ((savedRoute && routeHttpBaseUrl(savedRoute)) ?? props.environment.displayUrl);
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const enabled = props.environment.isEnabled && !unsupported;
   const statusLabel = connectionStatusLabel(props.environment, m);
@@ -107,8 +115,7 @@ export function ConnectionEnvironmentRow(props: {
       displayUrl: trimmedUrl,
     });
     if (AsyncResult.isSuccess(result)) {
-      setLocalUrl(trimmedUrl);
-      props.onDraftUrlChange?.(props.environment.environmentId, undefined);
+      setDraft(undefined);
       props.onToggle();
       return;
     }
@@ -276,7 +283,7 @@ export function ConnectionEnvironmentRow(props: {
               keyboardType="url"
               placeholder="192.168.1.100:8080"
               value={url}
-              onChangeText={setUrl}
+              onChangeText={(next) => setDraft({ routeId: savedRouteId, url: next })}
             />
           )}
 

@@ -5,7 +5,7 @@ import { View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { ConnectionEnvironmentRow } from "./ConnectionEnvironmentRow";
+import { ConnectionEnvironmentRow, type UrlDraft } from "./ConnectionEnvironmentRow";
 
 type EnvironmentRowProps = ComponentProps<typeof ConnectionEnvironmentRow>;
 
@@ -28,7 +28,7 @@ export function LocalEnvironmentList({
   readonly environments: ReadonlyArray<EnvironmentRowProps["environment"]>;
   readonly expandedId: EnvironmentId | null;
   readonly onToggle: (environmentId: EnvironmentId) => void;
-  readonly draftUrls?: Readonly<Partial<Record<EnvironmentId, string>>>;
+  readonly draftUrls?: Readonly<Partial<Record<EnvironmentId, UrlDraft>>>;
 }) {
   if (environments.length === 0) {
     return (

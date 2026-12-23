@@ -399,7 +399,7 @@ const updateBearerConnection = Effect.fn(
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
   const route = saved === undefined ? undefined : savedBearerRoute(saved);
-  const entry = saved === undefined || route === undefined ? saved : routeEntry(saved, route);
+  const entry = saved === undefined || route === undefined ? undefined : routeEntry(saved, route);
   const credential =
     entry?.target._tag === "BearerConnectionTarget"
       ? yield* credentials.get(entry.target.connectionId)

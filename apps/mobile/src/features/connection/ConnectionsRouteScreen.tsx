@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import type { UrlDraft } from "./ConnectionEnvironmentRow";
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
@@ -30,11 +31,13 @@ export function ConnectionsRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [expandedId, setExpandedId] = useState<EnvironmentId | null>(null);
-  const [draftUrls, setDraftUrls] = useState<Readonly<Partial<Record<EnvironmentId, string>>>>({});
+  const [draftUrls, setDraftUrls] = useState<Readonly<Partial<Record<EnvironmentId, UrlDraft>>>>(
+    {},
+  );
   const handleToggle = (environmentId: EnvironmentId) => {
     setExpandedId((prev) => (prev === environmentId ? null : environmentId));
   };
-  const handleDraftUrlChange = (environmentId: EnvironmentId, nextUrl: string | undefined) => {
+  const handleDraftUrlChange = (environmentId: EnvironmentId, nextUrl: UrlDraft | undefined) => {
     setDraftUrls((prev) => {
       if (nextUrl === undefined) {
         if (!(environmentId in prev)) return prev;
