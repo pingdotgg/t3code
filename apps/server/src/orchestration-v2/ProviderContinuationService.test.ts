@@ -139,6 +139,63 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
+    "[#63693] a wake runs on the session that raised it after a scheduled run opened a newer one",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread(threadId);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const scheduledSession = ProviderThreadId.make("provider-thread:scheduled");
+        yield* sink.write({
+          events: [providerThreadId, scheduledSession].map((id, index) => ({
+            id: EventId.make(`evt:session-${index}`),
+            type: "provider-thread.updated" as const,
+            threadId,
+            occurredAt: now,
+            payload: {
+              id,
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: null,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "idle" as const,
+              firstRunOrdinal: index + 1,
+              lastRunOrdinal: index + 1,
+              handoffIds: [],
+              forkedFrom: null,
+              pendingBackgroundTasks: [],
+              createdAt: now,
+              updatedAt: now,
+            },
+          })),
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.activeProviderThreadId,
+          scheduledSession,
+        );
+        const wakeCreated = yield* awaitEvent((event) => event.type === "run.created");
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: "Deploy finished.",
+        });
+        yield* Fiber.join(wakeCreated);
+
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          runs.map((run) => run.providerThreadId),
+          [providerThreadId],
+        );
+      }).pipe(Effect.provide(harnessLayer("continuation-wake-session")), Effect.scoped),
+  );
+
+  it.effect(
     "a project-disabled instance refuses a delegated-completion wake exactly once, disposes it, and never retries",
     () =>
       Effect.gen(function* () {

@@ -275,6 +275,7 @@ export const layer = Layer.effectDiscard(
               outcome: "updated",
               summary: "Background activity updated",
             },
+            notifyingProviderThreadId: request.providerThreadId,
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
             createdBy: "agent",

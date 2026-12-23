@@ -1836,9 +1836,10 @@ function askingScheduledSession(
 }
 
 /**
- * Wakes and fresh starts act on the active session; a message continues the conversation. A
- * delegated task's completion goes back to the session its dispatching run ran on, and a resumed
- * run stays on its own.
+ * A wake runs on the session that raised it, or on the active one once the thread left that
+ * provider or context. Fresh starts act on the active session; a message continues the
+ * conversation. A delegated task's completion goes back to the session its dispatching run ran on,
+ * and a resumed run stays on its own.
  */
 function dispatchProviderThread(
   projection: Pick<
@@ -1849,12 +1850,25 @@ function dispatchProviderThread(
     OrchestrationV2ConversationMessage,
     "notification" | "delegatedCompletion" | "askingProviderThreadId"
   > &
-    Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "usageLimitContinuationOfRunId">,
+    Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "usageLimitContinuationOfRunId"> & {
+      readonly notifyingProviderThreadId?: ProviderThreadId | undefined;
+    },
   freshContext: boolean,
 ): OrchestrationV2ProviderThread | undefined {
   if (freshContext || message.notification !== undefined) {
-    return projection.providerThreads.find(
+    const active = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+    );
+    if (freshContext) return active;
+    return (
+      projection.providerThreads.find(
+        (candidate) =>
+          candidate.id === message.notifyingProviderThreadId &&
+          candidate.appThreadId === projection.thread.id &&
+          candidate.ownerNodeId === null &&
+          candidate.providerInstanceId === active?.providerInstanceId &&
+          !providerThreadPredatesBoundary(candidate, contextBoundaryOrdinal(projection)),
+      ) ?? active
     );
   }
   const asking = askingScheduledSession(projection, message.askingProviderThreadId);
