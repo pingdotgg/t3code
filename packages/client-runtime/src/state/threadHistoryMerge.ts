@@ -317,9 +317,8 @@ export function mergeOlderHistoryIntoProjection(
     const isLocal = (row: ThreadHistoryRow) => row.visibility === "local" && isOwnRow(row);
     // Outside deferred work, every held row the page names joins it.
     const overlapsCurrent = requestedIndices.length > 0;
-    // A live update can restore a row before the end of a page with no shared items.
+    // A live update can restore a row before the end of the page.
     const crossesCurrent =
-      !overlapsCurrent &&
       first !== undefined &&
       last !== undefined &&
       first.item.ordinal < last.item.ordinal &&
