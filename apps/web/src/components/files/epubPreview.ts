@@ -1,4 +1,4 @@
-import { trimAsciiWhitespace } from "@t3tools/contracts";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { sha1 } from "@noble/hashes/legacy";
 import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
@@ -563,11 +563,9 @@ function archiveEntryPath(archive: JSZip, base: string, href: string) {
 function localPath(archive: JSZip, base: string, href: string) {
   // Nonbreaking spaces can belong to a filename. Only fall back to the
   // more permissive trim when the literal name is missing.
-  const path = trimAsciiWhitespace(href);
-  const trimmed = path.trim();
   return (
-    archiveEntryPath(archive, base, path) ??
-    (path !== trimmed ? archiveEntryPath(archive, base, trimmed) : null)
+    archiveEntryPath(archive, base, trimAsciiWhitespace(href)) ??
+    archiveEntryPath(archive, base, href.trim())
   );
 }
 
@@ -711,7 +709,7 @@ export async function openEpub(archive: JSZip) {
       if (path && !chapterIndex.has(path)) chapterIndex.set(path, index);
     }
   function resolve(base: string, href: string, current?: number): EpubLocation | undefined {
-    const [path, fragment] = href.trim().split(/#(.*)/s);
+    const [path, fragment] = trimAsciiWhitespace(href).split(/#(.*)/s);
     const samePage = !path || path.startsWith("?");
     const target = samePage ? base : localPath(archive, base, path);
     const index =
@@ -1170,7 +1168,7 @@ export async function openEpub(archive: JSZip) {
       }
       const formTag = namespace === undefined && formTags.has(tag);
       if (tag === "object" && namespace === undefined) {
-        const data = (node.attrs.data ?? "").trim();
+        const data = trimAsciiWhitespace(node.attrs.data ?? "");
         const embedded = /^data:/i.test(data);
         const target = embedded ? null : localPath(archive, base, data);
         const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
@@ -1229,7 +1227,9 @@ export async function openEpub(archive: JSZip) {
       const imageControl = formTag && tag === "input" && node.attrs.type?.toLowerCase() === "image";
       const svgImage = namespace === "svg" && tag === "image";
       if (tag === "img" || imageControl || svgImage) {
-        const source = (node.attrs.src ?? node.attrs.href ?? node.attrs["xlink:href"] ?? "").trim();
+        const source = trimAsciiWhitespace(
+          node.attrs.src ?? node.attrs.href ?? node.attrs["xlink:href"] ?? "",
+        );
         const embedded = /^data:/i.test(source);
         const src = embedded
           ? embeddedAsset(source, "raster")
@@ -1247,7 +1247,7 @@ export async function openEpub(archive: JSZip) {
         if (href?.startsWith("#")) props += attr("href", href);
       }
       if (namespace === undefined && (tag === "video" || tag === "audio" || tag === "source")) {
-        const href = (node.attrs.src ?? "").trim();
+        const href = trimAsciiWhitespace(node.attrs.src ?? "");
         const embedded = /^data:/i.test(href);
         const src = embedded
           ? embeddedAsset(href, "media")
@@ -1259,7 +1259,7 @@ export async function openEpub(archive: JSZip) {
         if (tag !== "source" && node.attrs.muted !== undefined) props += " muted";
         if (tag === "video") {
           props += " playsinline";
-          const posterHref = (node.attrs.poster ?? "").trim();
+          const posterHref = trimAsciiWhitespace(node.attrs.poster ?? "");
           const posterEmbedded = /^data:/i.test(posterHref);
           const poster = posterEmbedded
             ? embeddedAsset(posterHref, "raster")
