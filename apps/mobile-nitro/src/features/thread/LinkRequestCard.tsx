@@ -29,6 +29,7 @@ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orches
 import { T3UIKit } from "app-t3uikit";
 import { msg } from "gt-i18n";
 import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Result from "effect/Result";
 import { useRef, useState } from "react";
@@ -287,6 +288,10 @@ function LinkRequestSheet(props: {
   const { item } = props;
   const pickMachine = picksMachine(item);
   const machines = rankMachinesByHint(useLinkableMachines(props.environmentId), item.hint);
+  // The same shared list `useLinkableMachines` reads `linked` from.
+  const knownLinks = useAtomValue(
+    peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
+  );
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
@@ -302,7 +307,12 @@ function LinkRequestSheet(props: {
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const selected = choice ?? linkRequestInitialMachine(item, machines);
-  const target = linkRequestTarget(item, machines, selected);
+  const target = linkRequestTarget(
+    item,
+    machines,
+    selected,
+    AsyncResult.getOrElse(knownLinks, () => null)?.links ?? [],
+  );
   const targetName =
     target.kind === "machine"
       ? target.label
@@ -367,7 +377,9 @@ function LinkRequestSheet(props: {
         { reportFailure: false, refresh: true },
       );
       if (links._tag === "Failure") {
-        setError(linkRequestFailureMessage(squashAtomCommandFailure(links), mNow));
+        if (!isAtomCommandInterrupted(links)) {
+          setError(linkRequestFailureMessage(squashAtomCommandFailure(links), mNow));
+        }
         return null;
       }
       if (
@@ -507,7 +519,7 @@ function LinkRequestSheet(props: {
           ]}
         </GroupedSection>
       ) : null}
-      {needsAddress && item.url === undefined ? (
+      {needsAddress && !useExisting && item.url === undefined ? (
         <View layout={{ gap: 8 }}>
           <RequestField
             placeholder="https://machine.tailnet.ts.net"

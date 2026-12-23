@@ -43,6 +43,7 @@ import {
   usePreparedConnection,
 } from "../../state/session";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -214,6 +215,10 @@ function LinkRequestSheet(props: {
   const pickMachine = picksMachine(item);
   const listed = useLinkableMachines(props.environmentId, true);
   const machines = useMemo(() => rankMachinesByHint(listed, item.hint), [listed, item.hint]);
+  // The same shared list `useLinkableMachines` reads `linked` from.
+  const knownLinks = useEnvironmentQuery(
+    peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
+  );
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
@@ -237,7 +242,7 @@ function LinkRequestSheet(props: {
     refresh: true,
   });
   const selected = choice ?? linkRequestInitialMachine(item, machines);
-  const target = linkRequestTarget(item, machines, selected, m);
+  const target = linkRequestTarget(item, machines, selected, knownLinks.data?.links ?? [], m);
   const targetName =
     target.kind === "machine"
       ? target.label
@@ -292,7 +297,9 @@ function LinkRequestSheet(props: {
     if (target.kind === "machine" && needsAddress) {
       const links = await readLinks({ environmentId: props.environmentId, input: {} });
       if (links._tag === "Failure") {
-        setError(linkRequestFailureMessage(squashAtomCommandFailure(links), m));
+        if (!isAtomCommandInterrupted(links)) {
+          setError(linkRequestFailureMessage(squashAtomCommandFailure(links), m));
+        }
         return null;
       }
       if (
@@ -420,7 +427,7 @@ function LinkRequestSheet(props: {
             />
           </SettingsSection>
         ) : null}
-        {needsAddress && item.url === undefined ? (
+        {needsAddress && !useExisting && item.url === undefined ? (
           <View className="gap-2">
             <TextInput
               accessibilityLabel={gt`Address`}

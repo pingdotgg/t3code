@@ -276,6 +276,8 @@ export function linkRequestTarget(
   item: Pick<LinkRequestItem, "environmentId" | "url">,
   machines: ReadonlyArray<LinkableMachine>,
   choice: string | null,
+  /** The thread environment's links, which can name a machine this client does not know. */
+  links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "label" | "status">> = [],
   resolve: M = mSource,
 ): LinkRequestTarget {
   const asked = item.url === undefined ? undefined : originOf(item.url);
@@ -293,12 +295,13 @@ export function linkRequestTarget(
   if (chosen === null) return { kind: "none" };
   if (chosen === ANOTHER_ADDRESS) return { kind: "address" };
   const machine = machines.find((candidate) => candidate.environmentId === chosen);
+  const link = links.find((entry) => entry.environmentId === chosen && entry.status !== "expired");
   return {
     kind: "machine",
     environmentId: machine?.environmentId ?? (chosen as EnvironmentId),
-    label: machine?.label ?? linkRequestTargetName(item, resolve),
+    label: machine?.label ?? link?.label ?? linkRequestTargetName(item, resolve),
     urls: machine?.urls ?? [],
-    linked: machine?.linked ?? false,
+    linked: machine?.linked ?? link !== undefined,
   };
 }
 

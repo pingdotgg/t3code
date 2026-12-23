@@ -36,6 +36,7 @@ import {
 } from "../../state/session";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { accessConfig } from "../auth/ConnectAgentSurface";
@@ -196,6 +197,10 @@ function LinkRequestDialog(props: {
   const pickMachine = picksMachine(item);
   const listed = useLinkableMachines(props.environmentId, props.open);
   const machines = rankMachinesByHint(listed, item.hint);
+  // The same shared list `useLinkableMachines` reads `linked` from.
+  const knownLinks = useEnvironmentQuery(
+    props.open ? peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }) : null,
+  );
   // Null until the user picks; until then the hint's best match is picked.
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
@@ -222,7 +227,13 @@ function LinkRequestDialog(props: {
     refresh: true,
   });
   const selected = choice ?? linkRequestInitialMachine(item, machines);
-  const target = linkRequestTarget(item, machines, selected, messages);
+  const target = linkRequestTarget(
+    item,
+    machines,
+    selected,
+    knownLinks.data?.links ?? [],
+    messages,
+  );
   const targetName =
     target.kind === "machine" ? target.label : linkRequestTargetName(item, messages);
   // Without a catalog entry or an address, the name is the generic "a machine".
@@ -261,9 +272,9 @@ function LinkRequestDialog(props: {
   if (stale.pasteChosen) setManualFor(null);
   const canMint = pairing.kind === "mint";
   const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
-  // An address the agent gave is already filled in; only one the user must type is asked for.
-  const asksAddress = needsAddress && item.url === undefined;
   const useExisting = target.kind === "machine" && target.linked;
+  // An address the agent gave is already filled in; only one the user must type is asked for.
+  const asksAddress = needsAddress && item.url === undefined && !useExisting;
   // A named machine with an address it answers at has nothing to choose before access.
   const steps: ReadonlyArray<LinkStep> =
     pickMachine || asksAddress ? ["machine", "access"] : ["access"];
@@ -303,7 +314,9 @@ function LinkRequestDialog(props: {
     if (target.kind === "machine" && needsAddress) {
       const links = await readLinks({ environmentId: props.environmentId, input: {} });
       if (links._tag === "Failure") {
-        setError(linkRequestFailureMessage(squashAtomCommandFailure(links), messages));
+        if (!isAtomCommandInterrupted(links)) {
+          setError(linkRequestFailureMessage(squashAtomCommandFailure(links), messages));
+        }
         return null;
       }
       if (
