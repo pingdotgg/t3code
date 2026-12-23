@@ -1701,7 +1701,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
 
+  const turnActive = phase === "running" || phase === "connecting";
+  const followUpDraftKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server ends the turn; what the composer held then decides whether send-and-next may leave the thread
+  useLayoutEffect(() => {
+    if (!turnActive) return;
+    return () => {
+      followUpDraftKeyRef.current = composerDraftHasUserContent(
+        getComposerDraft(composerDraftTarget),
+      )
+        ? composerDraftTargetKey
+        : null;
+    };
+  }, [turnActive, composerDraftTarget, composerDraftTargetKey, getComposerDraft]);
   const setPrompt = (nextPrompt: string) => {
+    if (!composerDraftHasUserContent(getComposerDraft(composerDraftTarget))) {
+      followUpDraftKeyRef.current = null;
+    }
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
   };
 
@@ -3110,7 +3126,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               activeTurnDefault: followUpBehavior,
               canSteer,
             }),
-          submissionIntent,
+          // Written while a turn ran, when this chord meant steer or queue, so it must not leave.
+          submissionIntent === "next" && followUpDraftKeyRef.current === composerDraftTargetKey
+            ? "foreground"
+            : submissionIntent,
         );
         return !providerInputRejectedRef.current;
       },

@@ -176,7 +176,6 @@ import {
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
@@ -189,6 +188,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -3692,7 +3692,8 @@ export default function ChatView(props: ChatViewProps) {
     activeEnvironmentUnavailable,
     isSendBusy,
     sendQueuesBehindSetup,
-    threadOwesWork: hasQueuedTurns || backgroundWorkHoldsCompletion(pendingBackgroundTasks),
+    hasQueuedTurns,
+    pendingBackgroundTasks,
     isDraftHeroState,
     panelAnimationsActive,
     panelAnimationDurationMs,
@@ -3846,27 +3847,40 @@ export default function ChatView(props: ChatViewProps) {
         pendingDraftWork.end(draftKey);
       });
   });
-  const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
-    context: { terminalFocus: false },
-  });
-  const steerShortcut =
-    (steerShortcuts[0]?.key === "enter" &&
-    steerShortcuts[0].modKey &&
-    steerShortcuts[0].shiftKey &&
-    !steerShortcuts[0].altKey &&
-    !steerShortcuts[0].ctrlKey &&
-    !steerShortcuts[0].metaKey
-      ? steerShortcuts.find(
-          (shortcut) =>
-            shortcut.key === "enter" &&
-            shortcut.ctrlKey &&
-            !shortcut.metaKey &&
-            !shortcut.shiftKey &&
-            !shortcut.altKey,
-        )
-      : undefined) ??
-    steerShortcuts[0] ??
-    null;
+  const readSteerShortcut = () => {
+    if (!hasQueuedTurns) return null;
+    // Resolved as if the composer had focus: a chord that works there works outside it too, and a
+    // keycap that followed focus would resize the button under a click.
+    const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
+      context: {
+        ...getShortcutContext(),
+        terminalFocus: false,
+        composerFocus: true,
+        editableFocus: true,
+      },
+    });
+    return (
+      (steerShortcuts[0]?.key === "enter" &&
+      steerShortcuts[0].modKey &&
+      steerShortcuts[0].shiftKey &&
+      !steerShortcuts[0].altKey &&
+      !steerShortcuts[0].ctrlKey &&
+      !steerShortcuts[0].metaKey
+        ? steerShortcuts.find(
+            (shortcut) =>
+              shortcut.key === "enter" &&
+              shortcut.ctrlKey &&
+              !shortcut.metaKey &&
+              !shortcut.shiftKey &&
+              !shortcut.altKey,
+          )
+        : undefined) ??
+      steerShortcuts[0] ??
+      null
+    );
+  };
+  // Typing changes which chord reaches the queued message without rendering this component.
+  const steerShortcut = useSyncExternalStore(useComposerDraftStore.subscribe, readSteerShortcut);
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
