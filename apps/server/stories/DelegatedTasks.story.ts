@@ -377,7 +377,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   );
 
   it.effect(
-    "stopping a usage-limited delegated child with a queued agent follow-up settles the parent task",
+    "a usage-limited delegated child with a queued agent follow-up settles the parent task once",
     () => {
       const parent = Thread.ref("stop-limit-agent-parent");
       const child = Thread.ref("stop-limit-agent-child");
@@ -404,11 +404,14 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         ),
         Story.runs(child, ["failed", "queued"]),
 
-        // Stopping the child holds the queued agent run, so the parent must receive the failure.
+        // The follow-up cannot start before the reset, so the parent receives the failure now.
+        Story.turnStarts(parent, /Usage limit reached/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // Stop then holds the follow-up, which must not wake the parent again.
         Story.when(Thread.stop(child)),
         Story.runs(child, ["failed", "queued:held"]),
-        Story.turnStarts(parent),
-        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
         Story.projection(parent, (p) => {
           const task = p.subagents[0];
           assert.isDefined(task);
