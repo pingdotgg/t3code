@@ -11,7 +11,6 @@ import { useState } from "react";
 
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../../hooks/useProjectGroupUpdate";
-import { buildSidebarProjectPickerEntries } from "../../sidebarProjectGrouping";
 import { readProject, useProject } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -74,20 +73,18 @@ export function ThreadProjectPicker(props: {
     ),
   );
   const projectItems = buildNewThreadInProjectItems({
-    entries: buildSidebarProjectPickerEntries({
-      // Every project on the thread's machine is its own destination, also when the sidebar groups some.
-      groups: groups.flatMap((group) =>
-        group.memberProjects
+    // Every project on the thread's machine is its own destination, also when the sidebar groups some.
+    entries: groups
+      .flatMap(({ memberProjects, pinned }) =>
+        memberProjects
           .filter((project) => isMoveThreadTarget(project, thread.environmentId, shell))
           .map((project) => ({
-            ...group,
-            displayName: project.title,
-            memberProjects: [project],
-            memberProjectRefs: [scopeProjectRef(project.environmentId, project.id)],
+            group: { displayName: project.title, pinned },
+            targetProject: project,
+            isPreferred: project.id === shell?.projectId,
           })),
-      ),
-      preferredProjectRef: currentRef,
-    }),
+      )
+      .toSorted((left, right) => Number(right.isPreferred) - Number(left.isPreferred)),
     isScratch: (project) => project.isScratch === true,
     currentProjectKey: shell ? `${thread.environmentId}:${shell.projectId}` : null,
     projectGroupByTargetKey,
@@ -115,7 +112,7 @@ export function ThreadProjectPicker(props: {
   );
   const shownGroups = filterCommandPaletteGroups(
     {
-      activeGroups: [{ value: "projects", label: gt`Projects`, items }],
+      activeGroups: items.length > 0 ? [{ value: "projects", label: gt`Projects`, items }] : [],
       query,
       isInSubmenu: true,
       projectSearchItems: [],

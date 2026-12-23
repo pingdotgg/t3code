@@ -7,7 +7,8 @@ import { MessageSquareDashedIcon } from "lucide-react";
 import { Fragment } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
-import type { SidebarProjectPickerEntry, SidebarProjectSnapshot } from "../sidebarProjectGrouping";
+import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
+import type { Project } from "../types";
 import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
@@ -106,8 +107,12 @@ export function buildProjectSearchItems(
 /** Projects to start a thread in or move one to, with the "No project" row in its place. */
 export function buildNewThreadInProjectItems(
   input: ProjectItemsInput & {
-    readonly entries: ReadonlyArray<SidebarProjectPickerEntry>;
-    readonly isScratch: (project: SidebarProjectPickerEntry["targetProject"]) => boolean;
+    readonly entries: ReadonlyArray<{
+      readonly group: Pick<SidebarProjectSnapshot, "displayName" | "pinned">;
+      readonly targetProject: Project;
+      readonly isPreferred: boolean;
+    }>;
+    readonly isScratch: (project: Project) => boolean;
     readonly currentProjectKey: string | null;
     readonly noProject: Pick<CommandPaletteActionItem, "title" | "shortcutCommand" | "run"> | null;
   },

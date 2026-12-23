@@ -11,7 +11,6 @@ import {
   closeThreadWorkspaceDialog,
   openThreadWorkspaceDialog,
   threadWorkspaceDialogAtom,
-  type ThreadWorkspaceDialogRequest,
 } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
@@ -93,20 +92,17 @@ export function MissingWorkspaceWarning({
 
 export function ThreadWorkspaceDialogHost() {
   const request = useAtomValue(threadWorkspaceDialogAtom);
-  return request === null ? null : (
-    // The key is on the window wrapper: a request that replaces another opens in its own window.
-    <DialogWindow key={request.id} onWindowClosed={() => closeThreadWorkspaceDialog(request)}>
-      <ThreadWorkspaceDialog request={request} />
-    </DialogWindow>
-  );
-}
-
-function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
+  if (request === null) return null;
   const close = () => closeThreadWorkspaceDialog(request);
-  return request.mode === "project" ? (
-    <ThreadProjectPicker request={request} onClose={close} />
-  ) : (
-    <ContinueWithoutProjectDialog thread={request.thread} onClose={close} />
+  return (
+    // The key is on the window wrapper: a request that replaces another opens in its own window.
+    <DialogWindow key={request.id} onWindowClosed={close}>
+      {request.mode === "project" ? (
+        <ThreadProjectPicker request={request} onClose={close} />
+      ) : (
+        <ContinueWithoutProjectDialog thread={request.thread} onClose={close} />
+      )}
+    </DialogWindow>
   );
 }
 
