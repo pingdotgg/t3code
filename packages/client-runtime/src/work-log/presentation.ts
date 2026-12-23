@@ -1,6 +1,7 @@
 import {
   isOrchestrationV2WorkActive,
   isToolLifecycleItemType,
+  type AssetImageDimensions,
   type AssetResource,
   type RuntimeItemStatus,
   type ToolActivitySource,
@@ -20,6 +21,7 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
@@ -574,6 +576,32 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
   return (checksFor(entry).action ??= computeToolGroupAction(entry));
 }
 
+/**
+ * The entry a live row names: the latest running one. A provider can mark a whole batch of calls
+ * running at once, and a file read or search ends almost as soon as it starts, so one that still
+ * looks running beside another running tool is waiting for it and gives way.
+ */
+export function latestRunningWork<T>(
+  items: ReadonlyArray<T>,
+  runningEntryOf: (item: T) => WorkLogPresentationEntry | null,
+): T | undefined {
+  let latest: T | undefined;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    const entry = runningEntryOf(item);
+    if (entry === null) continue;
+    const action = toolGroupAction(entry);
+    const lookup = action === "read" || action === "file-search" || action === "code-search";
+    if (latest === undefined) {
+      if (!lookup) return item;
+      latest = item;
+    } else if (!lookup && action !== "update") {
+      return item;
+    }
+  }
+  return latest;
+}
+
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   if (entry.itemType === "thread_created") return "thread-create";
   const presentation = resolveWorkEntryToolPresentation(entry);
@@ -637,6 +665,14 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
     : viewedImagePathOf(entry);
 }
 
+/** The size the image's tool call recorded, used until the asset URL brings the file's own. */
+export function workEntryViewedImageDimensions(
+  entry: WorkLogPresentationEntry,
+): AssetImageDimensions | undefined {
+  const item = entry.structuredPayload;
+  return item?.type === "dynamic_tool" ? item.viewedImageDimensions : undefined;
+}
+
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??
@@ -656,35 +692,34 @@ export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
+  readonly dimensions?: AssetImageDimensions;
 }
 
 /** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
-  const pendingByPath = new Map<string, boolean>();
+  const imagesByPath = new Map<string, ViewedImage>();
   for (const entry of entries) {
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";
-    pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
+    const earlier = imagesByPath.get(path);
+    const dimensions = workEntryViewedImageDimensions(entry) ?? earlier?.dimensions;
+    imagesByPath.set(path, {
+      path,
+      pending: (earlier?.pending ?? true) && pending,
+      ...(dimensions ? { dimensions } : {}),
+    });
   }
-  return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
+  return [...imagesByPath.values()];
 }
 
 export interface ViewedImageAsset {
   readonly resource: Extract<AssetResource, { readonly _tag: "media-file" }>;
   readonly alt: string;
   readonly srcFragment: string;
-}
-
-/**
- * A tool reports the literal path it read, not a markdown destination. Escape what markdown
- * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
- */
-export function viewedImageMarkdownSource(path: string): string {
-  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
 export function resolveViewedImageAsset(

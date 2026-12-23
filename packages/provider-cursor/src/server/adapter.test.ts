@@ -15,6 +15,7 @@ import {
   ProviderSessionId,
   RunAttemptId,
   RunId,
+  type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -39,6 +40,7 @@ import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } fr
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
+import { loadCursorSqlite } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
@@ -1651,7 +1653,7 @@ describe("CursorAdapter", () => {
               delivery: "message_text",
               detail: "Background command completed (exit 0): sleep 6",
               notification: {
-                source: { kind: "command" },
+                source: { kind: "command", commandCount: 1 },
                 outcome: "completed",
                 summary: 'Command "sleep 6" finished (exit 0)',
                 detail: "sleep 6",
@@ -1663,7 +1665,7 @@ describe("CursorAdapter", () => {
               delivery: "message_text",
               detail: "Background command completed (exit 1): sleep 8\n\nOutput: /terminals/8.txt",
               notification: {
-                source: { kind: "command" },
+                source: { kind: "command", commandCount: 1 },
                 outcome: "failed",
                 summary: 'Command "sleep 8" failed (exit 1)',
                 detail: "sleep 8",
@@ -1694,10 +1696,20 @@ describe("CursorAdapter", () => {
         );
         yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
       }
-      const agent = yield* Effect.acquireRelease(
+      const store = yield* Effect.acquireRelease(
         Effect.promise(() =>
-          Agent.create(liveAgentOptions("composer-2", workspace, "cursor-ancestor-rules-thread")),
+          loadCursorSqlite().SqliteLocalAgentStore.open({ workspaceRef: workspace }),
         ),
+        (store) => Effect.promise(() => store.dispose()),
+      );
+      const options = liveAgentOptions(
+        "composer-2",
+        workspace,
+        "cursor-ancestor-rules-thread",
+        "full-access",
+      );
+      const agent = yield* Effect.acquireRelease(
+        Effect.promise(() => Agent.create({ ...options, local: { ...options.local, store } })),
         (agent) => Effect.sync(() => agent.close()),
       );
       yield* Effect.promise(() => agent.send("What is 17 + 25?"));
@@ -1719,7 +1731,13 @@ describe("CursorAdapter", () => {
         Effect.acquireRelease(
           runner.open({
             operation: "create",
-            options: liveAgentOptions(model, home, `cursor-new-model-${model}`),
+            // Full access prewarms a second SDK store that stays open during Windows cleanup.
+            options: liveAgentOptions(
+              model,
+              home,
+              `cursor-new-model-${model}`,
+              "auto-accept-edits",
+            ),
             threadId: ThreadId.make(`cursor-new-model-${model}`),
             providerSessionId: ProviderSessionId.make(`cursor-new-model-${model}`),
           }),
@@ -2066,9 +2084,21 @@ describe("CursorAdapter", () => {
           yield* fileSystem.writeFileString(path.join(dir, "SKILL.md"), body);
         }
 
+        const plugin = path.join(workspace, ".cursor", "plugins", "local", "acme", "skills");
+        for (const [name, metadata] of [
+          ["deploy", "name: acme-deploy"],
+          ["private", "user-invocable: false"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(plugin, name), { recursive: true });
+          yield* fileSystem.writeFileString(
+            path.join(plugin, name, "SKILL.md"),
+            `---\n${metadata}\n---\n`,
+          );
+        }
+
         const turn = yield* thread.startTurn("Review the code.");
-        yield* turn.steer("$review Look at the tests instead.");
-        assert.deepEqual(steered, ["/review Look at the tests instead."]);
+        yield* turn.steer("$review $acme-deploy $private Look at the tests instead.");
+        assert.deepEqual(steered, ["/review /acme-deploy $private Look at the tests instead."]);
         assert.equal(cancelled, 0);
 
         yield* turn.steer("$grill-me My plan.");
@@ -2156,11 +2186,11 @@ describe("CursorAdapter", () => {
   );
 });
 
-const liveAgentOptions = (model: string, cwd: string, threadId: string) =>
+const liveAgentOptions = (model: string, cwd: string, threadId: string, runtimeMode: RuntimeMode) =>
   makeCursorAgentOptions({
     apiKey: "synthetic-cursor-api-key",
     modelSelection: { instanceId: CURSOR_INSTANCE, model },
-    runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd },
+    runtimePolicy: { runtimeMode, interactionMode: "default", cwd },
     threadId: ThreadId.make(threadId),
     platform: "linux",
   });
