@@ -30,6 +30,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Clock from "effect/Clock";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -3247,6 +3248,53 @@ it.effect("Auto sends a review to the idle box in a copy of its parent's checkou
       expect(yield* git(thread.worktreePath!, ["log", "-1", "--format=%s"])).toBe(
         "other: unpushed\n",
       );
+
+      // Files outside the checkout go along, with those their briefs name.
+      const home = path.join(root, "home");
+      const write = (name: string, text: string) =>
+        fileSystem
+          .makeDirectory(path.dirname(path.join(home, name)), { recursive: true })
+          .pipe(Effect.andThen(fileSystem.writeFileString(path.join(home, name), text)));
+      const fromHome = (task: string) =>
+        review(task).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      yield* write("brief.md", `Look at ~/shots/ and at ${laptopRepo}/app.ts.\n`);
+      yield* write("shots/.DS_Store", "");
+      yield* write("shots/first/a.log", "shot\n");
+      yield* write(".ssh/key", "secret\n");
+      yield* write("Library/key.db", "secret\n");
+      yield* fileSystem.symlink(path.join(home, ".ssh/key"), path.join(home, "key.txt"));
+      yield* write("served.md", "The app runs on localhost:3000.\n");
+      yield* write("mac.md", "Open it in the iOS simulator.\n");
+      yield* write("lost.md", "Follow ~/gone.md.\n");
+      yield* write("whole/.env", "TOKEN=secret\n");
+      yield* fileSystem.makeDirectory(path.join(home, "out"));
+      for (const name of [
+        ".ssh/key",
+        "Library/key.db",
+        "key.txt",
+        "whole",
+        "served.md",
+        "mac.md",
+        "lost.md",
+        "out/",
+        "gone.md",
+        "",
+        "../beside/app.ts",
+      ]) {
+        expect(yield* fromHome(`Read ~/${name} first.`), name).toBeNull();
+      }
+      const third = (yield* fromHome(`Follow ~/brief.md, then see ${home}/shots/first/a.log:1.`))!;
+      expect(third.placement).toContain(`copies of ${home}/brief.md, ${home}/shots.`);
+      expect(third.placement).toContain(parentTip.slice(0, 7));
+      const { threadId: thirdThere } = (yield* a.orchestrator.getThreadProjection(
+        threadId,
+      )).subagents.find(({ id }) => id === third.taskId)!.remoteChild!;
+      const { messages } = yield* b.orchestrator.getThreadProjection(thirdThere);
+      const [, brief, log] = /^Follow (\S+), then see (\S+):1\.$/m.exec(messages[0]!.text)!;
+      expect(messages[0]!.text).toContain(`${home}/brief.md is ${brief},`);
+      expect(brief).not.toContain(home);
+      expect(yield* fileSystem.readFileString(brief!)).toContain("Look at ~/shots/");
+      expect(yield* fileSystem.readFileString(log!)).toBe("shot\n");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

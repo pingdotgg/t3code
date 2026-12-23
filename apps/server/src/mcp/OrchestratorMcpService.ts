@@ -3542,7 +3542,11 @@ const make = Effect.gen(function* () {
                     ...(cwd === undefined ? {} : { copyOf: { cwd, branch: parent.thread.branch } }),
                   },
                 );
-          if (placedTask !== null) return yield* startedThere(placedTask.taskId);
+          if (placedTask !== null) {
+            const { taskId, placement } = placedTask;
+            const started = yield* startedThere(taskId);
+            return placement === undefined ? started : { ...started, placement };
+          }
         }
         if (
           input.isolation === "worktree" &&
