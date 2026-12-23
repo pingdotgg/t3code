@@ -3616,7 +3616,7 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
     }
 
     // Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
-    // An empty buffered wake leaves the previous cursor in place.
+    // If a restart prompt absorbs the wake, it settles without its own result or token counts.
     const usage = boundary.turnTokenUsage;
     const previous = sourceTurns[boundaryIndex - 1];
     if (
@@ -3625,9 +3625,12 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
       boundary.status === "completed" &&
       input.message?.createdBy === "agent" &&
       input.message.creationSource === "provider" &&
-      usage?.usageStatus === "complete" &&
-      usage.inputTokens === 0 &&
-      usage.outputTokens === 0
+      usage !== undefined &&
+      !usage.hasSubagents &&
+      usage.models === undefined &&
+      !usage.localCommand &&
+      (usage.usageStatus === "unavailable" ||
+        (usage.usageStatus === "complete" && usage.inputTokens === 0 && usage.outputTokens === 0))
     ) {
       const cursor = claudeTurnCursor(previous);
       if (cursor !== null) return cursor;
