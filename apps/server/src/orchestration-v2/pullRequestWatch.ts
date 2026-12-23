@@ -561,8 +561,14 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
 
 const WATCHING_CLOSING =
   "Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.";
+const WATCHING_CLOSING_UNTIL_MERGED =
+  "Look into each item and act on it as your task requires. This PR stays linked and watched until it merges, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change.";
 const WATCHING_CLOSING_PLURAL =
   "Look into each item and act on it as your task requires. Each PR T3 Code still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request for each first so the thread returns to their inbox.";
+const WATCHING_CLOSING_MIXED =
+  "Look into each item and act on it as your task requires. Each PR T3 Code still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand a PR back to the user, call unwatch_pull_request on it first.";
+const WATCHING_CLOSING_UNTIL_MERGED_PLURAL =
+  "Look into each item and act on it as your task requires. Each PR T3 Code still watches stays linked and watched until it merges, so do not link, watch, or list them again. End your turn when you are done, and T3 Code wakes you on the next change.";
 
 export interface PullRequestWatchWake {
   readonly text: string;
@@ -575,14 +581,32 @@ export function combinePullRequestWatchWakes(
 ): PullRequestWatchWake {
   if (wakes.length === 1) return wakes[0];
   const closing = `\n\n${WATCHING_CLOSING}`;
-  const watching = wakes.some((wake) => wake.text.endsWith(closing));
+  const mergedClosing = `\n\n${WATCHING_CLOSING_UNTIL_MERGED}`;
+  const stripped = wakes.map((wake) => {
+    if (wake.text.endsWith(mergedClosing)) {
+      return { text: wake.text.slice(0, -mergedClosing.length), merged: true };
+    }
+    if (wake.text.endsWith(closing)) {
+      return { text: wake.text.slice(0, -closing.length), merged: false };
+    }
+    return { text: wake.text, merged: undefined };
+  });
+  const watching = stripped.filter(({ merged }) => merged !== undefined);
+  const allMerged = watching.length > 0 && watching.every(({ merged }) => merged);
+  const mixed = watching.some(({ merged }) => merged) && !allMerged;
   const outcomes = wakes.map((wake) => wake.notification.outcome);
   return {
     text: [
-      ...wakes.map((wake) =>
-        wake.text.endsWith(closing) ? wake.text.slice(0, -closing.length) : wake.text,
-      ),
-      ...(watching ? [WATCHING_CLOSING_PLURAL] : []),
+      ...stripped.map(({ text }) => text),
+      ...(watching.length > 0
+        ? [
+            allMerged
+              ? WATCHING_CLOSING_UNTIL_MERGED_PLURAL
+              : mixed
+                ? WATCHING_CLOSING_MIXED
+                : WATCHING_CLOSING_PLURAL,
+          ]
+        : []),
     ].join("\n\n"),
     notification: {
       source: { kind: "monitor" },
@@ -623,14 +647,22 @@ export function pullRequestWatchEndMessage(input: {
   };
 }
 
-function watchText(number: number, url: string, lines: readonly string[], exhausted = false) {
+function watchText(
+  number: number,
+  url: string,
+  lines: readonly string[],
+  exhausted = false,
+  until?: "merged",
+) {
   return [
     `Update on pull request #${number} (${url}), which T3 Code is watching for you:`,
     ...lines,
     "",
     exhausted
       ? `T3 Code stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
-      : WATCHING_CLOSING,
+      : until === "merged"
+        ? WATCHING_CLOSING_UNTIL_MERGED
+        : WATCHING_CLOSING,
   ].join("\n");
 }
 
@@ -672,6 +704,8 @@ export function extendQueuedApproval(
         stamp.number,
         link.url,
         approvalLines(batch, ` on ${stamp.headSha.slice(0, 7)}`),
+        false,
+        link.watch?.until,
       ),
       notification: { ...message.notification, source: { ...previous, approvalBatch: batch } },
     };
@@ -707,7 +741,7 @@ export function pullRequestWatchMessage(input: {
   const summary = changes.map((change) => SUMMARY[change.kind]);
   if (exhausted) summary.push("stopped watching");
   return {
-    text: watchText(input.number, input.url, lines, exhausted),
+    text: watchText(input.number, input.url, lines, exhausted, input.report.next.until),
     notification: {
       source: { kind: "monitor", ...(approvals && { approvalBatch: approvals }) },
       outcome: failed
