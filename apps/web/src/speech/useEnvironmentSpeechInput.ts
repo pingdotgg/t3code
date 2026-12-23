@@ -97,7 +97,7 @@ function probeSpeechStatus(prepared: PreparedConnection, refresh = false) {
 // A mic press that granted the local destination is dropped if recording cannot start this soon.
 const GRANT_RESUME_WINDOW_MS = 5_000;
 
-type DraftInput = Omit<VoiceDraftSnapshot, "ownerKey">;
+type DraftInput = Pick<VoiceDraftSnapshot, "text" | "selection">;
 
 export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
@@ -133,6 +133,7 @@ type HookInput = {
   readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
   readonly waitForSubmission?: VoiceInputTarget["waitForSubmission"];
   readonly readDraft: () => DraftInput;
+  readonly appendBoundary?: VoiceDraftSnapshot["appendBoundary"];
   readonly commitDraft: (
     text: string,
     selection: { readonly start: number; readonly end: number },
@@ -420,8 +421,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     // Once this editor shows another draft, its environment and cleanup must not see this one.
     const startContext = readContext();
     const persistent = latestRef.current.input.persistentDraft ?? null;
-    // Preparation and global retry can reread a stored draft. Keep only the append rule, never a stale range.
-    let appendBoundary: DraftInput["selection"]["appendBoundary"];
+    // Belongs to the editor, not its selection, so it holds after the caret moves or the draft goes off screen.
+    const appendBoundary = latestRef.current.input.appendBoundary;
     // While this editor shows the owner, the live editor is the draft; otherwise the stored one.
     const live = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
     return {
@@ -448,15 +449,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       waitForDraft: (signal) =>
         live() ? latestRef.current.input.waitForDraft?.(signal) : undefined,
       readDraft: () => {
-        if (live()) {
-          const draft = latestRef.current.input.readDraft();
-          appendBoundary = draft.selection.appendBoundary;
-          return draft;
-        }
+        if (live()) return { ...latestRef.current.input.readDraft(), appendBoundary };
         const text = persistent?.readStoredText();
-        if (text == null) return null;
-        const caret = { start: text.length, end: text.length };
-        return { text, selection: appendBoundary ? { ...caret, appendBoundary } : caret };
+        return text == null
+          ? null
+          : { text, selection: { start: text.length, end: text.length }, appendBoundary };
       },
       commitDraft: (text, selection) => {
         if (!live()) {

@@ -91,14 +91,11 @@ export function voiceInputBlocksSubmission(state: VoiceInputState): boolean {
 export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
   readonly text: string;
-  readonly selection: {
-    readonly start: number;
-    readonly end: number;
-    readonly appendBoundary?: (
-      text: string,
-      transcript: string,
-    ) => "line" | "mark" | "space" | undefined;
-  };
+  readonly selection: { readonly start: number; readonly end: number };
+  /** How a transcript added at the end of `text` must be separated to keep its formatting. */
+  readonly appendBoundary?:
+    | ((text: string, transcript: string) => "line" | "mark" | "space" | undefined)
+    | undefined;
 };
 
 export type VoiceRecorderStatus = {
@@ -235,9 +232,7 @@ export function resolveTranscriptCommit(
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
   const boundary =
-    isEmptySelection &&
-    end === text.length &&
-    captured.selection.appendBoundary?.(text, replacement);
+    isEmptySelection && end === text.length && captured.appendBoundary?.(text, replacement);
   if (boundary === "line") {
     insertion = `\n${replacement}`;
   } else if (boundary === "space") {

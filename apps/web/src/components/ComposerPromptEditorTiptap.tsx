@@ -112,7 +112,6 @@ import {
   markdownToFlat,
   pmToFlat,
   renumberFollowingItems,
-  richTextAppendBoundary,
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
@@ -196,7 +195,6 @@ import {
   type ComposerAttachmentInsertion,
 } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
-import type { VoiceDraftSnapshot } from "@t3tools/client-runtime/voice-input";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerPromptEditorHandle {
@@ -204,7 +202,7 @@ export interface ComposerPromptEditorHandle {
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
-  readSelectionRange: (purpose?: "dictation") => VoiceDraftSnapshot["selection"];
+  readSelectionRange: (purpose?: "dictation") => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
@@ -2593,7 +2591,7 @@ function ComposerPromptEditorTiptapInner(
               selection.from === range.from &&
               selection.to === range.to);
           if (fullSelection) {
-            return { start: 0, end: value.length, appendBoundary: richTextAppendBoundary };
+            return { start: 0, end: value.length };
           }
         }
         return selectionRangeRef.current;
