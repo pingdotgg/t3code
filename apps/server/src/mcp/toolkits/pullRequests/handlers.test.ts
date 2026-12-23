@@ -30,6 +30,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
@@ -1513,21 +1514,25 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
-    it.effect("opens a PR from a project folder that is a repository without a remote", () =>
+    it.effect("uses the root without a remote unless a tracked checkout is selected", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-root-" });
         yield* fs.makeDirectory(`${root}/.git`);
-        const opened: Array<string> = [];
+        const site = path.join(root, "site");
+        yield* fs.makeDirectory(site);
+        yield* fs.writeFileString(path.join(site, ".git"), "gitdir: ../.git/worktrees/site");
+        const opened: Array<[string, string | undefined]> = [];
         const harness = yield* makeHarness({
           project: {
             ...makeProject(null),
-            workspaceRoot: root,
-            trackedFolders: [{ path: `${root}/site`, name: "site", discovered: true }],
+            trackedFolders: [{ path: site, name: "site", discovered: true }],
           },
+          thread: { ...makeThread([]), worktreePath: root },
           git: {
             createPullRequest: (input) =>
-              Effect.sync(() => opened.push(input.cwd)).pipe(
+              Effect.sync(() => opened.push([input.cwd, input.headBranch])).pipe(
                 Effect.as({
                   status: "created" as const,
                   url: "https://github.com/t3tools/t3code/pull/43",
@@ -1539,8 +1544,38 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
               ),
           },
         });
-        yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
-        expect(opened).toEqual([root]);
+        const args = { title: "Add tools", body: "Adds tools.", head: "tools" };
+        yield* harness.call("pull_request_create", args);
+        yield* harness.call("pull_request_create", { ...args, repositoryPath: "./site" });
+        yield* harness.call("pull_request_create", { ...args, repositoryPath: site });
+        expect(opened).toEqual([
+          [root, "tools"],
+          [site, "tools"],
+          [site, "tools"],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+
+    it.effect("rejects an untracked or stale checkout before pushing from any repository", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-selection-" });
+        yield* fs.makeDirectory(`${root}/other/.git`, { recursive: true });
+        yield* fs.makeDirectory(`${root}/site`);
+        const harness = yield* makeHarness({
+          project: {
+            ...makeProject(),
+            workspaceRoot: root,
+            trackedFolders: [{ path: `${root}/site`, name: "site", discovered: true }],
+          },
+          git: { createPullRequest: () => Effect.die("must not push") },
+        });
+        for (const repositoryPath of ["other", "site"]) {
+          const error = yield* Effect.flip(
+            harness.call("pull_request_create", { title: "Add tools", body: "", repositoryPath }),
+          );
+          expect(error.message).toContain("repositoryPath");
+        }
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     );
 
