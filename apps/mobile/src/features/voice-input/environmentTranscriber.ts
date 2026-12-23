@@ -50,7 +50,8 @@ export function createEnvironmentTranscriber(input: {
           check(signal);
           if (!decoded.length || (!m4a && decoded.length % 2)) {
             throw new VoiceTranscriptionError({
-              code: "transcription-failed",
+              // Any other code keeps the recording for retry, and this one can never be read.
+              code: "preparation-failed",
               ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
             });
           }

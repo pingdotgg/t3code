@@ -291,16 +291,14 @@ describe("global voice input", () => {
   });
 
   it.each([false, true])(
-    "can stop while disabled but only records again after re-enabling dictation (raw audio %s)",
+    "can stop while disabled but only retries after re-enabling dictation (raw audio %s)",
     async (rawAudio) => {
       let enabled = true;
       const { session, recorder, prepare } = createSession({ canStart: () => enabled });
-      prepare.mockResolvedValueOnce({
-        locale: "en-US",
-        transcribe: async () => {
-          throw new Error("Transcription failed");
-        },
+      const transcribe = vi.fn(async () => {
+        throw new Error("Transcription failed");
       });
+      prepare.mockResolvedValueOnce({ locale: "en-US", transcribe });
       const target = {
         ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
         recordingHandler: rawAudio
@@ -318,6 +316,7 @@ describe("global voice input", () => {
       await session.retry();
       await session.start(target);
       expect(recorder.record).toHaveBeenCalledOnce();
+      expect(transcribe).toHaveBeenCalledTimes(rawAudio ? 0 : 1);
       expect(session.getSnapshot().state.phase).toBe("error");
 
       enabled = true;
@@ -326,7 +325,8 @@ describe("global voice input", () => {
         expect(recorder.record).toHaveBeenCalledOnce();
         await session.start(target);
       }
-      expect(recorder.record).toHaveBeenCalledTimes(2);
+      expect(recorder.record).toHaveBeenCalledTimes(rawAudio ? 2 : 1);
+      expect(transcribe).toHaveBeenCalledTimes(rawAudio ? 0 : 2);
       session.cancel("first");
     },
   );
