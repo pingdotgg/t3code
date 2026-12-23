@@ -312,6 +312,8 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   remoteChild: Schema.optional(
     Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, label: Schema.String }),
   ),
+  /** What a task in a linked environment started from, for an agent that sees only this one. */
+  placement: Schema.optional(Schema.String),
   link: Schema.optional(Schema.String),
   childRunId: Schema.NullOr(RunId),
   childNodeId: NodeId,

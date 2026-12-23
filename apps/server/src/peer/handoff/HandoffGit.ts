@@ -216,12 +216,13 @@ export class HandoffGit extends Context.Service<
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
      * Packages a folder that is no checkout itself, or one with checkouts in it: each checkout
-     * with `pack`, its other files as one commit. Ignored files stay behind.
+     * with `pack`, its other files as one commit. Ignored files stay behind, unless asked for.
      */
     readonly packFolder: (input: {
       readonly folder: string;
       readonly handoffId: string;
       readonly outDir: string;
+      readonly withIgnored?: boolean;
     }) => Effect.Effect<HandoffFolderPackage, HandoffGitError>;
     /**
      * Recreates a packed folder at `folder`, which must not exist yet: each checkout as a new
@@ -2612,7 +2613,13 @@ const make = Effect.gen(function* () {
       const nested: Array<string> = [];
       yield* streamNullRecords(
         input.folder,
-        [...at, "ls-files", "-z", "--others", "--exclude-standard"],
+        [
+          ...at,
+          "ls-files",
+          "-z",
+          "--others",
+          ...(input.withIgnored === true ? [] : ["--exclude-standard"]),
+        ],
         (entry) => {
           if (entry.endsWith("/")) nested.push(entry.slice(0, -1));
         },
@@ -2670,6 +2677,7 @@ const make = Effect.gen(function* () {
             ...at,
             "add",
             "--all",
+            ...(input.withIgnored === true ? ["--force"] : []),
             "--",
             ".",
             ...nested.map((relative) => `:(exclude,literal)${relative}`),
