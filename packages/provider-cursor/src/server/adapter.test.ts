@@ -46,7 +46,7 @@ import {
   makeCursorRunner,
   openCursorHarness,
 } from "./fakeCursorRunner.ts";
-import { loadCursorSqlite } from "./sdk.ts";
+import { loadCursorSqlite, tagCursorSdkError } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
@@ -486,6 +486,18 @@ describe("CursorAdapter", () => {
             if (sendIndex === 4) {
               yield* input.onBackgroundShell!({ ...shell, type: "started", stop: () => {} });
             }
+            if (sendIndex >= 6) {
+              return yield* new CursorAgentSdk.CursorAgentSdkRunnerError({
+                method: "run.start",
+                cause:
+                  sendIndex === 6
+                    ? { name: "InlineMcpServersBlockedError", servers: [{ name: "t3-code" }] }
+                    : tagCursorSdkError(
+                        new Error("Cannot use this model: composer-2"),
+                        "ConfigurationError",
+                      ),
+              });
+            }
             return {
               agentId,
               runId,
@@ -493,7 +505,7 @@ describe("CursorAdapter", () => {
                 cursorRunResult(sendIndex === 5 ? "error" : "finished", {
                   id: runId,
                   requestId: `native-request-${sendIndex}`,
-                  ...(sendIndex === 5 ? { error: { message: "Key refused." } } : {}),
+                  ...(sendIndex === 5 ? { error: { message: "HTTP 413" } } : {}),
                   result:
                     sendIndex === 1
                       ? "Error: RetriableError: WritableIterable is closed"
@@ -532,9 +544,17 @@ describe("CursorAdapter", () => {
       yield* thread.turn("start a shell", { modelSelection });
       const kept = yield* (yield* thread.compact("/compact")).awaitTerminal();
       assert.deepEqual(openedModels, ["composer-2.5", "composer-2"]);
-      assert.equal(
-        kept.failure?.message,
-        'Compaction ran on "composer-2", not "composer-2.5", because a background shell was still running. Once the shell ends, send /compact again. Key refused.',
+      const keptModel =
+        'Compaction used "composer-2", not "composer-2.5", because a background shell was still running. Once the shell ends, send /compact again.';
+      const tooLarge = makeProviderFailure({ message: "HTTP 413" });
+      assert.equal(kept.failure?.message, `${keptModel} ${tooLarge.message}`);
+      assert.equal(kept.failure?.retryable, false);
+
+      // The retry without a blocked MCP server blames the model it ran on too.
+      const refused = yield* thread.compact("/compact").pipe(Effect.flip);
+      assert.include(
+        makeProviderFailure({ cause: refused }).message,
+        `${keptModel} Grok Build cannot run the model "composer-2".`,
       );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );

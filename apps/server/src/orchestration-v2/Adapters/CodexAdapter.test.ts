@@ -2642,8 +2642,31 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "native-compaction",
+        models: Effect.succeed([
+          {
+            slug: "gpt-switched-to",
+            name: "GPT",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "serviceTier",
+                  label: "Service Tier",
+                  type: "select",
+                  options: [{ id: "default", label: "Standard" }],
+                  currentValue: "default",
+                },
+              ],
+            },
+          },
+        ]),
         client: {
           onRequest: (method, params, ctrl, fallback) => {
+            if ((params as { readonly model?: string }).model === "gpt-refused") {
+              return Effect.fail(
+                codexRpcError(method, -32600, "Invalid request: unknown variant `x`, expected `y`"),
+              );
+            }
             if (method !== "thread/compact/start") return fallback();
             const threadId = (params as { readonly threadId: string }).threadId;
             return ctrl
@@ -2701,6 +2724,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       const [settings, compact] = controller.requests().slice(-2);
       assert.equal(settings?.method, "thread/settings/update");
       assert.propertyVal(settings?.params, "model", "gpt-switched-to");
+      assert.propertyVal(settings?.params, "serviceTier", "default");
       assert.equal(compact?.method, "thread/compact/start");
       const items = harness
         .eventsOf("turn_item.updated")
@@ -2712,6 +2736,14 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       assert.equal(items[1]?.beforeTokenCount, 175_000);
       assert.equal(items[1]?.afterTokenCount, 19_000);
       assert.equal(items[0]?.id, items[1]?.id);
+
+      // A refused setting is not a Codex without the request, so nothing compacts on the old model.
+      yield* thread
+        .compact("/compact", {
+          modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-refused" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(controller.requests().at(-1)?.method, "thread/settings/update");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
