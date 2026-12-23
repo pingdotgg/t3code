@@ -633,44 +633,45 @@ const requestCodexChatGptModels = Effect.fn("requestCodexChatGptModels")(functio
 
 const CODEX_LOOPBACK_NO_PROXY = ["127.0.0.1", "localhost", "::1"];
 
+const withCodexLoopbackNoProxy = (list: string) => {
+  const hosts = list
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  return hosts.includes("*")
+    ? list
+    : [...hosts, ...CODEX_LOOPBACK_NO_PROXY.filter((entry) => !hosts.includes(entry))].join(",");
+};
+
 /**
  * Codex sends requests for T3's own MCP endpoint through an HTTP proxy unless NO_PROXY exempts
- * loopback. It reads the macOS system proxy without its exceptions list, so macOS always needs
- * the exemption. On Windows a NO_PROXY variable replaces the system proxy's exceptions, so none
- * is added there unless the environment itself configures a proxy or a list.
+ * loopback. It reads the macOS system proxy without its exceptions list, so macOS gets a list
+ * even with no proxy variable. Windows never gets a new one: there a NO_PROXY variable replaces
+ * the system proxy's exceptions, and only an existing list is extended.
  */
 function codexLoopbackNoProxy(
   environment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform | undefined,
 ): NodeJS.ProcessEnv {
   const windows = platform === "win32";
-  const named = (name: string) =>
-    Object.entries(environment).flatMap(([key, value]) =>
-      value !== undefined &&
-      (windows ? key.toUpperCase() === name : key === name || key === name.toLowerCase())
-        ? [[key, value] as const]
-        : [],
-    );
-  const lists = named("NO_PROXY");
-  const proxied = [...named("HTTP_PROXY"), ...named("ALL_PROXY")].some(([, value]) => value !== "");
-  if (platform !== "darwin" && !proxied && lists.length === 0) return {};
   // Each spelling keeps its own hosts: tools disagree on which one they read first.
-  return Object.fromEntries(
-    (lists.length === 0 ? [["NO_PROXY", ""] as const] : lists).map(([key, value]) => {
-      const hosts = value
-        .split(",")
-        .map((entry) => entry.trim())
-        .filter((entry) => entry !== "");
-      return [
-        key,
-        hosts.includes("*")
-          ? value
-          : [...hosts, ...CODEX_LOOPBACK_NO_PROXY.filter((entry) => !hosts.includes(entry))].join(
-              ",",
-            ),
-      ];
-    }),
-  );
+  const lists = (
+    windows
+      ? Object.keys(environment).filter((name) => name.toUpperCase() === "NO_PROXY")
+      : ["NO_PROXY", "no_proxy"]
+  ).flatMap((name) => {
+    const list = environment[name];
+    return list ? [[name, withCodexLoopbackNoProxy(list)] as const] : [];
+  });
+  if (lists.length > 0) return Object.fromEntries(lists);
+  const proxied =
+    environment.HTTP_PROXY ||
+    environment.http_proxy ||
+    environment.ALL_PROXY ||
+    environment.all_proxy;
+  return !windows && (platform === "darwin" || proxied)
+    ? { NO_PROXY: CODEX_LOOPBACK_NO_PROXY.join(",") }
+    : {};
 }
 
 /** Set originator at spawn; the pre-initialize refresh otherwise overwrites shared cache with plain-CLI models. */
