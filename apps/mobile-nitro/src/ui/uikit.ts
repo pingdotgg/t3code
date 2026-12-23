@@ -13,9 +13,10 @@ export function dismissKeyboard(): void {
   native.dismiss();
 }
 
-export function androidBottomChromeLine(): number {
+/** See T3UIKit.bottomBarLine. */
+export function bottomBarLine(): number | undefined {
   native ??= new T3UIKit();
-  return native.androidBottomChromeLine();
+  return native.bottomBarLine();
 }
 
 export function isListScrolling(): boolean {
@@ -358,6 +359,12 @@ export function shareUrl(url: string): void {
 export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
   native ??= new T3UIKit();
   return native.shareFile(Base64.encode(bytes), fileName);
+}
+
+/** The system viewer over one cache file: Quick Look on iOS, an app the user picks on Android. */
+export function previewCacheFile(path: string, name: string): void {
+  native ??= new T3UIKit();
+  native.previewCacheFiles([path], [name], 0);
 }
 
 const LIBRARY_IMAGE_MIME_TYPE = /^image\/(png|jpe?g|gif|webp|heic|heif)$/i;

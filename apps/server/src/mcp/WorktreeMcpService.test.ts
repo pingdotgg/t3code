@@ -6,19 +6,19 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  WorktreeMcpHandoffInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WorktreeMcpHandoffInput } from "@t3tools/contracts/worktreeMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -47,6 +47,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
@@ -85,6 +86,7 @@ interface ThreadFixture {
 }
 
 interface HarnessOptions {
+  readonly realRefs?: boolean;
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly thread?: ThreadFixture;
   readonly currentBranch?: string | null;
@@ -311,7 +313,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
     Effect.map(GitWorkflowService.GitWorkflowService, (real) =>
       GitWorkflowService.GitWorkflowService.of({
         ...real,
-        listRefs,
+        listRefs: options.realRefs ? real.listRefs : listRefs,
         listLocalBranchNames,
         localStatus,
         fetchWorktreeBaseCommit,
@@ -358,7 +360,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
     Layer.provide(layerWrappedGit),
     Layer.provide(layerWrappedSetupRunner),
     Layer.provide(layerVcsBroadcaster),
-    Layer.provide(layerSupport),
+    Layer.provideMerge(layerSupport),
   );
 
   return {
@@ -610,3 +612,35 @@ describe("t3_worktree_status", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 });
+
+it.live("lists project branches when a removed worktree folder keeps leftovers", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const service = yield* WorktreeMcpService.WorktreeMcpService;
+    const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-list-" });
+    const repo = `${tmp}/repo`;
+    const worktreePath = `${tmp}/feature`;
+    yield* fs.makeDirectory(repo);
+    for (const args of [
+      ["init", "-b", "main"],
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "base",
+      ],
+      ["worktree", "add", "-b", "feature", worktreePath],
+      ["worktree", "remove", worktreePath],
+    ])
+      yield* git.execute({ operation: "list-test", cwd: repo, args });
+    yield* fs.makeDirectory(`${worktreePath}/node_modules`, { recursive: true });
+
+    const result = yield* service.listRefs({ workspaceRoot: repo, worktreePath });
+    expect(result.refs.map((ref) => ref.name).sort()).toEqual(["feature", "main"]);
+  }).pipe(Effect.provide(makeHarness({ realRefs: true }).layer), Effect.scoped),
+);

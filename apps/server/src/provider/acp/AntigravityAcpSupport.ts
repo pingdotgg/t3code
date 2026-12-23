@@ -1,17 +1,19 @@
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  type AntigravityAuthMethod,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ProviderSendTurnInput,
-  type RuntimeMode,
-} from "@t3tools/contracts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+} from "@t3tools/contracts/chatAttachment";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ProviderSendTurnInput } from "@t3tools/contracts/provider";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -143,7 +145,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  SecureRandom.SecureRandom | Scope.Scope
+  Scope.Scope
 > {
   const profileMcpNames = new Set(input.profileMcpNames);
   const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
@@ -348,23 +350,12 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
     if (resolved === undefined || (!explicit && resolved === current)) return current;
     const listed = antigravityModelOptions(configOptions).map((option) => option.value);
-    const legacyFamily = listed.includes(resolved)
-      ? undefined
-      : legacyAntigravityFamily(listed, resolved);
-    if (legacyFamily !== undefined) {
+    if (!listed.includes(resolved)) {
+      // A live session keeps the list it opened with, so agy decides on models added since.
       yield* input.runtime
         .setConfigOption("model", resolved, { allowUnlistedValue: true })
         .pipe(Effect.mapError(input.mapError));
-      return legacyFamily;
-    }
-    if (!listed.includes(resolved)) {
-      return yield* Effect.fail(
-        input.mapError(
-          EffectAcpErrors.AcpRequestError.invalidParams(
-            `Antigravity model '${resolved}' is unavailable for this Google account. Select an available model.`,
-          ),
-        ),
-      );
+      return legacyAntigravityFamily(listed, resolved) ?? resolved;
     }
     yield* input.runtime.setModel(resolved).pipe(Effect.mapError(input.mapError));
     return resolved;

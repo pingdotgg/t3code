@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,26 @@ describe("Spec: Provider turn startup", () => {
         Story.runs(thread, ["interrupted", "running"]),
       );
     },
+  );
+
+  it.effect("resends a message that failed on a missing workspace once the thread moves", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-moved-" });
+      const thread = Thread.ref("missing-workspace");
+      yield* story(
+        Story.when(Thread.create(thread, { worktreePath: `${cwd}/removed` })),
+        Story.when(Thread.send(thread, "Original request")),
+        Story.runs(thread, ["failed"]),
+
+        Story.when(Thread.updateMetadata(thread, { worktreePath: cwd })),
+        Story.when(Thread.continue(thread)),
+        Story.call(Provider.startTurn, { threadId: thread, text: /Original request$/, cwd }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.runs(thread, ["failed", "running"]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("gives actionable guidance when native resume needs a new message", () => {
@@ -394,6 +415,27 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect("[#63941] two Stops during the start keep the native session", () => {
+    const thread = Thread.ref("stopped-twice-during-start");
+    const stoppedStart = (text: string) => [
+      Story.when(Thread.send(thread, text)),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.when(Thread.stop(thread)),
+    ];
+    return Story.make({ name: "stopped-twice-during-start" })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      ...stoppedStart("First stopped"),
+      ...stoppedStart("Second stopped"),
+      Story.when(Thread.send(thread, "Continue here")),
+      Story.turnStarts(thread, /Continue here$/),
+      Story.projection(thread, ({ providerThreads, turnItems }) => {
+        assert.equal(providerThreads[0]?.nativeThreadRef?.nativeId, `native:codex:${thread}`);
+        assert.isFalse(turnItems.some((item) => item.type === "handoff"));
+      }),
+    );
+  });
+
   // Codex keeps a rejected input in its native thread, so every later turn on it fails too.
   it.effect.each([
     {
@@ -406,6 +448,18 @@ describe("Regressions: Provider turn startup", () => {
       code: "badRequest",
       message:
         "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
+    },
+    {
+      name: "[#61812] audio data URL too long",
+      code: "other",
+      message:
+        '{"type":"error","status":400,"error":{"message":"Invalid \'input[6].content[2].audio_url\': string too long. Expected a string with maximum length 52428800, but got a string with length 52437814 instead.","type":"invalid_request_error","param":"input[6].content[2].audio_url","code":"string_above_max_length"}}',
+    },
+    {
+      name: "audio input not supported by the model",
+      code: "other",
+      message:
+        '{"error":{"code":"invalid_value","message":"Audio input is not supported by this model.","param":"input","type":"invalid_request_error"}}',
     },
   ])("leaves the native thread after Codex rejects its stored input ($name)", (row) => {
     const thread = Thread.ref("rejected-native-input");
@@ -420,9 +474,9 @@ describe("Regressions: Provider turn startup", () => {
       Story.when(Thread.send(thread, "Text only follow-up")),
       Story.turnStarts(thread, /Text only follow-up$/),
       Story.projection(thread, ({ providerThreads }) => {
-        assert.notEqual(
-          providerThreads[0]?.nativeThreadRef?.nativeId,
-          `native:codex:${thread}`,
+        assert.match(
+          providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+          new RegExp(`^native:codex:${thread}:fresh-\\d+$`),
           "the follow-up must leave the native thread that holds the rejected input",
         );
       }),

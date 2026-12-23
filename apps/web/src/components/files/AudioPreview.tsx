@@ -332,6 +332,7 @@ function AudioChip(props: AudioPreviewProps) {
         {open ? (
           <button
             type="button"
+            dir="ltr"
             className="block max-w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-2 focus-visible:outline-foreground"
             onClick={open}
             aria-label={
