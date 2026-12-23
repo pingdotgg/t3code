@@ -253,6 +253,22 @@ it.effect("re-probes an npm bin symlink after a restart only when its payload ch
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("reports the new version after the user's own Codex is updated", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({ local: { version: "0.156.0" } });
+    expect((yield* h.installation.state).installedVersion).toBe("0.156.0");
+    yield* h.fs.remove(h.localBinaryPath);
+    yield* h.fs.writeFileString(h.localBinaryPath, "#!/bin/sh\nprintf 'codex-cli 0.156.1\\n'\n", {
+      mode: 0o755,
+    });
+    yield* h.installation.resolve();
+    expect(yield* h.installation.state).toMatchObject({
+      source: "local",
+      installedVersion: "0.156.1",
+    });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("rechecks compatibility after the local executable is replaced", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness({ local: { version: "0.156.1" } });
