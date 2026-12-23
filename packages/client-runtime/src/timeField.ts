@@ -29,10 +29,8 @@ export function normalizeHHMM(value: string): string {
   return parsed ? formatHHMM(parsed.hours, parsed.minutes) : "";
 }
 
-const QUARTERS = [0, 15, 30, 45];
-
 const DEFAULT_TIME_SLOTS: ReadonlyArray<string> = Array.from({ length: 24 }, (_, hours) =>
-  QUARTERS.map((minutes) => formatHHMM(hours, minutes)),
+  [0, 15, 30, 45].map((minutes) => formatHHMM(hours, minutes)),
 ).flat();
 
 /** The slots to pick from, with an off-grid current value in its place. */
@@ -144,13 +142,18 @@ function stripMeridiem(
   return { core, meridiem: null };
 }
 
+// Longer than any locale writes a time. The patterns below backtrack, so a long paste must not reach them.
+const MAX_TYPED_TIME_LENGTH = 32;
+
 /** The hours typed text can mean, most likely first, and its minute digits as typed so far. */
 function readTypedTime(
   raw: string,
   options: TimeParseOptions,
 ): { readonly hours: ReadonlyArray<number>; readonly minutes: string } | null {
+  const typed = raw.trim();
+  if (typed.length > MAX_TYPED_TIME_LENGTH) return null;
   const { core: text, meridiem } = stripMeridiem(
-    normalizeDigits(raw).trim(),
+    normalizeDigits(typed),
     collectPeriodTokens(options.amTokens, DEFAULT_AM_TOKENS),
     collectPeriodTokens(options.pmTokens, DEFAULT_PM_TOKENS),
   );
@@ -185,22 +188,14 @@ export function parseTimeInput(raw: string, options: TimeParseOptions): string |
 }
 
 /**
- * Times to offer for typed text. Built from the typed digits, so a keystroke never formats or
- * renders the whole slot list. The first is what `parseTimeInput` returns, so Enter and blur agree.
+ * The times typed text can mean: one, or its AM and PM readings. "9:3" counts as 9:30 on its way.
+ * The first is what `parseTimeInput` returns, so Enter and blur agree.
  */
 export function suggestTimes(raw: string, options: TimeParseOptions): ReadonlyArray<string> {
   const typed = readTypedTime(raw, options);
   if (!typed) return [];
-  const digits = typed.minutes;
-  let minutes = [Number(digits)];
-  if (digits === "00") {
-    minutes = QUARTERS;
-  } else if (digits.length === 1) {
-    // "9:3" is on its way to 9:30; tens without a quarter still offer their start, as in "9:2".
-    const quarters = QUARTERS.filter((quarter) => String(quarter).padStart(2, "0")[0] === digits);
-    minutes = quarters.length > 0 ? quarters : [Number(digits) * 10];
-  }
-  return typed.hours.flatMap((hour) => minutes.map((minute) => formatHHMM(hour, minute)));
+  const minutes = Number(typed.minutes.padEnd(2, "0"));
+  return typed.hours.map((hour) => formatHHMM(hour, minutes));
 }
 
 /** A date's `YYYY-MM-DD` in the local time zone. */

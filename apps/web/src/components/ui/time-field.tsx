@@ -84,10 +84,11 @@ export function TimeField({
     preferredPeriod: normalizedValue >= "12:00" ? "pm" : "am",
   };
 
+  // Typing offers only what the text can mean, so a keystroke never rebuilds the full list.
   const items =
-    draftQuery === null || draftQuery.trim() === ""
+    draftQuery === null
       ? timeSlotsWith(normalizedValue)
-      : suggestTimes(draftQuery, parseOptions);
+      : suggestTimes(draftQuery.trim() || normalizedValue, parseOptions);
 
   const hasNoMatches = draftQuery !== null && draftQuery.trim() !== "" && items.length === 0;
   const isInvalidDraft = hasNoMatches || committedInvalid;
