@@ -4,19 +4,34 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import { isWebUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
 import type { AtomCommandResult } from "./state/runtime.ts";
-import type { McpServerCommands } from "./toolsSettings.ts";
+import {
+  projectMcpServerConfigs,
+  saveMcpServerPatch,
+  type McpServerCommands,
+} from "./toolsSettings.ts";
 
 /** What the form was opened for: a new server, a saved one, or one from an agent's own config. */
 export type McpServerFormMode =
   | { readonly kind: "add" }
-  | { readonly kind: "edit"; readonly name: string; readonly config: McpServerConfig }
-  | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer };
+  | {
+      readonly kind: "edit";
+      readonly name: string;
+      readonly config: McpServerConfig;
+      /** Set for one project's own server; the environment's otherwise. */
+      readonly projectId?: ProjectId | undefined;
+    }
+  | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer }
+  /** A server another environment has. Its saved secrets stay there, so they're asked for again. */
+  | { readonly kind: "copy"; readonly name: string; readonly transport: McpServerTransport };
 
 /** An environment variable or header being edited. */
 export interface McpVariableDraft {
@@ -36,6 +51,10 @@ export interface McpServerDraft {
   readonly args: string;
   /** The saved arguments, kept exactly while the text above is unchanged. */
   readonly savedArgs?: ReadonlyArray<string>;
+  /** Starts with every Claude session, not on first use. Command servers only. */
+  readonly eager: boolean;
+  /** `eager` as an edit opened. A save sends it only when changed, so newer choices stay. */
+  readonly openedEager?: boolean;
   readonly url: string;
   readonly variables: ReadonlyArray<McpVariableDraft>;
   /** A client registered with the server's sign-in, for servers that don't register one. */
@@ -50,6 +69,8 @@ export interface McpOAuthDraft {
   readonly clientSecret: string;
   /** The environment holds a secret for this client, which clients never see. */
   readonly secretSaved: boolean;
+  /** A copied client had a secret, which stays where it was saved, so it's asked for again. */
+  readonly secretRequired?: boolean;
   readonly issuer: string;
   readonly tokenEndpoint: string;
 }
@@ -62,16 +83,51 @@ export const newVariableDraft = (): McpVariableDraft => ({
   sensitive: true,
 });
 
-export function initialDraft(mode: McpServerFormMode): McpServerDraft {
+/** The saved servers the form's belongs with: a project's own, or the environment's. */
+export const siblingServers = (settings: ServerSettings | null, mode: McpServerFormMode) =>
+  mode.kind === "edit" && mode.projectId !== undefined
+    ? projectMcpServerConfigs(settings, mode.projectId)
+    : (settings?.mcpServers ?? {});
+
+export const EVERY_AGENT_NOTE = msg("Every agent in this environment gets it.");
+export const PROJECT_AGENTS_NOTE = msg("Only agents working in this project get it.");
+
+export function initialDraft(
+  mode: McpServerFormMode,
+  settings: ServerSettings | null,
+): McpServerDraft {
   switch (mode.kind) {
     case "add":
       return draftOf("");
-    case "edit":
-      return draftOf(mode.name, mode.config.transport);
+    case "edit": {
+      const eager =
+        settings !== null && mcpServerStartsEagerly(settings, mode.projectId, mode.name);
+      return { ...draftOf(mode.name, mode.config.transport), eager, openedEager: eager };
+    }
     case "import":
       return draftOf(mode.name, mode.server.transport);
+    case "copy": {
+      const draft = draftOf(mode.name, mode.transport);
+      return {
+        ...draft,
+        variables: draft.variables.map(({ savedAs: _savedAs, ...variable }) => variable),
+        oauth: { ...draft.oauth, secretSaved: false, secretRequired: draft.oauth.secretSaved },
+      };
+    }
   }
 }
+
+/** Whether the environment holds secrets for it, which clients never see. */
+export const transportHasStoredSecrets = (transport: McpServerTransport): boolean =>
+  (transport.type === "stdio" ? transport.env : transport.headers).some(
+    (variable) => variable.valueRedacted === true,
+  ) ||
+  (transport.type === "http" && transport.oauth?.clientSecret?.valueRedacted === true);
+
+export const STARTUP_LABEL = msg("Start with every Claude session");
+export const STARTUP_HINT = msg(
+  "Claude otherwise starts it the first time it uses one of its tools. Turn this on for a server that watches files or opens a port.",
+);
 
 /** The names a draft can't take: every server's on the environment, except the one being edited. */
 export function takenServerNames(
@@ -97,6 +153,7 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     command: transport?.type === "stdio" ? transport.command : "",
     args: transport?.type === "stdio" ? transport.args.join("\n") : "",
     ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
+    eager: false,
     url: transport?.type === "http" ? transport.url : "",
     variables,
     oauth: oauthDraftOf(transport?.type === "http" ? transport.oauth : undefined),
@@ -129,7 +186,7 @@ export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
   | { readonly field: "command" | "url"; readonly reason: "missing" | "invalid" }
   | {
-      readonly field: "issuer" | "tokenEndpoint" | "clientId";
+      readonly field: "issuer" | "tokenEndpoint" | "clientId" | "clientSecret";
       readonly reason: "invalid" | "missing";
     }
   | {
@@ -152,6 +209,8 @@ export function draftProblemCopy(problem: McpServerDraftProblem): string {
         : msg("Enter an http:// or https:// URL.");
     case "clientId":
       return msg("Enter the client ID you registered.");
+    case "clientSecret":
+      return msg("Enter the client secret again. It stays on the environment that has it.");
     case "issuer":
     case "tokenEndpoint":
       return msg("Enter an http:// or https:// URL.");
@@ -179,6 +238,7 @@ export function draftProblemSection(
     case "variable":
       return "variables";
     case "clientId":
+    case "clientSecret":
     case "issuer":
     case "tokenEndpoint":
       return "client";
@@ -218,6 +278,9 @@ export function draftProblem(
     const { oauth } = draft;
     if (oauth.manual) {
       if (oauth.clientId.trim().length === 0) return { field: "clientId", reason: "missing" };
+      if (oauth.secretRequired === true && oauth.clientSecret.length === 0) {
+        return { field: "clientSecret", reason: "missing" };
+      }
       for (const field of ["issuer", "tokenEndpoint"] as const) {
         const value = oauth[field].trim();
         if (value.length === 0) continue;
@@ -321,9 +384,12 @@ export async function saveServerDraft(
     signOut,
     save,
     hasServer,
+    canSetStartup,
   }: McpServerCommands & {
     /** Whether the environment has the server now, not when the form last rendered. */
     readonly hasServer: (name: string) => boolean;
+    /** False while a policy decides startup, since the environment would refuse the whole save. */
+    readonly canSetStartup: boolean;
   },
 ): Promise<{
   readonly name: string;
@@ -340,14 +406,30 @@ export async function saveServerDraft(
         ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
         : undefined,
   );
+  const setsStartup = canSetStartup && draft.kind === "stdio" && draft.eager !== draft.openedEager;
+  const projectId = mode.kind === "edit" ? mode.projectId : undefined;
   const previous = mode.kind === "edit" ? mode.config.transport : undefined;
   if (
     previous?.type === "http" &&
     (config.transport.type !== "http" || config.transport.url !== previous.url)
   ) {
-    const result = await signOut({ server: name });
+    const result = await signOut({
+      server: name,
+      ...(projectId === undefined ? {} : { removingFrom: projectId }),
+    });
     if (result._tag === "Failure") return { name, config, result };
     if (!hasServer(name)) return { name, config, result: null };
   }
-  return { name, config, result: await save({ mcpServers: { [name]: config } }) };
+  if (projectId !== undefined) {
+    const server = setsStartup ? { ...config, eager: draft.eager } : config;
+    return { name, config, result: await save(saveMcpServerPatch(name, server, projectId)) };
+  }
+  return {
+    name,
+    config,
+    result: await save({
+      mcpServers: { [name]: config },
+      ...(setsStartup ? { setMcpServerEager: { name, eager: draft.eager } } : {}),
+    }),
+  };
 }

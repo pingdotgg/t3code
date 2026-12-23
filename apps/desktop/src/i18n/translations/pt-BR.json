@@ -24,6 +24,7 @@
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "36376190a4b2e0fa": "Sair",
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
+  "7ac6c5e098aabe51": "O tempo de espera do wslpath pela resposta do WSL se esgotou.",
   "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
   "c7854618856ecd2f": ["Versão ", ["version"], ". O T3 Code tenta novamente em segundo plano. Logs: ", ["logDir"]],
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
