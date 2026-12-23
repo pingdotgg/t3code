@@ -613,16 +613,17 @@ export function holdQueuedChat(messageId: MessageId): (() => void) | null {
 
 type QueuedChatRef = Pick<QueuedNewChat, "environmentId" | "threadId" | "messageId">;
 
-/** Whether a chat is being sent, or already left the outbox as a thread. */
+/** Whether a chat is being sent or became a thread, also when the answer to its send was lost. */
 export function isQueuedChatSent(chat: QueuedChatRef): boolean {
   if (inFlight.has(chat.messageId)) return true;
-  if (readOutbox().some((entry) => entry.messageId === chat.messageId)) return false;
   const { environmentId, threadId } = chat;
-  return (
-    appAtomRegistry.get(threadPendingMessageAtom(chatThreadKey(chat))) !== null ||
+  if (
     appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId })) !==
-      null
-  );
+    null
+  )
+    return true;
+  if (readOutbox().some((entry) => entry.messageId === chat.messageId)) return false;
+  return appAtomRegistry.get(threadPendingMessageAtom(chatThreadKey(chat))) !== null;
 }
 
 /** Drops an unsent chat and its attachment files; false when it is being or was sent. */
