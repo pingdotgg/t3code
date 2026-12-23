@@ -1,0 +1,118 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "3eba2a90-0b4f-475b-8d2f-9b7319f89202",
+  "prevIds": ["2189658a-def8-4651-9e56-792aded88bc7"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "relay_host_request_addresses"],
+      "writes": [
+        "s|tbl|public.relay_host_request_addresses",
+        "n|tbl|public.relay_host_request_addresses",
+        "e|tbl|public.relay_host_request_addresses",
+        "n|rel|public.relay_host_request_addresses",
+        "n|type|public.relay_host_request_addresses",
+        "n|rel|public.relay_host_request_addresses_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_host_requests", "network_digest"],
+      "writes": [
+        "s|col|public.relay_host_requests.network_digest",
+        "n|col|public.relay_host_requests.network_digest",
+        "e|col|public.relay_host_requests.network_digest"
+      ],
+      "reads": ["n|tbl|public.relay_host_requests", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "relay_host_request_addresses",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_host_request_addresses",
+        "name": "user_id",
+        "type": "varchar(255)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_host_request_addresses",
+        "name": "digests",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_host_request_addresses",
+        "name": "expires_at",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_host_requests",
+        "name": "network_digest",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_host_request_addresses",
+        "name": "relay_host_request_addresses_pkey",
+        "columns": ["user_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

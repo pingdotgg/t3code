@@ -240,7 +240,10 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   )
     return yield* threads.dispatch(command);
   // An accepted edit's retry replays its receipt even if a later cleanup removed its files.
-  if (command.type === "queued-run.edit" && !(yield* threads.hasReceipt(command.commandId))) {
+  if (command.type === "queued-run.edit") {
+    if (yield* threads.hasReceipt(command.commandId)) {
+      return yield* threads.dispatch(command);
+    }
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     // A stale view can keep a file that another client's edit dropped and deleted.
@@ -257,10 +260,21 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       }
     }
   }
-  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+  const claim = yield* AttachmentClaims.claimPendingAttachments({
     threadId: command.threadId,
     attachments: command.attachments ?? [],
-  });
+  }).pipe(Effect.result);
+  if (claim._tag === "Failure") {
+    // A retry can lose access to the upload after the first send or edit committed its own copy.
+    if (
+      (command.type === "message.dispatch" || command.type === "queued-run.edit") &&
+      (yield* threads.hasReceipt(command.commandId))
+    ) {
+      return yield* threads.dispatch(command);
+    }
+    return yield* claim.failure;
+  }
+  const claimed = claim.success;
   return yield* threads
     .dispatch({
       ...command,
@@ -305,7 +319,13 @@ const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
+  const claim = yield* AttachmentClaims.claimPendingAttachments(input).pipe(Effect.result);
+  if (claim._tag === "Failure") {
+    // A rejected send's retry replays its rejection even after the upload is gone.
+    if (yield* threads.hasReceipt(input.commandId)) return yield* threads.sendToThread(input);
+    return yield* claim.failure;
+  }
+  const claimed = claim.success;
   return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
     Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
     Effect.tapError((error) =>
@@ -328,7 +348,8 @@ export const makeAttachmentSender = Effect.gen(function* () {
       input.commandId,
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
-        if (!(yield* threads.hasReceipt(input.commandId))) return yield* sendToThread(input);
+        if (!(yield* threads.hasAcceptedReceipt(input.commandId)))
+          return yield* sendToThread(input);
         const { runs } = yield* threads.getProjectThreadRecords(input, ["runs"], {
           runForMessageId: input.messageId,
         });

@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import {
+  COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
@@ -378,4 +379,57 @@ it("deletes a stashed voice recording's saved bytes with its stash entry", async
 
   expect(usePromptStashStore.getState().entries).toEqual([]);
   await vi.waitFor(async () => expect(await readVoiceRecording(saved)).toBeNull());
+});
+
+it("keeps a recording another tab's saved draft names", async () => {
+  using _drafts = {
+    [Symbol.dispose]: () => removeLocalStorageItem(COMPOSER_DRAFT_STORAGE_KEY),
+  };
+  const recording = new File([new Uint8Array([1, 2, 3, 4])], "recording-62086.wav", {
+    type: "audio/wav",
+  });
+  const saved = { name: recording.name, sizeBytes: recording.size };
+  const savedAt = Date.parse("2026-12-19T00:00:00.000Z");
+  using clock = vi.spyOn(Date, "now").mockReturnValue(savedAt);
+  const stale = new File([new Uint8Array([9])], "recording-62085.wav", { type: "audio/wav" });
+  saveVoiceRecording(recording);
+  saveVoiceRecording(stale);
+  await vi.waitFor(async () => {
+    expect(await readVoiceRecording(saved)).not.toBeNull();
+    expect(await readVoiceRecording({ name: stale.name, sizeBytes: 1 })).not.toBeNull();
+  });
+  // Another tab saves its draft naming the recording; this tab's store never loads it.
+  localStorage.setItem(
+    COMPOSER_DRAFT_STORAGE_KEY,
+    JSON.stringify({
+      state: {
+        draftsByThreadKey: {
+          "other-tab-thread": {
+            prompt: "",
+            attachments: [],
+            files: [
+              { id: "recording", name: recording.name, mimeType: recording.type, sizeBytes: 4 },
+            ],
+          },
+        },
+        draftThreadsByThreadKey: {},
+        logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+      },
+      version: 9,
+    }),
+  );
+  expect(
+    Object.values(useComposerDraftStore.getState().draftsByThreadKey).some((draft) =>
+      draft.files.some((file) => file.name === recording.name),
+    ),
+  ).toBe(false);
+
+  clock.mockReturnValue(savedAt + 2 * 60 * 60 * 1000);
+  const next = new File([new Uint8Array([5])], "recording-62087.wav", { type: "audio/wav" });
+  saveVoiceRecording(next);
+  // The unreferenced recording going away shows the prune ran.
+  await vi.waitFor(async () =>
+    expect(await readVoiceRecording({ name: stale.name, sizeBytes: 1 })).toBeNull(),
+  );
+  expect(await readVoiceRecording(saved)).not.toBeNull();
 });
