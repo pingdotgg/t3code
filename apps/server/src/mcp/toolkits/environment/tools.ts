@@ -65,6 +65,9 @@ const Machine = Schema.Struct({
   memoryAvailableGb: Schema.Number,
   memoryTotalGb: Schema.Number,
   diskFreeGb: Schema.NullOr(Schema.Number),
+  /** Threads at work, subagents included. Absent from older servers, as is `alwaysOn`. */
+  workingThreads: Schema.optionalKey(Schema.Number),
+  alwaysOn: Schema.optionalKey(Schema.Boolean),
 });
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
@@ -79,6 +82,10 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
     preferences: Schema.Struct(PreferenceFields),
     /** Absent from older servers. */
     machine: Schema.optionalKey(Machine),
+    /** Where repositories are cloned to, for a server that brings one here. */
+    clones: Schema.optionalKey(
+      Schema.Struct({ directory: Schema.String, byHostAndOwner: Schema.Boolean }),
+    ),
   }),
 })
   .annotate(Tool.Readonly, true)

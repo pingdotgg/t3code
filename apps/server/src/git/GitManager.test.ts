@@ -2121,12 +2121,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["branch", "--track", "t3code/pr-300/main", "origin/main"]);
       yield* runGit(repoDir, ["branch", "--track", "feature/fork-merged", "origin/main"]);
       yield* runGit(repoDir, ["branch", "--track", "feature/fork-open", "origin/main"]);
+      yield* runGit(repoDir, ["branch", "--track", "feature/other-host", "origin/main"]);
       yield* runGit(repoDir, [
         "push",
         "origin",
         "feature/published",
         "feature/fork-merged",
         "feature/fork-open",
+        "feature/other-host",
       ]);
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
@@ -2196,6 +2198,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           ...service,
           createsChangeRequestsIn: ({ repository }) =>
             Effect.succeed(repository === "pingdotgg/codething-mvp"),
+          listChangeRequests: (input) =>
+            input.repository !== undefined && input.headSelector === "feature/other-host"
+              ? Effect.fail(
+                  new SourceControlProviderFailure({
+                    provider: service.kind,
+                    operation: "listChangeRequests",
+                    cwd: input.cwd,
+                    reason: "not-found",
+                    detail: "GitHub could not find the repository.",
+                  }),
+                )
+              : service.listChangeRequests(input),
         },
       });
 
@@ -2235,6 +2249,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(
         yield* manager.branchPullRequest(
           { cwd: repoDir, branch: "feature/fork-open" },
+          { refresh: true, includeHeadRepository: true },
+        ),
+      ).toBeNull();
+      // A branch pushed to another host names a repository this one does not have.
+      expect(
+        yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature/other-host" },
           { refresh: true, includeHeadRepository: true },
         ),
       ).toBeNull();

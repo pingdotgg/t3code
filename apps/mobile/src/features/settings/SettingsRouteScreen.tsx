@@ -21,6 +21,7 @@ import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
+import { hasPlacementRuleAccounts } from "@t3tools/client-runtime/state/placement-rules";
 import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -271,6 +272,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
+        // Rules are for the accounts profiles list, and profiles are set up on web.
+        ...(selectedTargets.some((target) => hasPlacementRuleAccounts(target.serverConfig.settings))
+          ? [serverPage("SettingsProfileRules", "slider.horizontal.3", gt`Profile rules`)]
+          : []),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
         // As on web, only once an environment has MCP servers, one that failed, or the gateway on.

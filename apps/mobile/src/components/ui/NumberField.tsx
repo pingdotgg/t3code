@@ -26,7 +26,12 @@ export function NumberField(props: NumberFieldProps) {
   const { colors, fontSize } = useControlTheme();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(props.value);
-  const values = Array.from({ length: props.max - props.min + 1 }, (_, index) => props.min + index);
+  const step = props.step ?? 1;
+  const values = Array.from(
+    { length: Math.floor((props.max - props.min) / step) + 1 },
+    (_, index) => props.min + index * step,
+  );
+  const format = props.formatValue ?? ((value: number) => `${value}${props.unit ?? ""}`);
   if (!values.includes(draft)) values.push(draft);
   values.sort((a, b) => a - b);
   return (
@@ -42,15 +47,13 @@ export function NumberField(props: NumberFieldProps) {
             modifiers={[
               buttonStyle("bordered"),
               disabled(props.disabled),
-              accessibilityLabel(
-                `${props.label}: ${props.formatValue?.(props.value) ?? props.value}`,
-              ),
+              accessibilityLabel(`${props.label}: ${format(props.value)}`),
               frame({ minWidth: 64, minHeight: 44 }),
               foregroundStyle(colors["--color-primary-text"]),
               font({ size: fontSize }),
             ]}
           >
-            <Text>{String(props.value)}</Text>
+            <Text>{`${props.value}${props.unit ?? ""}`}</Text>
           </Button>
         </Popover.Trigger>
         <Popover.Content>
@@ -72,7 +75,7 @@ export function NumberField(props: NumberFieldProps) {
                   key={value}
                   modifiers={[tag(value), foregroundStyle(colors["--color-foreground"])]}
                 >
-                  {props.formatValue?.(value) ?? String(value)}
+                  {format(value)}
                 </Text>
               ))}
             </Picker>
