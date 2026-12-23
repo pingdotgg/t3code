@@ -4,7 +4,7 @@ import {
   definitionFromDraft,
   draftFromDefinition,
   type CustomModelDraft,
-} from "./customModelEditor.logic";
+} from "./customModelEditor.ts";
 
 const draft = (overrides: Partial<CustomModelDraft>): CustomModelDraft => ({
   slug: "my-model",
@@ -13,7 +13,7 @@ const draft = (overrides: Partial<CustomModelDraft>): CustomModelDraft => ({
   ...overrides,
 });
 
-describe("customModelEditor.logic", () => {
+describe("custom model editor", () => {
   it("round-trips a definition through the draft, marking the current value as default", () => {
     const definition = definitionFromDraft(
       draft({
