@@ -135,7 +135,7 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:PACKAGE)) {
             vp install
           } else {
-            vp install --filter "./$($env:PACKAGE.Trim())..." --filter "@t3tools/monorepo"
+            vp install --filter "{./$($env:PACKAGE.Trim())}..." --filter "@t3tools/shared..." --filter "@t3tools/monorepo"
           }
 
       - name: Save lockfile verification
