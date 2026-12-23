@@ -11907,6 +11907,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   (denial) => !hostDeniedToolUseIds.has(denial.tool_use_id),
                 )
               : [];
+          for (const denial of input.context.permissionDenials) {
+            hostDeniedToolUseIds.delete(denial.tool_use_id);
+          }
           if (denials.length > 0) {
             const nativeItemId = `permission-denied:${input.context.providerTurnId}`;
             const notice = denials
