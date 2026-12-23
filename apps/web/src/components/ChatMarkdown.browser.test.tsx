@@ -2098,6 +2098,16 @@ it.each([
   { text: "$a*b*c$ and `a*b`", query: "a*b", inFormula: [false] },
   { text: "$$\na*b*c\n$$\n\nthen a*b", query: "a*b", inFormula: [false] },
   { text: "$x^2$ then x^2.", query: "$x", inFormula: [true] },
+  { text: "$a*b$ and $c*d$ then `a*b`.", query: "a*b", inFormula: [false] },
+  { text: "$a*b$ and $c*d$ then ab and cd.", query: "cd", inFormula: [true, false] },
+  { text: "$a*b$\n\n$c*d$ then `c*d`.", query: "c*d", inFormula: [true, false] },
+  {
+    text: "Hi[^1] $a*b$\n\n[^1]: Note $c*d$\n\nThen `c*d`",
+    query: "c*d",
+    inFormula: [false, true],
+  },
+  { text: "-      $a*b$ and $c*d$\n- $x$ then `a*b`", query: "a*b", inFormula: [false] },
+  { text: "> ```math\n> a*b\n> ```\n\n$x$ then `a*b`", query: "a*b", inFormula: [true, false] },
 ])(
   "highlights only the formula matches find counts in $text",
   async ({ text, query, inFormula }) => {
@@ -2114,9 +2124,11 @@ it.each([
     const counted = (searchableMessageSegments({ role: "assistant", text, streaming: false }) ?? [])
       .map((segment) => countThreadSearchOccurrences(segment, query))
       .reduce((sum, count) => sum + count, 0);
-    const formula = screen.container.querySelector("[data-markdown-math]")!;
+    const formulas = [...screen.container.querySelectorAll("[data-markdown-math]")];
     const ranges = collectThreadFindRanges(screen.container, query);
     expect(counted).toBe(inFormula.length);
-    expect(ranges.map((match) => match.range.intersectsNode(formula))).toEqual(inFormula);
+    expect(
+      ranges.map(({ range }) => formulas.some((formula) => range.intersectsNode(formula))),
+    ).toEqual(inFormula);
   },
 );

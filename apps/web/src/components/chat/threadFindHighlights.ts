@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 
 import { observeResize } from "~/lib/observeResize";
+import { readMarkedMath } from "~/markdown/mathFindText";
 
 const THREAD_FIND_HIGHLIGHT_NAME = "t3-thread-find";
 const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "t3-thread-find-active";
@@ -84,6 +85,8 @@ export function collectFindRuns(
   let text = "";
   let afterSpace = false;
   let nodes: FindRunNode[] = [];
+  // Read from the first formula of a rendered message, for the ones after it.
+  let messageMath: ReadonlyMap<number, string> | undefined;
   const flush = () => {
     if (nodes.length > 0) runs.push({ text, nodes });
     text = "";
@@ -112,11 +115,15 @@ export function collectFindRuns(
     const element = node.nodeType === 1 ? (node as Element) : null;
     if (formulas && element?.matches(MATH_SELECTOR)) {
       const source = element.getAttribute("data-math-source");
-      // The server reads a formula's source as plain Markdown, so `$a*b*c$` counts as `$abc$`.
-      const read = source
-        ? (searchableMessageSegments({ role: "assistant", text: source, streaming: false }) ?? [])
-        : [];
-      const formulaText = read.join("");
+      const index = element.getAttribute("data-math-index");
+      let read = messageMath;
+      if (source) {
+        read = readMarkedMath(
+          searchableMessageSegments({ role: "assistant", text: source, streaming: false }) ?? [],
+        );
+        if (index !== null) messageMath = read;
+      }
+      const formulaText = read?.get(Number(index ?? 0)) ?? "";
       if (formulaText.length === 0) return;
       const start = text.length;
       text += formulaText.replace(/\n/g, " ");

@@ -31,6 +31,7 @@ import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuatio
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
+import { markMath } from "./mathFindText";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -719,6 +720,12 @@ function sanitizeMath(node: Element): Element | null {
   return { ...node, properties, children };
 }
 
+interface StashedMath {
+  readonly svg: Element;
+  /** The Markdown the formula's position points into, when that is not the message. */
+  readonly source: string | null;
+}
+
 interface Walk {
   /** Words' hast for more Markdown, rendered with the same options; `indent` as leadingWhitespace's. */
   readonly render: (markdown: string, indent: number) => Root;
@@ -727,7 +734,9 @@ interface Walk {
   readonly source: string;
   readonly options: WordsHastOptions;
   readonly mathEnabled: boolean;
-  readonly math: Map<string, Element>;
+  readonly math: Map<string, StashedMath>;
+  /** `source` is a list item's text rendered again, not the message. */
+  readonly recovered?: true;
   /** A per-render id prefix for math placeholders, which authored ids cannot share. */
   readonly mathKey: string;
   /** What insightSource opened each insight block with, when it opened any. */
@@ -861,7 +870,7 @@ function recoverIndentedCode(
   if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
   first.value = first.value.slice(INLINE_PREFIX.length);
   if (first.value === "") block.children.shift();
-  transform(recovered, { ...walk, source }, inLink, inCode);
+  transform(recovered, { ...walk, source, recovered: true }, inLink, inCode);
   transform(item, walk, inLink, inCode);
   let blocks = recovered.children.filter(
     (child) => !(child.type === "text" && child.value.trim() === ""),
@@ -1022,7 +1031,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       const clean = walk.mathEnabled && child.position ? sanitizeMath(child) : null;
       if (clean) {
         const key = `${walk.mathKey}-${walk.math.size}`;
-        walk.math.set(key, clean);
+        walk.math.set(key, { svg: clean, source: walk.recovered ? walk.source : null });
         children[index] = {
           type: "element",
           tagName: "span",
@@ -1310,17 +1319,13 @@ const MATH_SCROLL = [
   "in-[.chat-markdown-table-container]:overflow-visible",
 ];
 
-function mathWrapper(svg: Element, markdown?: string): Element {
+function mathWrapper(svg: Element): Element {
   const tex = String(svg.properties.ariaLabel ?? "").trim();
   const display = /display:\s*block/.test(String(svg.properties.style ?? ""));
   // Read aloud tints the formula whose words it is saying by this markdown range.
   const source = svg.position && {
     dataMathStart: svg.position.start.offset,
     dataMathEnd: svg.position.end.offset,
-    // Thread find counts the formula's authored source, read as plain Markdown.
-    ...(markdown !== undefined && {
-      dataMathSource: markdown.slice(svg.position.start.offset, svg.position.end.offset),
-    }),
   };
   return {
     type: "element",
@@ -1346,16 +1351,55 @@ function mathWrapper(svg: Element, markdown?: string): Element {
   };
 }
 
-function restoreMath(node: Root | Element, math: Map<string, Element>, markdown: string) {
-  const children = node.children as ElementContent[];
-  for (let index = 0; index < children.length; index++) {
-    const child = children[index]!;
-    if (child.type !== "element") continue;
-    const id = child.properties.id;
-    const svg = typeof id === "string" ? math.get(id.replace(/^user-content-/, "")) : undefined;
-    if (svg) children[index] = mathWrapper(svg, markdown);
-    else restoreMath(child, math, markdown);
+function restoreMath(hast: Root, math: Map<string, StashedMath>, markdown: string) {
+  const restored: Array<StashedMath & { readonly wrapper: Element }> = [];
+  const visit = (node: Root | Element) => {
+    const children = node.children as ElementContent[];
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index]!;
+      if (child.type !== "element") continue;
+      const id = child.properties.id;
+      const stashed =
+        typeof id === "string" ? math.get(id.replace(/^user-content-/, "")) : undefined;
+      if (stashed) {
+        const wrapper = mathWrapper(stashed.svg);
+        children[index] = wrapper;
+        restored.push({ ...stashed, wrapper });
+      } else visit(child);
+    }
+  };
+  visit(hast);
+  addMathFindSources(restored, markdown);
+}
+
+// Markdown that can pair with text outside the formula, and lines that can carry a quote's prefix.
+const CONTEXTUAL_MATH = /[*_~`<>[\]\n]/;
+
+/**
+ * Thread find counts formulas as plain Markdown, where emphasis can pair across them. The first
+ * formula that can depend on the rest carries the whole message, marked, and each such formula its
+ * index in it. The others carry their own source.
+ */
+function addMathFindSources(
+  formulas: ReadonlyArray<StashedMath & { readonly wrapper: Element }>,
+  markdown: string,
+) {
+  const placed: Array<{ wrapper: Element; start: number; end: number }> = [];
+  for (const { svg, source, wrapper } of formulas) {
+    const start = svg.position!.start.offset!;
+    const end = svg.position!.end.offset!;
+    const formula = (source ?? markdown).slice(start, end);
+    if (!CONTEXTUAL_MATH.test(formula)) {
+      wrapper.properties.dataMathSource = markMath(formula, [{ start: 0, end: formula.length }]);
+    } else if (source === null) placed.push({ wrapper, start, end });
+    else wrapper.properties.dataMathSource = markMath(source, [{ start, end }]);
   }
+  const first = placed[0]?.wrapper;
+  if (!first) return;
+  // Footnotes render after the text that follows their source.
+  placed.sort((a, b) => a.start - b.start);
+  for (const [index, { wrapper }] of placed.entries()) wrapper.properties.dataMathIndex = index;
+  first.properties.dataMathSource = markMath(markdown, placed);
 }
 
 const addHeadingIds = rehypeHeadingIds();
@@ -1735,7 +1779,8 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   if (insights) {
     restorePositions(hast, insights.toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
-    restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
+    const children = [...walk.math.values()].flatMap(({ svg, source }) => (source ? [] : [svg]));
+    restorePositions({ type: "root", children }, insights.toOriginal);
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math, text);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
