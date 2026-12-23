@@ -5434,6 +5434,20 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #32002 MCP apps accept only MCP's image shape, not the Messages API one Claude reports
+  it.effect("hands an MCP app Claude's images as MCP image blocks", () =>
+    Effect.gen(function* () {
+      const image = {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" },
+      };
+      const { item } = yield* runMcpAppTurn(undefined, undefined, { content: [image] });
+      assert.deepEqual((item.output as { readonly result?: unknown }).result, {
+        content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }],
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps a plain MCP tool row on ui:// read failure, forged app output, or timeout", () =>
     Effect.gen(function* () {
       const failed = yield* Effect.scoped(
