@@ -4,6 +4,7 @@ import {
   detectPastedSecret,
   pastedSecretNameProblem,
   pastedSecretReference,
+  pastedSecretValueProblem,
   secretRequestFailureMessage,
   secretRequestPrivacyNote,
   secretRequestReference,
@@ -83,12 +84,15 @@ export function ComposerAddSecretSheet(props: {
   const trimmedName = name.trim();
   const problem =
     trimmedName === "" ? null : pastedSecretNameProblem(trimmedName, props.takenNames);
+  const valueProblem = source === null ? pastedSecretValueProblem(value, m) : null;
+  const shownError = valueProblem ?? error;
 
   const filled = source === null ? value.trim() !== "" : reference.trim() !== "";
   const save = async (typed: string) => {
     const trimmed = typed.trim();
     if (inFlight.current || trimmedName === "" || problem !== null) return;
     const parsed = source === null ? undefined : secretRequestReference(source, reference);
+    if (source === null && pastedSecretValueProblem(typed) !== null) return;
     if (source === null ? trimmed === "" : reference.trim() === "") return;
     if (source !== null && parsed === undefined) {
       setError(source.invalidReferenceMessage);
@@ -234,20 +238,22 @@ export function ComposerAddSecretSheet(props: {
             </Text>
           ) : null}
         </View>
-        {error !== null ? (
+        {shownError !== null ? (
           <Text
             accessibilityRole="alert"
             accessibilityLiveRegion="polite"
             className="font-sans text-sm text-danger-foreground"
           >
-            {error}
+            {shownError}
           </Text>
         ) : null}
         <Button
           label={gt`Add to message`}
           tone="primary"
           fullWidth
-          disabled={saving || !filled || trimmedName === "" || problem !== null}
+          disabled={
+            saving || !filled || valueProblem !== null || trimmedName === "" || problem !== null
+          }
           onPress={() => void save(value)}
         />
       </ScrollView>

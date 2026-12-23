@@ -3191,6 +3191,7 @@
   "be8d454af1a073e6": "Klucz został usunięty z wersji roboczej. Wklej go ponownie, aby spróbować jeszcze raz.",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",
   "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
+  "cbc7c2decca1a04d": ["Ten sekret przekracza limit ", ["max"], " znaków."],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],

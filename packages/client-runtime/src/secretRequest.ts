@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
+  PASTED_SECRET_MAX_LENGTH,
   SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
@@ -497,6 +498,15 @@ export function detectPastedSecrets(text: string, formatted = text) {
 export function pastedSecretNameProblem(name: string, taken: readonly string[]) {
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || detectPastedSecret(name)) return "invalid";
   return taken.includes(name) ? "taken" : null;
+}
+
+/** Why a typed secret cannot be saved, or null when its length is allowed. */
+export function pastedSecretValueProblem(value: string, resolve: M = mSource): string | null {
+  return value.trim().length > PASTED_SECRET_MAX_LENGTH
+    ? resolve(
+        msg`This secret is longer than the limit of ${{ max: PASTED_SECRET_MAX_LENGTH }} characters.`,
+      )
+    : null;
 }
 
 /** `name`, or `name_2`, `name_3`… trimmed to stay within the 64 characters a reference allows. */
