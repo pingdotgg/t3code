@@ -12,6 +12,12 @@ const fileEmbedLabel = (href: string, standalone: boolean) =>
   standalone && /\.(?:png|txt)$/.test(href) ? href.split("/").pop()! : null;
 
 const replies = {
+  "single and paired tildes in separate blocks": [
+    "Wait ~10ms.",
+    "Wait ~20ms.",
+    "Compare 10~20ms and 80~90%.",
+    "See ~https://example.com/~ and $a~b~c$. Drop ~~old~~.",
+  ].join("\n\n"),
   "file links, URLs and a heading": [
     "Here is a change in `apps/mobile/src/features/threads/ThreadFeed.tsx` that streams.",
     "See https://github.com/pingdotgg/t3code/pull/1 or `src/index.ts:42` for **details**.",

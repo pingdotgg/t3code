@@ -8,6 +8,7 @@ import {
   markdownHasHtml,
   markdownWithFileEmbeds,
   markdownWithInlineFileLinks,
+  markdownWithLiteralTildes,
   markdownWithTableBreaks,
   markdownWithTextDirection,
 } from "./markdownDocument";
@@ -35,7 +36,7 @@ export function wholeNativeMarkdown(
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
   if (!fileLink || !fileEmbedLabel) {
-    const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
+    const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks, math);
     return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
   }
   const content = markdownWithInlineFileLinks(
@@ -44,8 +45,9 @@ export function wholeNativeMarkdown(
     documentChecks,
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
+  const rendered = markdownWithLiteralTildes(markdownWithTableBreaks(files.markdown), math);
   return {
-    markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), math),
+    markdown: markdownWithTextDirection(rendered, math),
     fileHrefs: files.fileHrefs,
   };
 }

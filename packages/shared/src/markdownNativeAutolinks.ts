@@ -15,7 +15,7 @@ import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 
 const autolinkParser = unified()
   .use(remarkParse)
-  .use(remarkGfm)
+  .use(remarkGfm, { singleTilde: false })
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 

@@ -6,9 +6,107 @@ import {
   markdownForNativeParsing,
   markdownForNativeRendering,
   markdownWithInlineFileLinks,
+  parseMarkdownDocument,
 } from "./markdownDocument";
-const render = (markdown: string) =>
-  markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
+
+const render = (markdown: string, latexMath = false) =>
+  markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX, undefined, latexMath);
+
+describe("literal tildes in native Markdown", () => {
+  const text = (content: string) => ({ type: "Text", content });
+  const blocks = async (markdown: string, latexMath = false) =>
+    (
+      await parseEnrichedMarkdown(render(markdown, latexMath), {
+        preserveWindowsPaths: true,
+        latexMath,
+      })
+    ).children;
+
+  it("keeps ranges, paths and escapes literal while double tildes still strike", async () => {
+    const stats =
+      "Latency is around 10~20ms (about 80~90% faster), saved under com~apple~CloudDocs.";
+    const guide =
+      "Install the skill as ~/folder-a/skills/x, then follow the guide (~/folder-a/guide.md).";
+    const escapes = String.raw`\~10, \\~20 and \~~mixed\~~`;
+    expect(parseMarkdownDocument(stats).children[0]).toMatchObject({
+      children: [{ type: "text", value: stats }],
+    });
+    const parsed = await blocks([stats, guide + " Drop ~~old~~.", escapes].join("\n\n"));
+    expect(parsed?.map((block) => block.children)).toEqual([
+      [text(stats)],
+      [text(guide + " Drop "), { type: "Strikethrough", children: [text("old")] }, text(".")],
+      [text(String.raw`~10, \~20 and ~~mixed~~`)],
+    ]);
+  });
+
+  it("keeps link targets and reference lookups intact when labels contain tildes", async () => {
+    const drive = String.raw`C:\docs\~old~new~more`;
+    const path = String.raw`C:\work\~dir\notes.md`;
+    const url = "https://example.com/~user/a~b";
+    const alt = "\uFEFFa~b~c";
+    const parsed = await blocks(
+      `${drive} [x~y~z](${path}) [a~b~c] ![${alt}](${url}).\n\n[a~b~c]: ${url}`,
+    );
+    expect(parsed?.[0]?.children).toEqual([
+      text(drive + " "),
+      { type: "Link", attributes: { url: path }, children: [text("x~y~z")] },
+      text(" "),
+      { type: "Link", attributes: { url }, children: [text("a~b~c")] },
+      text(" "),
+      { type: "Image", attributes: { url }, children: [text(alt)] },
+      text("."),
+    ]);
+    const bare = await blocks(
+      "~https://example.com/~ and https://example.com/a~ and ~b www.example.com/a~b~c",
+    );
+    expect(bare?.[0]?.children).toMatchObject([
+      text("~"),
+      { type: "Link", attributes: { url: "https://example.com/~" } },
+      text(" and "),
+      { type: "Link", attributes: { url: "https://example.com/a~" } },
+      text(" and ~b "),
+      { type: "Link", attributes: { url: "http://www.example.com/a~b~c" } },
+    ]);
+  });
+
+  it("leaves code and math literal even when a pipe crosses a table cell", async () => {
+    const ticks = "`".repeat(33);
+    const long = `${ticks}a~b~c${ticks}`;
+    const parsed = await blocks(
+      [
+        "Use `a~b~c` for <span>10~20 and 30~40</span> in $a~b~c$.",
+        "~~~sh\na~b~c\n~~~",
+        "    a~b~c",
+        [
+          "| Value | Note |",
+          "|---|---|",
+          "| `a~b|c~d` | ok |",
+          String.raw`| \(P(A|B)~+~1\) | ok |`,
+          `| ${long} | ok |`,
+        ].join("\n"),
+      ].join("\n\n"),
+      true,
+    );
+    expect(parsed?.[0]?.children).toEqual([
+      text("Use "),
+      { type: "Code", children: [text("a~b~c")] },
+      text(" for 10~20 and 30~40 in "),
+      { type: "LatexMathInline", children: [text("a~b~c")] },
+      text("."),
+    ]);
+    expect(parsed?.slice(1, 3)).toMatchObject([
+      { type: "CodeBlock", children: [text("a~b~c\n")] },
+      { type: "CodeBlock", children: [text("a~b~c\n")] },
+    ]);
+    const rows = parsed?.[3]?.children?.find((node) => node.type === "TableBody")?.children;
+    expect(rows?.map((row) => row.children?.[0]?.children)).toEqual([
+      [{ type: "Code", children: [text("a~b|c~d")] }],
+      [{ type: "LatexMathInline", children: [text("P(A|B)~+~1")] }],
+      [text(long)],
+    ]);
+  });
+});
 
 describe("bare URLs", () => {
   it.each([
