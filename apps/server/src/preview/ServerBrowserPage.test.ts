@@ -251,6 +251,39 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
+  it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {
+    await page.route("http://widget.example/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<div role=textbox aria-label=Ask contenteditable><p><br></p></div><output></output>
+          <script>document.querySelector("div").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();document.querySelector("output").textContent=e.target.innerText.trim()}}</script>`,
+      }),
+    );
+    await page.route("http://parent.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<iframe src="http://widget.example/"></iframe>',
+      }),
+    );
+    await page.goto("http://parent.test/");
+    const widget = page.frameLocator("iframe");
+    await widget.getByRole("textbox").waitFor();
+    const tree = String((await takeSnapshot()).accessibilityTree).split("\n");
+    const paragraph = locators(tree.find((line) => line.includes("paragraph")))[0]!;
+
+    await widget.locator("p").click();
+    await ServerBrowserPage.type(page, { text: "hello" });
+    await ServerBrowserPage.type(page, { locator: paragraph, text: " world" });
+    await ServerBrowserPage.press(page, { key: "Enter" });
+    expect(await widget.locator("output").textContent()).toBe("hello world");
+
+    // Once the frame loses focus, typing without a target must not reach back into it.
+    await page.locator("iframe").blur();
+    await expect(ServerBrowserPage.type(page, { text: "!" })).rejects.toThrow(
+      "not an enabled text field",
+    );
+  });
+
   it("types into a field that builds its value from keydown, with and without clear", async () => {
     await page.setContent(
       `<input id=a><input id=b><script>for(const f of[a,b]){f.keys="";f.onkeydown=e=>{if(e.key.length===1){e.preventDefault();f.keys+=e.key}}}</script>`,
@@ -287,6 +320,16 @@ describe("server browser element refs", () => {
     expect(await page.locator("p").allTextContents()).toEqual(["new", "keep"]);
     await ServerBrowserPage.type(page, { locator: "input", clear: true, text: "inside" });
     expect(await page.locator("input").inputValue()).toBe("inside");
+  });
+
+  it.each([
+    { caret: "in another paragraph", focusFirst: true },
+    { caret: "outside the editor", focusFirst: false },
+  ])("types into the targeted paragraph when the caret starts $caret", async ({ focusFirst }) => {
+    await page.setContent("<div contenteditable><p id=a>first</p><p id=b>second</p></div>");
+    if (focusFirst) await page.locator("#a").click();
+    await ServerBrowserPage.type(page, { locator: "#b", text: "X" });
+    expect(await page.locator("p").allTextContents()).toEqual(["first", "secondX"]);
   });
 
   it("stops typing when clearing the target or typing a character moves focus", async () => {

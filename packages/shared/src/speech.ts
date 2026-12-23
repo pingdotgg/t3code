@@ -15,6 +15,7 @@ export type SpeechRecommendationRole = "recommended" | "faster" | "accurate";
 type RecommendationModel = {
   readonly id: string;
   readonly languages: readonly string[];
+  readonly supportsStreaming?: boolean;
   readonly benchmark?: {
     readonly accuracy: Readonly<Record<string, { readonly errorPercent: number }>>;
     readonly secondsPer30s: {
@@ -49,13 +50,22 @@ export function recommendSpeechModels(
     const error = Math.exp(
       measured.reduce((sum, value) => sum + Math.log(value), 0) / measured.length,
     );
+    const worst = Math.max(...measured);
+    // A model three times as fast may make speedTradeErrorShare more errors.
+    const blended = (1 - policy.worstLanguageWeight) * error + policy.worstLanguageWeight * worst;
+    const accuracy = model.supportsStreaming
+      ? blended * (1 - policy.streamingErrorDiscount)
+      : blended;
+    const speedWeight = Math.log(1 / (1 - policy.speedTradeErrorShare)) / Math.log(3);
     return [
       {
         id: model.id,
         error,
-        worst: Math.max(...measured),
+        worst,
         wait,
-        cost: error + policy.waitWeight * Math.max(0, wait - policy.freeWaitSeconds),
+        cost:
+          Math.log(accuracy + policy.errorOffsetPercent) +
+          speedWeight * Math.log(Math.max(wait, policy.instantWaitSeconds)),
       },
     ];
   });
@@ -68,9 +78,13 @@ export function recommendSpeechModels(
       undefined,
     );
   const withinBudget = pool.filter((model) => model.wait <= policy.overallMaxWaitSeconds);
+  const withinAccurateBudget = pool.filter((model) => model.wait <= policy.accurateMaxWaitSeconds);
+  // Past the overall budget the score decides within the Accurate budget, then the quickest wins.
   const best = (
     useful.length
-      ? lowest(withinBudget.length ? withinBudget : pool, (model) => model.cost)
+      ? (lowest(withinBudget, (model) => model.cost) ??
+        lowest(withinAccurateBudget, (model) => model.cost) ??
+        lowest(pool, (model) => model.wait + model.error / 1000))
       : lowest(pool, (model) => model.worst + model.error / 1000)
   )!;
   const quicker = pool.filter((model) => model.wait < best.wait);
@@ -240,12 +254,56 @@ export function encodeSpeechWav(samples: Float32Array | { readonly s16le: Uint8A
   return new Uint8Array(buffer);
 }
 
-/** Recorder WAVs have a fixed 44-byte header and 32,000 bytes per second. */
+export function voiceM4aMode(capabilities: object | undefined) {
+  const mode = capabilities && "voiceM4a" in capabilities ? capabilities.voiceM4a : undefined;
+  return mode === "decode" || mode === "passthrough" ? mode : undefined;
+}
+
+const acceptsM4a = (driver: string | undefined) => driver === "codex" || driver === "antigravity";
+
+export interface SelectableAudioModel {
+  readonly driver: string;
+  readonly supportsAudioInput?: boolean | undefined;
+}
+
+// ACP registry agents report audio support only after their session starts.
+const needsWav = (model: SelectableAudioModel) =>
+  (model.supportsAudioInput === true || model.driver === "acpRegistry") &&
+  !acceptsM4a(model.driver);
+
+// The attachment can upload before the user switches agents. Without host conversion,
+// keep it playable by every selectable audio model.
+export function m4aRecordingName(
+  path: string,
+  driver: string | undefined,
+  durationMillis: number | undefined,
+  createdAt: number,
+  capabilities?: object,
+  selectableModels: readonly SelectableAudioModel[] = [],
+) {
+  if (
+    !path.endsWith(".m4a") ||
+    (voiceM4aMode(capabilities) !== "decode" &&
+      (!acceptsM4a(driver) || selectableModels.some(needsWav)))
+  )
+    return null;
+  const ms = Math.round(durationMillis ?? 0);
+  return Number.isSafeInteger(ms) && ms > 0 && ms < 1_000_000_000
+    ? `recording-${createdAt}-${ms}ms.m4a`
+    : null;
+}
+
+/** M4A is variable-rate. Recorder WAVs have a 44-byte header and 32,000 bytes per second. */
 export function voiceMessageDuration(file: {
   readonly name: string;
   readonly mimeType?: string | undefined;
   readonly sizeBytes: number;
 }): number | null {
+  if (file.name.endsWith(".m4a")) {
+    if (file.sizeBytes <= 0 || (file.mimeType && file.mimeType !== "audio/mp4")) return null;
+    const match = /^recording-\d{13}-([1-9]\d{0,8})ms\.m4a$/.exec(file.name);
+    return match ? Number(match[1]) / 1_000 : null;
+  }
   if (
     (file.mimeType && file.mimeType !== "audio/wav") ||
     !/^(?:Voice(?: [1-9]\d*)?|recording-\d{13})\.wav$/.test(file.name) ||
@@ -270,45 +328,49 @@ export function speechPcm16ToFloat32(bytes: Uint8Array): Uint8Array<ArrayBuffer>
   return new Uint8Array(pcm.buffer);
 }
 
+export type SpeechUpload = SpeechPcm | { readonly m4a: Uint8Array };
+const M4A_FLAG = 0x4000_0000;
 const PCM16_FLAG = 0x8000_0000;
 
 /**
- * Binary requests contain a four-byte JSON length, UTF-8 options, then unencoded PCM. The length's
- * top bit marks 16-bit PCM, so a server that reads only Float32 rejects the request as too long.
+ * The high bits of the JSON length mark PCM16 or M4A. Older hosts reject unknown encodings
+ * as oversized metadata instead of interpreting compressed data as samples.
  */
 export function encodeSpeechPcmRequest(
-  pcm: SpeechPcm,
+  pcm: SpeechUpload,
   options: SpeechTranscriptionOptions,
 ): Uint8Array<ArrayBuffer> {
   const metadata = textEncoder.encode(encodeOptions(options));
   if (metadata.byteLength > SPEECH_MAX_OPTIONS_BYTES)
     throw new Error("Speech options are too large.");
-  const pcm16 = "s16le" in pcm;
-  const audio = pcm16 ? pcm.s16le : pcm;
+  const flag = "m4a" in pcm ? M4A_FLAG : "s16le" in pcm ? PCM16_FLAG : 0;
+  const audio = "m4a" in pcm ? pcm.m4a : "s16le" in pcm ? pcm.s16le : pcm;
   const body = new Uint8Array(4 + metadata.byteLength + audio.byteLength);
-  new DataView(body.buffer).setUint32(0, metadata.byteLength + (pcm16 ? PCM16_FLAG : 0), true);
+  new DataView(body.buffer).setUint32(0, metadata.byteLength + flag, true);
   body.set(metadata, 4);
   body.set(audio, 4 + metadata.byteLength);
   return body;
 }
 
 /** Splits the framed request without widening PCM16, so WAV/PCM16 consumers avoid extra copies. */
-export function decodeSpeechPcmRequestRaw(body: Uint8Array) {
+export function decodeSpeechUpload(body: Uint8Array) {
   if (body.byteLength < 4) throw new Error("Missing speech options.");
   const header = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
   const pcm16 = header >= PCM16_FLAG;
-  const length = pcm16 ? header - PCM16_FLAG : header;
+  const m4a = !pcm16 && header >= 0x4000_0000;
+  const length = header - (pcm16 ? PCM16_FLAG : m4a ? 0x4000_0000 : 0);
   if (length > SPEECH_MAX_OPTIONS_BYTES || 4 + length >= body.byteLength)
     throw new Error("Invalid speech options length.");
   const options = decodeOptions(textDecoder.decode(body.subarray(4, 4 + length)));
   const audio = body.subarray(4 + length);
   if (pcm16 && audio.byteLength % 2 !== 0) throw new Error("Invalid 16-bit PCM audio length.");
-  const encoding: SpeechAudioEncoding = pcm16 ? "pcm16" : "float32";
+  const encoding: SpeechAudioEncoding | "m4a" = m4a ? "m4a" : pcm16 ? "pcm16" : "float32";
   return { audio, encoding, options };
 }
 
-/** Returns Float32 PCM, whichever samples the request carried. */
+/** Returns Float32 PCM for an uncompressed request. */
 export function decodeSpeechPcmRequest(body: Uint8Array) {
-  const { audio, encoding, options } = decodeSpeechPcmRequestRaw(body);
+  const { audio, encoding, options } = decodeSpeechUpload(body);
+  if (encoding === "m4a") throw new Error("Expected PCM audio.");
   return { pcm: encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio, options };
 }
