@@ -32,8 +32,9 @@ export function chooseLoadBalancedEnvironment(
     ) {
       continue;
     }
-    const memoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
-    if (memoryAvailable <= 0.05) continue;
+    // Bytes, not a share: a large machine with little of its memory free can still have the most.
+    const memoryAvailable = resources.availableMemoryBytes;
+    if (memoryAvailable <= resources.totalMemoryBytes * 0.05) continue;
     const score = weight * resources.cpuCount * (1 - resources.cpuUtilization) * memoryAvailable;
     const stays = alwaysOn !== false;
     if (stays === selectedStays ? score > bestScore : stays) {
