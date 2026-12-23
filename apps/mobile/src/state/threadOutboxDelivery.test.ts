@@ -353,6 +353,23 @@ describe("thread outbox drain delivery cleanup", () => {
       expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toEqual([message]);
     }),
   );
+
+  it.effect("releases the draft's model pick once the message sent with it is delivered", () =>
+    Effect.gen(function* () {
+      const pick = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5" };
+      const message = {
+        ...queuedMessage({ messageId: "message-picked", text: "Sent with the pick" }),
+        modelSelection: pick,
+      };
+      const draftKey = scopedThreadKey(message.environmentId, message.threadId);
+      composerDrafts.updateComposerDraftSettings(draftKey, { modelSelection: pick });
+      yield* Effect.promise(() => harness.manager.enqueue(message));
+
+      yield* completeQueuedMessageDelivery(message, harness.manager.revisionOf(message.messageId));
+
+      expect(composerDrafts.getComposerDraftSnapshot(draftKey).modelSelection).toBeUndefined();
+    }),
+  );
 });
 
 describe("thread outbox recovery rollback", () => {
