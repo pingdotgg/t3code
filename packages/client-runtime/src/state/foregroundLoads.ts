@@ -2,12 +2,17 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as ConnectionWakeups from "../connection/wakeups.ts";
+
 const CALM_AFTER_MILLIS = 10_000;
+// Listed like a load, because a closed app holds downloads back in the same way.
+const APP_CLOSED = "app:closed";
 
 type LoadKind = "list" | "thread";
 
@@ -17,8 +22,9 @@ export class ForegroundLoads extends Context.Service<
   {
     readonly report: (kind: LoadKind, key: string, loading: boolean) => Effect.Effect<void>;
     /**
-     * Runs one background download at a time, once nothing has loaded for a while. None when an
-     * opened thread needed the connection first and stopped it.
+     * Runs one background download at a time, once nothing has loaded for a while and only while the
+     * app is open. Closing the app stops the download until it is opened again. None when an opened
+     * thread needed the connection first and stopped it.
      */
     readonly whenCalm: <A, E, R>(
       download: Effect.Effect<A, E, R>,
@@ -27,7 +33,31 @@ export class ForegroundLoads extends Context.Service<
 >()("@t3tools/client-runtime/state/foregroundLoads") {}
 
 const make = Effect.gen(function* () {
-  const loading = yield* SubscriptionRef.make<ReadonlySet<string>>(new Set());
+  const { appState } = yield* ConnectionWakeups.ConnectionWakeups;
+  // A phone lets a closed app run on for seconds, and wakes it now and then for up to an hour.
+  const isClosed = () => appState?.current() === "background";
+  const loading = yield* SubscriptionRef.make<ReadonlySet<string>>(
+    new Set(isClosed() ? [APP_CLOSED] : []),
+  );
+  const setLoading = (entry: string, isLoading: boolean) =>
+    SubscriptionRef.update(loading, (keys) => {
+      if (keys.has(entry) === isLoading) return keys;
+      const next = new Set(keys);
+      if (isLoading) next.add(entry);
+      else next.delete(entry);
+      return next;
+    });
+  if (appState !== undefined) {
+    yield* Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => appState.onChange(() => Queue.offerUnsafe(queue, undefined))),
+        (stop) => Effect.sync(stop),
+      ).pipe(Effect.andThen(Queue.offer(queue, undefined))),
+    ).pipe(
+      Stream.runForEach(() => Effect.suspend(() => setLoading(APP_CLOSED, isClosed()))),
+      Effect.forkScoped,
+    );
+  }
   const turn = yield* Semaphore.make(1);
   const threadPrefix = "thread:" satisfies `${LoadKind}:`;
   // A phone that slept through the wait ends it the moment the user returns, when every connection
@@ -36,7 +66,8 @@ const make = Effect.gen(function* () {
     for (;;) {
       const startedAt = yield* Clock.currentTimeMillis;
       yield* Effect.sleep(CALM_AFTER_MILLIS);
-      if ((yield* Clock.currentTimeMillis) - startedAt < 2 * CALM_AFTER_MILLIS) return;
+      const waited = (yield* Clock.currentTimeMillis) - startedAt;
+      if (waited < 2 * CALM_AFTER_MILLIS && !isClosed()) return;
     }
   });
   const calm = SubscriptionRef.changes(loading).pipe(
@@ -45,27 +76,25 @@ const make = Effect.gen(function* () {
     Stream.switchMap((quiet) => (quiet ? Stream.fromEffect(stayCalm) : Stream.never)),
     Stream.runHead,
   );
-  const threadOpened = SubscriptionRef.changes(loading).pipe(
-    Stream.filter((keys) => [...keys].some((key) => key.startsWith(threadPrefix))),
+  const threadOpenedOrAppClosed = SubscriptionRef.changes(loading).pipe(
+    Stream.filter((keys) =>
+      [...keys].some((key) => key === APP_CLOSED || key.startsWith(threadPrefix)),
+    ),
     Stream.runHead,
   );
   return ForegroundLoads.of({
     report: Effect.fnUntraced(function* (kind, key, isLoading) {
-      yield* SubscriptionRef.update(loading, (keys) => {
-        const entry = `${kind}:${key}`;
-        if (keys.has(entry) === isLoading) return keys;
-        const next = new Set(keys);
-        if (isLoading) next.add(entry);
-        else next.delete(entry);
-        return next;
-      });
+      yield* setLoading(`${kind}:${key}`, isLoading);
     }),
     whenCalm: Effect.fnUntraced(function* <A, E, R>(download: Effect.Effect<A, E, R>) {
-      yield* calm;
-      return yield* Effect.raceFirst(
-        Effect.asSome(download),
-        Effect.andThen(threadOpened, Effect.succeedNone),
-      );
+      for (;;) {
+        yield* calm;
+        const result = yield* Effect.raceFirst(
+          Effect.asSome(download),
+          Effect.andThen(threadOpenedOrAppClosed, Effect.succeedNone),
+        );
+        if (Option.isSome(result) || !isClosed()) return result;
+      }
     }, turn.withPermit),
   });
 });

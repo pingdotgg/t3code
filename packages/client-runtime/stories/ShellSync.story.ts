@@ -26,7 +26,8 @@ import * as ThreadCommandQueue from "../src/state/threadCommandQueue.ts";
 import { recordRpcStream } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
-const { Shell } = Story;
+const { Rpc, Shell } = Story;
+const { Activity } = Rpc;
 const {
   CACHED_SEQUENCE,
   CURRENT_ORIGIN,
@@ -549,6 +550,44 @@ describe("Spec: Environment Shell Synchronization", () => {
       Shell.expectCounts(box, { http: 1 }),
       Shell.expectDiskCache(box, { sequence: CACHED_SEQUENCE, origin: EXPIRED_ORIGIN }),
       Story.advance("70 seconds"),
+      Shell.expectCounts(box, { http: 2 }),
+    );
+  });
+
+  it.effect("renews only while the app is open, and starts over when it closed halfway", () => {
+    const box = Shell.familyBox("env-renewal-closed-app");
+    return Story.make({
+      name: "shell-renewal-closed-app",
+      hosts: [box],
+      seedStorage: seedHeldRows(box),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(box, { http: { kind: "custom", gate: true } }),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.synced()),
+      Shell.expectLive(box, { sequence: CACHED_SEQUENCE }),
+      Story.settle(),
+      Story.advance("8 seconds"),
+      Activity.setAppState("background"),
+      Story.settle(),
+      Story.advance("1 hour"),
+      Shell.expectLive(box, { sequence: CACHED_SEQUENCE }),
+      Shell.expectCounts(box, { http: 0 }),
+      Activity.setAppState("active"),
+      Story.settle(),
+      Story.advance("9 seconds"),
+      Shell.expectCounts(box, { http: 0 }),
+      Story.advance("1 second"),
+      Shell.awaitHttpStarted(box),
+      Activity.setAppState("background"),
+      Story.settle(),
+      Shell.expectCounts(box, { http: 1, httpCompleted: 0, minAbortedHttp: 1 }),
+      Story.advance("1 hour"),
+      Shell.expectCounts(box, { http: 1 }),
+      Activity.setAppState("active"),
+      Story.settle(),
+      Story.advance("10 seconds"),
+      Shell.awaitHttpStarted(box),
       Shell.expectCounts(box, { http: 2 }),
     );
   });

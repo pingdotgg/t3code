@@ -2056,6 +2056,7 @@ const make = Effect.gen(function* () {
       const { environmentId, threadId } = parseThreadKey(key);
       const resume = yield* RcMap.get(resumes, key);
       activeStateKeys.add(key);
+      yield* loads.report("thread", key, true);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           activeStateKeys.delete(key);

@@ -350,7 +350,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
               Layer.succeed(Persistence.EnvironmentCacheStore, cache),
               Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
               Layer.succeed(ThreadHistoryController.ThreadHistoryController, historyController),
-              ForegroundLoads.layer,
+              ForegroundLoads.layer.pipe(
+                Layer.provide(ConnectionWakeups.layer({ changes: Stream.never })),
+              ),
             ),
           ),
         ),

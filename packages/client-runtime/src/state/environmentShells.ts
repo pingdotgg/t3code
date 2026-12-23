@@ -1066,11 +1066,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         .withPermit(
           Effect.gen(function* () {
             const current = yield* SubscriptionRef.get(state);
-            // A full reload replaced the rows meanwhile, or the connection was lost.
+            // A full reload replaced the rows meanwhile, the connection was lost, or the server
+            // restarted, maybe with a restored backup, before its old socket was found dead.
             if (
               current.status !== "live" ||
               Option.isNone(current.snapshot) ||
-              (yield* Ref.get(origin)) !== heldOrigin
+              (yield* Ref.get(origin)) !== heldOrigin ||
+              loaded.eventLogId !== current.snapshot.value.eventLogId
             ) {
               return undefined;
             }
