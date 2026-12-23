@@ -257,7 +257,7 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
             LiveStreamBufferError: (error) =>
               Effect.sync(() => {
                 // Release retained source chunks without waiting for an RPC ACK.
-                source.pull = Effect.interrupt;
+                source.pull = Effect.never;
               }).pipe(
                 Effect.andThen(Scope.close(sourceScope, Exit.fail(error))),
                 Effect.andThen(
