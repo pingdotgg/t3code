@@ -9,7 +9,6 @@ import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import { isProjectOffline } from "@t3tools/client-runtime/state/presentation";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   useAppearancePreferences,
@@ -51,7 +50,7 @@ import {
 import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
-import { offlineEnvironmentIdsAtom, threadListEnvironmentsAtom } from "../../state/presentation";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
 import {
@@ -250,7 +249,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
   );
-  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
@@ -261,7 +259,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   ).map((scope) => ({
     key: scope.key,
     label: scope.title,
-    offline: isProjectOffline(scope.projects, offlineEnvironmentIds),
+    offline: scope.offline,
   }));
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),

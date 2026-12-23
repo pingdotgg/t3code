@@ -30,6 +30,8 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 export interface EnvironmentProject extends OrchestrationProjectShell {
   readonly environmentId: EnvironmentId;
   readonly isScratch?: true;
+  /** Its machine could not be reached, so this is only the cached copy. */
+  readonly offline?: boolean;
 }
 
 /**

@@ -6,8 +6,9 @@ import type {
   ScopedProjectRef,
   ServerConfig,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
+import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { scopeProject } from "./models.ts";
 import { isScratchProject } from "./projects.ts";
@@ -17,7 +18,7 @@ import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } fro
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
 
-export function createEnvironmentProjectAtoms(input: {
+export function createEnvironmentProjectAtoms<E>(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
@@ -25,7 +26,23 @@ export function createEnvironmentProjectAtoms(input: {
   readonly serverConfigValueAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot"> | null>;
+  readonly connectionStateAtom?: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, E>>;
 }) {
+  // A first attempt, a dropped session's first retry and a wait for approval are no failure yet,
+  // and a failure stays through later retries, so short reconnects never blink.
+  const environmentOfflineAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      if (!input.connectionStateAtom) return false;
+      const { lastFailure } = AsyncResult.getOrElse(
+        get(input.connectionStateAtom(environmentId)),
+        () => AVAILABLE_CONNECTION_STATE,
+      );
+      return lastFailure !== null && lastFailure.reason !== "approval-pending";
+    }).pipe(Atom.withLabel(`environment-offline:${environmentId}`)),
+  );
+
   const environmentProjectsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
       (get): ReadonlyArray<OrchestrationProjectShell> =>
@@ -62,6 +79,7 @@ export function createEnvironmentProjectAtoms(input: {
     const ref = parseProjectKey(key);
     let previousSource: OrchestrationProjectShell | null = null;
     let previousIsScratch = false;
+    let previousOffline = false;
     let previousValue: EnvironmentProject | null = null;
     return Atom.make((get) => {
       const source = get(environmentProjectIndexAtom(ref.environmentId)).get(ref.projectId) ?? null;
@@ -73,17 +91,24 @@ export function createEnvironmentProjectAtoms(input: {
             ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
             : null,
         );
-      if (source === previousSource && scratch === previousIsScratch) {
+      const offline = get(environmentOfflineAtom(ref.environmentId));
+      if (
+        source === previousSource &&
+        scratch === previousIsScratch &&
+        offline === previousOffline
+      ) {
         return previousValue;
       }
       previousSource = source;
       previousIsScratch = scratch;
+      previousOffline = offline;
       previousValue =
         source === null
           ? null
           : {
               ...scopeProject(ref.environmentId, source),
               ...(scratch ? { isScratch: true as const } : {}),
+              ...(offline ? { offline } : {}),
             };
       return previousValue;
     }).pipe(Atom.withLabel(`environment-project:${key}`));

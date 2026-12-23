@@ -1,19 +1,15 @@
 import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
-import { isProjectOffline } from "@t3tools/client-runtime/state/presentation";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import {
-  useEnvironments,
-  useOfflineEnvironmentIds,
-  type EnvironmentPresentation,
-} from "../../state/environments";
+import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { ProjectOfflineLabel } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import { SettingsGroup } from "./SettingsGroup";
@@ -35,7 +31,7 @@ interface ScopeChoice {
   label: string;
   secondary?: string;
   icon: ReactNode;
-  offline?: boolean;
+  offline?: boolean | undefined;
   search: SettingsScopeSearch;
 }
 
@@ -59,7 +55,6 @@ export function SettingsScopeNotice({
   const navigate = useNavigate({ from: "/settings" });
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
-  const offlineEnvironmentIds = useOfflineEnvironmentIds();
   const environmentIcon = (environment: EnvironmentPresentation | undefined) =>
     environment ? (
       <EnvironmentMachineIcon
@@ -91,7 +86,7 @@ export function SettingsScopeNotice({
             label: primary,
             secondary: [secondary, member.workspaceRoot].filter(Boolean).join(" · "),
             icon: environmentIcon(environment),
-            offline: offlineEnvironmentIds.has(member.environmentId),
+            offline: member.offline,
             search: {
               project: group.projectKey,
               machine: member.environmentId,
@@ -110,7 +105,7 @@ export function SettingsScopeNotice({
               group.workspaceRoot,
             ].join(" · "),
             icon: <ProjectFavicon project={group} className="size-4 shrink-0" defer />,
-            offline: isProjectOffline(group.memberProjects, offlineEnvironmentIds),
+            offline: group.offline,
             search: selectProjectAxis(search, group.projectKey),
           }))
         : target === "environment"
@@ -180,11 +175,7 @@ export function SettingsScopeNotice({
             </SharedTooltipTrigger>
           ) : null}
         </span>
-        {choice.offline ? (
-          <span className="shrink-0 text-xs text-muted-foreground">
-            <T>Offline</T>
-          </span>
-        ) : null}
+        {choice.offline ? <ProjectOfflineLabel /> : null}
         <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       </button>
     ));

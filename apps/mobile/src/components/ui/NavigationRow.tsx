@@ -13,6 +13,7 @@ export function NavigationRow({
   subtitle,
   subtitleNumberOfLines,
   subtitleEllipsizeMode,
+  detail,
   leading,
   trailing,
   className,
@@ -23,6 +24,8 @@ export function NavigationRow({
   readonly subtitle?: string | null;
   readonly subtitleNumberOfLines?: ComponentProps<typeof AppText>["numberOfLines"];
   readonly subtitleEllipsizeMode?: ComponentProps<typeof AppText>["ellipsizeMode"];
+  /** A short status before the chevron. */
+  readonly detail?: string | null;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
 }) {
@@ -31,7 +34,7 @@ export function NavigationRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[title, subtitle].filter(Boolean).join(", ")}
+      accessibilityLabel={[title, subtitle, detail].filter(Boolean).join(", ")}
       android_ripple={{ color: themeVariables["--color-subtle-strong"] }}
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
       {...props}
@@ -57,6 +60,7 @@ export function NavigationRow({
           </AppText>
         ) : null}
       </View>
+      {detail ? <AppText className="text-sm text-foreground-muted">{detail}</AppText> : null}
       {trailing !== undefined ? (
         trailing
       ) : !props.disabled ? (

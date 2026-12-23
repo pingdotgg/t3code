@@ -307,16 +307,6 @@ function isExpectedOffline(environment: EnvironmentPresentation): boolean {
   );
 }
 
-/** Whether every checkout of a project is on an offline environment, so its data is only cached. */
-export function isProjectOffline(
-  members: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
-  offlineEnvironmentIds: ReadonlySet<EnvironmentId>,
-): boolean {
-  return (
-    members.length > 0 && members.every((member) => offlineEnvironmentIds.has(member.environmentId))
-  );
-}
-
 export function createEnvironmentSummaryAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly presentationAtom: (
@@ -402,21 +392,6 @@ export function createEnvironmentSummaryAtoms(input: {
       ? previous
       : next;
   });
-  /** Leaves out a first connection attempt, so projects do not flash as offline on startup. */
-  const offlineEnvironmentIdsAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
-    const next = new Set(
-      get(environmentIdsAtom).filter((id) => {
-        const phase = get(environmentAtom(id))?.connectionState;
-        return phase !== "connected" && phase !== "connecting";
-      }),
-    );
-    const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
-    return previous !== null &&
-      previous.size === next.size &&
-      [...next].every((id) => previous.has(id))
-      ? previous
-      : next;
-  });
   const machineByIdAtom = Atom.make((get) => {
     const next = new Map(
       get(environmentIdsAtom).map(
@@ -450,7 +425,6 @@ export function createEnvironmentSummaryAtoms(input: {
   return {
     environmentIdsAtom,
     connectedEnvironmentIdsAtom,
-    offlineEnvironmentIdsAtom,
     identitiesAtom,
     environmentsAtom,
     machineByIdAtom,

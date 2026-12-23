@@ -5,7 +5,6 @@ import {
   pickableProjectGroups,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { isProjectOffline } from "@t3tools/client-runtime/state/presentation";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   runAtomCommand,
@@ -26,7 +25,6 @@ import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { offlineEnvironmentIdsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells, readUnloadedThreadCount } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import {
@@ -51,7 +49,6 @@ export function ProjectsScreen() {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const groups = useAtomValue(projectGroupsAtom);
-  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const open = pickableProjectGroups(groups);
   const archived = groups.filter((group) => group.archived);
   const row = (group: ProjectGroup<EnvironmentProject>) => (
@@ -59,14 +56,8 @@ export function ProjectsScreen() {
       key={group.key}
       icon={group.pinned ? "pin" : "folder"}
       title={group.label}
-      subtitle={
-        isProjectOffline(
-          group.members.map((member) => member.project),
-          offlineEnvironmentIds,
-        )
-          ? `${m(msg({ context: "connection status" })`Offline`)} · ${checkoutCount(group.members.length, m)}`
-          : checkoutCount(group.members.length, m)
-      }
+      subtitle={checkoutCount(group.members.length, m)}
+      {...(group.offline ? { detail: m(msg({ context: "connection status" })`Offline`) } : {})}
       chevron
       onPress={() => navigation.push("Project", { groupKey: group.key })}
     />
@@ -214,9 +205,22 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
     };
   };
   const trimmed = name.trim();
+  const offline = members.find((member) => member.offline);
 
   return (
     <SettingsPage lazy>
+      {offline === undefined ? null : (
+        <GroupedSection
+          footer={m(msg`${{ host: labelOf(offline) ?? m(msg("Environment")) }} is not connected.`)}
+        >
+          <GroupedRow
+            icon="desktopcomputer"
+            title={m(msg("Manage environments"))}
+            chevron
+            onPress={() => navigation.push("Environments", undefined)}
+          />
+        </GroupedSection>
+      )}
       <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
         <FieldRow
           placeholder={m(msg("Project name"))}

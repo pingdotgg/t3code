@@ -31,11 +31,7 @@ import {
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import {
-  useEnvironments,
-  useOfflineEnvironmentIds,
-  usePrimaryEnvironmentId,
-} from "../../state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { readThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
@@ -285,16 +281,10 @@ function ProjectDetail({
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
   );
-  const offlineEnvironmentIds = useOfflineEnvironmentIds();
-  const offlineEnvironment = environments.find(
-    ({ environmentId }) =>
-      offlineEnvironmentIds.has(environmentId) &&
-      group.memberProjects.some((member) => member.environmentId === environmentId),
-  );
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
-  const canEditGroup = group.memberProjects.every((member) =>
-    editableIds.has(member.environmentId),
-  );
+  const offlineMember = group.memberProjects.find((member) => member.offline);
+  const canEditGroup =
+    !offlineMember && group.memberProjects.every((member) => editableIds.has(member.environmentId));
   const filePickerProject =
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
@@ -325,6 +315,7 @@ function ProjectDetail({
     allMembers.every((member) => editableIds.has(member.environmentId)) &&
     canOrganizeProjectGroup(allMembers);
   const [isOrganizing, setIsOrganizing] = useState(false);
+  const organizeDisabled = isOrganizing || allMembers.some((member) => member.offline);
   const organize = async (input: ProjectGroupUpdate, failureTitle: string) => {
     setIsOrganizing(true);
     await updateProjectGroup(allMembers, input, failureTitle);
@@ -479,7 +470,7 @@ function ProjectDetail({
         <Button
           size="sm"
           variant="outline"
-          disabled={!editableIds.has(member.environmentId)}
+          disabled={member.offline || !editableIds.has(member.environmentId)}
           onClick={() => void removeMembers([member])}
           aria-label={gt`Remove checkout ${{ path: member.workspaceRoot }}`}
         >
@@ -579,10 +570,10 @@ function ProjectDetail({
           </AlertDescription>
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
-          {offlineEnvironment ? (
+          {offlineMember ? (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
               <p className="text-sm text-muted-foreground">
-                {gt`${{ environment: offlineEnvironment.label }} is not connected.`}
+                {gt`${{ environment: offlineMember.environmentLabel ?? gt`Environment` }} is not connected.`}
               </p>
               <Button size="xs" variant="outline" render={<Link to="/settings/connections" />}>
                 <T>Open Environments</T>
@@ -695,7 +686,7 @@ function ProjectDetail({
                 control={
                   <Switch
                     checked={group.pinned}
-                    disabled={isOrganizing}
+                    disabled={organizeDisabled}
                     onCheckedChange={(checked) =>
                       void organize(
                         { pinned: Boolean(checked) },
@@ -717,7 +708,7 @@ function ProjectDetail({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={isOrganizing}
+                    disabled={organizeDisabled}
                     onClick={() =>
                       void organize(
                         { archived: !group.archived },

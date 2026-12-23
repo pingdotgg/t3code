@@ -22,7 +22,6 @@ export interface CommandPaletteProjectLocation {
   readonly kind: "local" | "remote";
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
-  readonly offline?: boolean;
 }
 
 interface ProjectItemsInput {
@@ -85,11 +84,9 @@ export function buildProjectSearchItems(
               <bdi dir={textDirection(label)}>{label}</bdi>
             </Fragment>
           ))}
-          {members.every(
-            (member) => input.locationByEnvironmentId.get(member.environmentId)?.offline,
-          ) ? (
+          {input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)?.offline ? (
             <>
-              {" · "}
+              <span aria-hidden> · </span>
               <T>Offline</T>
             </>
           ) : null}
@@ -98,6 +95,7 @@ export function buildProjectSearchItems(
         <ProjectLocationDescription
           location={input.locationByEnvironmentId.get(project.environmentId)}
           workspaceRoot={project.workspaceRoot}
+          offline={project.offline}
         />
       );
     },
@@ -129,6 +127,7 @@ export function buildNewThreadInProjectItems(
       <ProjectLocationDescription
         location={input.locationByEnvironmentId.get(project.environmentId)}
         workspaceRoot={project.workspaceRoot}
+        offline={project.offline}
         current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
       />
     ),
@@ -141,6 +140,7 @@ export function buildNewThreadInProjectItems(
 function ProjectLocationDescription(props: {
   readonly location: CommandPaletteProjectLocation | undefined;
   readonly workspaceRoot: string;
+  readonly offline?: boolean | undefined;
   readonly current?: boolean;
 }) {
   const gt = useGT();
@@ -171,7 +171,7 @@ function ProjectLocationDescription(props: {
           {location.label}
         </span>
       </span>
-      {location.offline ? (
+      {props.offline ? (
         <>
           <CommandPaletteMetaDot />
           <span className="shrink-0">

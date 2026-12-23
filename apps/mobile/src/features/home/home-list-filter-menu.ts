@@ -42,7 +42,7 @@ export function homeListFilterEnvironments(
 export interface HomeListFilterMenuProject {
   readonly key: string;
   readonly label: string;
-  readonly offline: boolean;
+  readonly offline?: boolean | undefined;
 }
 
 export function buildHomeListFilterMenuItems(

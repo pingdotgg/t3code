@@ -15,7 +15,7 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
-import { useOfflineEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { projectIconFallbacksByKeyAtom } from "../state/projects";
 import { sortLogicalProjectsByRanks, useProjectSortRanks } from "../hooks/useSidebarProjectGroups";
@@ -77,7 +77,6 @@ const environmentLocationSourcesAtom = Atom.make((get) =>
 export function useEnvironmentLookups() {
   const gt = useGT();
   const sources = useAtomValue(environmentLocationSourcesAtom);
-  const offlineEnvironmentIds = useOfflineEnvironmentIds();
   const environmentLabelById = new Map(
     sources.map((source) => [source.environmentId, source.label] as const),
   );
@@ -94,7 +93,6 @@ export function useEnvironmentLookups() {
                 ? gt`${{ label: source.label }} (Local)`
                 : source.label,
             machine: source.machine,
-            offline: offlineEnvironmentIds.has(source.environmentId),
           },
         ] as const,
     ),
