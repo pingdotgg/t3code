@@ -741,6 +741,21 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
+  it.effect("does not start a connector for a revoked link with a confirmed origin", () => {
+    const { applyConfigCalls, requests, run } = makeReleaseHarness([
+      tunnelSecret,
+      confirmedOriginSecret,
+      [CLOUD_LINK_REVOKED, "true"],
+    ]);
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.startManagedTunnelIfOriginConfirmed("http://127.0.0.1:3773")).toBe(false);
+      expect(applyConfigCalls).toEqual([]);
+      expect(requests).toEqual([]);
+    }).pipe(run);
+  });
+
   // regression: an unconfirmed fallback published whatever held the confirmed origin's old port
   it.effect("has no mode that starts the stored connector without a confirmed origin", () => {
     const { applyConfigCalls, requests, run } = makeReleaseHarness([tunnelSecret]);
