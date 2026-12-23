@@ -10,9 +10,9 @@ import {
 } from "@t3tools/contracts";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useState } from "react";
-import type { ComposerHandleRef } from "../../composerHandleContext";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { NO_PROVIDER_MODEL_SELECTION } from "../../providerInstances";
+import type { ProviderInstanceEntry } from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -35,13 +35,11 @@ export function useWorktreeSetup(input: {
   readonly routeThreadRef: ScopedThreadRef;
   // Use the draft id until promotion: bootstrap rotates the thread id.
   readonly ownerKey: string;
-  readonly activeThread:
-    | { readonly id: ThreadId; readonly worktreePath: string | null }
-    | undefined;
+  readonly activeThread: Pick<Thread, "id" | "worktreePath" | "modelSelection"> | undefined;
   readonly threadRef: ScopedThreadRef | null;
   readonly serverProjection: ThreadStructure | null;
   readonly activityRun: Thread["latestRun"] | null;
-  readonly composerRef: ComposerHandleRef;
+  readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly localPreparing: boolean;
   readonly sendQueuesBehindSetup: boolean;
   readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
@@ -53,7 +51,7 @@ export function useWorktreeSetup(input: {
     threadRef,
     serverProjection,
     activityRun,
-    composerRef,
+    providerInstanceEntries,
     localPreparing,
     sendQueuesBehindSetup,
     userMessages,
@@ -195,17 +193,22 @@ export function useWorktreeSetup(input: {
   const retryPreparation = useStableCallback((runId: RunId) => {
     if (!threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
     retryingWorkspacePreparationRunIds.add(runId);
-    const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
+    // The thread's own draft: while a queued message is edited, the composer shows that one's model.
+    const draft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+    const pick =
+      draft?.modelSelectionExplicit && draft.activeProvider
+        ? draft.modelSelectionByProvider[draft.activeProvider]
+        : undefined;
+    const pickAvailable = providerInstanceEntries.some(
+      (entry) => entry.instanceId === pick?.instanceId && entry.enabled && entry.isAvailable,
+    );
+    const modelSelection = (pickAvailable ? pick : undefined) ?? activeThread?.modelSelection;
     void retryWorkspacePreparation({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
         runId,
-        // The placeholder stands in while providers load; the run then keeps its own model.
-        ...(modelSelection === undefined ||
-        modelSelection.instanceId === NO_PROVIDER_MODEL_SELECTION.instanceId
-          ? {}
-          : { modelSelection }),
+        ...(modelSelection === undefined ? {} : { modelSelection }),
       },
     }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });
