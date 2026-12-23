@@ -127,6 +127,7 @@ import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import {
   combinePullRequestWatchWakes,
   extendQueuedApproval,
+  refreshPullRequestWatchText,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
@@ -1488,18 +1489,38 @@ function currentPullRequestWatchWake(
 ): OrchestrationV2ConversationMessage | undefined {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   const stamps = monitorPullRequestStamps(message?.notification?.source);
-  if (message === undefined || stamps.length < 2) return undefined;
+  if (message === undefined || stamps.length === 0) return undefined;
   const current = stamps.filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
   const [first, ...rest] = current;
-  if (first === undefined || rest.length === stamps.length - 1) return undefined;
-  const sections = current.flatMap(({ section }) => (section === undefined ? [] : [section]));
+  if (first === undefined) return undefined;
+  const sections =
+    current.length === 1
+      ? [
+          {
+            text: message.text,
+            outcome: message.notification!.outcome,
+            summary: message.notification!.summary,
+          },
+        ]
+      : current.flatMap(({ section }) => (section === undefined ? [] : [section]));
   if (sections.length !== current.length) return undefined;
+  const refreshed = current.map((stamp, index) => {
+    const link = threadPullRequestsOf(projection.thread).find(
+      (candidate) =>
+        candidate.source !== "stack-dismissed" && threadPullRequestKeysEqual(candidate, stamp),
+    );
+    return {
+      ...sections[index]!,
+      text: refreshPullRequestWatchText(sections[index]!.text, link?.watch?.until),
+    };
+  });
   const wake = combinePullRequestWatchWakes(
-    sections.map(({ text, outcome, summary }) => ({
+    refreshed.map(({ text, outcome, summary }) => ({
       text,
       notification: { source: { kind: "monitor" }, outcome, summary },
     })) as [PullRequestWatchWake, ...Array<PullRequestWatchWake>],
   );
+  if (wake.text === message.text && current.length === stamps.length) return undefined;
   return {
     ...message,
     text: wake.text,

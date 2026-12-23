@@ -566,9 +566,24 @@ const WATCHING_CLOSING_UNTIL_MERGED =
 const WATCHING_CLOSING_PLURAL =
   "Look into each item and act on it as your task requires. Each PR T3 Code still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request for each first so the thread returns to their inbox.";
 const WATCHING_CLOSING_MIXED =
-  "Look into each item and act on it as your task requires. Each PR T3 Code still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand a PR back to the user, call unwatch_pull_request on it first.";
+  "Look into each item and act on it as your task requires. Each PR T3 Code still watches stays linked and watched, so do not link, watch, or list them again. The per-PR notes above say which PR stays watched until it merges. End your turn when you are done, and T3 Code wakes you on the next change. When you hand a PR marked for checks back to the user, call unwatch_pull_request on that PR first.";
 const WATCHING_CLOSING_UNTIL_MERGED_PLURAL =
   "Look into each item and act on it as your task requires. Each PR T3 Code still watches stays linked and watched until it merges, so do not link, watch, or list them again. End your turn when you are done, and T3 Code wakes you on the next change.";
+
+const watchClosing = (until: ThreadPullRequestWatch["until"] | undefined) =>
+  until === "merged" ? WATCHING_CLOSING_UNTIL_MERGED : WATCHING_CLOSING;
+
+export const refreshPullRequestWatchText = (
+  text: string,
+  until: ThreadPullRequestWatch["until"] | undefined,
+) =>
+  [WATCHING_CLOSING_UNTIL_MERGED, WATCHING_CLOSING].reduce(
+    (current, old) =>
+      current.endsWith(`\n\n${old}`)
+        ? `${current.slice(0, -old.length - 2)}\n\n${watchClosing(until)}`
+        : current,
+    text,
+  );
 
 export interface PullRequestWatchWake {
   readonly text: string;
@@ -594,10 +609,15 @@ export function combinePullRequestWatchWakes(
   const watching = stripped.filter(({ merged }) => merged !== undefined);
   const allMerged = watching.length > 0 && watching.every(({ merged }) => merged);
   const mixed = watching.some(({ merged }) => merged) && !allMerged;
+  const mixedSections = stripped.map(({ text, merged }) => {
+    if (!mixed || merged === undefined) return text;
+    const number = /^Update on pull request #(\d+)/.exec(text)?.[1] ?? "this";
+    return `${text}\n\n- Pull request #${number} ${merged ? "stays watched until it merges." : "can be handed back with unwatch_pull_request."}`;
+  });
   const outcomes = wakes.map((wake) => wake.notification.outcome);
   return {
     text: [
-      ...stripped.map(({ text }) => text),
+      ...mixedSections,
       ...(watching.length > 0
         ? [
             allMerged

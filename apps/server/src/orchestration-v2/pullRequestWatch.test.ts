@@ -10,6 +10,7 @@ import {
   extendQueuedApproval,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
+  refreshPullRequestWatchText,
 } from "./pullRequestWatch.ts";
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
@@ -1164,13 +1165,13 @@ describe("pullRequestWatchMessage", () => {
   });
 
   it.each([
-    ["mixed", "checks", "merged", "call unwatch_pull_request on it first"],
+    ["mixed", "checks", "merged", "can be handed back with unwatch_pull_request"],
     ["all until merge", "merged", "merged", "watched until it merges"],
   ] as const)("uses the right combined closing for %s", (_name, first, second, expected) => {
-    const wake = (until: "checks" | "merged") =>
+    const wake = (number: number, until: "checks" | "merged") =>
       pullRequestWatchMessage({
-        number: 1,
-        url: "https://github.com/o/r/pull/1",
+        number,
+        url: `https://github.com/o/r/pull/${number}`,
         baseBranch: "main",
         headSha: "aaaaaaaaaa",
         report: {
@@ -1179,11 +1180,36 @@ describe("pullRequestWatchMessage", () => {
           exhausted: false,
         },
       });
-    const combined = combinePullRequestWatchWakes([wake(first), wake(second)]);
+    const combined = combinePullRequestWatchWakes([wake(1, first), wake(2, second)]);
     assert.include(combined.text, expected);
     if (first === "merged" && second === "merged") {
       assert.notInclude(combined.text, "unwatch_pull_request");
+    } else {
+      assert.include(
+        combined.text,
+        "Pull request #1 can be handed back with unwatch_pull_request.",
+      );
+      assert.include(combined.text, "Pull request #2 stays watched until it merges.");
     }
+  });
+
+  it("refreshes a queued wake when its watch changes to checks", () => {
+    const merged = pullRequestWatchMessage({
+      number: 42,
+      url: "https://github.com/o/r/pull/42",
+      baseBranch: "main",
+      headSha: "aaaaaaaaaa",
+      report: {
+        changes: [{ kind: "checks-passed", count: 1, required: true }],
+        next: watch({ until: "merged" }),
+        exhausted: false,
+      },
+    });
+
+    const refreshed = refreshPullRequestWatchText(merged.text, undefined);
+    assert.include(refreshed, "This PR stays linked and watched");
+    assert.include(refreshed, "call unwatch_pull_request first");
+    assert.notInclude(refreshed, "watched until it merges");
   });
 
   it("is never offered back as a Tab suggestion", () => {
