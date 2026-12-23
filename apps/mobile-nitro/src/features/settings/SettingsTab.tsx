@@ -30,10 +30,14 @@ import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
+import { ClaudeAccountScreen } from "./ClaudeAccounts.tsx";
+import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
+import { ProviderScreen } from "./ProviderScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
@@ -79,7 +83,6 @@ const StandardVoiceScreen = standardSettings(VoiceScreen);
 const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
-const StandardProvidersScreen = standardSettings(ProvidersScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
@@ -196,9 +199,33 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Providers"
-        component={StandardProvidersScreen}
+        component={ProvidersScreen}
         getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
+      />
+      <SettingsStack.Screen
+        name="Provider"
+        component={ProviderScreen}
+        options={{
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+        }}
+      />
+      <SettingsStack.Screen
+        name="ProviderSecret"
+        component={ProviderSecretScreen}
+        options={{
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+        }}
+      />
+      <SettingsStack.Screen
+        name="ProviderVariable"
+        component={ProviderVariableScreen}
+        options={{ title: m(msg("Environment variable")) }}
+      />
+      <SettingsStack.Screen
+        name="ClaudeAccount"
+        component={ClaudeAccountScreen}
+        options={{ title: m(msg`Add ${{ provider: "Claude" }} account`) }}
       />
       <SettingsStack.Screen
         name="ServerSettings"
@@ -231,6 +258,16 @@ export function SettingsTab() {
         component={ToolsScreen}
         getId={() => "Tools"}
         options={{ title: m(TOOLS_TITLE) }}
+      />
+      <SettingsStack.Screen
+        name="McpServer"
+        component={McpServerScreen}
+        options={{ title: m(msg("MCP servers")) }}
+      />
+      <SettingsStack.Screen
+        name="McpServerVariable"
+        component={McpServerVariableScreen}
+        options={{ title: m(msg("Environment variable")) }}
       />
       <SettingsStack.Screen
         name="HomeWidgets"

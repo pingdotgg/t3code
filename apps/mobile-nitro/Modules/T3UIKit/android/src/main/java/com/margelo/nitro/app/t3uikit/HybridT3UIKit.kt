@@ -1623,7 +1623,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     var composeTabCallback: Callback<() -> Unit>? = null
       private set
 
+    private var jumpModifierReported = false
+
     fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
+      trackJumpModifier(event)
       if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
       val callback = hardwareCommandCallback ?: return false
       if (enabledHardwareCommands.isEmpty()) return false
@@ -1632,6 +1635,44 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       callback.callAndForget(command)
       return true
     }
+
+    /** Reports Ctrl or Meta held on its own, for the thread jump hints. */
+    private fun trackJumpModifier(event: KeyEvent) {
+      val modifierKey = event.keyCode in JUMP_MODIFIER_KEYS
+      // A modifier's own press may not carry its meta state yet.
+      val ctrl = event.isCtrlPressed ||
+        event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
+      val meta = event.isMetaPressed ||
+        event.keyCode == KeyEvent.KEYCODE_META_LEFT || event.keyCode == KeyEvent.KEYCODE_META_RIGHT
+      val modifierAlone = ctrl != meta && !event.isShiftPressed && !event.isAltPressed
+      when {
+        event.action == KeyEvent.ACTION_DOWN && modifierKey && modifierAlone -> {
+          if (jumpModifierReported || !enabledHardwareCommands.contains("thread.jump.1")) return
+          val callback = hardwareCommandCallback ?: return
+          jumpModifierReported = true
+          callback.callAndForget("threadJumpHold")
+        }
+        // A digit keeps the hints for the next jump; any other key makes this another shortcut.
+        event.action == KeyEvent.ACTION_DOWN &&
+          modifierAlone &&
+          event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {}
+        event.action == KeyEvent.ACTION_DOWN || modifierKey -> releaseJumpModifier()
+      }
+    }
+
+    /** For a lost window focus, where the modifier's release never arrives. */
+    fun releaseJumpModifier() {
+      if (!jumpModifierReported) return
+      jumpModifierReported = false
+      hardwareCommandCallback?.callAndForget("threadJumpRelease")
+    }
+
+    private val JUMP_MODIFIER_KEYS = setOf(
+      KeyEvent.KEYCODE_CTRL_LEFT,
+      KeyEvent.KEYCODE_CTRL_RIGHT,
+      KeyEvent.KEYCODE_META_LEFT,
+      KeyEvent.KEYCODE_META_RIGHT,
+    )
 
     private fun hardwareCommandFor(event: KeyEvent): String? {
       if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) {
