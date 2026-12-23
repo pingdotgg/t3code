@@ -32,15 +32,21 @@ const copiesDirectory = Effect.map(DesktopEnvironment.DesktopEnvironment, (envir
   environment.path.join(environment.stateDir, "copied-files"),
 );
 
-/** Windows can hold a file that is still being pasted; a later copy or launch removes it. */
-const removeCopies = Effect.fn("desktop.copyFile.removeCopies")(function* (keep: string | null) {
+const listCopies = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const { path } = yield* DesktopEnvironment.DesktopEnvironment;
   const root = yield* copiesDirectory;
   const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
-  yield* Effect.forEach(
-    entries.map((entry) => path.join(root, entry)).filter((entry) => entry !== keep),
-    (entry) => fs.remove(entry, { recursive: true, force: true }).pipe(Effect.ignore),
+  return entries.map((entry) => path.join(root, entry));
+});
+
+/** Windows can hold a file that is still being pasted; a later copy or launch removes it. */
+const removeCopies = Effect.fn("desktop.copyFile.removeCopies")(function* (
+  copies: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* Effect.forEach(copies, (copy) =>
+    fs.remove(copy, { recursive: true, force: true }).pipe(Effect.ignore),
   );
 });
 
@@ -171,7 +177,9 @@ export const copyFile = makeIpcMethod({
         );
       }
       // The clipboard now refers to this copy only, unless a newer one is already downloading.
-      if (latestCopy === superseded) yield* removeCopies(directory);
+      if (latestCopy === superseded) {
+        yield* removeCopies((yield* listCopies).filter((copy) => copy !== directory));
+      }
       return "copied" as const;
     });
     return yield* copy.pipe(
@@ -193,5 +201,7 @@ export const removeStaleCopies = Effect.gen(function* () {
   const holdsFiles = yield* Effect.promise(() =>
     Electron.clipboard.has("text/uri-list").catch(() => true),
   );
-  if (!holdsFiles && latestCopy === null) yield* removeCopies(null);
+  // Listed before the check, so a copy that starts meanwhile is not in the list.
+  const copies = yield* listCopies;
+  if (!holdsFiles && latestCopy === null) yield* removeCopies(copies);
 }).pipe(Effect.withSpan("desktop.copyFile.removeStaleCopies"));
