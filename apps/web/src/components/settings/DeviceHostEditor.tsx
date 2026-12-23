@@ -1,7 +1,7 @@
 import { T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
 import * as Option from "effect/Option";
-import type { SshDeviceHostConfig } from "@t3tools/contracts";
+import type { SshDeviceHostConfig } from "@t3tools/contracts/device";
 import { CheckIcon, ChevronDownIcon, MonitorIcon, XIcon } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -29,6 +29,7 @@ const EXAMPLE_HOST_NAME = "Mac mini";
 export function DeviceHostEditor({
   host,
   isNew,
+  removed,
   targets,
   busy,
   onSave,
@@ -36,6 +37,8 @@ export function DeviceHostEditor({
 }: {
   host: SshDeviceHostConfig;
   isNew: boolean;
+  /** Another client or an agent removed the host being edited, and saving would add it back. */
+  removed: boolean;
   targets: ReadonlyArray<DeviceHostCheckTarget>;
   busy: boolean;
   onSave: (host: SshDeviceHostConfig) => void;
@@ -53,6 +56,7 @@ export function DeviceHostEditor({
         <DeviceHostEditorForm
           host={host}
           isNew={isNew}
+          removed={removed}
           targets={targets}
           busy={busy}
           onSave={onSave}
@@ -66,6 +70,7 @@ export function DeviceHostEditor({
 function DeviceHostEditorForm({
   host,
   isNew,
+  removed,
   targets,
   busy,
   onSave,
@@ -73,6 +78,7 @@ function DeviceHostEditorForm({
 }: {
   host: SshDeviceHostConfig;
   isNew: boolean;
+  removed: boolean;
   targets: ReadonlyArray<DeviceHostCheckTarget>;
   busy: boolean;
   onSave: (host: SshDeviceHostConfig) => void;
@@ -103,7 +109,8 @@ function DeviceHostEditorForm({
       className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
-        if (Option.isSome(input) && draft.label.trim() && !busy && !checking) onSave(input.value);
+        if (Option.isSome(input) && draft.label.trim() && !busy && !checking && !removed)
+          onSave(input.value);
       }}
     >
       <DialogHeader>
@@ -142,6 +149,7 @@ function DeviceHostEditorForm({
             <T>SSH target</T>
           </span>
           <Input
+            dir="ltr"
             required
             value={draft.target}
             disabled={busy}
@@ -165,6 +173,7 @@ function DeviceHostEditorForm({
                 <T>Identity file</T>
               </span>
               <Input
+                dir="ltr"
                 value={draft.identityFile ?? ""}
                 disabled={busy}
                 onChange={(event) => {
@@ -252,7 +261,9 @@ function DeviceHostEditorForm({
                 return (
                   <li key={target.environmentId} className="px-3 py-2.5 text-xs">
                     <div className="flex items-center justify-between gap-3">
-                      <span className="truncate font-medium">{target.label}</span>
+                      <span dir="auto" className="truncate font-medium">
+                        {target.label}
+                      </span>
                       <span
                         className={`flex shrink-0 items-center gap-1.5 ${result.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
                       >
@@ -297,12 +308,20 @@ function DeviceHostEditorForm({
             </CollapsiblePanel>
           ) : null}
         </Collapsible>
+        {removed ? (
+          <p className="text-xs text-destructive" role="alert">
+            <T>This device host no longer exists.</T>
+          </p>
+        ) : null}
       </DialogPanel>
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" disabled={busy || checking || !valid || !draft.label.trim()}>
+        <Button
+          type="submit"
+          disabled={busy || checking || !valid || !draft.label.trim() || removed}
+        >
           {busy ? <Spinner size="xs" /> : null} <T>Save host</T>
         </Button>
       </DialogFooter>

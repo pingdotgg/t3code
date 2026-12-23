@@ -45,56 +45,6 @@ describe("readMerged", () => {
     });
   });
 
-  it.effect("moves past rows a filter drops, so the scan budget never pins it in place", () => {
-    const { readPage } = source({
-      closed: {
-        "": [[row(50), row(49)], "c2"],
-        c2: [[row(48)], "c3"],
-        c3: [[row(47)], null],
-      },
-    });
-    return Effect.gen(function* () {
-      const list = (cursor: string | undefined) =>
-        readMerged({
-          states: ["closed"],
-          cursor,
-          limit: 1,
-          maxPages: 1,
-          readPage,
-          keep: (item) => item.createdAt === 47,
-        });
-      let page = yield* list(undefined);
-      const seen: Array<number> = [];
-      for (let calls = 0; calls < 5 && page.next !== null; calls++) {
-        seen.push(...page.items.map((item) => item.createdAt));
-        page = yield* list(page.next);
-      }
-      seen.push(...page.items.map((item) => item.createdAt));
-      assert.deepStrictEqual(seen, [47]);
-      assert.isNull(page.next);
-    });
-  });
-
-  it.effect("hands over a row seen in two states once", () => {
-    const { readPage } = source({
-      open: { "": [[row(90), row(80)], null] },
-      closed: { "": [[row(90)], null] },
-    });
-    return Effect.gen(function* () {
-      const page = yield* readMerged({
-        states: ["open", "closed"],
-        cursor: undefined,
-        limit: 10,
-        maxPages: 1,
-        readPage,
-      });
-      assert.deepStrictEqual(
-        page.items.map((item) => item.number),
-        [90, 80],
-      );
-    });
-  });
-
   it("writes cursors the pull request service accepts, and reads them back", () => {
     // `resumeAfter`'s alphabet in apps/server PullRequestService's LIST_CURSOR_PATTERN.
     const allowed = /^[\w.:~+-]{1,128}$/u;

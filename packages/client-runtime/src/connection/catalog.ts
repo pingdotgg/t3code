@@ -1,4 +1,5 @@
-import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DesktopSshEnvironmentTargetSchema } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -29,6 +30,11 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      * interface. A bare 100.64.0.0/10 address could belong to any VPN.
      */
     network: Schema.optionalKey(Schema.Literal("tailscale")),
+    /**
+     * Paired with a code minted over T3 Connect. The session is the host's own, but this device
+     * holds it for the signed-in account, so signing out or switching accounts removes it.
+     */
+    pairedOver: Schema.optionalKey(Schema.Literal("t3-connect")),
   },
 ) {}
 
@@ -53,6 +59,7 @@ export interface ConnectionCatalogEntry {
   readonly profile: Option.Option<ConnectionProfile>;
   readonly alternateRoutes?: ReadonlyArray<ConnectionRoute>;
   readonly enabled: boolean;
+  readonly pinned?: boolean;
   readonly unsupportedReason?: string;
   readonly serverUpdateRequired?: boolean;
 }

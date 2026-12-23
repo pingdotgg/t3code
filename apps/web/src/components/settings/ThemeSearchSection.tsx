@@ -8,7 +8,7 @@ import {
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
   type OpenVsxThemeSort,
-} from "../../openVsxThemes";
+} from "@t3tools/shared/openVsxThemes";
 import {
   getCustomThemes,
   getStoredCustomThemeCollection,
@@ -30,9 +30,8 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { m } from "../../i18n/messages";
 
 const SUGGESTED_SEARCHES = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
 const SORT_OPTIONS: ReadonlyArray<{ value: OpenVsxThemeSort; label: string }> = [
@@ -95,7 +94,8 @@ type SearchThemes = typeof searchOpenVsxThemes;
 export function createThemeSearch(
   view: ThemeSearchView,
   signal: AbortSignal,
-  search: SearchThemes = searchOpenVsxThemes,
+  search: SearchThemes = async (query, options) =>
+    searchOpenVsxThemes(query, { ...options, resolve: await getMessages() }),
 ) {
   let query = "";
   let sortBy: OpenVsxThemeSort = "downloadCount";
@@ -130,7 +130,8 @@ export function createThemeSearch(
           view.setResults(results);
           shownKey = key;
         },
-        (cause: unknown) => {
+        async (cause: unknown) => {
+          const m = await getMessages();
           if (controller.signal.aborted) return;
           view.setResults(null);
           shownKey = null;
@@ -275,7 +276,7 @@ export function ThemeSearchSection({
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? (thrownErrorMessage(cause, m) ?? cause.message)
+          ? (thrownErrorMessage(cause, messages) ?? cause.message)
           : gt`Installed themes could not be read.`,
       );
       return;
@@ -289,7 +290,7 @@ export function ThemeSearchSection({
     const installSignal = themeSearch.beginInstall();
     setInstallingId(extension.id);
     try {
-      const themes = await importOpenVsxThemeExtension(extension, installSignal);
+      const themes = await importOpenVsxThemeExtension(extension, installSignal, messages);
       if (!installSignal.aborted) {
         const imported = replaceCustomThemeCollection(extension.collectionId, themes, {
           expectedCollection: installedCollection,
@@ -297,11 +298,12 @@ export function ThemeSearchSection({
         onInstalled(imported, { updated });
       }
     } catch (cause) {
+      const m = await getMessages();
       if (!installSignal.aborted) {
         setError(
           cause instanceof Error
             ? (thrownErrorMessage(cause, m) ?? cause.message)
-            : gt`That theme could not be added.`,
+            : m(msg("That theme could not be added.")),
         );
       }
     }
@@ -449,7 +451,9 @@ export function ThemeSearchSection({
                   <div className="flex min-w-0 gap-3">
                     <ThemeExtensionIcon key={extension.iconUrl} extension={extension} />
                     <div className="min-w-0 flex-1">
-                      <h4 className="truncate text-sm font-medium">{extension.name}</h4>
+                      <h4 dir="auto" className="truncate text-sm font-medium">
+                        {extension.name}
+                      </h4>
                       <p className="truncate text-muted-foreground text-xs">
                         {extension.publisher} ·{" "}
                         {gt`${plural(
@@ -462,7 +466,10 @@ export function ThemeSearchSection({
                       </p>
                     </div>
                   </div>
-                  <p className="line-clamp-2 min-h-8 text-muted-foreground text-xs leading-4">
+                  <p
+                    dir="auto"
+                    className="line-clamp-2 min-h-8 text-muted-foreground text-xs leading-4"
+                  >
                     {extension.description || gt`A community color theme for your editor.`}
                   </p>
                   <div className="mt-auto flex items-center justify-between gap-2">

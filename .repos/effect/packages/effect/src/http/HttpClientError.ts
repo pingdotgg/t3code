@@ -143,7 +143,9 @@ export const addResponseRedactedNames = (
 ): void => {
   const existing = responseRedactedNames.get(response)
   responseRedactedNames.set(response, existing === undefined ? names : [...existing, ...names])
-  if (path !== undefined) responseRedactedPaths.set(response, [...(responseRedactedPaths.get(response) ?? []), path])
+  if (path?.redacted !== undefined) {
+    responseRedactedPaths.set(response, [...(responseRedactedPaths.get(response) ?? []), path])
+  }
 }
 
 /**

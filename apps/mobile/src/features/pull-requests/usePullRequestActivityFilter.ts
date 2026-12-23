@@ -1,10 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import type { PullRequestActivityVisibility } from "../../persistence/mobile-preferences";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { DEFAULT_ACTIVITY_FILTER, type ActivityFilter } from "./pullRequestActivityFilter";
+import {
+  DEFAULT_ACTIVITY_FILTER,
+  type ActivityFilter,
+} from "@t3tools/client-runtime/pull-request-activity-filter";
 
 const SHOW_EVERYTHING: PullRequestActivityVisibility = { bots: true, resolved: true };
 

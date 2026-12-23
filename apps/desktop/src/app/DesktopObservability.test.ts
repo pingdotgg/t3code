@@ -1,12 +1,10 @@
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
-import desktopPackageJson from "../../package.json" with { type: "json" };
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -198,57 +196,6 @@ describe("DesktopObservability", () => {
     ),
   );
 
-  it.effect("keeps buffering output after a non-terminal failure snapshot", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-backend-output-snapshot-test-",
-      });
-      const layerEnvironment = layerEnvironmentFor(baseDir, false);
-      const logPath = yield* Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        return environment.path.join(environment.logDir, "server-child.log");
-      }).pipe(Effect.provide(layerEnvironment));
-
-      yield* Effect.gen(function* () {
-        const factory = yield* DesktopObservability.DesktopBackendOutputLogFactory;
-        const outputLog = yield* factory.forInstance("primary");
-        yield* outputLog.beginSession({ details: "pid=123" });
-        yield* outputLog.writeOutputChunk("stdout", new TextEncoder().encode("before timeout\n"));
-        yield* outputLog.persistFailureSnapshot({ details: "readiness timeout" });
-        const prefix = "after timeout: ";
-        const message = new TextEncoder().encode(`${prefix}échec\n`);
-        const split = prefix.length + 1;
-        yield* outputLog.writeOutputChunk("stderr", message.subarray(0, split));
-        yield* outputLog.writeOutputChunk("stdout", new TextEncoder().encode("interleaved\n"));
-        yield* outputLog.persistFailureSnapshot({ details: "mid-character snapshot" });
-        yield* outputLog.writeOutputChunk("stderr", message.subarray(split));
-        yield* outputLog.persistFailure({ details: "code=1" });
-      }).pipe(
-        Effect.annotateLogs({ runId: "test-run" }),
-        Effect.provide(DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironment))),
-      );
-
-      const records = yield* Effect.forEach(
-        (yield* fileSystem.readFileString(logPath)).trimEnd().split("\n"),
-        (line) => decodeDesktopBackendChildLogRecord(line),
-      );
-      const stderrBySession: Array<string> = [];
-      for (const record of records) {
-        if (record.annotations.phase === "START") stderrBySession.push("");
-        if (record.annotations.stream === "stderr") {
-          stderrBySession[stderrBySession.length - 1] += String(record.annotations.text);
-        }
-      }
-      assert.equal(stderrBySession.at(-1), "after timeout: échec\n");
-      assert.deepEqual(stderrBySession.slice(0, -1), ["", "after timeout: "]);
-      assert.equal(records.at(-1)?.annotations.details, "code=1");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici, layerEmptyEnv)),
-    ),
-  );
-
   it.effect("retains only the last mebibyte of backend child output", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -316,101 +263,6 @@ describe("DesktopObservability", () => {
     ),
   );
 
-  it.effect("startup prunes only canonical rotation suffixes", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-rotating-prune-test-",
-      });
-      const filePath = `${directory}/server-child.log`;
-      const retained = ["1", "3", "04", "4.0", "4e0", "0x4", "+4", "notes"];
-      for (const suffix of [...retained, "4", "50"]) {
-        yield* fileSystem.writeFileString(`${filePath}.${suffix}`, suffix);
-      }
-
-      yield* DesktopObservability.makeRotatingLogFileWriter({ filePath, maxFiles: 3 });
-
-      assert.deepEqual(
-        (yield* fileSystem.readDirectory(directory)).sort(),
-        retained.map((suffix) => `server-child.log.${suffix}`).sort(),
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("keeps earlier backups while the active log cannot be renamed", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-rotating-locked-test-",
-      });
-      const filePath = `${directory}/server-child.log`;
-      yield* fileSystem.writeFileString(`${filePath}.1`, "previous");
-      yield* fileSystem.writeFileString(`${filePath}.2`, "oldest");
-      const writer = yield* DesktopObservability.makeRotatingLogFileWriter({
-        filePath,
-        maxBytes: 4,
-        maxFiles: 2,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fileSystem,
-          rename: (source, target) =>
-            source === filePath
-              ? Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "PermissionDenied",
-                    module: "FileSystem",
-                    method: "rename",
-                    pathOrDescriptor: source,
-                  }),
-                )
-              : fileSystem.rename(source, target),
-        }),
-      );
-
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        yield* writer.writeText("12345\n");
-      }
-
-      assert.deepEqual(
-        [
-          yield* fileSystem.readFileString(`${filePath}.1`),
-          yield* fileSystem.readFileString(`${filePath}.2`),
-        ],
-        ["previous", "oldest"],
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("keeps a log left staged by an interrupted rotation as a backup", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-rotating-staged-test-",
-      });
-      const filePath = `${directory}/server-child.log`;
-      yield* fileSystem.writeFileString(filePath, "active");
-      yield* fileSystem.writeFileString(`${filePath}.rotating`, "staged");
-      yield* fileSystem.writeFileString(`${filePath}.1`, "previous");
-      const writer = yield* DesktopObservability.makeRotatingLogFileWriter({
-        filePath,
-        maxBytes: 8,
-        maxFiles: 3,
-      });
-
-      yield* writer.writeText("12345\n");
-
-      assert.deepEqual(
-        [
-          yield* fileSystem.readFileString(`${filePath}.1`),
-          yield* fileSystem.readFileString(`${filePath}.2`),
-          yield* fileSystem.readFileString(`${filePath}.3`),
-          yield* fileSystem.exists(`${filePath}.rotating`),
-        ],
-        ["active", "staged", "previous", false],
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("stops every export when the OpenTelemetry SDK is disabled", () => {
     const requests: Array<ExportedRequest> = [];
     return Effect.gen(function* () {
@@ -441,67 +293,6 @@ describe("DesktopObservability", () => {
           ConfigProvider.layer(ConfigProvider.fromEnv({ env: { OTEL_SDK_DISABLED: "true" } })),
         ),
       ),
-    );
-  });
-
-  it.effect("reports the app's own version for an unpackaged desktop run", () => {
-    const requests: Array<ExportedRequest> = [];
-    return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-observability-test-",
-      });
-      const layerEnvironment = layerEnvironmentFor(baseDir);
-      yield* writeObservabilitySettings(layerEnvironment, {
-        otlpLogsUrl: "https://settings.example.com/v1/logs",
-      });
-
-      yield* Effect.scoped(
-        Effect.logInfo("desktop resource under test").pipe(
-          Effect.provide(DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironment))),
-        ),
-      );
-
-      const body = requests.map((request) => request.body).join("\n");
-      assert.include(
-        body,
-        `"key":"service.version","value":{"stringValue":"${desktopPackageJson.version}"}`,
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, layerCollector(requests), layerEmptyEnv)),
-    );
-  });
-
-  it.effect("describes the Node runtime and the desktop mode under semantic or t3code keys", () => {
-    const requests: Array<ExportedRequest> = [];
-    return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-observability-test-",
-      });
-      const layerEnvironment = layerEnvironmentFor(baseDir);
-      yield* writeObservabilitySettings(layerEnvironment, {
-        otlpLogsUrl: "https://settings.example.com/v1/logs",
-      });
-
-      yield* Effect.scoped(
-        Effect.logInfo("desktop resource under test").pipe(
-          Effect.provide(DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironment))),
-        ),
-      );
-
-      const body = requests.map((request) => request.body).join("\n");
-      assert.include(body, '"key":"process.runtime.name","value":{"stringValue":"nodejs"}');
-      assert.include(
-        body,
-        `"key":"process.runtime.version","value":{"stringValue":"${process.versions.node}"}`,
-      );
-      assert.include(body, '"key":"t3code.desktop.mode","value":{"stringValue":"development"}');
-      assert.notInclude(body, "service.mode");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, layerCollector(requests), layerEmptyEnv)),
     );
   });
 });

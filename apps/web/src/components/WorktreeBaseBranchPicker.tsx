@@ -1,5 +1,5 @@
-import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts";
-import type { AsyncResult } from "effect/reactivity";
+import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -66,13 +66,16 @@ export function WorktreeBaseBranchPicker({
   const branches = usePaginatedBranches(
     {
       environmentId,
-      cwd,
+      cwd: open ? cwd : null,
       query: sanitizeNewRefName(query),
     },
     messages,
   );
+  const listedSelectedRef = value
+    ? branches.refs.find((branch) => branch.name === value)
+    : undefined;
   const selectedRefQuery = useEnvironmentQuery(
-    cwd && value
+    cwd && value && startFromOrigin && listedSelectedRef === undefined
       ? vcsEnvironment.listRefs({
           environmentId,
           input: { cwd, query: value, limit: 10 },
@@ -80,8 +83,7 @@ export function WorktreeBaseBranchPicker({
       : null,
   );
   const selectedRef =
-    branches.refs.find((branch) => branch.name === value) ??
-    selectedRefQuery.data?.refs.find((branch) => branch.name === value);
+    listedSelectedRef ?? selectedRefQuery.data?.refs.find((branch) => branch.name === value);
   const label = resolveBranchTriggerLabel(
     {
       activeWorktreePath: null,
@@ -108,19 +110,15 @@ export function WorktreeBaseBranchPicker({
   const total = branches.data?.totalCount ?? 0;
   const statusText =
     branches.error ??
-    (branches.isLoadingFirstPage
-      ? gt`Loading refs...`
-      : branches.isFetchingNextPage
-        ? gt`Loading more refs...`
-        : hasNextPage
-          ? gt`${plural(
-              { total },
-              {
-                one: part`Showing ${{ shown }} of ${{ total }} refs`,
-                other: part`Showing ${{ shown }} of ${{ total }} refs`,
-              },
-            )}`
-          : null);
+    (hasNextPage
+      ? gt`${plural(
+          { total },
+          {
+            one: part`Showing ${{ shown }} of ${{ total }} refs`,
+            other: part`Showing ${{ shown }} of ${{ total }} refs`,
+          },
+        )}`
+      : null);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (!next) setQuery("");

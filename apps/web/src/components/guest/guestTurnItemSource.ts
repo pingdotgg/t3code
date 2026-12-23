@@ -6,25 +6,28 @@ import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_ITEM_ROUTE,
   GUEST_SHARE_PARAM,
+} from "@t3tools/contracts/guestShare";
+import {
   OrchestrationV2CommandOutputFrame,
   OrchestrationV2GetTurnItemResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import { MarkedText, translatableMessage } from "@t3tools/client-runtime/errors";
 
 import type { TurnItemSource } from "../chat/timelineRowContext";
 
 /** What an expanded guest row says when it cannot read the item. */
 class GuestItemReadError extends Schema.TaggedError<GuestItemReadError>()("GuestItemReadError", {
   message: Schema.String,
+  i18nMessage: MarkedText,
 }) {}
 
 const decodeDetail = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
@@ -52,7 +55,7 @@ const guestItemDetailAtom = Atom.family((key: string) => {
   return Atom.make(
     Effect.tryPromise({
       try: () => fetchGuestItemDetail(shareId, itemId),
-      catch: () => new GuestItemReadError({ message: m(msg("Could not load this item.")) }),
+      catch: () => new GuestItemReadError(translatableMessage(msg("Could not load this item."))),
     }),
   );
 });
@@ -79,7 +82,7 @@ const guestCommandOutputAtom = Atom.family((key: string) => {
             Queue.failCauseUnsafe(
               queue,
               Cause.fail(
-                new GuestItemReadError({ message: m(msg("Output is no longer available.")) }),
+                new GuestItemReadError(translatableMessage(msg("Output is no longer available."))),
               ),
             );
           }

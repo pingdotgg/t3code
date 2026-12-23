@@ -1,14 +1,17 @@
+import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
 import {
   type LinkedPrompt,
   promptLinkAppPath,
   promptLinkDeepLink,
+  promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { parseNewThreadLink, parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
-import { useLocation } from "@tanstack/react-router";
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
+import { useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
@@ -17,12 +20,35 @@ import { isHostedStaticApp } from "~/hostedPairing";
 import { useEnvironments } from "~/state/environments";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { useRawLocationHref } from "./useRawLocationSearch";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 
 const OPENER_STORAGE_KEY = "t3code:prompt-link-opener";
 const Opener = Schema.NullOr(Schema.Literals(["app", "browser"]));
+type Opener = typeof Opener.Type;
+
+// A reload, a tab the browser discarded, and Back all return to the same history entry, while
+// following the link again creates a new one. Only the new visit should launch the app.
+const launchedStorageKey = (historyEntryKey: string) =>
+  `t3code:prompt-link-launched:${historyEntryKey}`;
+
+function wasLaunched(historyEntryKey: string | undefined): boolean {
+  if (!historyEntryKey) return false;
+  try {
+    return sessionStorage.getItem(launchedStorageKey(historyEntryKey)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function markLaunched(historyEntryKey: string | undefined) {
+  if (!historyEntryKey) return;
+  try {
+    sessionStorage.setItem(launchedStorageKey(historyEntryKey), "1");
+  } catch {}
+}
 
 interface LinkSummary {
   readonly title: string;
@@ -34,6 +60,7 @@ interface LinkSummary {
 function summarize(
   appPath: string,
   resolve: MessageResolver,
+  locale: string | undefined,
 ): { ok: true; value: LinkSummary } | { ok: false; error: string } {
   const PROMPT_HEADER = {
     title: resolve(msg("Open this prompt")),
@@ -41,7 +68,7 @@ function summarize(
   };
   const url = new URL(appPath, window.location.origin);
   if (url.pathname !== "/new") {
-    const prompt = parseThreadLinkPrompt(url.search, resolve);
+    const prompt = parseThreadLinkPrompt(url.search, resolve, { locale });
     if (!prompt.ok) return prompt;
     return {
       ok: true,
@@ -62,16 +89,20 @@ function summarize(
             },
     };
   }
-  const link = parseNewThreadLink(url.search, resolve);
+  const link = parseNewThreadLink(url.search, resolve, { locale });
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
-    const { owner, name, number } = link.value.pullRequest;
+    const { repository, number } = link.value.pullRequest;
     return {
       ok: true,
       value: {
         ...PROMPT_HEADER,
         prompt: link.value.prompt,
-        details: [resolve(msg`Pull request ${{ pullRequest: `${owner}/${name}#${number}` }}`)],
+        details: [
+          resolve(
+            msg`Pull request ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}`,
+          ),
+        ],
       },
     };
   }
@@ -83,7 +114,7 @@ function summarize(
       prompt: link.value.prompt,
       details: [
         repository
-          ? resolve(msg`Repository ${{ repository: `${repository.owner}/${repository.name}` }}`)
+          ? resolve(msg`Repository ${{ repository: promptLinkRepositoryName(repository) }}`)
           : resolve(msg("No project")),
         ...(provider
           ? [resolve(msg`Model ${{ model: model ? `${provider} ${model}` : provider }}`)]
@@ -94,15 +125,17 @@ function summarize(
 }
 
 export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
-  const href = useLocation({ select: (location) => location.href });
+  const href = useRawLocationHref();
   const { environments, isReady } = useEnvironments();
   const [opener, setOpener] = useLocalStorage(OPENER_STORAGE_KEY, null, Opener);
-  const [continuedHref, setContinuedHref] = useState<string | null>(null);
+  const [continued, setContinued] = useState(false);
   const appPath =
     enabled && isHostedStaticApp()
       ? promptLinkAppPath(new URL(href, window.location.origin).href, window.location.origin)
       : null;
-  if (appPath === null || continuedHref === href) return null;
+  // Continue here holds until the link leaves the URL: the /threads/ redirect re-encodes it.
+  if (appPath === null && continued) setContinued(false);
+  if (appPath === null || continued) return null;
   const canContinue = isReady && environments.length > 0;
   if (opener === "browser") {
     if (canContinue) return null;
@@ -112,11 +145,9 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
     <HostedPromptLinkLanding
       appPath={appPath}
       canContinue={canContinue}
-      openInAppRemembered={opener === "app"}
-      onChoose={(choice, remember) => {
-        if (remember) setOpener(choice);
-        if (choice === "browser") setContinuedHref(href);
-      }}
+      opener={opener}
+      onOpenerChange={setOpener}
+      onContinue={() => setContinued(true)}
     />
   );
 }
@@ -124,28 +155,43 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
 function HostedPromptLinkLanding({
   appPath,
   canContinue,
-  openInAppRemembered,
-  onChoose,
+  opener,
+  onOpenerChange,
+  onContinue,
 }: {
   readonly appPath: string;
   readonly canContinue: boolean;
-  readonly openInAppRemembered: boolean;
-  readonly onChoose: (choice: "app" | "browser", remember: boolean) => void;
+  readonly opener: Opener;
+  readonly onOpenerChange: (opener: Opener) => void;
+  readonly onContinue: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const summary = summarize(appPath, m);
-  const [remember, setRemember] = useState(false);
+  const locale = useFormattingLocale();
+  const summary = summarize(appPath, m, locale);
+  const historyEntryKey = useRouter().history.location.state.__TSR_key;
+  // Only a choice remembered before this page opened launches the app; remembering it here must not.
+  const [openOnLoad] = useState(() => opener === "app" && !wasLaunched(historyEntryKey));
+  const [lastChoice, setLastChoice] = useState(opener);
+  const [rememberNextChoice, setRememberNextChoice] = useState(false);
+  const remember = opener !== null || rememberNextChoice;
   const deepLink = promptLinkDeepLink(appPath);
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects window.location to the app deep link once when the user chose to always open in the app
   useEffect(() => {
-    if (!openInAppRemembered || !summary.ok || autoOpenedRef.current) return;
+    if (!openOnLoad || !summary.ok || autoOpenedRef.current) return;
     autoOpenedRef.current = true;
+    markLaunched(historyEntryKey);
     window.location.href = deepLink;
-  }, [deepLink, openInAppRemembered, summary.ok]);
+  }, [deepLink, historyEntryKey, openOnLoad, summary.ok]);
+
+  const choose = (choice: "app" | "browser") => {
+    setLastChoice(choice);
+    if (choice === "app") markLaunched(historyEntryKey);
+    if (remember) onOpenerChange(choice);
+  };
 
   if (!summary.ok) {
     return (
@@ -184,11 +230,17 @@ function HostedPromptLinkLanding({
         <p className="mt-3 text-xs text-muted-foreground">{details.join(" · ")}</p>
       ) : null}
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button render={<a href={deepLink} />} onClick={() => onChoose("app", remember)}>
+        <Button render={<a href={deepLink} />} onClick={() => choose("app")}>
           {onPhone ? gt`Open in app` : gt`Open in desktop app`}
         </Button>
         {canContinue ? (
-          <Button variant="outline" onClick={() => onChoose("browser", remember)}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              choose("browser");
+              onContinue();
+            }}
+          >
             <T>Continue here</T>
           </Button>
         ) : null}
@@ -197,7 +249,13 @@ function HostedPromptLinkLanding({
         </Button>
       </div>
       <label className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
-        <Checkbox checked={remember} onCheckedChange={(checked) => setRemember(checked === true)} />
+        <Checkbox
+          checked={remember}
+          onCheckedChange={(checked) => {
+            setRememberNextChoice(checked);
+            onOpenerChange(checked ? lastChoice : null);
+          }}
+        />
         <T>Remember my choice</T>
       </label>
     </StandalonePage>
