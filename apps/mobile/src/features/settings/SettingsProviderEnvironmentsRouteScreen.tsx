@@ -30,11 +30,11 @@ export function SettingsProviderEnvironmentsRouteScreen({
   const insets = useSafeAreaInsets();
   const { environments, online, rows } = useProviderAccounts();
   const [page, setPage] = useState(() => openProviderPage(route.params.accountKeys));
-  const found = findProviderRow(rows, page);
-  if (found !== null && found.page !== page) setPage(found.page);
+  const { row, page: nextPage } = findProviderRow(rows, page);
+  if (nextPage !== page) setPage(nextPage);
   // Keeps the title when the account goes away.
-  const [name, setName] = useState(found?.row.name);
-  if (found !== null && found.row.name !== name) setName(found.row.name);
+  const [name, setName] = useState(row?.name);
+  if (row !== undefined && row.name !== name) setName(row.name);
   return (
     <SettingsScreen title={name ?? gt`Account`}>
       <ScreenScrollView
@@ -43,14 +43,14 @@ export function SettingsProviderEnvironmentsRouteScreen({
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {found === null ? (
+        {row === undefined ? (
           <Text className="px-2 text-base text-foreground-muted">
             {online.length === 0
               ? gt`Connect an environment to change its settings.`
               : gt`This account is no longer set up on a connected environment.`}
           </Text>
         ) : (
-          <AccountEnvironments row={found.row} environments={environments} />
+          <AccountEnvironments row={row} environments={environments} />
         )}
       </ScreenScrollView>
     </SettingsScreen>

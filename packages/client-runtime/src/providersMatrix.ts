@@ -244,7 +244,9 @@ function matchAccounts(cells: ReadonlyArray<ProviderCell>): ReadonlyArray<Match>
     const named = (match: Match) => match.cells.some((other) => sameName(other, cell));
     const accounts = signedInMatches.filter(named);
     const match =
-      accounts.length === 1 && !hasEnvironment(accounts[0]!, cell)
+      accounts.length === 1 &&
+      !hasEnvironment(accounts[0]!, cell) &&
+      accounts[0]!.cells.every((other) => namesFit(other, cell))
         ? accounts[0]
         : matches.find(
             (candidate) =>
@@ -437,49 +439,58 @@ function accountRows(
 
 /** What an open account page remembers, to find its account again as environments come and go. */
 export interface ProviderPage {
-  /** Its instances. */
+  /** Every instance that has been in its row. */
   readonly keys: ReadonlyArray<string>;
+  /** Those that last reported another account, which say nothing about this one while signed out. */
+  readonly away: ReadonlyArray<string>;
   /** Who it is signed in as, once known. */
   readonly account: Account | null;
 }
 
 export const openProviderPage = (keys: ReadonlyArray<string>): ProviderPage => ({
   keys,
+  away: [],
   account: null,
 });
 
 /**
- * An account page's row, with what the page should remember next (`page` itself when nothing
- * changed). An instance that is gone, perhaps because its environment disconnected, stays
- * remembered; one that moved to another row doesn't. A row signed in to another account never
- * matches, so a page can't drift onto it.
+ * An account page's row, if any, with what the page should remember next (`page` itself when nothing
+ * changed). A row known to be the page's account comes first, then one that doesn't say. One signed
+ * in to another account never matches, so a page can't drift onto it.
  */
 export function findProviderRow(
   rows: ReadonlyArray<ProviderAccountRow>,
   page: ProviderPage,
-): { readonly row: ProviderAccountRow; readonly page: ProviderPage } | null {
-  const rowOf = new Map(rows.flatMap((row) => row.keys.map((key) => [key, row])));
-  for (const key of page.keys) {
-    const row = rowOf.get(key);
-    if (row === undefined) continue;
-    if (page.account !== null && row.account !== null && !accountsAgree(page.account, row.account))
-      continue;
-    const kept = page.keys.filter((other) => (rowOf.get(other) ?? row) === row);
-    const next: ProviderPage = {
-      keys: [
-        ...kept,
-        ...[...rowOf].flatMap(([other, its]) =>
-          its === row && !kept.includes(other) ? [other] : [],
-        ),
-      ],
-      account:
-        page.account === null || row.account === null
-          ? (row.account ?? page.account)
-          : mergeAccounts(page.account, row.account),
-    };
-    return { row, page: JSON.stringify(next) === JSON.stringify(page) ? page : next };
-  }
-  return null;
+): { readonly row: ProviderAccountRow | undefined; readonly page: ProviderPage } {
+  const instances = new Map(
+    rows.flatMap((row) => row.keys.map((key, index) => [key, { row, cell: row.cells[index]! }])),
+  );
+  const { account } = page;
+  const away = page.keys.filter((key) => {
+    const reported = accountOf(instances.get(key)?.cell.provider);
+    return account === null || reported === null
+      ? page.away.includes(key)
+      : !accountsAgree(account, reported);
+  });
+  const candidates = page.keys.flatMap((key) => {
+    const row = instances.get(key)?.row;
+    return row === undefined ? [] : [{ key, row }];
+  });
+  const row =
+    account === null
+      ? candidates[0]?.row
+      : (candidates.find(({ row }) => row.account !== null && accountsAgree(account, row.account))
+          ?.row ??
+        candidates.find(({ key, row }) => row.account === null && !away.includes(key))?.row);
+  const next: ProviderPage = {
+    keys: [...new Set([...page.keys, ...(row?.keys ?? [])])],
+    away,
+    account:
+      account === null || !row?.account
+        ? (row?.account ?? account)
+        : mergeAccounts(account, row.account),
+  };
+  return { row, page: JSON.stringify(next) === JSON.stringify(page) ? page : next };
 }
 
 /** The environments a selected project is on; all of them while none is selected. */

@@ -30,23 +30,23 @@ export function ProviderEnvironmentsScreen() {
   const { accountKeys } = useRoute().params as SettingsRoutes["ProviderEnvironments"];
   const { environments, online, rows } = useProviderAccounts();
   const [page, setPage] = useState(() => openProviderPage(accountKeys));
-  const found = findProviderRow(rows, page);
-  if (found !== null && found.page !== page) setPage(found.page);
+  const { row, page: nextPage } = findProviderRow(rows, page);
+  if (nextPage !== page) setPage(nextPage);
   // Keeps the title when the account goes away.
-  const [name, setName] = useState(found?.row.name);
-  if (found !== null && found.row.name !== name) setName(found.row.name);
+  const [name, setName] = useState(row?.name);
+  if (row !== undefined && row.name !== name) setName(row.name);
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar itemStyle="standard" title={{ text: name ?? m(msg("Account")) }} />
       <SettingsPage lazy>
-        {found === null ? (
+        {row === undefined ? (
           <Note key="none">
             {online.length === 0
               ? m(msg("Connect an environment to change its settings."))
               : m(msg("This account is no longer set up on a connected environment."))}
           </Note>
         ) : (
-          <AccountEnvironments key="environments" row={found.row} environments={environments} />
+          <AccountEnvironments key="environments" row={row} environments={environments} />
         )}
       </SettingsPage>
     </View>

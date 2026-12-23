@@ -159,6 +159,13 @@ describe("provider accounts across environments", () => {
           .toSorted(),
       ).toContainEqual(["mac", "mini"]);
     }
+    // Signed out, the added one goes by name alone, and still doesn't fit both of them.
+    expect(
+      claudeRows([
+        ...instances.slice(0, 2),
+        environment("box", [{ auth: signedOut, name: "Alpha" }]),
+      ]),
+    ).toContain("Claude · Alpha (mac, mini) | on | on | none");
   });
 
   it("keeps an open page on its account while environments drop out in turn", () => {
@@ -170,8 +177,8 @@ describe("provider accounts across environments", () => {
     let page = openProviderPage(rowsOf(mac, mini)[0]!.keys);
     const visit = (...environments: ProvidersEnvironment[]) => {
       const found = findProviderRow(rowsOf(...environments), page);
-      page = found?.page ?? page;
-      return found?.row.cells.map((cell) => cell.environment.label) ?? null;
+      page = found.page;
+      return found.row?.cells.map((cell) => cell.environment.label) ?? null;
     };
 
     // Its first environment can be gone before the page first shows.
@@ -182,6 +189,17 @@ describe("provider accounts across environments", () => {
     // Signed in to another account there meanwhile, it is no longer this page's.
     expect(visit(offline("mac"), environment("mini", [{ auth: work }]))).toBeNull();
     expect(visit(mac, environment("mini", [{ auth: work }]))).toEqual(["mac"]);
+
+    // With names that only fit while signed in, one signing out and in as someone else leaves the
+    // other, and signing back in brings it back.
+    const alpha = (auth: Auth) => environment("mac", [{ auth, name: "Alpha", isDefault: true }]);
+    const beta = environment("mini", [{ auth: maya, name: "Beta", isDefault: true }]);
+    page = openProviderPage(rowsOf(alpha(maya), beta)[0]!.keys);
+    expect(visit(alpha(maya), beta)).toEqual(["mac", "mini"]);
+    expect(visit(alpha(signedOut), beta)).toEqual(["mini"]);
+    expect(visit(alpha(work), beta)).toEqual(["mini"]);
+    expect(visit(alpha(signedOut), offline("mini"))).toBeNull();
+    expect(visit(alpha(maya), offline("mini"))).toEqual(["mac"]);
 
     // Opened while the endpoint couldn't be read, it learns it and then holds on to it.
     const endpoint = "https://proxy.example.com";
