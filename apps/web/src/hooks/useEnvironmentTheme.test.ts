@@ -59,6 +59,8 @@ describe("environment themes", () => {
     expect(partial?.colors).toEqual({
       ...getStandardThemeColors("dark"),
       canvas: "#000000",
+      chrome: "#000000",
+      toolbar: "#000000",
       messageSurface: "#1e1e1e",
       text: toCanonicalThemeColor("#ffffff"),
     });
