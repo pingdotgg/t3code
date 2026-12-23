@@ -244,7 +244,10 @@ export function WrappedRouteScreen() {
   }, [navigation, playing, statusBarDark]);
 
   const isBusy = live.isPending || connectable.connectingIds.size > 0;
-  const isEmpty = playing !== null && playing.prompts < WRAPPED_MIN_PROMPTS;
+  const hasStory = playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS;
+  // Another computer can still bring enough.
+  const isTooFew =
+    playing !== null && !hasStory && (live.report?.prompts ?? 0) < WRAPPED_MIN_PROMPTS;
   const unread = live.environments.filter(
     ({ status }) => status === "offline" || status === "failed",
   );
@@ -271,7 +274,7 @@ export function WrappedRouteScreen() {
     }
   };
 
-  if (playing !== null && !isEmpty) {
+  if (hasStory) {
     return (
       <WrappedWebViewStage
         report={playing}
@@ -309,7 +312,7 @@ export function WrappedRouteScreen() {
           paddingHorizontal: 24,
         }}
       >
-        {isEmpty ? <T>Not enough prompts yet.</T> : <T>Your year in T3 Code.</T>}
+        {isTooFew ? <T>Not enough prompts this year.</T> : <T>Your year in T3 Code.</T>}
       </Text>
 
       <Animated.View entering={FadeIn.duration(650).easing(EASE)}>
@@ -385,7 +388,7 @@ export function WrappedRouteScreen() {
         </View>
 
         <View style={{ marginLeft: "auto" }}>
-          {isEmpty ? null : machines.length === 0 && connectable.machines.length > 0 ? (
+          {isTooFew ? null : machines.length === 0 && connectable.machines.length > 0 ? (
             <SlideButton
               label={gt`Connect all`}
               primary

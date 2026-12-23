@@ -499,7 +499,7 @@ function FirstPromptsSlide({ report, vp }: SlideProps) {
   const lines = Math.min(days, Math.floor(vp.w / (vp.portrait ? 4 : 5)));
   const heights = Array.from({ length: lines }, () => 0);
   const lineOf = (day: string) =>
-    Math.floor((Math.round((Date.parse(day) - from) / DAY_MS) / days) * lines);
+    Math.floor((Math.round((Date.parse(day) - from) / DAY_MS) * lines) / days);
   for (const { day, prompts } of report.daily) {
     heights[lineOf(day)] = Math.max(heights[lineOf(day)]!, prompts);
   }
@@ -1065,7 +1065,7 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
   const [giver, taker] = from === to ? [most!.from.name, most!.to.name] : [from, to];
 
   const takerName = (
-    <Named family={most!.to.family} color="inherit">
+    <Named family={most!.to.family} color="inherit" long>
       {taker}
     </Named>
   );
@@ -1169,7 +1169,7 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
       title={
         <T>
           <Var>
-            <Named family={most!.from.family} dark>
+            <Named family={most!.from.family} dark long>
               {giver}
             </Named>
           </Var>{" "}

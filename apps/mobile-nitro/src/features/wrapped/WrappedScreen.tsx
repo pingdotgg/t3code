@@ -145,7 +145,10 @@ export function WrappedScreen() {
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
 
   const isBusy = live.isPending || connectable.connectingIds.size > 0;
-  const isEmpty = playing !== null && playing.prompts < WRAPPED_MIN_PROMPTS;
+  const hasStory = playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS;
+  // Another computer can still bring enough.
+  const isTooFew =
+    playing !== null && !hasStory && (live.report?.prompts ?? 0) < WRAPPED_MIN_PROMPTS;
   const unread = live.environments.filter(
     ({ status }) => status === "offline" || status === "failed",
   );
@@ -171,7 +174,7 @@ export function WrappedScreen() {
     <View layout={{ flex: 1 }} style={{ background: START.bg }}>
       {Platform.OS === "ios" ? <NavigationBar title={{ text: "" }} /> : null}
 
-      {playing !== null && !isEmpty ? (
+      {hasStory ? (
         <WrappedStoryView
           report={playing}
           appearance={appearance}
@@ -198,7 +201,9 @@ export function WrappedScreen() {
               }}
             >
               <Text fontSize={46} fontWeight="bold" color={START.ink} layout={{ maxWidth: 300 }}>
-                {isEmpty ? m(msg("Not enough prompts yet.")) : m(msg("Your year in T3 Code."))}
+                {isTooFew
+                  ? m(msg("Not enough prompts this year."))
+                  : m(msg("Your year in T3 Code."))}
               </Text>
               <View layout={{ height: 18 }} />
               <T3Reflection />
@@ -281,7 +286,7 @@ export function WrappedScreen() {
             {unread.length > 0 ? (
               <SlideButton label={m(msg("Reconnect"))} onPress={reconnect} />
             ) : null}
-            {isEmpty ? null : machines.length === 0 && connectable.machines.length > 0 ? (
+            {isTooFew ? null : machines.length === 0 && connectable.machines.length > 0 ? (
               <SlideButton
                 label={m(msg("Connect all"))}
                 primary

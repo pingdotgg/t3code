@@ -169,12 +169,16 @@ export function WrappedPage() {
   const addable = connectableWrappedEnvironments(live.environments, relay.environments.values());
   const isBusy =
     live.isPending || connecting.size > 0 || (machines.length === 0 && relay.refreshing);
-  const canStart = !isBusy && live.report !== null;
+  const hasStory = playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS;
+  // Another computer can still bring enough.
+  const isTooFew =
+    playing !== null && !hasStory && (live.report?.prompts ?? 0) < WRAPPED_MIN_PROMPTS;
+  const canStart = !isBusy && !isTooFew && live.report !== null;
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
   const start = () => setPlaying(live.report);
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (playing !== null || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (hasStory || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape") close();
     else if (event.key === "Enter" && canStart && !(event.target as Element).closest("button")) {
       start();
@@ -188,9 +192,9 @@ export function WrappedPage() {
 
   return (
     <div className="fixed inset-0 z-60">
-      {playing === null ? (
+      {!hasStory ? (
         <StartSlide
-          title={<T>Your year in T3 Code.</T>}
+          title={isTooFew ? <T>Not enough prompts this year.</T> : <T>Your year in T3 Code.</T>}
           machines={
             <>
               {machines.map((env) => (
@@ -217,7 +221,7 @@ export function WrappedPage() {
                 <Button size="lg" variant="ghost" onClick={close}>
                   <T>Back</T>
                 </Button>
-                {canRetry && canStart ? (
+                {canRetry && (canStart || isTooFew) ? (
                   <Button size="lg" variant="ghost" onClick={reconnect}>
                     <T>Reconnect</T>
                   </Button>
@@ -230,7 +234,7 @@ export function WrappedPage() {
                   <T>Connect devices</T>
                 </Button>
               </div>
-              {canRetry && !canStart && !isBusy ? (
+              {isTooFew ? null : canRetry && !canStart && !isBusy ? (
                 <Button size="lg" onClick={reconnect}>
                   <T>Reconnect</T>
                 </Button>
@@ -247,17 +251,6 @@ export function WrappedPage() {
                   {isBusy ? <T>Reading your year…</T> : <T>Start</T>}
                 </Button>
               )}
-            </div>
-          }
-        />
-      ) : playing.prompts < WRAPPED_MIN_PROMPTS ? (
-        <StartSlide
-          title={<T>Not enough prompts yet.</T>}
-          actions={
-            <div className="flex sm:justify-end">
-              <Button size="lg" onClick={() => void navigate({ to: "/" })}>
-                <T>New thread</T>
-              </Button>
             </div>
           }
         />
