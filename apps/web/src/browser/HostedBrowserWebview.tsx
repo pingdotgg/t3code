@@ -16,7 +16,12 @@ import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
 
-import { resolveBrowserSurfacePanelRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
+import { leaveBrowserSurface } from "./browserSurfaceFocus";
+import {
+  browserSurfaceElementId,
+  resolveBrowserSurfacePanelRect,
+  useBrowserSurfaceStore,
+} from "./browserSurfaceStore";
 import { useActiveBrowserRecordingTabIds } from "./browserRecording";
 import {
   browserViewportSettingKey,
@@ -423,6 +428,7 @@ export function HostedBrowserWebview(props: {
   return (
     <div
       ref={wrapperRef}
+      id={browserSurfaceElementId(runtimeTabId)}
       className="fixed overflow-hidden bg-muted/35"
       style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}
@@ -431,6 +437,7 @@ export function HostedBrowserWebview(props: {
       data-preview-rendering={renderingActive ? "active" : "suspended"}
       data-preview-viewport={runtimeTabId}
     >
+      {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={-1} /> : null}
       <div className="relative" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
           <BrowserDeviceToolbar
@@ -515,6 +522,22 @@ export function HostedBrowserWebview(props: {
           </>
         ) : null}
       </div>
+      {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={1} /> : null}
     </div>
+  );
+}
+
+/** Invisible tab stop at one edge of a page, where focus crosses between it and its slot. */
+function BrowserSurfaceGuard({ tabId, edge }: { readonly tabId: string; readonly edge: 1 | -1 }) {
+  return (
+    <span
+      aria-hidden
+      tabIndex={0}
+      className="pointer-events-none fixed top-0 left-0 size-px opacity-0"
+      onFocus={(event) => leaveBrowserSurface(event, tabId, edge)}
+      // The guest takes focus a frame late; focus recovery would read that as lost focus.
+      onBlur={(event) => event.stopPropagation()}
+      data-browser-surface-guard=""
+    />
   );
 }

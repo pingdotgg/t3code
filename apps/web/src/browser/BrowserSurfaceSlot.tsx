@@ -1,9 +1,11 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { connectBrowserSurfaceFocus } from "./browserSurfaceFocus";
 import {
   acquireBrowserSurface,
   acquireBrowserSurfaceActivity,
+  browserSurfaceElementId,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
 import { PopoutBrowserCanvas } from "./PopoutBrowserCanvas";
@@ -97,8 +99,11 @@ export function BrowserSurfaceSlot(props: {
     win.addEventListener("scroll", update, true);
     // A sheet slides in with a transform, which moves the slot without resizing anything.
     sheet?.addEventListener("transitionend", update);
+    // A popped-out slot draws the page on its own focusable canvas.
+    const disconnectFocus = inChildWindow ? undefined : connectBrowserSurfaceFocus(element, tabId);
     return () => {
       stopObserving();
+      disconnectFocus?.();
       sheet?.removeEventListener("transitionend", update);
       win.removeEventListener("resize", update);
       win.removeEventListener("scroll", update, true);
@@ -122,7 +127,15 @@ export function BrowserSurfaceSlot(props: {
 
   return (
     <>
-      <div ref={attachSurface} className={className} data-browser-surface-slot={tabId}>
+      <div
+        ref={attachSurface}
+        className={className}
+        data-browser-surface-slot={tabId}
+        data-browser-surface-visible={visible ? "" : undefined}
+        // A modal sheet aria-hides the webview's fixed layer, so the slot adopts it in the
+        // accessibility tree; the webview cannot move into the sheet without losing its guest.
+        aria-owns={lifted !== null && visible ? browserSurfaceElementId(tabId) : undefined}
+      >
         {hostedInChildWindow ? <PopoutBrowserCanvas tabId={tabId} visible={visible} /> : null}
       </div>
       {lifted === null
