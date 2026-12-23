@@ -309,6 +309,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Upload\nUploading\nUploaded\nan attachment to GitHub",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Uploading an attachment to GitHub",
+            completed: "Uploaded an attachment to GitHub",
+            failed: "Failed to upload an attachment to GitHub",
+            declined: "Declined to upload an attachment to GitHub",
+            stopped: "Stopped uploading an attachment to GitHub",
+            other: "Uploading an attachment to GitHub",
+          },
+        )}`,
+    },
+  ],
+  [
     "List\nListing\nListed\nissues",
     {
       detail: ({ status }: { status: string }) =>

@@ -4424,6 +4424,20 @@
   "8cd610fb84e1ef86": [
     ["status", "select", { "completed": "Pull Requests gesucht", "declined": "Suche nach Pull Requests abgelehnt", "failed": "Suche nach Pull Requests fehlgeschlagen", "inProgress": "Pull Requests werden gesucht", "other": "Pull Requests werden gesucht", "stopped": "Suche nach Pull Requests beendet" }]
   ],
+  "f45e78eeb5e60396": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Anhang auf GitHub hochgeladen",
+        "declined": "Hochladen eines Anhangs auf GitHub abgelehnt",
+        "failed": "Anhang konnte nicht auf GitHub hochgeladen werden",
+        "inProgress": "Anhang wird auf GitHub hochgeladen",
+        "other": "Anhang wird auf GitHub hochgeladen",
+        "stopped": "Hochladen eines Anhangs auf GitHub abgebrochen"
+      }
+    ]
+  ],
   "4a5012f148aa9326": [["status", "select", { "completed": "Issues aufgelistet", "declined": "Auflisten von Issues abgelehnt", "failed": "Issues konnten nicht aufgelistet werden", "inProgress": "Issues werden aufgelistet", "other": "Issues werden aufgelistet", "stopped": "Auflisten von Issues abgebrochen" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "Issue gelesen", "declined": "Lesen eines Issues abgelehnt", "failed": "Issue konnte nicht gelesen werden", "inProgress": "Issue wird gelesen", "other": "Issue wird gelesen", "stopped": "Lesen eines Issues abgebrochen" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "Issue erstellt", "declined": "Erstellen eines Issues abgelehnt", "failed": "Issue konnte nicht erstellt werden", "inProgress": "Issue wird erstellt", "other": "Issue wird erstellt", "stopped": "Erstellen eines Issues abgebrochen" }]],

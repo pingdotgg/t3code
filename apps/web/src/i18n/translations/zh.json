@@ -1249,6 +1249,7 @@
   "01880bf738b9ce50": [["status", "select", { "completed": "已开始编写审查导览", "declined": "已拒绝编写审查导览", "failed": "编写审查导览失败", "inProgress": "正在编写审查导览", "other": "正在编写审查导览", "stopped": "已停止编写审查导览" }]],
   "8fa9e0fcb3e18af0": [["status", "select", { "completed": "已读取审查导览", "declined": "已拒绝读取审查导览", "failed": "读取审查导览失败", "inProgress": "正在读取审查导览", "other": "正在读取审查导览", "stopped": "已停止读取审查导览" }]],
   "8cd610fb84e1ef86": [["status", "select", { "completed": "已搜索 PR", "declined": "已拒绝搜索 PR", "failed": "搜索 PR 失败", "inProgress": "正在搜索 PR", "other": "正在搜索 PR", "stopped": "已停止搜索 PR" }]],
+  "f45e78eeb5e60396": [["status", "select", { "completed": "已将附件上传到 GitHub", "declined": "已拒绝将附件上传到 GitHub", "failed": "将附件上传到 GitHub 失败", "inProgress": "正在将附件上传到 GitHub", "other": "正在将附件上传到 GitHub", "stopped": "已停止将附件上传到 GitHub" }]],
   "4a5012f148aa9326": [["status", "select", { "completed": "已列出 issue", "declined": "已拒绝列出 issue", "failed": "列出 issue 失败", "inProgress": "正在列出 issue", "other": "正在列出 issue", "stopped": "已停止列出 issue" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "已读取 issue", "declined": "已拒绝读取 issue", "failed": "读取 issue 失败", "inProgress": "正在读取 issue", "other": "正在读取 issue", "stopped": "已停止读取 issue" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "已提交 issue", "declined": "已拒绝提交 issue", "failed": "提交 issue 失败", "inProgress": "正在提交 issue", "other": "正在提交 issue", "stopped": "已停止提交 issue" }]],

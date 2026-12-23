@@ -1289,6 +1289,9 @@
   "01880bf738b9ce50": [["status", "select", { "completed": "검토 가이드 작성 시작함", "declined": "검토 가이드 작성 거부됨", "failed": "검토 가이드 작성 실패", "inProgress": "검토 가이드 작성 중", "other": "검토 가이드 작성 중", "stopped": "검토 가이드 작성 중지됨" }]],
   "8fa9e0fcb3e18af0": [["status", "select", { "completed": "검토 가이드 읽기 완료", "declined": "검토 가이드 읽기 거부됨", "failed": "검토 가이드 읽기 실패", "inProgress": "검토 가이드 읽기 중", "other": "검토 가이드 읽기 중", "stopped": "검토 가이드 읽기 중지됨" }]],
   "8cd610fb84e1ef86": [["status", "select", { "completed": "풀 리퀘스트를 검색했습니다", "declined": "풀 리퀘스트 검색이 거부되었습니다", "failed": "풀 리퀘스트를 검색하지 못했습니다", "inProgress": "풀 리퀘스트 검색 중", "other": "풀 리퀘스트 검색 중", "stopped": "풀 리퀘스트 검색을 중지했습니다" }]],
+  "f45e78eeb5e60396": [
+    ["status", "select", { "completed": "GitHub에 첨부 파일 업로드 완료", "declined": "GitHub에 첨부 파일 업로드 거부됨", "failed": "GitHub에 첨부 파일 업로드 실패", "inProgress": "GitHub에 첨부 파일 업로드 중", "other": "GitHub에 첨부 파일 업로드 중", "stopped": "GitHub에 첨부 파일 업로드 중지됨" }]
+  ],
   "4a5012f148aa9326": [["status", "select", { "completed": "이슈 목록 조회 완료", "declined": "이슈 목록 조회 거부됨", "failed": "이슈 목록 조회 실패", "inProgress": "이슈 목록 조회 중", "other": "이슈 목록 조회 중", "stopped": "이슈 목록 조회 중지됨" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "이슈 읽기 완료", "declined": "이슈 읽기 거부됨", "failed": "이슈 읽기 실패", "inProgress": "이슈 읽는 중", "other": "이슈 읽는 중", "stopped": "이슈 읽기 중지됨" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "이슈 작성 완료", "declined": "이슈 작성 거부됨", "failed": "이슈 작성 실패", "inProgress": "이슈 작성 중", "other": "이슈 작성 중", "stopped": "이슈 작성 중지됨" }]],

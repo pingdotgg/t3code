@@ -1336,6 +1336,20 @@
   "01880bf738b9ce50": [["status", "select", { "completed": "Started writing review guides", "declined": "Declined to write review guides", "failed": "Failed to write review guides", "inProgress": "Writing review guides", "other": "Writing review guides", "stopped": "Stopped writing review guides" }]],
   "8fa9e0fcb3e18af0": [["status", "select", { "completed": "Read a review guide", "declined": "Declined to read a review guide", "failed": "Failed to read a review guide", "inProgress": "Reading a review guide", "other": "Reading a review guide", "stopped": "Stopped reading a review guide" }]],
   "8cd610fb84e1ef86": [["status", "select", { "completed": "Searched pull requests", "declined": "Declined to search pull requests", "failed": "Failed to search pull requests", "inProgress": "Searching pull requests", "other": "Searching pull requests", "stopped": "Stopped searching pull requests" }]],
+  "f45e78eeb5e60396": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uploaded an attachment to GitHub",
+        "declined": "Declined to upload an attachment to GitHub",
+        "failed": "Failed to upload an attachment to GitHub",
+        "inProgress": "Uploading an attachment to GitHub",
+        "other": "Uploading an attachment to GitHub",
+        "stopped": "Stopped uploading an attachment to GitHub"
+      }
+    ]
+  ],
   "4a5012f148aa9326": [["status", "select", { "completed": "Listed issues", "declined": "Declined to list issues", "failed": "Failed to list issues", "inProgress": "Listing issues", "other": "Listing issues", "stopped": "Stopped listing issues" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "Read an issue", "declined": "Declined to read an issue", "failed": "Failed to read an issue", "inProgress": "Reading an issue", "other": "Reading an issue", "stopped": "Stopped reading an issue" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "Filed an issue", "declined": "Declined to file an issue", "failed": "Failed to file an issue", "inProgress": "Filing an issue", "other": "Filing an issue", "stopped": "Stopped filing an issue" }]],

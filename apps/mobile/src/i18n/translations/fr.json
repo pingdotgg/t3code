@@ -4346,6 +4346,20 @@
   "8cd610fb84e1ef86": [
     ["status", "select", { "completed": "Pull requests recherchées", "declined": "Recherche de pull requests refusée", "failed": "Échec de la recherche de pull requests", "inProgress": "Recherche de pull requests", "other": "Recherche de pull requests", "stopped": "Recherche de pull requests arrêtée" }]
   ],
+  "f45e78eeb5e60396": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pièce jointe importée sur GitHub",
+        "declined": "Refus d’importer une pièce jointe sur GitHub",
+        "failed": "Impossible d’importer une pièce jointe sur GitHub",
+        "inProgress": "Importation d’une pièce jointe sur GitHub",
+        "other": "Importation d’une pièce jointe sur GitHub",
+        "stopped": "Arrêt de l’importation d’une pièce jointe sur GitHub"
+      }
+    ]
+  ],
   "4a5012f148aa9326": [["status", "select", { "completed": "Tickets listés", "declined": "Refus de lister les tickets", "failed": "Impossible de lister les tickets", "inProgress": "Liste des tickets en cours", "other": "Liste des tickets en cours", "stopped": "Arrêt de la liste des tickets" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "Ticket lu", "declined": "Refus de lire un ticket", "failed": "Impossible de lire un ticket", "inProgress": "Lecture d’un ticket", "other": "Lecture d’un ticket", "stopped": "Arrêt de la lecture d’un ticket" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "Ticket ouvert", "declined": "Refus d’ouvrir un ticket", "failed": "Impossible d’ouvrir un ticket", "inProgress": "Ouverture d’un ticket", "other": "Ouverture d’un ticket", "stopped": "Arrêt de l’ouverture d’un ticket" }]],

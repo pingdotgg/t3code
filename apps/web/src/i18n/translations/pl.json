@@ -1771,6 +1771,20 @@
   "8cd610fb84e1ef86": [
     ["status", "select", { "completed": "Wyszukano pull requesty", "declined": "Odrzucono wyszukiwanie pull requestów", "failed": "Nie udało się wyszukać pull requestów", "inProgress": "Wyszukiwanie pull requestów", "other": "Wyszukiwanie pull requestów", "stopped": "Przerwano wyszukiwanie pull requestów" }]
   ],
+  "f45e78eeb5e60396": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Przesłano załącznik do GitHub",
+        "declined": "Odrzucono przesyłanie załącznika do GitHub",
+        "failed": "Nie udało się przesłać załącznika do GitHub",
+        "inProgress": "Przesyłanie załącznika do GitHub",
+        "other": "Przesyłanie załącznika do GitHub",
+        "stopped": "Zatrzymano przesyłanie załącznika do GitHub"
+      }
+    ]
+  ],
   "4a5012f148aa9326": [
     ["status", "select", { "completed": "Wyświetlono listę zgłoszeń", "declined": "Odrzucono wyświetlanie listy zgłoszeń", "failed": "Nie udało się wyświetlić listy zgłoszeń", "inProgress": "Wyświetlanie listy zgłoszeń", "other": "Wyświetlanie listy zgłoszeń", "stopped": "Zatrzymano wyświetlanie listy zgłoszeń" }]
   ],

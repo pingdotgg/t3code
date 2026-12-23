@@ -1411,6 +1411,20 @@
   "8cd610fb84e1ef86": [
     ["status", "select", { "completed": "Se buscaron pull requests", "declined": "Se rechazó la búsqueda de pull requests", "failed": "No se pudieron buscar pull requests", "inProgress": "Buscando pull requests", "other": "Buscando pull requests", "stopped": "Se detuvo la búsqueda de pull requests" }]
   ],
+  "f45e78eeb5e60396": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Subió un archivo adjunto a GitHub",
+        "declined": "Se rechazó subir un archivo adjunto a GitHub",
+        "failed": "No se pudo subir un archivo adjunto a GitHub",
+        "inProgress": "Subiendo un archivo adjunto a GitHub",
+        "other": "Subiendo un archivo adjunto a GitHub",
+        "stopped": "Se detuvo la subida de un archivo adjunto a GitHub"
+      }
+    ]
+  ],
   "4a5012f148aa9326": [["status", "select", { "completed": "Listó issues", "declined": "Se rechazó listar issues", "failed": "No se pudieron listar las issues", "inProgress": "Listando issues", "other": "Listando issues", "stopped": "Se dejó de listar issues" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "Leyó una issue", "declined": "Se rechazó leer una issue", "failed": "No se pudo leer una issue", "inProgress": "Leyendo una issue", "other": "Leyendo una issue", "stopped": "Se dejó de leer una issue" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "Abrió una issue", "declined": "Se rechazó abrir una issue", "failed": "No se pudo abrir una issue", "inProgress": "Abriendo una issue", "other": "Abriendo una issue", "stopped": "Se dejó de abrir una issue" }]],

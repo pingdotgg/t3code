@@ -4357,6 +4357,20 @@
     ]
   ],
   "8cd610fb84e1ef86": [["status", "select", { "completed": "プルリクエストを検索しました", "declined": "プルリクエストの検索が拒否されました", "failed": "プルリクエストの検索に失敗しました", "inProgress": "プルリクエストを検索中", "other": "プルリクエストを検索中", "stopped": "プルリクエストの検索を停止しました" }]],
+  "f45e78eeb5e60396": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "GitHub に添付ファイルをアップロードしました",
+        "declined": "GitHub への添付ファイルのアップロードは拒否されました",
+        "failed": "GitHub に添付ファイルをアップロードできませんでした",
+        "inProgress": "GitHub に添付ファイルをアップロードしています",
+        "other": "GitHub に添付ファイルをアップロードしています",
+        "stopped": "GitHub への添付ファイルのアップロードを中止しました"
+      }
+    ]
+  ],
   "4a5012f148aa9326": [["status", "select", { "completed": "Issue を一覧表示しました", "declined": "Issue の一覧表示は拒否されました", "failed": "Issue を一覧表示できませんでした", "inProgress": "Issue を一覧表示しています", "other": "Issue を一覧表示しています", "stopped": "Issue の一覧表示を中止しました" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "Issue を読み取りました", "declined": "Issue の読み取りは拒否されました", "failed": "Issue を読み取れませんでした", "inProgress": "Issue を読み取っています", "other": "Issue を読み取っています", "stopped": "Issue の読み取りを中止しました" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "Issue を作成しました", "declined": "Issue の作成は拒否されました", "failed": "Issue を作成できませんでした", "inProgress": "Issue を作成しています", "other": "Issue を作成しています", "stopped": "Issue の作成を中止しました" }]],

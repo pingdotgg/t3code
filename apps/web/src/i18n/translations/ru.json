@@ -1662,6 +1662,9 @@
     ]
   ],
   "8cd610fb84e1ef86": [["status", "select", { "completed": "Выполнен поиск пул-реквестов", "declined": "Поиск пул-реквестов отклонён", "failed": "Не удалось выполнить поиск пул-реквестов", "inProgress": "Поиск пул-реквестов", "other": "Поиск пул-реквестов", "stopped": "Поиск пул-реквестов остановлен" }]],
+  "f45e78eeb5e60396": [
+    ["status", "select", { "completed": "Вложение загружено на GitHub", "declined": "Загрузка вложения на GitHub отклонена", "failed": "Не удалось загрузить вложение на GitHub", "inProgress": "Загрузка вложения на GitHub", "other": "Загрузка вложения на GitHub", "stopped": "Загрузка вложения на GitHub остановлена" }]
+  ],
   "4a5012f148aa9326": [["status", "select", { "completed": "Список issue получен", "declined": "Отклонено: получение списка issue", "failed": "Не удалось получить список issue", "inProgress": "Получение списка issue", "other": "Получение списка issue", "stopped": "Остановлено: получение списка issue" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "Issue прочитан", "declined": "Отклонено: чтение issue", "failed": "Не удалось прочитать issue", "inProgress": "Чтение issue", "other": "Чтение issue", "stopped": "Остановлено: чтение issue" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "Issue создан", "declined": "Отклонено: создание issue", "failed": "Не удалось создать issue", "inProgress": "Создание issue", "other": "Создание issue", "stopped": "Остановлено: создание issue" }]],

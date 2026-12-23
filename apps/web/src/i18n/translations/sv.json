@@ -1414,6 +1414,20 @@
   "8cd610fb84e1ef86": [
     ["status", "select", { "completed": "Sökte efter pull requests", "declined": "Sökning efter pull requests nekades", "failed": "Det gick inte att söka efter pull requests", "inProgress": "Söker efter pull requests", "other": "Söker efter pull requests", "stopped": "Sökning efter pull requests stoppades" }]
   ],
+  "f45e78eeb5e60396": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Laddade upp en bilaga till GitHub",
+        "declined": "Avböjde att ladda upp en bilaga till GitHub",
+        "failed": "Kunde inte ladda upp en bilaga till GitHub",
+        "inProgress": "Laddar upp en bilaga till GitHub",
+        "other": "Laddar upp en bilaga till GitHub",
+        "stopped": "Slutade ladda upp en bilaga till GitHub"
+      }
+    ]
+  ],
   "4a5012f148aa9326": [["status", "select", { "completed": "Listade ärenden", "declined": "Avböjde att lista ärenden", "failed": "Kunde inte lista ärenden", "inProgress": "Listar ärenden", "other": "Listar ärenden", "stopped": "Slutade lista ärenden" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "Läste ett ärende", "declined": "Avböjde att läsa ett ärende", "failed": "Kunde inte läsa ett ärende", "inProgress": "Läser ett ärende", "other": "Läser ett ärende", "stopped": "Slutade läsa ett ärende" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "Skapade ett ärende", "declined": "Avböjde att skapa ett ärende", "failed": "Kunde inte skapa ett ärende", "inProgress": "Skapar ett ärende", "other": "Skapar ett ärende", "stopped": "Slutade skapa ett ärende" }]],
