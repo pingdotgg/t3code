@@ -834,6 +834,11 @@ const makeLaptop = (
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+      Layer.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "agentvela-mcp-orchestrator-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(

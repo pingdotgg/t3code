@@ -1,3 +1,5 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ServerConfig from "../config.ts";
 import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
@@ -2385,6 +2387,11 @@ it.effect.each([
         Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
       );
       const layerMcp = McpHttpServer.layerOrchestratorToolkit.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "agentvela-mcp-orchestrator-" }).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),

@@ -1,3 +1,4 @@
+import * as ServerConfig from "../config.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -44,6 +45,10 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+
+const layerServerConfigTest = ServerConfig.layerTest(process.cwd(), {
+  prefix: "agentvela-mcp-orchestrator-",
+}).pipe(Layer.provide(NodeServices.layer));
 
 const driver = ProviderDriverKind.make("claudeAgent");
 const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -170,6 +175,7 @@ const makeLayer = (
   );
   const layerTest = Layer.merge(
     OrchestratorMcpService.layer.pipe(
+      Layer.provide(layerServerConfigTest),
       Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
       Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
     ),

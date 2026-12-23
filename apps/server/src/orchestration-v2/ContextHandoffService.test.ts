@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   ComposerContextId,
@@ -17,11 +18,16 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
-const layerTest = ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer));
+const layerTest = ContextHandoffService.layer.pipe(
+  Layer.provide(IdAllocator.layer),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "agentvela-handoff-" })),
+  Layer.provide(NodeServices.layer),
+);
 
 function importedItem(
   input:
@@ -327,6 +333,64 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         );
         assert.include(handoff.summaryText, expected[0]!);
       }),
+  );
+
+  it.effect("keeps the file path of pasted text across a provider handoff and fork delta", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const pasted = importedItem({
+        role: "user",
+        id: "pasted-text",
+        text: "Summarize the attached log.",
+        ordinal: 1,
+      });
+      if (pasted.type !== "user_message") return assert.fail("Expected a user message");
+      const attachment = {
+        type: "file",
+        id: "thread-legacy-context-00000000-0000-4000-8000-000000000001",
+        name: "pasted-text.txt",
+        mimeType: "text/plain",
+        sizeBytes: 12,
+      } as const;
+      const items = [
+        {
+          ...pasted,
+          attachments: [
+            { ...attachment, source: { _tag: "pasted-text" } } as const,
+            { ...attachment, id: "thread-legacy-context-00000000-0000-4000-8000-000000000002" },
+          ],
+        },
+      ];
+      const shared = {
+        targetRunId: RunId.make("run:handoff-pasted-text"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("antigravity"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      };
+      const handoff = yield* service.prepareProviderHandoff({
+        ...shared,
+        threadId: ThreadId.make("thread:legacy-context"),
+        strategy: "full_thread_summary",
+        items,
+      });
+      const mergeBack = yield* service.prepareForkDelta({
+        ...shared,
+        sourceThreadId: ThreadId.make("thread:legacy-context"),
+        targetThreadId: ThreadId.make("thread:parent"),
+        deltaItems: items,
+      });
+      for (const prepared of [handoff, mergeBack]) {
+        const text = prepared.history?.messages[0]?.text ?? "";
+        assert.match(
+          text,
+          /^Summarize the attached log\.\n\[Pasted text: \{"path":"[^"]*\/attachments\/[^"]*000000000001\.txt"\}\]$/,
+        );
+      }
+    }),
   );
 });
 

@@ -437,6 +437,7 @@ export function layerWithRegistry<Error>(
   );
   const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
     Layer.provide(IdAllocator.layer),
+    Layer.provide(layerServerConfig),
   );
   const layerPersistence = Layer.mergeAll(
     layerStores,

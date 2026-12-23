@@ -1215,7 +1215,7 @@ it.effect.each([
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
-it.effect("a side chat of a busy parent points history recovery at the parent", () =>
+it.effect("a side chat of a busy parent recovers history through its own thread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const parentId = ThreadId.make("side-chat-recovery-parent");
@@ -1243,8 +1243,8 @@ it.effect("a side chat of a busy parent points history recovery at the parent", 
     assert.equal(started.contextTransfers[0]?.resolution?.strategy, "portable_context");
     const handoff = started.contextHandoffs.find((item) => item.strategy === "full_thread_summary");
     const coverage = handoff?.history?.coverage ?? "";
-    assert.include(coverage, `t3_thread_read({threadId:"${parentId}"`);
-    assert.notInclude(coverage, `threadId:"${sideChatId}"`);
+    assert.include(coverage, `t3_thread_read({threadId:"${sideChatId}"`);
+    assert.notInclude(coverage, `threadId:"${parentId}"`);
     assert.isFalse(started.turnItems.some((item) => item.type === "handoff"));
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );

@@ -1,3 +1,4 @@
+import * as ServerConfig from "../config.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -81,7 +82,15 @@ it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
       Effect.flatMap((mcp) =>
         mcp.updateScheduledTask(client, { scheduledTaskId: id, enabled: false }),
       ),
-      Effect.provide(Mcp.layer),
+      Effect.provide(
+        Mcp.layer.pipe(
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "agentvela-mcp-orchestrator-" }).pipe(
+              Layer.provide(NodeServices.layer),
+            ),
+          ),
+        ),
+      ),
       Effect.provideService(Schedules.ScheduledTaskService, editing),
       Effect.result,
     );

@@ -1,3 +1,5 @@
+import * as ServerConfig from "../config.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   MessageId,
@@ -45,7 +47,12 @@ import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
+const layerServerConfigTest = ServerConfig.layerTest(process.cwd(), {
+  prefix: "agentvela-mcp-orchestrator-",
+}).pipe(Layer.provide(NodeServices.layer));
+
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
+  Layer.provide(layerServerConfigTest),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -318,6 +325,137 @@ it("readThread preserves caller access errors and prefers activity-run status ov
       .pipe(Effect.flip);
     expect(missingCaller.code).toBe("orchestration_error");
     expect(missingCaller.message).toContain(`Unable to read thread ${parentThreadId}:`);
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("readThread lets a side chat open the parent items its handoff left out", async () => {
+  const sideChatId = ThreadId.make("thread-mcp-side-chat");
+  const parentItemId = TurnItemId.make("turn-item-mcp-parent-paste");
+  const unlistedItemId = TurnItemId.make("turn-item-mcp-parent-later");
+  const parent = baseThread({
+    threadId: parentThreadId,
+    title: "Parent",
+    instanceId: parentInstanceId,
+    model: "gpt-5.4",
+  });
+  const sideChat = {
+    ...parent,
+    id: sideChatId,
+    title: "Side chat",
+    forkedFrom: { type: "run", threadId: parentThreadId, runId: activeRunId },
+    lineage: {
+      parentThreadId,
+      relationshipToParent: "fork",
+      rootThreadId: parentThreadId,
+      sideChat: true,
+    },
+  };
+  const parentItem = (id: TurnItemId) => ({
+    id,
+    ordinal: 4,
+    type: "user_message",
+    createdBy: "user",
+    creationSource: "web",
+    inputIntent: "turn_start",
+    runId: activeRunId,
+    status: "completed",
+    title: null,
+    messageId: MessageId.make("message-mcp-parent-paste"),
+    text: "Summarize the log.",
+    attachments: [
+      {
+        type: "file",
+        id: "thread-mcp-parent-00000000-0000-4000-8000-000000000001",
+        name: "pasted-text.txt",
+        mimeType: "text/plain",
+        sizeBytes: 12,
+        source: { _tag: "pasted-text" },
+      },
+    ],
+    updatedAt: now,
+  });
+  const records = (
+    thread: unknown,
+    rest: Partial<Record<"turnItems" | "contextHandoffs", ReadonlyArray<unknown>>>,
+  ) =>
+    ({
+      thread,
+      runs: [],
+      messages: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      contextTransfers: [],
+      subagents: [],
+      turnItems: [],
+      contextHandoffs: [],
+      updatedAt: now,
+      ...rest,
+    }) as unknown as OrchestrationV2ThreadProjection;
+
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          getThreadRecords: (_threadId, _fields, filter) =>
+            Effect.succeed(
+              records(sideChat, {
+                contextHandoffs: filter?.fullHandoffOmittingItemId === parentItemId ? [{}] : [],
+              }),
+            ),
+          getProjectThreadRecords: ({ threadId }, _fields, filter) =>
+            Effect.succeed(
+              threadId === sideChatId
+                ? records(sideChat, {})
+                : records(parent, {
+                    turnItems:
+                      filter?.turnItemId === undefined ? [] : [parentItem(filter.turnItemId)],
+                  }),
+            ),
+          getRunCount: () => Effect.succeed(0),
+          getThreadShell: (threadId) =>
+            Effect.succeed(
+              (threadId === sideChatId
+                ? sideChat
+                : parent) as unknown as OrchestrationV2ThreadShell,
+            ),
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const read = (itemId: TurnItemId) =>
+      service.readThread(makeScope(), { threadId: sideChatId, view: "activity", itemId });
+
+    const omitted = yield* read(parentItemId);
+    expect(omitted.items).toHaveLength(1);
+    expect(omitted.items[0]).toMatchObject({
+      sourceThreadId: parentThreadId,
+      visibility: "inherited",
+    });
+    expect(omitted.items[0]?.text).toMatch(
+      /^Summarize the log\.\n\[Pasted text: \{"path":"[^"]*000000000001\.txt"\}\]$/,
+    );
+    expect(omitted.nextPosition).toBeNull();
+
+    expect((yield* read(unlistedItemId)).items).toEqual([]);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
@@ -1914,7 +2052,8 @@ it("requestSecret delivers a fields card as one file per field", async () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: (_threadId, _kinds, options) =>
             Effect.sync(() => {
-              if (options?.turnItemTypes?.includes("secret_request")) recordReads.push(options.runIds);
+              if (options?.turnItemTypes?.includes("secret_request"))
+                recordReads.push(options.runIds);
               return projection();
             }),
           getThreadShell: () =>
