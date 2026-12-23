@@ -101,6 +101,51 @@ export function settleDescriptionSave(
   return { ...draft, saves, body: saved || saves > 0 ? draft.body : null };
 }
 
+/** An unsaved title or description, and the host's text it started from. */
+export interface PullRequestEdit {
+  readonly base: string;
+  readonly text: string;
+  /** Read back from an earlier view, so the host's text may have changed unseen. */
+  readonly restored: boolean;
+}
+
+/** Copies read when an editor opens. The open editor owns its text; a restart loses them. */
+export const unsavedPullRequestEdits = new Map<string, Pick<PullRequestEdit, "base" | "text">>();
+
+export function pullRequestEditKey(
+  environmentId: string,
+  url: string,
+  field: "title" | "body",
+): string {
+  return `${environmentId}:${url}:${field}`;
+}
+
+export function restorePullRequestEdit(key: string, current: string): PullRequestEdit | null {
+  const copy = unsavedPullRequestEdits.get(key);
+  if (copy && copy.text !== current) return { ...copy, restored: true };
+  unsavedPullRequestEdits.delete(key);
+  return null;
+}
+
+/** The host's text changed while the edit waited, so the editor shows both. */
+export function pullRequestEditOutdated(edit: PullRequestEdit | null, current: string): boolean {
+  return edit !== null && edit.restored && edit.base !== current;
+}
+
+export function keepPullRequestEdit(key: string, edit: PullRequestEdit, current: string): void {
+  const { base, text } = edit;
+  // A text box turns the CRLF that descriptions written on GitHub often have into LF.
+  const unchanged = text === base || text === base.replaceAll("\r\n", "\n");
+  // Beside newer host text, going back to the start is an edit too.
+  if (unchanged && !pullRequestEditOutdated(edit, current)) unsavedPullRequestEdits.delete(key);
+  else unsavedPullRequestEdits.set(key, { base, text });
+}
+
+/** A copy with other text than this editor's came from another view, and stays. */
+export function dropPullRequestEdit(key: string, text: string): void {
+  if (unsavedPullRequestEdits.get(key)?.text === text) unsavedPullRequestEdits.delete(key);
+}
+
 /** Hosts do not support rewriting review summaries through comment mutations. */
 export function canEditPullRequestComment(
   detail: EditingSubject,

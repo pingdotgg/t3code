@@ -60,7 +60,7 @@ function setup() {
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
-import { unsavedPullRequestEdits } from "./usePullRequestEdit";
+import { unsavedPullRequestEdits } from "@t3tools/client-runtime/pull-request-editing";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {

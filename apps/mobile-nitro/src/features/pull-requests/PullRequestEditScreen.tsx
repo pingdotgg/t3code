@@ -22,6 +22,7 @@ import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.t
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
+import { usePullRequestEdit } from "./usePullRequestEdit.ts";
 
 /** apps/mobile's PullRequestEditScreen: a pull request's title or description, or a comment. */
 export function PullRequestEditScreen() {
@@ -44,14 +45,20 @@ export function PullRequestEditScreen() {
       : params.field === "title"
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const edit = usePullRequestEdit({
+    environmentId: params.environmentId,
+    url: pr?.url ?? null,
+    field: params.field,
+    original,
+  });
+  const { draft } = edit;
   const value = draft ?? original ?? "";
   // Titles take no mentions or references, as in apps/mobile.
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
     support: params.field === "title" ? null : (pr?.capabilities ?? null),
-    onChangeText: setDraft,
+    onChangeText: edit.change,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +124,7 @@ export function PullRequestEditScreen() {
         setError(failure);
         return;
       }
+      edit.drop(value);
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
       else appAtomRegistry.refresh(pullRequests.detail(target));
       navigation.goBack();
@@ -130,6 +138,12 @@ export function PullRequestEditScreen() {
       : params.field === "body"
         ? m(msg("Edit description"))
         : m(msg("Edit comment"));
+  const newerOriginal =
+    edit.newerOriginal === null || busy ? null : (
+      <Text key="newer" fontSize={16} color={theme.foreground} numberOfLines={0}>
+        {edit.newerOriginal}
+      </Text>
+    );
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -143,6 +157,7 @@ export function PullRequestEditScreen() {
         paddingHorizontal={16}
         background={theme.screen}
       >
+        {params.field === "title" ? newerOriginal : null}
         <PullRequestCompletionSuggestions key="completions" completions={completions} />
         <View
           key="input"
@@ -177,6 +192,19 @@ export function PullRequestEditScreen() {
           enabled={allowed && !unchanged && !invalid && original !== null && !busy}
           onPress={save}
         />
+        {edit.restored ? (
+          <PrimaryButton
+            key="discard"
+            tone="secondary"
+            label={m(msg("Discard changes"))}
+            enabled={!busy}
+            onPress={() => {
+              edit.drop(value);
+              navigation.goBack();
+            }}
+          />
+        ) : null}
+        {params.field === "title" ? null : newerOriginal}
         {readOnlyReason === null ? null : (
           <Text key="readonly" fontSize={12} color={theme.secondary} numberOfLines={0}>
             {readOnlyReason}

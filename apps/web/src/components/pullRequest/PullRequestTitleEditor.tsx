@@ -16,7 +16,10 @@ import { PullRequestDetailTitleRow } from "./PullRequestDetailLayout";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { readableFailure } from "./pullRequestDetail.logic";
 import { usePullRequestEdit } from "./usePullRequestEdit";
-import { canEditPullRequestChangeRequest } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  canEditPullRequestChangeRequest,
+  pullRequestEditKey,
+} from "@t3tools/client-runtime/pull-request-editing";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 
@@ -34,7 +37,10 @@ export function PullRequestTitleEditor({
 }) {
   const m = useMessages();
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
-  const editor = usePullRequestEdit(`${environmentId}:${detail.url}:title`, detail.title);
+  const editor = usePullRequestEdit(
+    pullRequestEditKey(environmentId, detail.url, "title"),
+    detail.title,
+  );
   const titleDraft = editor.edit?.text ?? null;
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);

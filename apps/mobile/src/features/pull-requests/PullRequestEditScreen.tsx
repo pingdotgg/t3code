@@ -18,6 +18,7 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
+import { usePullRequestEdit } from "./usePullRequestEdit";
 
 export type PullRequestEditParams = PullRequestParams &
   (
@@ -51,13 +52,19 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       : params.field === "title"
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const edit = usePullRequestEdit({
+    environmentId: params.environmentId,
+    url: pr?.url ?? null,
+    field: params.field,
+    original,
+  });
+  const { draft } = edit;
   const value = draft ?? original ?? "";
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
     value: value,
-    onChangeValue: setDraft,
+    onChangeValue: edit.change,
     support: params.field === "title" ? null : (pr?.capabilities ?? null),
   });
   const [busy, setBusy] = useState(false);
@@ -127,6 +134,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       );
       return;
     }
+    edit.drop(value);
     // updateComment refreshes the activity on its own; a title or body lives on the detail.
     if (params.field !== "comment") detail.refresh();
     if (navigation.isFocused()) navigation.goBack();
@@ -137,9 +145,16 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       : params.field === "body"
         ? gt`Edit description`
         : gt`Edit comment`;
+  const newerOriginal =
+    edit.newerOriginal === null || busy ? null : (
+      <Text selectable className="text-base text-foreground">
+        {edit.newerOriginal}
+      </Text>
+    );
   return (
     <PullRequestSheetContent
       busy={busy}
+      onCancel={() => edit.drop(value)}
       title={title}
       subtitle={`#${params.number} · ${params.repository}`}
       footer={
@@ -153,6 +168,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         />
       }
     >
+      {params.field === "title" ? newerOriginal : null}
       <PullRequestCompletionSuggestions completions={completions} />
       <TextInput
         multiline={params.field !== "title"}
@@ -190,7 +206,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         placeholderTextColorClassName="accent-foreground-muted"
         maxLength={params.field === "title" ? 1024 : 65536}
         value={value}
-        onChangeText={setDraft}
+        onChangeText={edit.change}
         returnKeyType={params.field === "title" ? "done" : undefined}
         onSubmitEditing={params.field === "title" ? () => void save() : undefined}
         className={
@@ -200,6 +216,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         }
         style={params.field === "title" ? undefined : { textAlignVertical: "top" }}
       />
+      {params.field === "title" ? null : newerOriginal}
       {readOnlyReason ? (
         <Text className="text-xs text-foreground-muted">{readOnlyReason}</Text>
       ) : null}

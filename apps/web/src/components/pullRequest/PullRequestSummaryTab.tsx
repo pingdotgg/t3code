@@ -94,6 +94,7 @@ import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   descriptionDraftInForce,
+  pullRequestEditKey,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
@@ -687,7 +688,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
   const description = descriptionDraftKept?.body ?? detail.body;
-  const editor = usePullRequestEdit(`${viewKey}:body`, description);
+  const editor = usePullRequestEdit(
+    pullRequestEditKey(environmentId, detail.url, "body"),
+    description,
+  );
   const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0;
   const descriptionSavesRunning = useRef(0);
   // Hosts can reuse comment ids across pull requests.
