@@ -25,6 +25,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -1005,3 +1006,100 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
+
+// regression: #30653 Stop walked finished tasks oldest first and timed out before the running ones
+it.effect("Stop reaches a running delegated task before older finished ones", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const parentId = ThreadId.make("thread:stop-finished-first:parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("stop-finished-first:create"),
+      threadId: parentId,
+      projectId: ProjectId.make("project:stop-finished-first"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("stop-finished-first:message"),
+      threadId: parentId,
+      messageId: MessageId.make("stop-finished-first:message"),
+      text: "Delegate work",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* orchestrator.getThreadProjection(parentId)).runs[0]!;
+    const delegate = Effect.fnUntraced(function* (name: string) {
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make(`stop-finished-first:${name}`),
+        parentThreadId: parentId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: name,
+        title: name,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "settled_only",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const { subagents } = yield* orchestrator.getThreadProjection(parentId);
+      const task = subagents.find((candidate) => candidate.title === name)!;
+      const run = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
+      return { task, run, threadId: task.childThreadId! };
+    });
+
+    const finished = yield* delegate("finished");
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("stop-finished-first:run-failed"),
+          type: "run.updated",
+          threadId: finished.threadId,
+          runId: finished.run.id,
+          occurredAt: now,
+          payload: { ...finished.run, status: "failed", startedAt: now, completedAt: now },
+        },
+        {
+          id: EventId.make("stop-finished-first:task-failed"),
+          type: "subagent.updated",
+          threadId: parentId,
+          runId: parentRun.id,
+          occurredAt: now,
+          payload: { ...finished.task, status: "failed", result: "Failed.", completedAt: now },
+        },
+      ],
+    });
+    yield* TestClock.adjust("1 second");
+    const running = yield* delegate("running");
+
+    const firstReached = yield* orchestrator.streamDomainEvents.pipe(
+      Stream.filter(
+        ({ threadId }) => threadId === finished.threadId || threadId === running.threadId,
+      ),
+      Stream.map(({ threadId }) => (threadId === running.threadId ? "running" : "finished")),
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* threads.stopDelegatedTasks({
+      threadId: parentId,
+      commandId: CommandId.make("stop-finished-first:stop"),
+    });
+    expect(yield* Fiber.join(firstReached)).toEqual(["running"]);
+  }).pipe(Effect.scoped, Effect.provide(makeLayer())),
+);
