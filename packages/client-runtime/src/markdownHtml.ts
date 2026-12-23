@@ -413,30 +413,27 @@ export function markdownHasHtml(markdown: string): boolean {
 const UNFINISHED_TAG =
   /<(?:!(?:-(?:-(?:(?!-->)[\s\S])*)?)?|\/?(?:[a-z][\w:-]*(?:[\s/](?:[^<>"']|"[^"]*"|'[^']*')*(?:"[^"]*|'[^']*)?)?)?)$/i;
 
+// A comment that opens its line runs past blank lines.
+const UNFINISHED_COMMENT_BLOCK = /^ {0,3}<!--(?:(?!-->)[\s\S])*(?![\s\S])/m;
+
+function blankedCode(node: MarkdownNode): MarkdownEdit[] {
+  if ("children" in node) return node.children.flatMap(blankedCode);
+  if (node.type !== "code" && node.type !== "inlineCode") return [];
+  const [start, end] = [node.position!.start.offset!, node.position!.end.offset!];
+  return [{ start, end, content: " ".repeat(end - start) }];
+}
+
 /** A streaming reply without the HTML tag or comment still being written at its end. */
 export function withoutUnfinishedHtmlTag(markdown: string): string {
-  const comment = markdown.lastIndexOf("<!--");
-  let start = -1;
-  // Only a comment that opens its line runs past a blank line.
-  if (comment !== -1 && !markdown.includes("-->", comment) && isLineStart(markdown, comment)) {
-    start = comment;
-  } else {
-    const paragraph = markdown.lastIndexOf("\n\n") + 1;
-    const tag = UNFINISHED_TAG.exec(markdown.slice(paragraph));
-    if (tag) start = paragraph + tag.index;
-  }
-  if (start === -1) return markdown;
-  const blocks = splitMarkdownStreamBlocks(markdown);
-  const offset = blocks && start >= blocks.finishedLength ? blocks.finishedLength : 0;
-  const [bom, source] = splitLeadingBom(markdown.slice(offset));
-  const at = start - offset - bom.length;
-  const inCode = (node: MarkdownNode): boolean =>
-    node.position!.start.offset! <= at &&
-    node.position!.end.offset! > at &&
-    (node.type === "code" ||
-      node.type === "inlineCode" ||
-      ("children" in node && node.children.some(inCode)));
-  return parseMarkdownSource(source).children.some(inCode) ? markdown : markdown.slice(0, start);
+  const tail = markdown.slice(splitMarkdownStreamBlocks(markdown)?.finishedLength ?? 0);
+  if (!tail.includes("<")) return markdown;
+  const prose = applyMarkdownEdits(tail, blankedCode(parseMarkdownSource(tail)));
+  const comment = prose.search(UNFINISHED_COMMENT_BLOCK);
+  const open = comment < 0 ? prose.split(/\r?\n[ \t]*\r?\n/).at(-1)! : prose.slice(comment);
+  const tag = UNFINISHED_TAG.exec(open);
+  // A backtick left over opens a code span that is still being written.
+  const inCode = /(?<!\\)`/.test(open.slice(0, tag?.index).replace(/(`+)[^`]+\1/g, ""));
+  return tag && !inCode ? markdown.slice(0, -tag[0].length) : markdown;
 }
 
 /** What a line in the block at `start` begins with to stay in its quotes and list items. */
@@ -477,10 +474,13 @@ export function markdownWithHtml(markdown: string): string {
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
+    let opening = prefix !== "" && node.type === "paragraph";
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
+      const lineStart = container && start !== undefined ? containerPrefix(source, start) : prefix;
+      opening &&= child.type === "html";
       if (child.type === "text") {
         if (linkLabel && start !== undefined && end !== undefined) {
           const escaped = escapeLinkLabel(source.slice(start, end));
@@ -491,8 +491,7 @@ export function markdownWithHtml(markdown: string): string {
       }
       if (child.type !== "html") {
         if (anchors) anchors.lineEnd = child.type === "break";
-        const inner = container && start !== undefined ? containerPrefix(source, start) : prefix;
-        visit(child, inTableCell, linkLabel, inner);
+        visit(child, inTableCell, linkLabel, lineStart);
         continue;
       }
       const following = end === undefined ? undefined : { text: source, index: end };
@@ -505,8 +504,8 @@ export function markdownWithHtml(markdown: string): string {
       });
       if (start === undefined || end === undefined) continue;
       // A list item that opens with a blank line would end there.
-      if (container) content = content.trimStart();
-      const lineStart = container ? containerPrefix(source, start) : prefix;
+      if (container || opening) content = content.trimStart();
+      opening &&= !content;
       if (lineStart) content = content.replace(/\n/g, `\n${lineStart}`);
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))

@@ -1,6 +1,7 @@
 import {
   applyMarkdownEdits,
   type MarkdownEdit,
+  markdownHasHtml,
   type MarkdownNode,
   markdownWithHtml,
   parseMarkdownSource,
@@ -1044,12 +1045,13 @@ function markdownForAndroid(markdown: string): string {
       edits.push({ start, end, content: written.replace(/\\&/g, "&") });
       return;
     }
-    const image = "children" in node && node.children.some((child) => child.type === "image");
+    const image = written.includes("![");
     if (node.type === "link" && written.includes("](") && (image || written.endsWith(">)"))) {
       const words = plainText(node).replace(/\s+/g, " ").trim();
       // An image without a name leaves the address, and a link with nothing in it goes.
       const label = (words || (image ? node.url : "")).replace(/[\\[\]`|]/g, "\\$&");
-      const destination = written.slice(written.lastIndexOf("](")).replace(/\\&|&amp;/g, "&");
+      const labelEnd = (node.children.at(-1)?.position?.end.offset ?? start) - start;
+      const destination = written.slice(written.indexOf("](", labelEnd)).replace(/\\&|&amp;/g, "&");
       edits.push({ start, end, content: label && `[${label}${destination}` });
     } else if ("children" in node) node.children.forEach(visit);
   };
@@ -1059,8 +1061,7 @@ function markdownForAndroid(markdown: string): string {
 
 /** Block by block, so a finished block reads the same whatever HTML follows it. */
 function markdownWithAndroidHtml(markdown: string): string {
-  const html = markdownWithHtml(markdown);
-  if (html === markdown) return markdown;
+  if (!markdownHasHtml(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits = parseMarkdownSource(markdown).children.flatMap((node): MarkdownEdit[] => {
     const start = source.lastIndexOf("\n", node.position!.start.offset! - 1) + 1;
