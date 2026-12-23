@@ -665,7 +665,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     );
     return ThreadManagement.layer.pipe(
       Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+      // Its settings come from `servePeer`, so every tool there reads the ones a test changes.
+      Layer.provideMerge(layerOrchestrator),
       Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
       Layer.provideMerge(layerStores),
       Layer.provideMerge(layerBoxSecrets),
@@ -1015,6 +1016,16 @@ const parentScope: McpInvocationContext.McpInvocationScope = {
   capabilities: new Set(["orchestration"]),
   issuedAt: 1,
 };
+
+/** Puts the laptop's parent thread in a placement profile. */
+const joinProfile = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, profile: string) =>
+  laptopEnv.orchestrator.dispatch({
+    type: "thread.tag.set",
+    commandId: CommandId.make("command:profile:laptop-parent"),
+    threadId: parentThreadId,
+    tag: `placement:${profile}`,
+    tagged: true,
+  });
 
 /** The laptop's parent thread, mid-turn when its agent delegates. */
 const seedParent = (
@@ -1507,7 +1518,10 @@ it.effect.each<{
   readonly name: string;
   readonly asked: Record<string, unknown>;
   readonly rejected?: string;
+  /** The profile the parent runs in. */
+  readonly parentProfile?: string;
 }>([
+  { name: "the parent's own", asked: {}, parentProfile: "review" },
   { name: "its id", asked: { placementProfile: "review" } },
   { name: "its label", asked: { placementProfile: "Review" } },
   {
@@ -1529,24 +1543,75 @@ it.effect.each<{
     rejected: "not both",
   },
   { name: "an id only here", asked: { placementProfile: "laptop-only" }, rejected: "Pass one of" },
-])("a task in a profile named by $name is placed by the box's scheduler", ({ asked, rejected }) =>
+])(
+  "a task in a profile named by $name is placed by the box's scheduler",
+  ({ asked, rejected, parentProfile }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        // The box's profile runs on Claude there; the parent here runs Codex.
+        yield* b.settings.updateSettings({
+          providerInstances: { [boxClaude.instanceId]: { driver: boxClaude.driver } },
+          placementProfiles: {
+            review: {
+              label: "Review",
+              entries: [
+                {
+                  selection: { instanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" },
+                  enabled: true,
+                },
+              ],
+            },
+          },
+        });
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        if (parentProfile !== undefined) yield* joinProfile(a, parentProfile);
+
+        const result = yield* a.call("delegate_task", {
+          task: "Review the change on the box.",
+          target: { environmentId: box.environmentId },
+          mode: "async",
+          ...asked,
+        });
+        if (rejected !== undefined) {
+          expect(result.isError).toBe(true);
+          expect(JSON.stringify(result.content)).toContain(rejected);
+          expect(yield* Ref.get(thread.launched)).toBeNull();
+          return;
+        }
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+        // The profile's account there, never the parent's model, and the thread joins
+        // the profile so the box's scheduler moves it between accounts later.
+        const placed = { instanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" };
+        expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(placed);
+        expect(yield* Ref.get(thread.tags)).toEqual(["placement:review"]);
+        const { taskId } = result.structuredContent as { taskId: NodeId };
+        const task = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (subagent) => subagent.id === taskId,
+        );
+        expect(task?.modelSelection).toEqual(placed);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each<{ readonly name: string; readonly profile: string; readonly asked: object }>([
+  { name: "opts out of the profile", profile: "review", asked: { placementProfile: "" } },
+  { name: "is in a profile the box lacks", profile: "laptop-only", asked: {} },
+])("a task whose parent $name runs the parent's model on the box", ({ profile, asked }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
       const b = yield* serveBox(thread);
-      // The box's profile runs on Claude there; the parent here runs Codex.
       yield* b.settings.updateSettings({
-        providerInstances: { [boxClaude.instanceId]: { driver: boxClaude.driver } },
         placementProfiles: {
-          review: {
-            label: "Review",
-            entries: [
-              {
-                selection: { instanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" },
-                enabled: true,
-              },
-            ],
-          },
+          review: { label: "Review", entries: [{ selection: modelSelection, enabled: true }] },
         },
       });
       const offers = yield* SubscriptionRef.make<
@@ -1556,6 +1621,7 @@ it.effect.each<{
       const a = yield* makeLaptop(database, offers);
       yield* linkTo(a.links, b, "full-access");
       yield* seedParent(a);
+      yield* joinProfile(a, profile);
 
       const result = yield* a.call("delegate_task", {
         task: "Review the change on the box.",
@@ -1563,23 +1629,9 @@ it.effect.each<{
         mode: "async",
         ...asked,
       });
-      if (rejected !== undefined) {
-        expect(result.isError).toBe(true);
-        expect(JSON.stringify(result.content)).toContain(rejected);
-        expect(yield* Ref.get(thread.launched)).toBeNull();
-        return;
-      }
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
-      // The profile's account there, never the parent's model, and the thread joins
-      // the profile so the box's scheduler moves it between accounts later.
-      const placed = { instanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" };
-      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(placed);
-      expect(yield* Ref.get(thread.tags)).toEqual(["placement:review"]);
-      const { taskId } = result.structuredContent as { taskId: NodeId };
-      const task = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents.find(
-        (subagent) => subagent.id === taskId,
-      );
-      expect(task?.modelSelection).toEqual(placed);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(modelSelection);
+      expect(yield* Ref.get(thread.tags)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

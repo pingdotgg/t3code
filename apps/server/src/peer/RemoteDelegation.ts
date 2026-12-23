@@ -45,6 +45,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import { cloneUrlForProtocol, cloneUrlRepositoryPath } from "@t3tools/shared/cloneUrl";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { placementProfileOfTags } from "@t3tools/shared/placement";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../mcp/toolkits/attachment/tools.ts";
@@ -64,6 +65,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { targetPinsRun } from "../placement/placementLaunch.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as DelegatedWork from "./handoff/DelegatedWork.ts";
 import { type NamedFile, withFiles, withPath } from "./handoff/TaskPaths.ts";
@@ -600,6 +602,23 @@ const make = Effect.gen(function* () {
     return { instanceId, model, ...(options === undefined ? {} : { options }) };
   });
 
+  /** The profile a task there joins when it names nothing: this thread's, if that machine has it. */
+  const inheritedProfile = Effect.fn("RemoteDelegation.inheritedProfile")(function* (
+    scope: ThreadScope,
+    thread: Pick<OrchestrationV2ThreadProjection["thread"], "tags">,
+    target: RemoteTarget,
+  ) {
+    const profileId = placementProfileOfTags(thread.tags);
+    if (profileId === null || targetPinsRun(target)) return undefined;
+    const { placement } = yield* forwarding.call(
+      scope,
+      RemoteCapabilitiesTool,
+      target.environmentId,
+      {},
+    );
+    return placement?.profiles.find((profile) => profile.id === profileId)?.id;
+  });
+
   /** Everything a launch there needs. No thread has started when this fails. */
   const prepareLaunch = Effect.fn("RemoteDelegation.prepareLaunch")(function* (
     scope: ThreadScope,
@@ -643,9 +662,12 @@ const make = Effect.gen(function* () {
     // A profile is resolved there, by the scheduler that places and later moves the
     // thread: its accounts and their state are that environment's, not this one's.
     const placementProfile =
-      input.placementProfile === undefined || input.placementProfile === ""
+      input.placementProfile === ""
         ? undefined
-        : input.placementProfile;
+        : (input.placementProfile ??
+          (placed === undefined
+            ? yield* inheritedProfile(scope, parent.thread, target)
+            : undefined));
     if (
       placed === undefined &&
       placementProfile !== undefined &&
