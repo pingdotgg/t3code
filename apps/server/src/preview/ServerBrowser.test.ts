@@ -3248,6 +3248,12 @@ it.live("a passkey request in a server tab fails promptly instead of hanging", (
           route.fulfill({ contentType: "text/html", body: "<title>Sign in</title>" }),
         );
         await page.goto("https://login.example.com/");
+        expect(
+          await page.evaluate(
+            `navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32) } }).catch((error) => error.name)`,
+          ),
+          "Chromium's own answer to a request it does not support",
+        ).toBe("NotSupportedError");
         return page.evaluate(`Promise.race([
           navigator.credentials
             .get({

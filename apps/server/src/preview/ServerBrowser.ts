@@ -1879,17 +1879,20 @@ const make = Effect.gen(function* () {
     });
 
   const installPageScripts = async (cdp: CDPSession) => {
-    // Scripts for new documents run only while this session's Page domain is on.
-    await cdp.send("Page.enable");
-    await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: CLIPBOARD_SCRIPT,
-      worldName: CLIPBOARD_WORLD,
-      runImmediately: true,
-    });
-    await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: PASSKEY_SCRIPT,
-      runImmediately: true,
-    });
+    // Scripts for new documents run only while this session's Page domain is on. Chromium takes a
+    // session's commands in order, so opening a tab waits for one round trip.
+    await Promise.all([
+      cdp.send("Page.enable"),
+      cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: CLIPBOARD_SCRIPT,
+        worldName: CLIPBOARD_WORLD,
+        runImmediately: true,
+      }),
+      cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: PASSKEY_SCRIPT,
+        runImmediately: true,
+      }),
+    ]);
   };
 
   /** Out-of-process frames need their own session for the page scripts until target closure. */
