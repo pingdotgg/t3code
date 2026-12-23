@@ -25,6 +25,7 @@
   "f999afca00c8768e": "Stockt",
   "1c0b60942485e277": [["organization"], " verwaltet die Updates von T3 Code."],
   "3790963245580be2": [["organization"], " verwaltet die Updates von T3 Code. Nur stabile Versionen können installiert werden."],
+  "2cfd216407c0c2b8": "Diese Verbindung hat keine Berechtigung, den Server zu aktualisieren. Kopple erneut mit einem neuen Link, um ihn zu aktualisieren.",
   "78f24f0bffc911e5": [["organization"], " beschränkt Threads auf „Beaufsichtigt“."],
   "3d01047596ba4f86": [["organization"], " beschränkt Threads auf „Änderungen automatisch annehmen“."],
   "82c17aed007413e9": [["organization"], " beschränkt Threads auf „Auto“."],

@@ -97,6 +97,15 @@ export function managedUpdatesDenial(
 }
 
 /** @public */
+export function serverUpdatePermissionMessage(resolve: M = mSource): string {
+  return resolve(
+    msg(
+      "This connection does not have permission to update the server. Pair again with a new link to update it.",
+    ),
+  );
+}
+
+/** @public */
 export function managedRuntimeModeCeilingMessage(
   organization: string,
   ceiling: RuntimeMode,

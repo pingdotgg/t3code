@@ -25,6 +25,7 @@
   "f999afca00c8768e": "Har stannat",
   "1c0b60942485e277": [["organization"], " hanterar uppdateringar av T3 Code."],
   "3790963245580be2": [["organization"], " hanterar uppdateringar av T3 Code. Bara stabila versioner kan installeras."],
+  "2cfd216407c0c2b8": "Den här anslutningen har inte behörighet att uppdatera servern. Parkoppla igen med en ny länk för att uppdatera den.",
   "78f24f0bffc911e5": [["organization"], " begränsar trådar till Övervakat."],
   "3d01047596ba4f86": [["organization"], " begränsar trådar till Godkänn ändringar automatiskt."],
   "82c17aed007413e9": [["organization"], " begränsar trådar till Auto."],

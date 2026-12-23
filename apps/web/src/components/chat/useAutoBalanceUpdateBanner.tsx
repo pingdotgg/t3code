@@ -1,5 +1,6 @@
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { useState } from "react";
 
@@ -20,11 +21,26 @@ import {
   ServerUpdateAction,
   ServerUpdateProgress,
   ServerUpdatesAction,
+  useServerUpdatePermissionDenial,
 } from "../ServerUpdateAction";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
+
+function ConnectedMachineStatus({
+  environmentId,
+  targetVersion,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly targetVersion: string;
+}) {
+  const gt = useGT();
+  return (
+    useServerUpdatePermissionDenial(environmentId) ??
+    gt`Ready to update to ${{ version: targetVersion }}`
+  );
+}
 
 export function useAutoBalanceUpdateBanner(
   environments: readonly EnvironmentPresentation[],
@@ -136,9 +152,11 @@ export function useAutoBalanceUpdateBanner(
                   </>
                 ) : (
                   <div className="text-muted-foreground">
-                    {machine.connected
-                      ? gt`Ready to update to ${{ version: machine.targetVersion }}`
-                      : gt`Reconnect this machine to update`}
+                    {machine.connected ? (
+                      <ConnectedMachineStatus {...machine} />
+                    ) : (
+                      gt`Reconnect this machine to update`
+                    )}
                   </div>
                 )}
               </div>
@@ -162,16 +180,16 @@ export function useAutoBalanceUpdateBanner(
         <ServerUpdatesAction
           targets={targets}
           variant="ghost"
-          label={
+          label={(updateCount) =>
             failed > 0
               ? gt({ context: "verb, retries the server updates" })`Retry`
-              : targets.length === machines.length
+              : updateCount === machines.length
                 ? gt`Update all`
                 : gt`${plural(
-                    { count: targets.length },
+                    { count: updateCount },
                     {
-                      one: part`Update ${{ count: targets.length }} machine`,
-                      other: part`Update ${{ count: targets.length }} machines`,
+                      one: part`Update ${{ count: updateCount }} machine`,
+                      other: part`Update ${{ count: updateCount }} machines`,
                     },
                   )}`
           }

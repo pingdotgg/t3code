@@ -5,9 +5,15 @@ import {
   type AuthSessionState,
   sessionGrantsScope,
 } from "@t3tools/contracts";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  managedUpdatesDenial,
+  serverUpdatePermissionMessage,
+} from "@t3tools/client-runtime/contract-labels";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
+import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import type { AsyncResult } from "effect/reactivity";
-import { environmentSession } from "~/state/session";
+import { environmentIdsKey } from "~/state/environmentAtomList";
+import { environmentSession, environmentSessionStatesAtom } from "~/state/session";
 import type {
   DesktopUpdateChannel,
   EnvironmentId,
@@ -58,12 +64,39 @@ export function serverUpdateStageLabel(
   return resolve(UPDATE_STAGE_LABELS[stage]);
 }
 
-/** Why the environment's policy refuses server updates, read outside render. */
+/** Why this connection cannot update the server, or undefined when it can. */
+function updatePermissionDenial(
+  session: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+  m: M,
+): string | undefined {
+  if (canUpdateServer(session)) return undefined;
+  return sessionDeniesScope(session, AuthEnvironmentMaintainScope)
+    ? serverUpdatePermissionMessage(m)
+    : sessionPermissionsUnavailableMessage(
+        { connected: true, failed: session._tag === "Failure", rejected: false },
+        m,
+      );
+}
+
+export function useServerUpdatePermissionDenial(environmentId: EnvironmentId): string | undefined {
+  const m = useMessages();
+  return useAtomValue(environmentSession.sessionStateAtom(environmentId), (session) =>
+    updatePermissionDenial(session, m),
+  );
+}
+
+/** Why the environment's policy or this connection's permissions refuse updates, read outside render. */
 function readUpdatesDenial(environmentId: EnvironmentId, m: M): string | undefined {
-  return managedUpdatesDenial(
-    appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
-      ?.managedPolicy,
-    m,
+  return (
+    managedUpdatesDenial(
+      appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
+        ?.managedPolicy,
+      m,
+    ) ??
+    updatePermissionDenial(
+      appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
+      m,
+    )
   );
 }
 
@@ -140,11 +173,7 @@ export function useServerUpdate() {
       }
       return { status: "failed", message: denial };
     }
-    if (
-      !canUpdateServer(appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId))) ||
-      pendingUpdateEnvironmentIds.has(environmentId)
-    )
-      return { status: "skipped" };
+    if (pendingUpdateEnvironmentIds.has(environmentId)) return { status: "skipped" };
     pendingUpdateEnvironmentIds.add(environmentId);
     const result = await updateServer({
       environmentId,
@@ -189,8 +218,10 @@ export function ServerUpdatesAction({
   variant = "outline",
   size = "xs",
   className,
-}: UpdateButtonProps & {
+}: Omit<UpdateButtonProps, "label"> & {
   readonly targets: ReadonlyArray<ServerUpdateTarget>;
+  /** Receives how many servers the button updates. */
+  readonly label?: (count: number) => string;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -198,14 +229,23 @@ export function ServerUpdatesAction({
   const serverConfigs = useServerConfigs();
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
-  const eligible = targets.filter(
-    (target) =>
-      target.selfUpdate !== null &&
-      (target.selfUpdate !== "desktop-managed" || target.desktopAppUpdate) &&
-      managedUpdatesDenial(serverConfigs.get(target.environmentId)?.managedPolicy, messages) ===
-        undefined &&
-      !refusedCrossing(target, serverConfigs.get(target.environmentId)?.environment.serverVersion),
+  const sessions = useAtomValue(
+    environmentSessionStatesAtom(environmentIdsKey(targets.map((target) => target.environmentId))),
   );
+  const permitted = targets.filter(
+    (_, index) => !sessionDeniesScope(sessions[index]!, AuthEnvironmentMaintainScope),
+  );
+  const isUpdatable = (target: ServerUpdateTarget) =>
+    target.selfUpdate !== null &&
+    (target.selfUpdate !== "desktop-managed" || target.desktopAppUpdate) &&
+    managedUpdatesDenial(serverConfigs.get(target.environmentId)?.managedPolicy, messages) ===
+      undefined &&
+    !refusedCrossing(target, serverConfigs.get(target.environmentId)?.environment.serverVersion);
+  const eligible = permitted.filter(isUpdatable);
+  const permissionDenial =
+    eligible.length === 0 && targets.some(isUpdatable)
+      ? serverUpdatePermissionMessage(messages)
+      : undefined;
   const handleUpdate = async () => {
     if (pending.current) return;
     pending.current = true;
@@ -229,15 +269,17 @@ export function ServerUpdatesAction({
     setIsPending(false);
   };
   return (
-    <Button
-      size={size}
-      variant={variant}
-      className={className}
-      disabled={isPending || eligible.length === 0}
-      onClick={() => void handleUpdate()}
-    >
-      {label ?? gt`Update all`}
-    </Button>
+    <ManagedControl reason={permissionDenial}>
+      <Button
+        size={size}
+        variant={variant}
+        className={className}
+        disabled={isPending || eligible.length === 0}
+        onClick={() => void handleUpdate()}
+      >
+        {label?.(eligible.length || targets.length) ?? gt`Update all`}
+      </Button>
+    </ManagedControl>
   );
 }
 
@@ -294,8 +336,7 @@ export function ServerUpdateAction({
   const messages = useMessages();
   const isDesktopAppUpdate = selfUpdate === "desktop-managed";
   const serverVersion = useServerConfigs().get(environmentId)?.environment.serverVersion;
-  const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
-  const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
+  const permissionDenial = useServerUpdatePermissionDenial(environmentId);
   const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
   const update = useServerUpdate();
   const updatesInstall =
@@ -331,12 +372,7 @@ export function ServerUpdateAction({
   });
 
   const handleUpdate = async () => {
-    if (
-      !canUpdateServer(appAtomRegistry.get(sessionStateAtom)) ||
-      pendingUpdateEnvironmentIds.has(environmentId)
-    ) {
-      return;
-    }
+    if (pendingUpdateEnvironmentIds.has(environmentId)) return;
     if (isDesktopAppUpdate) {
       const confirmed =
         (await requestConfirmDialog(
@@ -347,7 +383,6 @@ export function ServerUpdateAction({
         return;
       }
     }
-    if (!canUpdateServer(appAtomRegistry.get(sessionStateAtom))) return;
     await update({
       environmentId,
       serverLabel,
@@ -394,8 +429,11 @@ export function ServerUpdateAction({
       ? () => copyToClipboard(manualCommand, { command: manualCommand })
       : () => void handleUpdate();
 
+  // Copying a command needs no permission on the server.
+  const disabledReason = manualCommand === null ? permissionDenial : undefined;
+
   if (appearance === "icon") {
-    return (
+    const iconButton = (
       <SharedTooltipTrigger
         render={
           <Button
@@ -403,7 +441,7 @@ export function ServerUpdateAction({
             variant="ghost-muted"
             className={className}
             aria-label={gt`${{ action: actionLabel }} for ${{ serverLabel }}`}
-            disabled={manualCommand === null && !canUpdate}
+            disabled={disabledReason !== undefined}
             onClick={onClick}
           />
         }
@@ -412,18 +450,21 @@ export function ServerUpdateAction({
         <CircleArrowUpIcon className="size-3.5" />
       </SharedTooltipTrigger>
     );
+    return <ManagedControl reason={disabledReason}>{iconButton}</ManagedControl>;
   }
 
   return (
-    <Button
-      size={size}
-      variant={variant}
-      className={className}
-      disabled={manualCommand === null && !canUpdate}
-      onClick={onClick}
-    >
-      {actionLabel}
-    </Button>
+    <ManagedControl reason={disabledReason}>
+      <Button
+        size={size}
+        variant={variant}
+        className={className}
+        disabled={disabledReason !== undefined}
+        onClick={onClick}
+      >
+        {actionLabel}
+      </Button>
+    </ManagedControl>
   );
 }
 

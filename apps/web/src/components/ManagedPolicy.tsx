@@ -5,8 +5,8 @@ import type { ReactNode } from "react";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 /**
- * A control an administrator's policy turns off: shown inert, with the policy's reason on hover
- * and focus. Without a reason it renders the control untouched.
+ * A control an administrator's policy or this connection's permissions turn off: shown inert, with
+ * the reason on hover and focus. Without a reason it renders the control untouched.
  */
 export function ManagedControl({
   reason,

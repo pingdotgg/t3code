@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { serverUpdatePermissionMessage } from "@t3tools/client-runtime/contract-labels";
 import { AuthEnvironmentMaintainScope, sessionGrantsScope } from "@t3tools/contracts";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import { AsyncResult } from "effect/reactivity";
@@ -62,7 +63,7 @@ export function EnvironmentScreen() {
               },
               m,
             )
-          : m(msg("This connection does not have permission to manage the environment."));
+          : serverUpdatePermissionMessage(m);
 
   return (
     <SettingsPage>

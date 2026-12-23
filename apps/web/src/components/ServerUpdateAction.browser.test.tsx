@@ -14,6 +14,7 @@ const testState = vi.hoisted(() => ({
   toast: vi.fn(),
   clipboard: vi.fn(),
   sessionAtom: null as unknown,
+  sessionAtoms: new Map<string, unknown>(),
   serverVersions: new Map<string, string>(),
 }));
 
@@ -29,12 +30,13 @@ vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
 }));
 vi.mock(import("~/state/session"), async (original) => {
   const actual = await original();
+  const { environmentAtomList } = await import("~/state/environmentAtomList");
+  const sessionStateAtom = ((id: string) =>
+    testState.sessionAtoms.get(id) ?? testState.sessionAtom) as never;
   return {
     ...actual,
-    environmentSession: {
-      ...actual.environmentSession,
-      sessionStateAtom: (() => testState.sessionAtom) as never,
-    },
+    environmentSession: { ...actual.environmentSession, sessionStateAtom },
+    environmentSessionStatesAtom: environmentAtomList("test-session-states", sessionStateAtom),
   };
 });
 vi.mock(import("~/state/entities"), async (original) => ({
@@ -82,6 +84,9 @@ const currentSession = {
   },
 } as const satisfies AuthSessionState;
 
+const PAIR_AGAIN =
+  "This connection does not have permission to update the server. Pair again with a new link to update it.";
+
 const success = (method: "boot-service" | "desktop-app" = "boot-service", version = "0.0.31") =>
   AsyncResult.success({ targetVersion: version, method });
 
@@ -96,6 +101,7 @@ function setup(): Disposable {
   testState.toast.mockReset();
   testState.clipboard.mockReset();
   testState.serverVersions.clear();
+  testState.sessionAtoms.clear();
   sessionAtom = Atom.make<SessionResult>(AsyncResult.success(currentSession));
   testState.sessionAtom = sessionAtom;
   resetConfirmDialogForTests();
@@ -159,6 +165,9 @@ describe("ServerUpdateAction", () => {
 
       await using screen = await renderAction();
       expect(button(screen, "Update")!.disabled).toBe(!allowed);
+      expect(screen.container.querySelector(`[aria-label="${PAIR_AGAIN}"]`) !== null).toBe(
+        !allowed,
+      );
       await click(screen, "Update");
 
       expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
@@ -237,5 +246,28 @@ describe("ServerUpdatesAction", () => {
 
     expect(testState.updateServer).not.toHaveBeenCalled();
     expect(testState.toast).toHaveBeenCalledTimes(offered ? 1 : 0);
+    expect(screen.container.querySelector(`[aria-label="${PAIR_AGAIN}"]`)).not.toBeNull();
+  });
+
+  it("counts and updates only the machines this connection may update", async () => {
+    using _state = setup();
+    testState.sessionAtoms.set(
+      "batch-a",
+      Atom.make<SessionResult>(
+        AsyncResult.success(
+          decodeSessionState({ ...currentSession, scopes: ["orchestration:operate"] }),
+        ),
+      ),
+    );
+    testState.updateServer.mockResolvedValue(success());
+    await using screen = await renderUpdate(
+      <ServerUpdatesAction targets={targets} label={(count) => `Update ${count}`} />,
+    );
+    await click(screen, "Update 1");
+
+    expect(testState.updateServer).toHaveBeenCalledTimes(1);
+    expect(testState.updateServer).toHaveBeenCalledWith(
+      expect.objectContaining({ environmentId: "batch-b" }),
+    );
   });
 });

@@ -25,6 +25,7 @@
   "f999afca00c8768e": "Stalled",
   "1c0b60942485e277": [["organization"], " manages T3 Code updates."],
   "3790963245580be2": [["organization"], " manages T3 Code updates. Only stable releases can be installed."],
+  "2cfd216407c0c2b8": "This connection does not have permission to update the server. Pair again with a new link to update it.",
   "78f24f0bffc911e5": [["organization"], " limits threads to Supervised."],
   "3d01047596ba4f86": [["organization"], " limits threads to Auto-accept edits."],
   "82c17aed007413e9": [["organization"], " limits threads to Auto."],
