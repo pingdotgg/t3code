@@ -3119,7 +3119,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* execute({
           operation,
           cwd,
-          args: ["-c", "core.splitIndex=false", "update-index", "--no-split-index"],
+          args: [...longPaths, "-c", "core.splitIndex=false", "update-index", "--no-split-index"],
           env: { GIT_INDEX_FILE: copy },
         });
         const lock = `${index}.lock`;

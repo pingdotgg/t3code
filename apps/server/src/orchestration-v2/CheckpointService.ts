@@ -1028,14 +1028,15 @@ export const layer: Layer.Layer<
               (snapshot) =>
                 withWorkspaceLock(
                   snapshot.cwd,
-                  checkpointStore.restoreCheckpoint(snapshot).pipe(
-                    Effect.flatMap((restored) =>
-                      restored
-                        ? Effect.void
-                        : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
+                  checkpointStore
+                    .restoreCheckpoint(snapshot)
+                    .pipe(
+                      Effect.flatMap((restored) =>
+                        restored
+                          ? snapshot.putIndexBack
+                          : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
+                      ),
                     ),
-                    Effect.ensuring(snapshot.putIndexBack),
-                  ),
                 ).pipe(
                   Effect.catchCause((cause) => {
                     unrecovered.add(snapshot.checkpointRef);
