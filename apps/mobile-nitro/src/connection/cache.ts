@@ -12,7 +12,8 @@ import {
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ServerConfig, ServerProviders, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ServerConfig, ServerProviders } from "@t3tools/contracts/server";
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import * as DateTime from "effect/DateTime";

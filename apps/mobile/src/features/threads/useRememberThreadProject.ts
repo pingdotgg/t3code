@@ -2,7 +2,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useCallback } from "react";
 
 import { appAtomRegistry } from "../../state/atom-registry";

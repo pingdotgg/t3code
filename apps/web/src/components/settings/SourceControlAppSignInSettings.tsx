@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, SourceControlSignInPrompt } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SourceControlSignInPrompt } from "@t3tools/contracts/sourceControl";
 import {
   readHostCredentialSettings,
   type SourceControlAppSignIn,

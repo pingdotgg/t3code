@@ -1,5 +1,5 @@
 import { Persistence } from "@t3tools/client-runtime/platform";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 
 type SavedThreadReaders = typeof Persistence.SavedThreadReaders.Service;
