@@ -177,6 +177,7 @@ export function useAddedServerSignIn(
       setAdded({ name, environmentId: environmentIds[0]! });
       return;
     }
+    if (!navigation.isFocused()) return;
     openServer(
       name,
       environmentIds.some((id) => !shown.some(({ environmentId }) => environmentId === id)),

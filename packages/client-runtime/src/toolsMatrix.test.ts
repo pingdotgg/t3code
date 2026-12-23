@@ -13,6 +13,7 @@ import {
   buildToolRows,
   saveServerDraftTo,
   settleToolFormSave,
+  toggleToolFormEnvironment,
   toolAddSource,
   toolFormChoice,
   toolFormTargets,
@@ -159,19 +160,26 @@ describe("tools matrix", () => {
       url: "https://docs.example",
     };
     const offline = environment("a", {}, { online: false, settings: null });
-    const choice = {
-      ...toolFormChoice([id]),
-      attempt: {
-        draft,
-        outcome: { saved: [], failed: [{ environment: offline, reason: () => "dropped" }] },
-      },
-    };
+    const choice = settleToolFormSave(toolFormChoice([id]), draft, new Set(), {
+      saved: [],
+      failed: [{ environment: offline, reason: () => "dropped" }],
+    });
     const targets = (now: ToolsEnvironment, typed = draft) =>
       toolFormTargets({ kind: "add" }, [now], [id], typed, choice);
 
     const dropped = targets(offline);
     expect(dropped.waiting.map(({ picked }) => picked)).toEqual([true]);
-    expect(dropped.complete).toBe(false);
+    expect(dropped).toMatchObject({ complete: false, fixed: true });
+    // Unticked, it frees the fields but still says the save may have reached it.
+    const unticked = toolFormTargets(
+      { kind: "add" },
+      [offline],
+      [],
+      draft,
+      toggleToolFormEnvironment(choice, id),
+    );
+    expect(unticked).toMatchObject({ fixed: false, failure: null });
+    expect(unticked.listed[0]?.blocked).toContain("may have reached it");
 
     // Trying the others again while it's away must not forget that it may have landed.
     const other = environment("b", {});

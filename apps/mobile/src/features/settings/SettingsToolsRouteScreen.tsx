@@ -123,6 +123,7 @@ export function useAddedServerSignIn(
   formOpen: boolean,
   openServer: (key: string, everywhere: boolean) => void,
 ) {
+  const navigation = useNavigation();
   const focused = useIsFocused();
   const [added, setAdded] = useState<{
     readonly name: string;
@@ -169,6 +170,8 @@ export function useAddedServerSignIn(
         setAdded({ name, environmentId: environmentIds[0]! });
         return;
       }
+      // Read now: a save can finish long after the render it started in.
+      if (!navigation.isFocused()) return;
       openServer(
         name,
         environmentIds.some((id) => !shown.some(({ environmentId }) => environmentId === id)),
