@@ -1,5 +1,6 @@
 import { Spinner } from "~/components/ui/spinner";
-import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { ProjectContentMatch } from "@t3tools/contracts/project";
 
 import { plural, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
@@ -251,9 +252,11 @@ function OpenContentSearchDialog(props: {
             ? gt`Checking file access…`
             : !search.canReadFiles
               ? search.error
-              : search.hasQuery && !search.isPending && !search.error
-                ? gt`No results found.`
-                : gt`Type to search across your project.`}
+              : !search.hasQuery
+                ? gt`Type to search across your project.`
+                : !search.isPending && !search.error && !search.invalidRegex
+                  ? gt`No results found.`
+                  : null}
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1" scrollFade>
@@ -269,7 +272,7 @@ function OpenContentSearchDialog(props: {
                   />
                   <span className="font-medium text-foreground">{group.name}</span>
                   {group.directory ? (
-                    <span className="min-w-0 truncate text-muted-foreground">
+                    <span dir="ltr" className="min-w-0 truncate text-muted-foreground">
                       {group.directory}
                     </span>
                   ) : null}
@@ -304,7 +307,7 @@ function OpenContentSearchDialog(props: {
                     >
                       {match.lineNumber}
                     </span>
-                    <span className="min-w-0 flex-1 truncate whitespace-pre">
+                    <span dir="ltr" className="min-w-0 flex-1 truncate whitespace-pre">
                       <HighlightedSearchLine
                         match={match}
                         path={group.path}

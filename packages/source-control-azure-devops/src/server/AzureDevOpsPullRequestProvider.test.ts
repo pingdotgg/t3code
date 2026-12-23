@@ -3,12 +3,15 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
+import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts/pullRequest";
 
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
 import { MAX_DIFF_SLICE_BYTES } from "./azureDevOpsDiff.ts";
-import type { AzureDevOpsChangeEntry } from "./azureDevOpsPullRequestJson.ts";
+import type {
+  AzureDevOpsChangeEntry,
+  AzureDevOpsMergeStrategy,
+} from "./azureDevOpsPullRequestJson.ts";
 
 const ITERATION = { id: 3, headCommit: "head", mergeBaseCommit: "base" };
 
@@ -39,6 +42,11 @@ function change(
 ): AzureDevOpsChangeEntry {
   return { path, oldPath: path, changeKind, objectId: "8f80", originalObjectId: "0ca4" };
 }
+
+const policies = (
+  checks: ReadonlyArray<PullRequestCheck>,
+  forbidden: ReadonlyArray<AzureDevOpsMergeStrategy> = [],
+) => ({ checks, forbiddenMergeStrategies: new Set(forbidden) });
 
 /** A batch that returns nothing, so every file takes the per-file read. */
 const NO_BLOBS = { readBlobs: () => Effect.succeed(new Map()) };
@@ -140,7 +148,7 @@ describe("getChangeRequest", () => {
               readItemContent: () =>
                 Effect.succeed({ contents: side("new", 2, 4), isBinary: false }),
               ...NO_BLOBS,
-              listPolicyChecks: () => Effect.succeed([]),
+              readPolicies: () => Effect.succeed(policies([])),
               listLabels: () => Effect.succeed([]),
               listThreads: () => Effect.succeed([]),
             }),
@@ -163,7 +171,76 @@ describe("getChangeRequest", () => {
         expect(reads).toBe(1);
       }),
   );
+
+  it.effect("fetches iterations, policy checks, and labels concurrently after reading the PR", () =>
+    Effect.gen(function* () {
+      const iterationsStarted = yield* Deferred.make<void>();
+      const checksStarted = yield* Deferred.make<void>();
+      const labelsStarted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const check: PullRequestCheck = {
+        name: "PR validation",
+        status: "success",
+        description: null,
+        url: null,
+        required: true,
+      };
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () =>
+              Deferred.succeed(iterationsStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([ITERATION]),
+              ),
+            listIterationChanges: () =>
+              Effect.succeed({ changes: [change("a.ts")], truncated: false }),
+            readPolicies: () =>
+              Deferred.succeed(checksStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as(policies([check])),
+              ),
+            listLabels: () =>
+              Deferred.succeed(labelsStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([{ name: "backend", color: null }]),
+              ),
+          }),
+        ),
+      );
+      const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+      const detailFiber = yield* Effect.forkChild(provider.getChangeRequest(input), {
+        startImmediately: true,
+      });
+
+      yield* Effect.all(
+        [
+          Deferred.await(iterationsStarted),
+          Deferred.await(checksStarted),
+          Deferred.await(labelsStarted),
+        ],
+        { concurrency: "unbounded" },
+      );
+      yield* Deferred.succeed(release, undefined);
+
+      const detail = yield* Fiber.join(detailFiber);
+      expect(detail.headSha).toBe(ITERATION.headCommit);
+      expect(detail.changedFiles).toBe(1);
+      expect(detail.checks).toEqual([check]);
+      expect(detail.labels).toEqual([{ name: "backend", color: null }]);
+    }),
+  );
 });
+
+it.effect("offers rebase as a merge method", () =>
+  Effect.gen(function* () {
+    const provider = yield* make.pipe(
+      Effect.provide(Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({})),
+    );
+    expect(provider.capabilities.mergeMethods).toContain("rebase");
+  }),
+);
 
 describe("policy checks", () => {
   const REPOSITORY = {
@@ -182,12 +259,12 @@ describe("policy checks", () => {
   const readFailure = new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
     command: "az",
     cwd: "/w",
-    operation: "listPolicyChecks",
+    operation: "readPolicies",
     cause: "unavailable",
   });
 
   const provide = (
-    listPolicyChecks: AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli["Service"]["listPolicyChecks"],
+    readPolicies: AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli["Service"]["readPolicies"],
     pullRequest = PULL_REQUEST,
   ) =>
     make.pipe(
@@ -196,7 +273,7 @@ describe("policy checks", () => {
           getPullRequest: () => Effect.succeed(pullRequest),
           listIterations: () => Effect.succeed([ITERATION]),
           listIterationChanges: () => Effect.succeed({ changes: [], truncated: false }),
-          listPolicyChecks,
+          readPolicies,
           listLabels: () => Effect.succeed([]),
         }),
       ),
@@ -210,11 +287,40 @@ describe("policy checks", () => {
     }),
   );
 
+  it.effect("reports the checks and state of a watched pull request", () =>
+    Effect.gen(function* () {
+      const provider = yield* provide(() => Effect.succeed(policies([check("pending")])));
+      const watched = yield* provider.getChangeRequestChecks!(REPOSITORY);
+      expect(watched).toEqual({ state: "open", checks: [check("pending")] });
+    }),
+  );
+
+  it.effect.each([
+    {
+      forbidden: ["noFastForward", "squash", "rebaseMerge"],
+      expected: { merge: false, squash: false, rebase: true },
+    },
+    {
+      forbidden: ["noFastForward", "squash", "rebase"],
+      expected: { merge: false, squash: false, rebase: true },
+    },
+    {
+      forbidden: ["rebase", "rebaseMerge"],
+      expected: { merge: true, squash: true, rebase: false },
+    },
+  ] as const)("offers what is left when $forbidden are forbidden", ({ forbidden, expected }) =>
+    Effect.gen(function* () {
+      const provider = yield* provide(() => Effect.succeed(policies([], forbidden)));
+      const detail = yield* provider.getChangeRequest(REPOSITORY);
+      expect(detail.mergeCapabilities).toEqual(expected);
+    }),
+  );
+
   it.effect.each([{ statuses: ["pending", "failure"], expected: "failing" }] as const)(
     "summarizes $statuses as $expected",
     ({ statuses, expected }) =>
       Effect.gen(function* () {
-        const provider = yield* provide(() => Effect.succeed(statuses.map(check)));
+        const provider = yield* provide(() => Effect.succeed(policies(statuses.map(check))));
         const summary = yield* provider.getChangeRequestSummary!(REPOSITORY);
         expect(summary.checksState).toBe(expected);
       }),
@@ -330,6 +436,55 @@ describe("getDiff reads", () => {
         ],
       ]);
       expect(reads.toSorted()).toEqual(["base:b.ts", "head:b.ts"]);
+    }),
+  );
+
+  it.effect("keeps a byte-identical binary rename complete without reading it", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () => Effect.succeed([ITERATION]),
+            listIterationChanges: () =>
+              Effect.succeed({
+                changes: [
+                  {
+                    path: "new.png",
+                    oldPath: "old.png",
+                    changeKind: "rename-pure",
+                    objectId: "5a1e",
+                    originalObjectId: "5a1e",
+                  },
+                ],
+                truncated: false,
+              }),
+            readBlobs: (input) =>
+              Effect.sync(() => {
+                reads.push(...input.objectIds);
+                return new Map(input.objectIds.map((id) => [id, { contents: "", isBinary: true }]));
+              }),
+            readItemContent: (item) =>
+              Effect.sync(() => {
+                reads.push(item.path);
+                return { contents: "", isBinary: true };
+              }),
+          }),
+        ),
+      );
+
+      const slice = yield* provider.getDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "dev.azure.com",
+        number: 7,
+      });
+
+      expect(reads).toEqual([]);
+      expect(slice.truncated).toBe(false);
+      expect(slice.patch).toContain("similarity index 100%");
+      expect(slice.patch).not.toContain("Binary files");
     }),
   );
 

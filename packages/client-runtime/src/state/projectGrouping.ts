@@ -1,20 +1,18 @@
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
-  type EnvironmentId,
   type ScopedProjectRef,
-  type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
-import type { ClientSettings } from "@t3tools/contracts/settings";
+} from "@t3tools/contracts/environment";
+import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
+import { isUncPath } from "@t3tools/shared/path";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
+import { scratchProjectDefaultLabel } from "./scratchProjectTitle.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-
-/** The English title the server gives a new scratch project; shown translated. */
-export const SCRATCH_PROJECT_TITLE = "No project";
 
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 
@@ -55,7 +53,13 @@ function deriveRepositoryRelativeProjectPath(
   }
 
   const normalizedProjectPath = normalizeProjectPathForComparison(project.workspaceRoot);
-  const normalizedRootPath = normalizeProjectPathForComparison(rootPath);
+  // Git for Windows reports UNC roots as `//server/share`; fold that to the backslash form only
+  // for a UNC project path, so POSIX `//` roots and incomplete `//host` roots stay as-is.
+  const normalizedRootPath = normalizeProjectPathForComparison(
+    isUncPath(normalizedProjectPath) && /^\/\/[^/\\]+\/[^/\\]+/.test(rootPath)
+      ? `\\\\${rootPath.slice(2)}`
+      : rootPath,
+  );
   if (normalizedProjectPath.length === 0 || normalizedRootPath.length === 0) {
     return null;
   }
@@ -109,6 +113,16 @@ export function groupIconFallbacks<
  * The members whose icons a checkout's rows fall back to, in the order its group's own row tries
  * them: the representative first, then the rest, never the checkout itself.
  */
+/** Whether two fallback lists name the same projects in order, so a rebuilt list need not re-render. */
+export function sameProjects<TProject>(
+  left: ReadonlyArray<TProject> | undefined,
+  right: ReadonlyArray<TProject> | undefined,
+) {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.length !== right.length) return false;
+  return left.every((project, index) => project === right[index]);
+}
+
 export function memberIconFallbacks<
   TProject extends Pick<EnvironmentProject, "environmentId" | "id">,
 >(
@@ -313,6 +327,16 @@ export function deriveProjectGroupLabel(input: {
   if (renamedTitle !== null) {
     return renamedTitle;
   }
+  // A subfolder group is named for its folder, never for the repository around it.
+  if (
+    input.members.some(
+      ({ repositoryIdentity }) =>
+        repositoryIdentity != null &&
+        input.groupKey.startsWith(`${repositoryGroupingKeyOf(repositoryIdentity)}::`),
+    )
+  ) {
+    return input.representative.title;
+  }
   const sharedTitles = uniqueNonEmptyValues(input.members.map((member) => member.title));
   const sharedDisplayNames = uniqueNonEmptyValues(
     input.members.map((member) =>
@@ -340,7 +364,7 @@ export function deriveProjectGroupLabel(input: {
   }
 
   // A whole-repository group is named for the repository, not one member's folder:
-  // clones can disagree on its casing. A subfolder group keeps its own title.
+  // clones can disagree on its casing.
   const representativeIdentity = input.representative.repositoryIdentity;
   if (
     representativeIdentity &&
@@ -537,18 +561,16 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     return {
       key,
       label:
-        representative.isScratch &&
-        (input.groupScratchProjects ||
-          representative.hasCustomTitle !== true ||
-          representative.title === SCRATCH_PROJECT_TITLE)
+        (input.groupScratchProjects && representative.isScratch
           ? resolve(msg("No project"))
-          : members.length > 1
-            ? deriveProjectGroupLabel({
-                groupKey: key,
-                representative,
-                members: entries.map(memberWithResolvedIdentity),
-              })
-            : representative.title,
+          : scratchProjectDefaultLabel(representative, resolve)) ??
+        (members.length > 1
+          ? deriveProjectGroupLabel({
+              groupKey: key,
+              representative,
+              members: entries.map(memberWithResolvedIdentity),
+            })
+          : representative.title),
       representative,
       members,
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],
@@ -556,6 +578,32 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       archived: pickableProjects.length === 0,
     };
   });
+}
+
+type ProjectGroupOrder = ReadonlyArray<{
+  readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
+  readonly pinned: boolean;
+  readonly archived: boolean;
+}>;
+
+/** Whether two group orders rank every project the same, for atoms that recompute on each shell update. */
+export function sameProjectGroupOrder(previous: ProjectGroupOrder, next: ProjectGroupOrder) {
+  return (
+    previous.length === next.length &&
+    previous.every((group, index) => {
+      const other = next[index]!;
+      return (
+        group.pinned === other.pinned &&
+        group.archived === other.archived &&
+        group.memberProjectRefs.length === other.memberProjectRefs.length &&
+        group.memberProjectRefs.every(
+          (ref, member) =>
+            ref.environmentId === other.memberProjectRefs[member]!.environmentId &&
+            ref.projectId === other.memberProjectRefs[member]!.projectId,
+        )
+      );
+    })
+  );
 }
 
 export function sortProjectsByGroupOrder<
