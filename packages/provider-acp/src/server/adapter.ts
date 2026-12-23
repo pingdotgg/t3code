@@ -298,6 +298,8 @@ export interface AcpAdapterRuntimeInput {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly requiredMcpServerNames?: ReadonlyArray<string>;
   readonly setupWillRetry?: boolean;
+  readonly priorMcpSetupRejection?: string;
+  readonly onMcpSetupRejection?: (rejection: string) => Effect.Effect<void>;
   readonly resumeSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
@@ -2745,6 +2747,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
+  // Each worker attempt opens a new session, so what the last one was refused for is kept here.
+  const mcpSetupRejections = new Map<ThreadId, string>();
 
   const readCapabilities = Effect.gen(function* () {
     if (flavor.supportsNativeGoals === undefined) return flavor.capabilities;
@@ -3836,6 +3840,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         );
         // The worker starts this open over when it fails; later setups on the session have no such caller.
         let openWillRetry = input.willRetry === true;
+        const priorMcpSetupRejection = mcpSetupRejections.get(input.threadId);
+        if (!openWillRetry) mcpSetupRejections.delete(input.threadId);
         const makeRuntimeInput = (
           runtimeGeneration: number,
           agentRequests: Set<string>,
@@ -3854,7 +3860,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
             requiredMcpServerNames: T3_MCP_SERVER_NAMES,
-            ...(openWillRetry ? { setupWillRetry: true } : {}),
+            ...(openWillRetry
+              ? {
+                  setupWillRetry: true,
+                  ...(priorMcpSetupRejection === undefined ? {} : { priorMcpSetupRejection }),
+                  onMcpSetupRejection: (rejection: string) =>
+                    Effect.sync(() => {
+                      mcpSetupRejections.set(input.threadId, rejection);
+                    }),
+                }
+              : {}),
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
@@ -6860,11 +6875,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (key === (noticedDroppedMcpServers.get(context.nativeThreadId) ?? "")) return;
           noticedDroppedMcpServers.set(context.nativeThreadId, key);
           if (dropped === undefined || names.length === 0) return;
+          const cause = dropped.cause;
+          const why =
+            cause === undefined
+              ? undefined
+              : cause.kind === "launch"
+                ? "could not be started"
+                : `answered HTTP ${cause.status}${
+                    cause.status === 401 || cause.status === 403 ? " (not authorized)" : ""
+                  }`;
           yield* emitNotice(context, {
             severity: "warning",
             title: `MCP servers left out: ${names.join(", ")}`,
             description: `The agent refused to open this session with them (error ${dropped.code})${
-              dropped.named === undefined ? "" : `, and its error names ${dropped.named}`
+              why === undefined
+                ? dropped.named === undefined
+                  ? ""
+                  : `, and its error names ${dropped.named}`
+                : `: ${dropped.named ?? "one of them"} ${why}`
             }. T3 Code opened the session without them; its own tools still work. Fix or turn off the failing server in Settings. They are tried again when the next session starts.`,
           });
         });
@@ -9662,6 +9690,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           started = yield* startAcpRuntime(input.threadId);
         }
         openWillRetry = false;
+        mcpSetupRejections.delete(input.threadId);
         yield* Ref.set(activeSessionId, started.sessionId);
         yield* Ref.set(
           resumedSessionAwaitingFirstPrompt,

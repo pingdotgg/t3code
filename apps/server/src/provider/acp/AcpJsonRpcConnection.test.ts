@@ -802,6 +802,7 @@ describe("AcpSessionRuntime", () => {
       expect((yield* runtime.start()).droppedMcpServers).toEqual({
         names: ["docs", "broken"],
         named: "broken",
+        cause: { kind: "launch" },
         code: -32603,
       });
       expect(sent).toMatchObject([
@@ -831,6 +832,43 @@ describe("AcpSessionRuntime", () => {
       expect((yield* Effect.flip(runtime.start()))._tag).toBe("AcpRequestError");
       expect(sent).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("tells a refused MCP request from a failed launch under the same name and code", () =>
+    Effect.gen(function* () {
+      const droppedFor = Effect.fn(function* (reason: string) {
+        const runtime = yield* AcpSessionRuntime.make({
+          ...mockRuntimeOptions,
+          spawn: {
+            ...mockRuntimeOptions.spawn,
+            env: { T3_ACP_FAILING_MCP_SERVER: "broken", T3_ACP_FAILING_MCP_SERVER_REASON: reason },
+          },
+          mcpServers: failingMcpServers,
+          requiredMcpServerNames: ["t3-code"],
+        });
+        return (yield* runtime.start()).droppedMcpServers;
+      }, Effect.scoped);
+
+      expect(
+        yield* droppedFor("HTTP 401: missing required Authorization header for https://x/mcp"),
+      ).toEqual({
+        names: ["docs", "broken"],
+        named: "broken",
+        cause: { kind: "http", status: 401 },
+        code: -32603,
+      });
+      expect(yield* droppedFor("spawn /nonexistent/mcp ENOENT")).toEqual({
+        names: ["docs", "broken"],
+        named: "broken",
+        cause: { kind: "launch" },
+        code: -32603,
+      });
+      expect(yield* droppedFor("fetch failed")).toEqual({
+        names: ["docs", "broken"],
+        named: "broken",
+        code: -32603,
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reports the agent's own error when it refuses the session without them too", () =>

@@ -113,6 +113,13 @@ export interface AcpSessionRuntimeOptions {
   readonly requiredMcpServerNames?: ReadonlyArray<string>;
   /** The caller starts over after a failed start, so servers are not left out to get this one open. */
   readonly setupWillRetry?: boolean;
+  /**
+   * What the caller's previous start reported through `onMcpSetupRejection`. A rejection that
+   * repeats it is not a passing outage, so the servers are left out even while the caller retries.
+   */
+  readonly priorMcpSetupRejection?: string;
+  /** A rejected setup whose cause will not pass by itself: a failed launch or a refused request. */
+  readonly onMcpSetupRejection?: (rejection: string) => Effect.Effect<void>;
   /** Sent on every session/new, load, resume and fork; omitting them clears an agent's stored roots. */
   readonly additionalDirectories?: ReadonlyArray<string>;
   /** The thread's other folders, sent the same way when the agent advertises the capability. */
@@ -195,13 +202,35 @@ export interface AcpSessionRuntimeStartResult {
   readonly droppedMcpServers?: AcpDroppedMcpServers;
 }
 
-/** Names and the error code only: the agent's own error text can quote commands, URLs and headers. */
+/** Never the agent's own error text, which can quote commands, URLs and headers. */
 interface AcpDroppedMcpServers {
   readonly names: ReadonlyArray<string>;
   /** The one left-out server the agent's error mentions, when it mentions exactly one. */
   readonly named?: string;
+  /** What the agent's error says went wrong, when it says so in a form every agent uses. */
+  readonly cause?: AcpMcpFailureCause;
   readonly code: number;
 }
+
+type AcpMcpFailureCause =
+  | { readonly kind: "launch" }
+  | { readonly kind: "http"; readonly status: number };
+
+const HTTP_STATUS = /\bHTTP[ /:]{1,3}(?:\d\.\d )?([1-5]\d\d)\b/u;
+const LAUNCH_FAILURE =
+  /\b(?:ENOENT|EACCES)\b|could not (?:launch|spawn|start)|failed to (?:launch|spawn|start)|command not found|no such file/iu;
+
+function mcpFailureCause(text: string): AcpMcpFailureCause | undefined {
+  const status = HTTP_STATUS.exec(text)?.[1];
+  if (status !== undefined) return { kind: "http", status: Number(status) };
+  return LAUNCH_FAILURE.test(text) ? { kind: "launch" } : undefined;
+}
+
+/** A missing command and a refused request stay that way; a timeout, a 429 or a 5xx may pass. */
+const isLastingMcpFailure = (cause: AcpMcpFailureCause | undefined) =>
+  cause !== undefined &&
+  (cause.kind === "launch" ||
+    (cause.status >= 400 && cause.status < 500 && cause.status !== 408 && cause.status !== 429));
 
 const MCP_ERROR_TEXT_LIMIT = 4_096;
 const isNameCharacter = (character: string | undefined) =>
@@ -215,12 +244,9 @@ function mentionsName(text: string, name: string): boolean {
   return false;
 }
 
-function namedMcpServer(
-  error: EffectAcpErrors.AcpRequestError,
-  names: ReadonlyArray<string>,
-): string | undefined {
+function mcpErrorText(error: EffectAcpErrors.AcpRequestError): string {
   const data: unknown = error.data;
-  const text = [
+  return [
     error.errorMessage,
     ...(typeof data === "string" ? [data] : []),
     ...(typeof data === "object" && data !== null
@@ -230,6 +256,9 @@ function namedMcpServer(
     .slice(0, 8)
     .map((part) => part.slice(0, MCP_ERROR_TEXT_LIMIT))
     .join("\n");
+}
+
+function namedMcpServer(text: string, names: ReadonlyArray<string>): string | undefined {
   const named = names.filter((name) => name.length > 0 && mentionsName(text, name));
   return named.length === 1 ? named[0] : undefined;
 }
@@ -1076,15 +1105,41 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           const names = mcpServers.flatMap((server) =>
             isRequired(server) || typeof server.name !== "string" ? [] : [server.name],
           );
-          const named = namedMcpServer(error, names);
+          const text = mcpErrorText(error);
+          const named = namedMcpServer(text, names);
+          const cause = mcpFailureCause(text);
           const droppedMcpServers = {
             names,
             code: error.code,
             ...(named === undefined ? {} : { named }),
+            ...(cause === undefined ? {} : { cause }),
           } satisfies AcpDroppedMcpServers;
-          const log = (event: string) => Effect.logWarning(event, { method, ...droppedMcpServers });
-          if (!mayLeaveOut) {
+          const log = (event: string) =>
+            Effect.logWarning(event, {
+              method,
+              code: error.code,
+              ...(named === undefined ? {} : { named }),
+              ...(cause === undefined ? {} : { cause }),
+              servers: mcpServers.map((server) => ({
+                name: typeof server.name === "string" ? server.name : "",
+                transport:
+                  "type" in server && typeof server.type === "string" ? server.type : "stdio",
+                required: isRequired(server),
+              })),
+            });
+          const rejection = isLastingMcpFailure(cause)
+            ? JSON.stringify([error.code, named ?? null, cause])
+            : undefined;
+          if (
+            !mayLeaveOut &&
+            (rejection === undefined || rejection !== options.priorMcpSetupRejection)
+          ) {
             return log("acp-session.setup-rejected-with-mcp-servers").pipe(
+              Effect.andThen(
+                rejection === undefined || options.onMcpSetupRejection === undefined
+                  ? Effect.void
+                  : options.onMcpSetupRejection(rejection),
+              ),
               Effect.andThen(Effect.fail(error)),
             );
           }

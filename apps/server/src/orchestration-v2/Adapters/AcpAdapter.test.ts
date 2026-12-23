@@ -22,7 +22,7 @@ import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
 } from "@t3tools/provider-acp/server/sessionConfig";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   AcpProviderCapabilities,
   type AcpAdapterExtensionContext,
@@ -2566,6 +2566,140 @@ describe("AcpAdapter", () => {
           })),
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "a server that cannot start is left out on the second worker attempt",
+      reason: "spawn /nonexistent/mcp ENOENT",
+      failedOpens: 1,
+      lastWillRetry: true,
+    },
+    {
+      name: "a server that refuses the request is left out on the second worker attempt",
+      reason: "HTTP 401: missing required Authorization header",
+      failedOpens: 1,
+      lastWillRetry: true,
+    },
+    {
+      name: "a cause that may pass keeps the worker's whole retry budget",
+      reason: "fetch failed",
+      failedOpens: 4,
+      lastWillRetry: false,
+    },
+  ])("rejected MCP setup: $name", ({ reason, failedOpens, lastWillRetry }) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-mcp-retries");
+      const threadId = ThreadId.make("thread-acp-mcp-retries");
+      yield* setMcpSession({
+        id: "mcp-retries",
+        threadId,
+        instanceId,
+        tools: {
+          servers: [
+            {
+              name: "bad",
+              transport: { type: "stdio" as const, command: "/nonexistent", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "mcp-retries",
+        },
+      });
+      const sent: Array<ReadonlyArray<string>> = [];
+      const adapter = yield* makeAcpAdapter({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilities,
+          makeRuntime: (runtimeInput) =>
+            AcpSessionRuntime.make({
+              ...runtimeInput,
+              authMethodId: "test",
+              spawn: {
+                command: process.execPath,
+                args: [NodePath.join(import.meta.dirname, "../../../scripts/acp-mock-agent.ts")],
+                env: {
+                  T3_ACP_FAILING_MCP_SERVER: "bad",
+                  T3_ACP_FAILING_MCP_SERVER_REASON: reason,
+                },
+              },
+              requestLogger: (event) =>
+                Effect.sync(() => {
+                  if (event.method === "session/new" && event.status === "started") {
+                    sent.push(
+                      (event.payload as EffectAcpSchema.NewSessionRequest).mcpServers.map(
+                        (server) => String(server.name),
+                      ),
+                    );
+                  }
+                }),
+            }),
+        },
+      });
+      // What EffectWorker does: a new open per attempt, the last one without a retry to come.
+      const open = (willRetry: boolean) =>
+        adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-mcp-retries"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+          ...(willRetry ? { willRetry: true } : {}),
+        });
+      for (let attempt = 0; attempt < failedOpens; attempt++) {
+        assert.equal((yield* Effect.result(open(true)))._tag, "Failure");
+      }
+      yield* open(lastWillRetry);
+
+      assert.deepEqual(sent, [
+        ...Array.from({ length: failedOpens + 1 }, () => ["t3-code", "bad"]),
+        ["t3-code"],
+      ]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    {
+      cause: undefined,
+      said: "(error -32603), and its error names gh.",
+    },
+    {
+      cause: { kind: "http" as const, status: 401 },
+      said: "(error -32603): gh answered HTTP 401 (not authorized).",
+    },
+    {
+      cause: { kind: "launch" as const },
+      said: "(error -32603): gh could not be started.",
+    },
+  ])("says why the agent refused an MCP server: $said", ({ cause, said }) =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-test-dropped-mcp-cause"),
+        threadId: ThreadId.make("thread-acp-dropped-mcp-cause"),
+        runtime: () => ({
+          sessionId: "mock-dropped-mcp-cause-session",
+          droppedMcpServers: {
+            names: ["docs", "gh"],
+            named: "gh",
+            code: -32603,
+            ...(cause === undefined ? {} : { cause }),
+          },
+        }),
+      });
+      yield* acp.thread.turn("turn 1");
+
+      assert.deepEqual(
+        acp.items().flatMap((i) => (i.type === "system_notice" ? [i.message] : [])),
+        [
+          `MCP servers left out: docs, gh\n\nThe agent refused to open this session with them ${said} T3 Code opened the session without them; its own tools still work. Fix or turn off the failing server in Settings. They are tried again when the next session starts.`,
+        ],
+      );
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("warns once in the thread about MCP servers the agent refused", () =>
