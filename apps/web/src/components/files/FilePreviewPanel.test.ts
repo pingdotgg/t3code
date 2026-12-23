@@ -146,10 +146,10 @@ describe("document preview contents", () => {
       "<p data-rtf-whitespace>A<br>B<br></p>",
       "<p data-rtf-whitespace>C</p>",
     ]);
-    // \pard and \intbl can follow the lines they format.
+    // \pard and \intbl can follow the lines they format, even past a hidden footnote.
     const lateTableProperties = openRtf(
       bytes(
-        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
+        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C{\v\footnote hidden}\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
       ),
     );
     if (lateTableProperties.type !== "document") throw new Error("Expected document");
@@ -166,6 +166,19 @@ describe("document preview contents", () => {
     expect(nestedTableState.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>A B\t<br>C<br>DE\t<br><br></p>",
     );
+    const textBoxParagraph = openRtf(
+      bytes(String.raw`{\rtf1 A\line B{\shptxt inner\par}\intbl\cell\row}`),
+    );
+    if (textBoxParagraph.type !== "document") throw new Error("Expected document");
+    expect(textBoxParagraph.pages[0]!.html).toBe("<p data-rtf-whitespace>A Binner<br>\t<br></p>");
+    const boxPage = openRtf(
+      bytes(String.raw`{\rtf1 A\line B{\shptxt C\page D\line E}F\line G\intbl\cell\row}`),
+    );
+    if (boxPage.type !== "document") throw new Error("Expected document");
+    expect(boxPage.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>A<br>BC</p>",
+      "<p data-rtf-whitespace>D<br>EF G\t<br></p>",
+    ]);
     const unfinishedParagraph = openRtf(bytes(String.raw`{\rtf1 First\page Last\line}`));
     if (unfinishedParagraph.type !== "document") throw new Error("Expected document");
     expect(unfinishedParagraph.pages.map((page) => page.html)).toEqual([
@@ -1750,6 +1763,27 @@ describe("document preview contents", () => {
       .file("a.xhtml", "<html><body><p>First</p></body></html>");
     const book = await openEpub(archive);
     expect(book.contents).toEqual([{ index: 0, title: "Chapter One" }]);
+  });
+
+  it("keeps hidden text inside a hidden element that names an EPUB contents link", async () => {
+    const archive = new JSZip()
+      .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml" aria-labelledby="r">Map</a></li>
+        </ol></nav><span id="r" aria-hidden="true">Route <b aria-hidden="true">North</b></span></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First</p></body></html>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Route North" }]);
   });
 
   it("keeps a line break in an EPUB contents label as a space", async () => {

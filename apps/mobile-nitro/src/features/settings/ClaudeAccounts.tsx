@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -82,9 +83,11 @@ export function ClaudeAccount(props: {
       ? m(msg("Signed in"))
       : provider.auth.status === "unauthenticated"
         ? m(msg("Not signed in"))
-        : !provider.installed
-          ? m(msg("Not installed"))
-          : null;
+        : isProviderCheckPending(provider)
+          ? m(msg("Checking…"))
+          : !provider.installed
+            ? m(msg("Not installed"))
+            : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
