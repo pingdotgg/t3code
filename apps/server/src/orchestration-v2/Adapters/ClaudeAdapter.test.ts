@@ -2768,6 +2768,35 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("an unanswered question does not hold the turn that queued messages wait behind", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Ask me about the database.");
+      yield* h.claude
+        .requestToolPermission({
+          toolName: "AskUserQuestion",
+          toolInput: {
+            questions: [
+              {
+                header: "Database",
+                question: "Use Postgres?",
+                options: [
+                  { label: "Yes", description: "Use Postgres." },
+                  { label: "No", description: "Use something else." },
+                ],
+                multiSelect: false,
+              },
+            ],
+          },
+          toolUseID: "tool-question-unanswered",
+        })
+        .pipe(Effect.forkScoped);
+      const question = yield* h.harness.awaitRequest((r) => r.kind === "user_input");
+      assert.equal(question.status, "pending");
+      assert.equal(question.responseCapability.type, "message");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { card: "an approval", toolName: "Bash", toolInput: { command: "echo probe" } },
     {
