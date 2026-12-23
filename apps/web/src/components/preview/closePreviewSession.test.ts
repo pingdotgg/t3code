@@ -1,22 +1,22 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   PreviewCloseInput,
   PreviewSessionSnapshot,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { useClosedViewStore } from "~/closedViewStore";
 import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
   resetPreviewStateForTests,
 } from "~/previewStateStore";
-
-import { useClosedViewStore } from "~/closedViewStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import * as entities from "~/state/entities";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
 import { startAgentOpenedPreviews } from "./agentOpenedPreviews";
@@ -93,7 +93,41 @@ describe("closePreviewSession", () => {
     expect(closePreview).toHaveBeenCalledWith({ threadId: "thread-1", tabId: "tab-1" });
   });
 
+  it.each([true, false])(
+    "keeps a native tab mounted during close only with a desktop channel (%s)",
+    async (hasDesktopBrowser) => {
+      using _desktopBrowser = vi
+        .spyOn(entities, "readEnvironmentHasDesktopBrowser")
+        .mockReturnValue(hasDesktopBrowser);
+      setPrimaryEnvironment(threadRef.environmentId);
+      const desktopSnapshot = { ...snapshot, runtime: "server" as const };
+      applyPreviewServerSnapshot(threadRef, desktopSnapshot);
+      let finishClose: (() => void) | undefined;
+      const closing = closePreviewSession({
+        closePreview: () =>
+          new Promise<ReturnType<typeof AsyncResult.success<void>>>((resolve) => {
+            finishClose = () => resolve(AsyncResult.success(undefined));
+          }),
+        snapshot: desktopSnapshot,
+        tabId: desktopSnapshot.tabId,
+        threadRef,
+      });
+
+      expect(readThreadPreviewState(threadRef).sessions).toEqual(
+        hasDesktopBrowser ? { "tab-1": desktopSnapshot } : {},
+      );
+      finishClose?.();
+      await closing;
+      expect(readThreadPreviewState(threadRef).sessions).toEqual({});
+      applyPreviewServerSnapshot(threadRef, desktopSnapshot);
+      expect(readThreadPreviewState(threadRef).sessions).toEqual({});
+    },
+  );
+
   it("keeps a desktop tab closed while the server close is in flight", async () => {
+    using _desktopBrowser = vi
+      .spyOn(entities, "readEnvironmentHasDesktopBrowser")
+      .mockReturnValue(true);
     setPrimaryEnvironment(threadRef.environmentId);
     useRightPanelStore.setState({ byThreadKey: {} });
     const stopFollowing = startAgentOpenedPreviews();
@@ -123,6 +157,8 @@ describe("closePreviewSession", () => {
         threadRef,
       });
       expect(browserTabs()).toEqual(["browser:tab-2"]);
+      expect(readThreadPreviewState(threadRef).sessions["tab-1"]).toEqual(serverTab("tab-1"));
+      expect(readThreadPreviewState(threadRef).closingTabIds.has("tab-1")).toBe(true);
 
       // Another tab finishes loading before the server confirms the close.
       applyPreviewServerSnapshot(threadRef, {
@@ -134,6 +170,8 @@ describe("closePreviewSession", () => {
       finishClose?.();
       await closing;
       expect(browserTabs()).toEqual(["browser:tab-2"]);
+      expect(readThreadPreviewState(threadRef).sessions["tab-1"]).toBeUndefined();
+      expect(readThreadPreviewState(threadRef).closingTabIds.has("tab-1")).toBe(false);
     } finally {
       stopFollowing();
     }
