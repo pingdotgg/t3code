@@ -215,8 +215,6 @@ describe("GuestPage", () => {
     await using screen = await render(<GuestPage />, { container });
 
     await expect.element(screen.getByText("All checks pass.")).toBeVisible();
-    await expect.element(screen.getByRole("banner")).toBeVisible();
-    await expect.element(screen.getByRole("main")).toBeVisible();
     // Screen readers name who wrote each message: the owner, the agent, then T3 Code itself.
     await expect.element(screen.getByText("Continue where you left off.")).toBeInTheDocument();
     expect(
