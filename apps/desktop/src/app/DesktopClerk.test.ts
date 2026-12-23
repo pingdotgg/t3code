@@ -133,6 +133,9 @@ describe("DesktopClerk", () => {
     createClerkBridgeMock.mockReset();
     requestSingleInstanceLockMock.mockReset().mockReturnValue(true);
     storageMock.mockReset();
+    storageAdapter.getItem.mockReset();
+    storageAdapter.setItem.mockReset();
+    storageAdapter.removeItem.mockReset();
   });
 
   it.each([

@@ -4,7 +4,8 @@ import { discoverSshHosts } from "@t3tools/ssh/config";
 import { SshPasswordPromptError } from "@t3tools/ssh/errors";
 import * as SshTunnel from "@t3tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
-import * as Scope from "effect/Scope";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
 
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as DesktopSshPasswordPrompts from "./DesktopSshPasswordPrompts.ts";
@@ -93,25 +94,28 @@ export const makeDesktopSshEnvironmentRuntime = Effect.gen(function* () {
   } satisfies DesktopSshEnvironment["Service"];
 });
 
-export const buildDesktopSshEnvironmentRuntime = (
+export const buildDesktopSshEnvironmentRuntime: (
   options: DesktopSshEnvironmentLayerOptions,
-): Effect.Effect<
+) => Effect.Effect<
   DesktopSshEnvironment["Service"],
   never,
   | DesktopSshEnvironmentRuntimeServices
   | DesktopSshPasswordPrompts.DesktopSshPasswordPrompts
   | ElectronPowerMonitor.ElectronPowerMonitor
   | Scope.Scope
-> =>
-  makeDesktopSshEnvironmentRuntime.pipe(
-    Effect.provide(
-      SshTunnel.SshEnvironmentManager.layer({
-        ...(options.resolveCliRunner === undefined
-          ? {}
-          : { resolveCliRunner: options.resolveCliRunner }),
-        ...(options.resolveLauncherId === undefined
-          ? {}
-          : { resolveLauncherId: options.resolveLauncherId }),
-      }),
-    ),
+> = Effect.fn("DesktopSshEnvironment.buildRuntime")(function* (
+  options: DesktopSshEnvironmentLayerOptions,
+) {
+  // Build into the outer application Scope so closeAllTunnels runs on app quit, not on return.
+  const managerContext = yield* Layer.build(
+    SshTunnel.SshEnvironmentManager.layer({
+      ...(options.resolveCliRunner === undefined
+        ? {}
+        : { resolveCliRunner: options.resolveCliRunner }),
+      ...(options.resolveLauncherId === undefined
+        ? {}
+        : { resolveLauncherId: options.resolveLauncherId }),
+    }),
   );
+  return yield* makeDesktopSshEnvironmentRuntime.pipe(Effect.provide(managerContext));
+});

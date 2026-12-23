@@ -7,8 +7,8 @@ for (const stream of [process.stdout, process.stderr]) {
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Version output must flush before Electron exits, without acquiring the runtime.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -299,8 +299,8 @@ const layerDesktopClerk = DesktopClerk.layer.pipe(
 
 const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  // Node 24 ships a native fetch/undici client; avoid bundling a second 1 MB copy of undici.
-  Layer.provideMerge(FetchHttpClient.layer),
+  // Use Node's built-in http/https client: avoids bundling ~1 MB of undici and Fetch's bad-port blocklist.
+  Layer.provideMerge(NodeHttpClient.layerNodeHttp),
   Layer.provideMerge(NetService.layer),
   Layer.provideMerge(layerElectron),
 );
