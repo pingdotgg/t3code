@@ -38,20 +38,18 @@ const URL_PATTERN = new RegExp(
 );
 const FILE_URL_PATTERN = /file:\/\/[^\s"'`<>()]+(?<![.,:;!?*])/giu;
 
-// A typographic apostrophe inside a name (`team’s-notes`), not a quote around a path (`‘a.ts’`
-// or `‘a.ts’s`). A `’s` that ends the name is treated as a closing quote.
-const NAME_APOSTROPHE = String.raw`(?<=[${WORD}])’(?=[${WORD}])(?!s(?![${WORD}.\-/\\]))`;
-const FIRST_CHAR = String.raw`(?:[${WORD}.~@$+\-]|${NAME_APOSTROPHE})`;
+const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
 // Route folders such as `[id]` and `(home)` are part of a path; `a.ts[4]` and `a.ts(3,7)` are not.
 const ROUTE_PART = String.raw`(?:\[{1,2}[${WORD}.\-]+\]{1,2}(?=[${WORD}./\\\-])|\([${WORD}.\-]+\)(?=[/\\]))`;
-const PATH_CHAR = String.raw`(?:[${WORD}.~@$+\-#=%]|${NAME_APOSTROPHE}|${ROUTE_PART})`;
+const PATH_CHAR = String.raw`(?:[${WORD}.~@$+\-#=%]|${ROUTE_PART})`;
 const LINE_AND_COLUMN = String.raw`(?::\d+){0,2}`;
 // `dir/file`, `/dir`, `~/dir`, `../..` or `C:\dir`, or a lone `file.ext` that a position follows.
 const PATH_PATTERN = new RegExp(
   String.raw`${TOKEN_START}(${ROUTE_PART})?(?:(?:[A-Za-z]:|${FIRST_CHAR}+)?(?:[/\\]${PATH_CHAR}+)+(?:(?<!\.)|(?<=[/\\]\.{1,2}))|${FIRST_CHAR}*\.\p{L}[${WORD}]*(?=:\d|\(\d+[,:)]|[,:]?(?: on)? line \d))${LINE_AND_COLUMN}`,
   "gu",
 );
+const INNER_APOSTROPHE_PATTERN = new RegExp(`(?<=[${WORD}])’(?=[${WORD}])`, "gu");
 const QUOTED_PATTERN = new RegExp(
   String.raw`(?<![${WORD}])(["'\x60])((?:(?!\1).)*?(?:[/\\](?:(?!\1).)*|\.\p{L}[${WORD}]*${LINE_AND_COLUMN}))\1(?![${WORD}])`,
   "gu",
@@ -91,11 +89,17 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
   for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
-  for (const { 0: path, 1: folder, index } of line.matchAll(PATH_PATTERN)) {
-    addPath(path, index);
-    // It may be a tag instead, as in `[ERROR]src/a.ts`.
-    if (folder) addPath(path.slice(folder.length), index + folder.length);
-  }
+  // The `’` in `team’s-notes/a.md` is part of the name, but in `‘src/a.ts’s` it is a closing quote.
+  // Offer the whole name first; `_` stands in for `’` so that both follow the same pattern.
+  const joined = line.replace(INNER_APOSTROPHE_PATTERN, "_");
+  for (const source of joined === line ? [line] : [joined, line])
+    for (const { 0: match, 1: folder, index } of source.matchAll(PATH_PATTERN)) {
+      const path = line.slice(index, index + match.length);
+      if (source !== line && !path.includes("’")) continue;
+      addPath(path, index);
+      // It may be a tag instead, as in `[ERROR]src/a.ts`.
+      if (folder) addPath(path.slice(folder.length), index + folder.length);
+    }
   return links;
 }
 
