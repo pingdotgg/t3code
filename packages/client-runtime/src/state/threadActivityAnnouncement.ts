@@ -21,6 +21,8 @@ export interface ThreadActivitySnapshot {
   readonly requestId: string | null;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
+  /** The run completed with tool calls the provider blocked, so it needs the user. */
+  readonly permissionDenied?: boolean;
 }
 
 export interface ThreadAnnouncementMemory {
@@ -52,10 +54,11 @@ const STARTING_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus | null> = new 
 export function runOutcomeText(
   status: OrchestrationV2RunStatus | null,
   resolve: M = mSource,
+  permissionDenied = false,
 ): string | null {
   switch (status) {
     case "completed":
-      return resolve(THREAD_STATUS_TEXT.done);
+      return resolve(permissionDenied ? THREAD_STATUS_TEXT.input : THREAD_STATUS_TEXT.done);
     case "failed":
       return resolve(THREAD_STATUS_TEXT.failed);
     case "interrupted":
@@ -69,6 +72,7 @@ export function runOutcomeText(
 interface RunState {
   readonly runId: RunId;
   readonly status: OrchestrationV2RunStatus;
+  readonly permissionDenied?: true;
 }
 
 /**
@@ -94,7 +98,12 @@ export function announcedRun(
 ): RunState | null {
   if (activityRun?.status !== "cancelled" || activityRun.startedAt !== null) return activityRun;
   const run = latestExecutedRun(runs);
-  return run === null ? null : { runId: run.id, status: run.status };
+  if (run === null) return null;
+  return {
+    runId: run.id,
+    status: run.status,
+    ...(run.permissionDenied === undefined ? {} : { permissionDenied: run.permissionDenied }),
+  };
 }
 
 /**
@@ -157,7 +166,7 @@ export function nextThreadAnnouncement(
   }
 
   // Work can stop a moment before the run settles; the ending waits for the run.
-  const outcome = runOutcomeText(next.runStatus, resolve);
+  const outcome = runOutcomeText(next.runStatus, resolve, next.permissionDenied);
   if (turnRunId === null) {
     // A run that settled unseen is history too, or the next failed send would claim it.
     const settledRunId = outcome === null ? previous.settledRunId : next.runId;

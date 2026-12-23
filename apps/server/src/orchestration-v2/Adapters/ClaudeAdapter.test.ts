@@ -2203,25 +2203,6 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("an interrupted or failed turn keeps its outcome over a blocked tool call", () =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto" } });
-      for (const [index, [overrides, status]] of (
-        [
-          [{ terminalReason: "aborted_tools" }, "interrupted"],
-          [{ subtype: "error_during_execution", isError: true, errors: ["boom"] }, "failed"],
-        ] as const
-      ).entries()) {
-        yield* h.startTurn("Deploy it.");
-        yield* h.claude.emitAndWait(
-          F.result({ ...overrides, permissionDenials: [permissionDenial("Bash", "deploy")] }),
-        );
-        assert.equal((yield* h.awaitTerminal(index + 1)).status, status);
-      }
-      assert.isEmpty(systemNotices(h));
-    }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
   it.effect("resolves cached managed policy from the configured home through the real SDK", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

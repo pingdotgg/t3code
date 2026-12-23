@@ -255,6 +255,7 @@ function summarizeThreadRun(
           ? {}
           : providerStarting(run, session, phase, providers)
         : { turnEnded: true }),
+    ...(run.permissionDenied === undefined ? {} : { permissionDenied: run.permissionDenied }),
     ...(run.sourcePlanRef === undefined ? {} : { sourcePlanRef: run.sourcePlanRef }),
   };
 }

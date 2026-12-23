@@ -131,8 +131,11 @@ export interface ProjectThreadAwarenessV2Input {
     | "delegatedFrom"
     | "id"
     | "lineage"
+    | "lastVisitedAt"
     | "latestRunBackgroundWake"
+    | "latestRunPermissionDenied"
     | "latestRunQuiet"
+    | "latestRunCompletedAt"
     | "latestRunStopRequested"
     | "modelSelection"
     | "pendingBackgroundTasks"
@@ -153,7 +156,7 @@ export function projectThreadAwarenessV2(
   const sideChat = thread.lineage.sideChat === true;
   if (!sideChat && !isListedThreadLineage(thread.lineage)) return null;
   const subagentRequest = input.pendingSubagentRequest ?? null;
-  const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest);
+  let phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest);
   if (phase === null) {
     return null;
   }
@@ -180,6 +183,15 @@ export function projectThreadAwarenessV2(
     !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
   ) {
     return null;
+  }
+  // Blocked tool calls need the user until they open the thread; after that there is no news left.
+  if (phase === "completed" && thread.latestRunPermissionDenied === true) {
+    const seen =
+      thread.lastVisitedAt != null &&
+      thread.latestRunCompletedAt != null &&
+      DateTime.isGreaterThanOrEqualTo(thread.lastVisitedAt, thread.latestRunCompletedAt);
+    if (seen) return null;
+    phase = "waiting_for_input";
   }
   const detail =
     phase === "completed"
