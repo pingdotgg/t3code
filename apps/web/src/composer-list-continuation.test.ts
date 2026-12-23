@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import "./composer-markdown-math";
+
 import {
   listContinuationForEnter,
   listIndentForTab,
@@ -261,6 +263,12 @@ describe("composer list indentation", () => {
     const value = '1. a\n   1. b @"file\n      9. fake"\n   2. c';
     const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b") + 1)!;
     expect(applyEdit(value, edit)).toBe('1. a\n2. b @"file\n      9. fake"\n   1. c');
+  });
+
+  it("ignores formula contents when lifting a sibling", () => {
+    const value = "1. a\n   1. b\n      $$\n      9. x\n      $$\n   2. c";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b") + 1)!;
+    expect(applyEdit(value, edit)).toBe("1. a\n2. b\n      $$\n      9. x\n      $$\n   1. c");
   });
 
   it("does not shift an unselected descendant for a selected sibling's temporary number", () => {

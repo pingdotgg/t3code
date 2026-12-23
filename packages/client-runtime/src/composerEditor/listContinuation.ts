@@ -1,4 +1,5 @@
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
+import { markdownMathRanges } from "./markdownMath.ts";
 
 export interface ComposerListEdit {
   start: number;
@@ -245,7 +246,7 @@ function inlineTokenRanges(value: string): Array<{ start: number; end: number }>
     if (segment.type !== "text") ranges.push({ start: offset, end });
     offset = end;
   }
-  return ranges;
+  return ranges.concat(markdownMathRanges(value)).sort((left, right) => left.start - right.start);
 }
 
 function isInsideInlineToken(
