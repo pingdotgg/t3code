@@ -24,6 +24,7 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -141,6 +142,8 @@ const selectProjectAndLinks = (structure: ThreadStructure | null) =>
     pullRequests: structure.thread.pullRequests,
   };
 
+const LISTED_THREAD_ATOM = Atom.make<ReturnType<typeof selectProjectAndLinks>>(null);
+
 /** apps/mobile's ThreadPullRequestsSheet: the thread's linked pull requests, open ones first. */
 export function ThreadPullRequestsScreen() {
   const theme = useTheme();
@@ -154,7 +157,9 @@ export function ThreadPullRequestsScreen() {
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   // The lists leave an archived thread out, so its links come from the loaded conversation.
   const unlistedThread = useAtomValue(
-    environmentThreadDetails.structureValueAtom(threadRef, selectProjectAndLinks),
+    thread === null
+      ? environmentThreadDetails.structureValueAtom(threadRef, selectProjectAndLinks)
+      : LISTED_THREAD_ATOM,
   );
   const linkedThread = thread ?? unlistedThread;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, linkedThread?.projectId));

@@ -20,7 +20,7 @@ import {
   registerCommands,
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
-import { useQuietThreadShell } from "../state/entities";
+import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import {
@@ -133,6 +133,8 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
     threadKey(threadRef),
   );
+  // Tag hiding knows listed threads only, so while any tag hides, an archived thread closes too.
+  const hidingAnywhere = useAnyEnvironmentHiding();
   const live = isThreadRouteSnapshotAuthoritative(shellStatus);
   // Archiving the thread closes its window. A window opened from an archived thread stays.
   const [listed, setListed] = useState(false);
@@ -140,6 +142,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   // The thread route leaves a thread for the same reasons.
   const gone =
     hidden ||
+    (hidingAnywhere && unlistedThread != null && unlistedThread.archivedAt !== null) ||
     resolveThreadRouteRenderState({
       bootstrapComplete: live,
       serverThreadExists: shell !== null,

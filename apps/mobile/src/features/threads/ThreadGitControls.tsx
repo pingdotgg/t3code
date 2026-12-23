@@ -8,12 +8,12 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { GitRunStackedActionResult, VcsStatusResult } from "@t3tools/contracts/git";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type GitActionRequestInput,
   requiresDefaultBranchConfirmation,
   resolveQuickAction,
 } from "@t3tools/client-runtime/state/vcs";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   linkedPullRequestMenuTitle,
   selectInlineLinkedPullRequests,
@@ -26,7 +26,6 @@ import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { useThreadShell } from "../../state/entities";
-import { useThreadStructureValue } from "../../state/use-thread-detail";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { useEnvironmentScope } from "../../state/session";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
@@ -39,11 +38,6 @@ import {
 } from "./ThreadGitControls.logic";
 
 const NO_LINKED_PULL_REQUESTS: ReadonlyArray<ThreadPullRequestLink> = [];
-const selectProjectAndLinks = (structure: ThreadStructure | null) =>
-  structure && {
-    projectId: structure.thread.projectId,
-    pullRequests: structure.thread.pullRequests,
-  };
 
 type QuickActionIcon =
   | "arrow.down.circle"
@@ -55,6 +49,8 @@ export type ThreadGitMenuProps = {
   readonly environmentId: EnvironmentId | string;
   readonly threadId: ThreadId | string;
   readonly currentBranch: string | null;
+  /** From `useThreadSelection`: the lists leave an archived thread out, and this still has its links. */
+  readonly selectedThread: Pick<EnvironmentThreadShell, "projectId" | "pullRequests"> | null;
   readonly hasThread?: boolean;
   /** The project tracks repositories besides its folder, which then need not be one itself. */
   readonly tracksRepositories?: boolean;
@@ -94,12 +90,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       ? { environmentId: resolvedEnvironmentId, threadId: ThreadId.make(String(threadId)) }
       : null;
   const thread = useThreadShell(threadRef);
-  // The lists leave an archived thread out, so its links come from the loaded conversation.
-  const unlistedThread = useThreadStructureValue(
-    thread === null ? threadRef : null,
-    selectProjectAndLinks,
-  );
-  const linkedThread = thread ?? unlistedThread;
+  const linkedThread = thread ?? props.selectedThread;
   const runtime = useRemoteEnvironmentRuntime(resolvedEnvironmentId);
   const supportsPullRequestLinks = (runtime?.serverConfig ?? null) !== null;
   const reconciledPullRequests = useReconciledThreadPullRequests(
