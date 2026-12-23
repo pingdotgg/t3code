@@ -10555,7 +10555,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           const activeGoal = (previousProviderThread ?? context.input.providerThread).goal ?? null;
           const pendingBackgroundTasks: Array<OrchestrationV2PendingBackgroundTask> =
-            (settledStatus === "completed" || keepsHeldWork) && !directStopQuarantine
+            (settledStatus === "completed" || options?.keepsBackgroundWork === true) &&
+            !directStopQuarantine
               ? [
                   ...(yield* pendingDetachedAwaitedTasks(context.nativeThreadId, context)),
                   ...(context.nativeThreadId === (yield* Ref.get(activeSessionId))
