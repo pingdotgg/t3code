@@ -2,7 +2,9 @@
 // oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
 
@@ -31,8 +33,6 @@ const failLoadSession = process.env.T3_ACP_FAIL_LOAD_SESSION === "1";
 const emitLoadReplay = process.env.T3_ACP_EMIT_LOAD_REPLAY === "1";
 const loadReplyDelayMs = Number(process.env.T3_ACP_LOAD_REPLY_DELAY_MS ?? "0");
 const rejectPromptUntilLoaded = process.env.T3_ACP_REJECT_PROMPT_UNTIL_LOADED === "1";
-// The model a reopened session reports, as when the user changed it in the agent's own client.
-const reopenedModelId = process.env.T3_ACP_REOPENED_MODEL_ID;
 // JSON for the `data` of an "Internal error" response to `session/new`, as
 // Antigravity sends when its runtime cannot reach its local harness.
 const newSessionErrorData =
@@ -226,6 +226,11 @@ function modelState(): AcpCompat.SessionModelState {
 
 const program = Effect.gen(function* () {
   const agent = yield* EffectAcpAgent.AcpAgent;
+  // What a new session selects, and what a loaded one reports: it keeps its own model, and
+  // advertises commands again only to clear them ("empty").
+  const newSessionModelId = yield* Config.option(Config.String("T3_ACP_NEW_SESSION_MODEL_ID"));
+  const loadedModelId = yield* Config.option(Config.String("T3_ACP_LOADED_MODEL_ID"));
+  const loadedCommands = yield* Config.option(Config.String("T3_ACP_LOADED_COMMANDS"));
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
   const publishAntigravityCommands = (targetSessionId: string) =>
@@ -345,6 +350,7 @@ const program = Effect.gen(function* () {
       if (newSessionErrorData !== undefined) {
         return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }
+      if (Option.isSome(newSessionModelId)) currentModelId = newSessionModelId.value;
       if (antigravityProfile) {
         yield* publishAntigravityCommands(sessionId);
       }
@@ -371,7 +377,6 @@ const program = Effect.gen(function* () {
         }
         yield* publishAntigravityCommands(request.sessionId);
       }
-      if (reopenedModelId !== undefined) currentModelId = reopenedModelId;
       return {
         modes: modeState(),
         models: modelState(),
@@ -422,7 +427,13 @@ const program = Effect.gen(function* () {
         yield* Effect.sleep(`${loadReplyDelayMs} millis`);
       }
       sessionsLoading.delete(requestedSessionId);
-      if (reopenedModelId !== undefined) currentModelId = reopenedModelId;
+      if (Option.isSome(loadedModelId)) currentModelId = loadedModelId.value;
+      if (Option.getOrUndefined(loadedCommands) === "empty") {
+        yield* agent.client.sessionUpdate({
+          sessionId: requestedSessionId,
+          update: { sessionUpdate: "available_commands_update", availableCommands: [] },
+        });
+      }
       return { configOptions: configOptions() };
     }),
   );

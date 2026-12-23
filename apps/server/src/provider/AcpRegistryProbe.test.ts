@@ -386,13 +386,18 @@ describe("ACP Registry probe", () => {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-reopen-" });
       const requestLogPath = NodePath.join(directory, "requests.ndjson");
-      let kept: AcpRegistryProbeSession | undefined;
+      let kept: AcpRegistryProbeSession | null | undefined;
       const probe = (environment: NodeJS.ProcessEnv = {}) =>
         probeAcpRegistryConfiguration({
           instanceId,
           settings: localMockSettings,
           cwd: process.cwd(),
-          environment: { ...process.env, T3_ACP_REQUEST_LOG_PATH: requestLogPath, ...environment },
+          environment: {
+            ...process.env,
+            T3_ACP_ANTIGRAVITY: "1",
+            T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+            ...environment,
+          },
           probeSession: {
             get: Effect.sync(() => kept),
             set: (session) =>
@@ -401,38 +406,51 @@ describe("ACP Registry probe", () => {
               }),
           },
         }).pipe(Effect.scoped);
+      let seen = 0;
       const sessionRequests = Effect.gen(function* () {
         const requests = (yield* fs.readFileString(requestLogPath))
           .split("\n")
           .filter((line) => line.length > 0)
-          .map((line): { readonly method?: string } => JSON.parse(line));
-        return requests.flatMap(({ method }) => (method?.startsWith("session/") ? [method] : []));
+          .map((line): { readonly method?: string } => JSON.parse(line))
+          .flatMap(({ method }) => (method?.startsWith("session/") ? [method] : []));
+        const added = requests.slice(seen);
+        seen = requests.length;
+        return added;
       });
 
       const first = yield* probe();
       expect(first.probe.sessionManagement.canDelete).toBe(false);
-      expect(first.probe.currentModelId).toBe("default");
-      expect(kept).toEqual({
-        sessionId: "mock-session-1",
-        agentVersion: "0.0.0",
-        modelId: "default",
-      });
+      expect(first.probe.currentModelId).toBe("gemini-test-low");
+      expect(first.slashCommands.map((command) => command.name)).toEqual(["plan", "logout"]);
+      expect(yield* sessionRequests).toEqual(["session/new"]);
 
-      const second = yield* probe();
-      expect(second.probe).toEqual(first.probe);
-      expect(yield* sessionRequests).toEqual(["session/new", "session/resume"]);
+      // A reopened session keeps its own model and need not advertise its commands again.
+      const quiet = yield* probe({ T3_ACP_NEW_SESSION_MODEL_ID: "gemini-test-high" });
+      expect(quiet).toEqual(first);
+      expect(yield* sessionRequests).toEqual(["session/resume"]);
+
+      const cleared = yield* probe({ T3_ACP_LOADED_COMMANDS: "empty" });
+      expect(cleared.slashCommands).toEqual([]);
+      expect(cleared.probe).toEqual(first.probe);
+      expect(yield* sessionRequests).toEqual(["session/resume"]);
+
+      // What an invalidation does: only a new session shows a default the agent has changed.
+      kept = undefined;
+      const refreshed = yield* probe({ T3_ACP_NEW_SESSION_MODEL_ID: "gemini-test-high" });
+      expect(refreshed.probe.currentModelId).toBe("gemini-test-high");
+      expect(yield* sessionRequests).toEqual(["session/new"]);
 
       // The user continued the session elsewhere on another model: what it reports is no longer
-      // what a new session selects, so the probe asks for a new one.
-      const third = yield* probe({ T3_ACP_REOPENED_MODEL_ID: "composer-2" });
-      expect(third.probe.currentModelId).toBe("default");
-      expect(third.probe).toEqual(first.probe);
-      expect(yield* sessionRequests).toEqual([
-        "session/new",
-        "session/resume",
-        "session/resume",
-        "session/new",
-      ]);
+      // what a new session selects, so the probe asks for a new one and stops reopening.
+      const continued = yield* probe({
+        T3_ACP_NEW_SESSION_MODEL_ID: "gemini-test-high",
+        T3_ACP_LOADED_MODEL_ID: "gemini-test-low",
+      });
+      expect(continued.probe.currentModelId).toBe("gemini-test-high");
+      expect(yield* sessionRequests).toEqual(["session/resume", "session/new"]);
+      expect(kept).toBeNull();
+      yield* probe();
+      expect(yield* sessionRequests).toEqual(["session/new"]);
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 

@@ -57,6 +57,8 @@ import type {
   AcpRegistryConfigurationProbeResult,
   AcpRegistryLiveConfiguration,
   AcpRegistryModelDiscovery,
+  AcpRegistryProbeSession,
+  AcpRegistryProbeSessionStore,
 } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -68,7 +70,6 @@ import {
   makeAcpRegistryLearnedModelOptionsStore,
   withAcpRegistryLearnedModelOptions,
 } from "./learnedModelOptions.ts";
-import { makeAcpRegistryProbeSessionStore } from "./probeSession.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
@@ -745,12 +746,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       instanceId,
       settings: effectiveConfig,
     });
-    const probeSession = yield* makeAcpRegistryProbeSessionStore({
-      cacheDir: host.paths.providerStatusCacheDir,
-      instanceId,
-      settings: effectiveConfig,
-      cwd: host.paths.cwd,
-    });
+    // Kept in memory only: a restart, a settings change or an invalidation asks session/new
+    // again, which is the only way to see a new-session default the agent has since changed.
+    const probeSessionRef = yield* Ref.make<AcpRegistryProbeSession | null | undefined>(undefined);
+    const probeSession: AcpRegistryProbeSessionStore = {
+      get: Ref.get(probeSessionRef),
+      set: (session) => Ref.set(probeSessionRef, session),
+    };
     const applyLiveConfiguration = Effect.fn("AcpRegistryDriver.applyLiveConfiguration")(function* (
       provider: ServerProvider,
       configuration: AcpRegistryLiveConfiguration,
@@ -943,7 +945,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const invalidateEnrichmentCache = Ref.update(enrichmentCache, (current) => ({
       generation: current.generation + 1,
       entry: null,
-    }));
+    })).pipe(Effect.andThen(Ref.set(probeSessionRef, undefined)));
     const enrichProviderCached = Effect.fn("AcpRegistryDriver.enrichProviderCached")(function* (
       baseSnapshot: ServerProvider,
       publish: (enriched: {

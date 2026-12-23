@@ -400,18 +400,20 @@ export interface AcpRegistryModelDiscovery {
 }
 
 /**
- * The probe's session on an agent that keeps sessions and cannot delete them, with the
- * agent version and the model that session started on.
+ * The probe's session on an agent that keeps sessions and cannot delete them, with the agent
+ * version, the model that session started on and the commands last advertised for it.
  */
 export interface AcpRegistryProbeSession {
   readonly sessionId: string;
   readonly agentVersion: string | null;
   readonly modelId: string | null;
+  readonly commands: AcpRegistryAvailableCommands;
 }
 
+/** Null once a reopen did not reproduce the session, so later probes stop trying. */
 export interface AcpRegistryProbeSessionStore {
-  readonly get: Effect.Effect<AcpRegistryProbeSession | undefined>;
-  readonly set: (session: AcpRegistryProbeSession | undefined) => Effect.Effect<void>;
+  readonly get: Effect.Effect<AcpRegistryProbeSession | null | undefined>;
+  readonly set: (session: AcpRegistryProbeSession | null | undefined) => Effect.Effect<void>;
 }
 
 export interface AcpRegistryConfigurationProbeInput {
@@ -700,6 +702,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         resolved,
         started,
         commands: yield* Ref.get(commandsRef),
+        commandsAdvertised: yield* Deferred.isDone(commandsAdvertised),
         liveConfiguration,
         runtime,
       };
@@ -724,6 +727,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     const probeSessionStore = spawn === resolved.spawn ? input.probeSession : undefined;
     const keptSession = ({
       started,
+      commands,
       liveConfiguration,
     }: OpenedSession): AcpRegistryProbeSession | undefined => {
       const capabilities = started.initializeResult.agentCapabilities;
@@ -733,6 +737,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
             sessionId: started.sessionId,
             agentVersion: started.initializeResult.agentInfo?.version ?? null,
             modelId: liveConfiguration.currentModelId,
+            commands,
           }
         : undefined;
     };
@@ -753,7 +758,10 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           current.agentVersion === previous.agentVersion &&
           current.modelId === previous.modelId
         ) {
-          return reopened.value;
+          // An agent need not advertise commands again on reopen; an explicit update still wins.
+          return reopened.value.commandsAdvertised
+            ? reopened.value
+            : { ...reopened.value, commands: previous.commands };
         }
       }
       yield* Scope.close(scope, Exit.void);
@@ -761,10 +769,13 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     });
     return yield* Effect.gen(function* () {
       const previous = probeSessionStore === undefined ? undefined : yield* probeSessionStore.get;
-      const reopened = previous === undefined ? undefined : yield* reopenSession(previous);
+      const reopened = previous == null ? undefined : yield* reopenSession(previous);
       const session = reopened ?? (yield* openSession());
-      if (probeSessionStore !== undefined && reopened === undefined) {
-        yield* probeSessionStore.set(keptSession(session));
+      if (probeSessionStore !== undefined && previous !== null) {
+        // A reopen that did not reproduce the session is not tried again: it costs a process.
+        yield* probeSessionStore.set(
+          previous !== undefined && reopened === undefined ? null : keptSession(session),
+        );
       }
       const result: AcpRegistryConfigurationProbeResult = {
         probe: acpRegistryProbeResult(
