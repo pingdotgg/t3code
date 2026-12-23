@@ -388,10 +388,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     delete: rowAction(sent.delete),
     archive: rowAction(sent.archive),
     unarchive: rowAction(sent.unarchive),
-    settle: rowAction(sent.settle),
-    unsettle: rowAction(sent.unsettle),
-    snooze: rowAction(sent.snooze),
-    unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
     setGroup: rowAction(sent.setGroup),
@@ -475,24 +471,32 @@ export function createThreadEnvironmentAtoms<R, E>(
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     pendingSyncAtom: optimistic.pendingSyncAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
-    settle: optimistic.wrap(
-      optimistic.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),
-      () => ThreadShellUpdates.settle,
+    settle: rowAction(
+      optimistic.wrap(
+        optimistic.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),
+        () => ThreadShellUpdates.settle,
+      ),
     ),
-    unsettle: optimistic.wrap(
-      optimistic.cancelQueued(commands.unsettle, "settle"),
-      ThreadShellUpdates.unsettle,
+    unsettle: rowAction(
+      optimistic.wrap(
+        optimistic.cancelQueued(commands.unsettle, "settle"),
+        ThreadShellUpdates.unsettle,
+      ),
     ),
-    snooze: optimistic.wrap(
-      optimistic.queueWhenOffline(commands.snooze, (input) => ({
-        type: "snooze" as const,
-        snoozedUntil: input.snoozedUntil,
-      })),
-      ThreadShellUpdates.snooze,
+    snooze: rowAction(
+      optimistic.wrap(
+        optimistic.queueWhenOffline(commands.snooze, (input) => ({
+          type: "snooze" as const,
+          snoozedUntil: input.snoozedUntil,
+        })),
+        ThreadShellUpdates.snooze,
+      ),
     ),
-    unsnooze: optimistic.wrap(
-      optimistic.cancelQueued(commands.unsnooze, "snooze"),
-      () => ThreadShellUpdates.unsnooze,
+    unsnooze: rowAction(
+      optimistic.wrap(
+        optimistic.cancelQueued(commands.unsnooze, "snooze"),
+        () => ThreadShellUpdates.unsnooze,
+      ),
     ),
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, ThreadShellUpdates.setAutoSettle),
     pin: optimistic.wrap(commands.pin, ThreadShellUpdates.pin),
