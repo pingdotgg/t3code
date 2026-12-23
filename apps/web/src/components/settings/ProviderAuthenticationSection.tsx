@@ -138,9 +138,8 @@ export function ProviderAuthenticationSection({
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
   const providerName = provider.displayName?.trim() || provider.driver;
-  // Another client's active flow exposes only its status message.
   const accountDescription = active
-    ? auth?.phase === "starting" || auth?.flowId === null
+    ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
       : ((interaction ? null : auth?.message) ??
         (auth?.phase === "verifying"
@@ -197,11 +196,14 @@ export function ProviderAuthenticationSection({
   const acceptsCallback =
     interaction?.type === "browser" ? interaction.acceptsCallback : !interaction;
 
+  // Success can win the race against a cancel, whose error then no longer applies.
+  const stopping = pending === "cancel" && auth?.phase !== "succeeded";
   const actionError =
     typeof error === "string"
       ? error
-      : auth?.phase === "waiting" && error?.id === draftId
-        ? error.message
+      : (active && error?.id === auth?.flowId) ||
+          (auth?.phase === "waiting" && error?.id === draftId)
+        ? (error?.message ?? null)
         : null;
   const shownError = actionError ?? query.error ?? (pending ? null : statusMessage);
 
@@ -212,8 +214,10 @@ export function ProviderAuthenticationSection({
   async function run(
     command: () => Promise<AtomCommandResult<unknown, unknown>>,
     action: NonNullable<typeof pending> = "other",
+    flowId?: string,
   ) {
     if (pendingRef.current) return false;
+    const fail = (message: string) => setError(flowId ? { id: flowId, message } : message);
     pendingRef.current = true;
     setPending(action);
     setError(null);
@@ -223,14 +227,14 @@ export function ProviderAuthenticationSection({
       if (result._tag === "Success") succeeded = true;
       else if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setError(
+        fail(
           failure instanceof Error
             ? (thrownErrorMessage(failure, m) ?? failure.message)
             : gt`Provider sign-in failed. Try again.`,
         );
       }
     } catch {
-      setError(gt`Provider sign-in failed. Try again.`);
+      fail(gt`Provider sign-in failed. Try again.`);
     }
     pendingRef.current = false;
     setPending(null);
@@ -253,11 +257,9 @@ export function ProviderAuthenticationSection({
   }
 
   function cancelSignIn() {
-    if (!auth?.flowId) return Promise.resolve(false);
-    return run(
-      () => cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }),
-      "cancel",
-    );
+    const flowId = auth?.flowId;
+    if (!flowId) return Promise.resolve(false);
+    return run(() => cancel({ environmentId, input: { instanceId, flowId } }), "cancel", flowId);
   }
 
   // With one way to sign in the dialog starts it at once, as the row's button did.
@@ -357,6 +359,13 @@ export function ProviderAuthenticationSection({
   ) : null;
 
   function progressLabel() {
+    if (
+      active &&
+      auth?.message &&
+      auth.message !== "Starting sign-in." &&
+      auth.message !== "Checking provider sign-in."
+    )
+      return auth.message;
     if (auth?.phase === "verifying") {
       return usesCredentials
         ? gt`Checking credentials and loading models…`
@@ -382,16 +391,10 @@ export function ProviderAuthenticationSection({
     </div>
   ) : (pending && !active) || auth?.phase === "starting" || auth?.phase === "verifying" ? (
     <div role="status" className="flex items-start gap-3">
-      <Spinner size="md" tone="muted" className="mt-0.5 shrink-0" />
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-foreground">{progressLabel()}</p>
-        {auth?.message &&
-        active &&
-        auth.message !== "Starting sign-in." &&
-        auth.message !== "Checking provider sign-in." ? (
-          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{auth.message}</p>
-        ) : null}
-      </div>
+      <Spinner size="md" tone="muted" aria-hidden className="mt-0.5 shrink-0" />
+      <p className="min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]">
+        {progressLabel()}
+      </p>
     </div>
   ) : active && interaction?.type === "terminal" ? (
     <div className="grid gap-3">
@@ -481,7 +484,7 @@ export function ProviderAuthenticationSection({
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <p role="status" className="text-sm font-medium text-foreground">
-          {gt`Finish signing in in your browser.`}
+          {accountDescription}
         </p>
         {linkActions}
       </div>
@@ -551,6 +554,10 @@ export function ProviderAuthenticationSection({
             {accountDescription}
           </p>
         </div>
+      ) : !hasMethodChoice && !shownError && (auth?.phase === "cancelled" || signedIn) ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {auth?.phase === "cancelled" ? gt`Sign-in stopped.` : accountDescription}
+        </p>
       ) : null}
       {!active && hasMethodChoice ? (
         <label className="grid gap-1.5 text-sm text-foreground">
@@ -680,14 +687,14 @@ export function ProviderAuthenticationSection({
               }
             />
             <WizardPanel>
-              {pending === "cancel" ? (
+              {stopping ? (
                 <p role="status" className="flex items-center gap-3 text-sm font-medium">
                   <Spinner size="md" tone="muted" aria-hidden />
                   {gt`Stopping…`}
                 </p>
               ) : null}
               {/* Keep the current form and terminal mounted if cancellation fails. */}
-              <div hidden={pending === "cancel"} className="grid gap-3">
+              <div hidden={stopping} className="grid gap-3">
                 {step}
                 {shownError ? (
                   <Alert variant="error">
