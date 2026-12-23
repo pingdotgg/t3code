@@ -3,6 +3,7 @@ import { contextMenuSourceOf } from "../contextMenuSource";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useRightPanelStore } from "../rightPanelStore";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -10,12 +11,14 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+} from "@t3tools/contracts/auth";
+import {
   trimAsciiWhitespace,
-  type ContextMenuItem,
   type EnvironmentId,
-  type VcsRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { VcsRef } from "@t3tools/contracts/git";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { GitBranchIcon } from "lucide-react";
 import {
@@ -360,9 +363,10 @@ export function BranchToolbarBranchSelector({
     branchRefState.data?.nextCursor !== null && branchRefState.data?.nextCursor !== undefined;
   const isFetchingNextPage = branchRefState.isFetchingNextPage;
   const isInitialBranchesLoadPending = branchRefState.isPending && branchRefState.data === null;
-  const currentGitBranch = branchStatusQuery.data?.isRepo
-    ? branchStatusQuery.data.refName
-    : refs.find((refName) => refName.current)?.name;
+  const currentGitBranch = resolveCheckoutBranch(
+    branchStatusQuery.data,
+    refs.find((refName) => refName.current)?.name ?? activeThreadBranch,
+  );
   const sourceControlPresentation = getSourceControlPresentation(
     branchStatusQuery.data?.sourceControlProvider,
   );

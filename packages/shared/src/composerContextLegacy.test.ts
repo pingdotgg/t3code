@@ -58,6 +58,14 @@ describe("upgradeLegacyContextMessage", () => {
     );
   });
 
+  it("keeps a URL query intact when placing a later terminal chip", () => {
+    const url = "https://example.com/?q=@shell:4&x=1";
+    const block = "<terminal_context>\n- shell line 4:\n  okay\n</terminal_context>";
+    expect(upgradeLegacyContextMessage(`See ${url} and @shell:4\n\n${block}`).text).toBe(
+      `See ${url} and [shell line 4](t3-context://v1/terminal/legacy_terminal_1)`,
+    );
+  });
+
   it("ignores path, URL, and colon-prefixed neighbors around inline terminal labels", () => {
     const block = (range: string) =>
       `\n\n<terminal_context>\n- shell ${range}:\n  okay\n</terminal_context>`;
@@ -83,6 +91,12 @@ describe("upgradeLegacyContextMessage", () => {
       ["Check @shell:4-8, please", "lines 4-8", `Check ${ref("lines 4-8")}, please`],
       ["Check @shell:4.", "line 4", `Check ${ref("line 4")}.`],
       ["Check @shell:4;", "line 4", `Check ${ref("line 4")};`],
+      ["Compare before=@shell:4+1", "line 4", `Compare before=${ref("line 4")}+1`],
+      [
+        "[docs](https://example.com),@shell:4",
+        "line 4",
+        `[docs](https://example.com),${ref("line 4")}`,
+      ],
     ]) {
       expect(upgradeLegacyContextMessage(`${text}${block(range!)}`).text).toBe(expected);
     }

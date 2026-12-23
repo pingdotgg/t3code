@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
@@ -11,9 +12,10 @@ import {
   type WorkflowListTab,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -34,12 +36,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import {
-  timeAgo,
-  WorkflowChip,
-  workflowQueryError,
-  workflowToneColor,
-} from "./WorkflowStepCard.tsx";
+import { WorkflowChip, workflowQueryError, workflowToneColor } from "./WorkflowStepCard.tsx";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject.tsx";
 
 const TABS = [
@@ -174,7 +171,7 @@ function RunRow(props: {
             {workflowRunNow(props.node, m)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
-            {timeAgo(run.updatedAt, m)}
+            {formatCompactRelativeTime(run.updatedAt, m)}
           </Text>
         </View>
       </Pressable>

@@ -52,9 +52,18 @@ it("falls back to the system default when the saved microphone is gone, and repo
   expect(microphone).toHaveBeenCalledTimes(3);
 });
 
-async function recordingMicrophone() {
+async function recordingMicrophone(
+  setup: {
+    muted?: boolean;
+    onWorkletLoad?: (track: EventTarget & { muted: boolean }) => void;
+  } = {},
+) {
   const resources = new DisposableStack();
-  const track = Object.assign(new EventTarget(), { stop: vi.fn() });
+  const track = Object.assign(new EventTarget(), {
+    stop: vi.fn(),
+    muted: setup.muted ?? false,
+    readyState: "live",
+  });
   let context: (EventTarget & { state: AudioContextState }) | undefined;
   type Port = {
     onmessage?: (event: { data: Float32Array | "stopped" }) => void;
@@ -67,7 +76,7 @@ async function recordingMicrophone() {
       "AudioContext",
       class extends EventTarget {
         state: AudioContextState = "suspended";
-        audioWorklet = { addModule: async () => {} };
+        audioWorklet = { addModule: async () => setup.onWorkletLoad?.(track) };
         constructor() {
           super();
           context = this;
@@ -112,11 +121,11 @@ async function recordingMicrophone() {
     async () => ({ locale: "en", transcribe: async () => "" }),
   );
   const abort = new AbortController();
+  resources.use(fakeTimers());
   await capture.transcriber.prepare({ signal: abort.signal });
   await capture.recorder.prepareToRecordAsync(abort.signal);
   capture.recorder.record();
   resources.defer(() => capture.cancelRecording());
-  resources.use(fakeTimers());
   return {
     track,
     context: context!,
@@ -132,6 +141,25 @@ it("reports a failure when the microphone track mutes mid-recording", async () =
   using microphone = await recordingMicrophone();
   microphone.track.dispatchEvent(new Event("mute"));
   expect(microphone.onError).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1_000);
+  expect(microphone.onError).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ code: "microphone-disconnected" }),
+  );
+});
+
+it.each([
+  ["is already muted when the stream arrives", { muted: true }],
+  [
+    "mutes while the worklet module loads",
+    {
+      onWorkletLoad: (track: EventTarget & { muted: boolean }) => {
+        track.muted = true;
+        track.dispatchEvent(new Event("mute"));
+      },
+    },
+  ],
+])("reports a failure when the microphone track %s", async (_, setup) => {
+  using microphone = await recordingMicrophone(setup);
   vi.advanceTimersByTime(1_000);
   expect(microphone.onError).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ code: "microphone-disconnected" }),
