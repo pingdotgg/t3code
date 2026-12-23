@@ -922,12 +922,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           orchestrator.getThreadRecords(threadId, ["messages"]),
           ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
         );
-        // A sweep connects the feeds, so only a watch from before it has one at once.
-        if (live) yield* setWatching(true);
+        // Only a sweep opens feeds, so the first one must find the watch to connect or be refused.
+        if (github) yield* setWatching(true);
         yield* reactor.start();
         // A watch started between sweeps sees a review and a still-running job.
         yield* TestClock.adjust("10 seconds");
-        if (!live) yield* setWatching(true);
+        if (!github) yield* setWatching(true);
         yield* TestClock.adjust("33 seconds");
         yield* worker.drain();
         assert.isTrue((yield* watch)?.checksPending);
