@@ -30,6 +30,7 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
+  enabledSkillNames,
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
   checkCodexProviderStatus,
@@ -346,6 +347,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
+  const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
   const orchestrationAdapter = yield* makeLazyProviderAdapter({
     instanceId,
     driver: DRIVER,
@@ -354,12 +356,14 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     viewedIdlePolicy: codexViewedIdlePolicy,
     getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+    hasNeedsOwnTurn: true,
     loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
     create: ({ createCodexAdapter }) =>
       createCodexAdapter(input, {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
         models,
         resolveRuntime: runtime.resolve,
+        skillNamesByCwd,
       }),
   });
   const nativeGeneration = yield* makeCodexTextGeneration(
@@ -428,6 +432,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   cwd,
                   environment: effective.environment,
                 }).pipe(
+                  Effect.tap((skills) =>
+                    Effect.sync(() => skillNamesByCwd.set(cwd, enabledSkillNames(skills))),
+                  ),
                   Effect.zipWith(snapshot.getSnapshot, (skills, draft) => ({ ...draft, skills })),
                 ),
             }),
