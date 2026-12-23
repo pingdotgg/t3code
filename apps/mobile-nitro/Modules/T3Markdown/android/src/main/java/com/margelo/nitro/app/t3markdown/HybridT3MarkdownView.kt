@@ -2542,6 +2542,14 @@ internal class MarkdownTextView(context: Context) : View(context) {
       }
       MotionEvent.ACTION_UP -> {
         removeCallbacks(linkLongPress)
+        // JavaScript shares the main thread, so a busy app can take the release before the timer.
+        if (
+          activeLinkUrl != null &&
+            event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
+        ) {
+          linkLongPress.run()
+          return true
+        }
         val link = activeLinkUrl
         val img = activeImageUrl
         val task = activeTask

@@ -1,22 +1,23 @@
 import { graphemeBounds } from "@t3tools/shared/graphemes";
 
+import { IsoDateTime, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadIssueLink } from "@t3tools/contracts/issue";
 import {
-  IsoDateTime,
-  MessageId,
-  OrchestrationThreadSearchSource,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ThreadOpens,
-  ThreadLinkedPullRequest,
-  ThreadIssueLink,
-  ThreadPullRequestLink,
-  type OrchestrationSearchThreadsInput,
-  type OrchestrationSearchThreadsResult,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadShellSnapshot,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
+import {
+  OrchestrationThreadSearchSource,
+  type OrchestrationSearchThreadsInput,
+  type OrchestrationSearchThreadsResult,
+} from "@t3tools/contracts/threadSearch";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

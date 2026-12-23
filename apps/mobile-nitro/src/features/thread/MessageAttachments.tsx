@@ -1,5 +1,7 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import type { ChatAttachment, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -16,7 +18,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { shareUrl } from "../../ui/uikit.ts";
 import { MediaMenu, shareMediaUrl } from "../files/FilePreviews.tsx";
 import { openAttachment } from "../files/openAttachment.ts";
@@ -193,7 +195,7 @@ export function UserMessageMedia(props: {
   const { attachments } = props;
   const images = attachments.filter(isImageAttachment);
   const width = Math.min(MEDIA_WIDTH, props.maxWidth);
-  const imageBackground = `${theme.userBubbleForeground}26`;
+  const imageBackground = colorWithAlpha(theme.userBubbleForeground, 0x26 / 255);
 
   if (attachments.length > 1 && images.length === attachments.length) {
     // A cell grows only along a row; in an auto-height column `flex: 1` would collapse it.
