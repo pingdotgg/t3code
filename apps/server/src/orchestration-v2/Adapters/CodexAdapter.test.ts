@@ -6534,6 +6534,36 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("does not leave a finished child running when a fresh session only messages it", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-message-finished-child-after-restart",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const phase of ["started", "completed"] as const) {
+                yield* controller.emitItem({
+                  phase,
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "subAgentActivity",
+                    id: "message-after-restart",
+                    kind: "interacted",
+                    agentThreadId: childThreadId,
+                    agentPath: "/root/worker",
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Message the finished worker.");
+      assert.notEqual(harness.subagents().at(-1)?.status, "running");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { mode: "shutdown" as const, expectedStatus: "cancelled" as const },
     { mode: "stale-running" as const, expectedStatus: "completed" as const },

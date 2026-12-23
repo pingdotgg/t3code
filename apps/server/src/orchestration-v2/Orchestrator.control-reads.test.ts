@@ -45,6 +45,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -70,6 +71,7 @@ const makeTestLayer = (
   wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape,
+  testAdapter = adapter,
 ) =>
   Layer.mergeAll(
     layerDatabase,
@@ -77,7 +79,7 @@ const makeTestLayer = (
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
-      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      ProviderAdapterRegistry.layerFromAdapters([testAdapter]),
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
@@ -86,6 +88,32 @@ const makeTestLayer = (
     ),
   );
 const layerTest = makeTestLayer();
+const layerLiveSessionTest = makeTestLayer(undefined, {
+  ...adapter,
+  openSession: ({ providerSessionId, runtimePolicy }) =>
+    Effect.map(
+      DateTime.now,
+      (now) =>
+        ({
+          instanceId,
+          driver: adapter.driver,
+          providerSessionId,
+          providerSession: {
+            id: providerSessionId,
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            status: "ready",
+            cwd: runtimePolicy.cwd,
+            model: modelSelection.model,
+            capabilities: CodexProviderCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+          events: Stream.never,
+        }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
+    ),
+});
 
 it.effect.each(
   (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>
@@ -1273,6 +1301,193 @@ it.effect("settles only the stopped run's background work, once", () =>
       `${commandItem(3)}:running`,
     ]);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("Stop ends a stuck native subagent that shares the parent's live session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const threadId = ThreadId.make("thread:stuck-native");
+    const childThreadId = ThreadId.make("thread:stuck-native-child");
+    const sessionId = ProviderSessionId.make("session:stuck-native");
+    const providerThreadId = ProviderThreadId.make("provider-thread:stuck-native");
+    const childProviderThreadId = ProviderThreadId.make("provider-thread:stuck-native-child");
+    const providerTurnId = ProviderTurnId.make("provider-turn:stuck-native");
+    const runId = RunId.make("run:stuck-native");
+    const attemptId = RunAttemptId.make("attempt:stuck-native");
+    const nodeId = NodeId.make("node:stuck-native");
+    const subagentId = NodeId.make("node:stuck-native-subagent");
+    const now = yield* DateTime.now;
+    const providerInstanceId = instanceId;
+    const { driver } = adapter;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-stuck-native"),
+      threadId,
+      projectId: ProjectId.make("project:stuck-native"),
+      title: "Stuck native subagent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* providerSessions.open({
+      threadId,
+      providerSessionId: sessionId,
+      modelSelection,
+      runtimePolicy: {
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      },
+    });
+    const base = { threadId, occurredAt: now };
+    for (const [id, appThreadId] of [
+      [providerThreadId, threadId],
+      [childProviderThreadId, childThreadId],
+    ] as const) {
+      yield* projections.apply({
+        ...base,
+        id: EventId.make(`stuck-native:${id}`),
+        type: "provider-thread.updated",
+        payload: {
+          id,
+          driver,
+          providerInstanceId,
+          providerSessionId: sessionId,
+          appThreadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:run"),
+      type: "run.created",
+      payload: {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId,
+        userMessageId: MessageId.make("message:stuck-native"),
+        rootNodeId: nodeId,
+        activeAttemptId: attemptId,
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:attempt"),
+      type: "run-attempt.created",
+      payload: {
+        id: attemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId: nodeId,
+        providerInstanceId,
+        providerThreadId,
+        providerTurnId,
+        reason: "initial",
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:turn"),
+      type: "provider-turn.updated",
+      payload: {
+        id: providerTurnId,
+        providerThreadId,
+        nodeId,
+        runAttemptId: attemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      },
+    });
+    const subagent = {
+      threadId,
+      runId,
+      origin: "provider_native",
+      driver,
+      providerInstanceId,
+      providerThreadId: childProviderThreadId,
+      childThreadId,
+      prompt: "",
+      title: "worker",
+      model: null,
+      status: "running",
+      result: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    } as const;
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:subagent"),
+      type: "subagent.updated",
+      payload: {
+        ...subagent,
+        id: subagentId,
+        parentNodeId: nodeId,
+        createdBy: "agent",
+        nativeTaskRef: null,
+      },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("stuck-native:item"),
+      type: "turn-item.updated",
+      runId,
+      payload: {
+        ...subagent,
+        id: TurnItemId.make("turn-item:stuck-native"),
+        type: "subagent",
+        subagentId,
+        nodeId: subagentId,
+        providerTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 10,
+      },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.background-work.settle",
+      commandId: CommandId.make("stop-stuck-native"),
+      threadId,
+      providerThreadId,
+      providerTurnId,
+    });
+    const { turnItems } = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      turnItems.flatMap((item) => (item.type === "subagent" ? [item.status] : [])),
+      ["interrupted"],
+    );
+  }).pipe(Effect.provide(layerLiveSessionTest)),
 );
 
 it.effect("wakes the parent once when its delegated task asks a question", () =>
