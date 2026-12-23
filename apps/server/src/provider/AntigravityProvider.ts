@@ -815,7 +815,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ? [null, Option.none()]
         : clear(state),
     );
-    if (previousModes === null) return;
+    if (previousModes === null) {
+      // The reset cancelled any quota read; read again unless a real sign-out won.
+      const { draft } = yield* SubscriptionRef.get(metadata);
+      if (draft.auth.status !== "unauthenticated") yield* refreshUsage();
+      return;
+    }
+    // Clear before suspending, or a session that starts meanwhile loses what it caches.
+    discoveredSkills.clear();
+    workspaceCommands.clear();
+    thinkingLevels.clear();
+    defaultModelSlug = undefined;
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     // Enrichment keeps published limits, so only a health check removes the old account's.
     yield* Deferred.await(republish).pipe(
@@ -824,10 +834,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(scope),
     );
-    discoveredSkills.clear();
-    workspaceCommands.clear();
-    thinkingLevels.clear();
-    defaultModelSlug = undefined;
   });
 
   const confirmSessionSignOut = Effect.fn("AntigravityProvider.confirmSessionSignOut")(function* (
