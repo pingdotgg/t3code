@@ -54,16 +54,23 @@ const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? che
 
 // A status a bot holds until someone comments a command reads as pending, like a running build.
 // Only its description tells them apart: it names the command, or counts what Atlantis applied.
-// One that opens with work under way can still name a retry command. Some hosts put a check run's
-// whole summary there, and its later lines can hold usage tips.
+// A running build can name one too: the command it runs, or how to retry it if it fails. Some
+// hosts put a check run's whole summary there, and its later lines can hold usage tips.
 const HELD_STATUS =
-  /^(?!\W*(?:running|building|testing|deploying|planning|applying|in progress)\b).*?\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
-const isHeldStatus = (check: PullRequestCheck) =>
-  check.status === "pending" && HELD_STATUS.test(check.description?.split("\n", 1)[0] ?? "");
+  /^(?:(?!\b(?:running|building|testing|deploying|planning|applying|in progress)\b).)*?\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
+const RETRY_ADVICE =
+  /\b(?:if|when|on|in case)\b.*\bfail|\bto (?:retry|re-?run|cancel|abort|stop)\b/i;
+const isHeldStatus = (check: PullRequestCheck) => {
+  if (check.status !== "pending" || check.description === null) return false;
+  const line = check.description.slice(0, 500).split("\n", 1)[0]!;
+  return HELD_STATUS.test(line) && !RETRY_ADVICE.test(line);
+};
 // A told hold is kept in `passedChecks` under a name that replaces the check's own, so its passing
-// later is still news. The tab keeps it apart from real check names.
+// later is still news. The tab keeps it apart from real check names. Marks come first in the list,
+// so its first name tells whether it has any.
 const HELD_MARK = "\t(held)";
 const heldName = (check: PullRequestCheck) => check.name + HELD_MARK;
+const hasHeldMark = (names: ReadonlyArray<string>) => names[0]?.endsWith(HELD_MARK) === true;
 
 const runningReview = Schema.Struct({
   status: Schema.Literal("running"),
@@ -224,10 +231,7 @@ export function evaluatePullRequestWatch(
   const passedNow =
     awaitingApproval.length === 0 &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
-  const settled =
-    failed.length === 0 &&
-    awaitingApproval.length === 0 &&
-    checks.every((check) => check.status !== "pending");
+  let settled = false;
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.
@@ -243,9 +247,11 @@ export function evaluatePullRequestWatch(
             .filter((check) => check.required !== true && owedChecks.includes(check.name))
             .map((check) => check.name)
         : [];
-    // Told names cover the gate here, so only a longer list can hold marks.
-    const toldHolds =
-      told.length > gateNames.length ? told.filter((name) => name.endsWith(HELD_MARK)) : [];
+    settled =
+      failed.length === 0 &&
+      awaitingApproval.length === 0 &&
+      checks.every((check) => check.status !== "pending");
+    const toldHolds = hasHeldMark(told) ? told.filter((name) => name.endsWith(HELD_MARK)) : [];
     const holdResolved = toldHolds.some(
       (mark) =>
         checks.some((check) => heldName(check) === mark) &&
@@ -294,12 +300,14 @@ export function evaluatePullRequestWatch(
       : !passedNow
         ? told
         : required.length > 0
-          ? [...gateNames, ...toldHolds]
+          ? toldHolds.length > 0
+            ? [...toldHolds, ...gateNames]
+            : gateNames
           : [...new Set([...told, ...gateNames])];
   }
 
   // "Checks passed" alone reads as nothing left to do, so it names every held status again.
-  if (changes.some((change) => change.kind === "checks-passed")) {
+  if (hasHeldMark(passedChecks) && changes.some((change) => change.kind === "checks-passed")) {
     passedChecks = passedChecks.filter((name) => !name.endsWith(HELD_MARK));
   }
   const newlyHeld = held.filter((check) => !passedChecks.includes(heldName(check)));
@@ -320,8 +328,8 @@ export function evaluatePullRequestWatch(
     // A finished check with the same name keeps it. Otherwise every read would tell its pass again.
     const replaced = newlyHeld.filter((check) => !checks.some(({ name }) => name === check.name));
     passedChecks = [
-      ...passedChecks.filter((name) => !replaced.some((check) => check.name === name)),
       ...newlyHeld.map(heldName),
+      ...passedChecks.filter((name) => !replaced.some((check) => check.name === name)),
     ];
   }
   if (timedOut) {
