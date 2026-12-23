@@ -40,13 +40,23 @@ jobs:
 
       # The tests of the packages listed here use workspaces they do not declare, so
       # they get the full install.
+      - name: Resolve install filters
+        id: install
+        shell: bash
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          package="${PACKAGE#./}"
+          package="${package%/}"
+          case "$package" in
+            "" | . | evals | scripts | packages/provider-pi | packages/ssh) ;;
+            *) echo "args=--filter={./$package}... --filter=@t3tools/shared... --filter=@t3tools/monorepo" >> "$GITHUB_OUTPUT" ;;
+          esac
+
       - name: Setup Vite+ and install
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: >-
-            ${{ !contains(fromJSON('["", ".", "evals", "scripts", "packages/provider-pi"]'), inputs.package)
-            && format('--filter={{./{0}}}... --filter=@t3tools/shared... --filter=@t3tools/monorepo', inputs.package)
-            || '' }}
+          install-args: ${{ steps.install.outputs.args }}
 
       - name: Ensure Electron runtime is installed
         if: inputs.package == '' || inputs.package == 'apps/desktop'
