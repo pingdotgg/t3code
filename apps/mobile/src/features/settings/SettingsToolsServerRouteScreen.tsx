@@ -10,6 +10,7 @@ import {
   isToolWriteAction,
   refreshToolsEnvironment,
   switchAgentCopy,
+  switchCopyStartup,
   toolActionLabel,
   toolAddSource,
   toolAddTargets,
@@ -99,7 +100,9 @@ export function SettingsToolsServerRouteScreen({
             onSignIn={signIn.start}
             onAdded={signIn.added}
             onOpenServer={openServer}
-            onRemoved={() => navigation.goBack()}
+            onRemoved={() => {
+              if (navigation.isFocused()) navigation.goBack();
+            }}
           />
         )}
       </ScrollView>
@@ -147,7 +150,7 @@ function ServerSections(props: {
       runToolWrite(
         targets,
         (left) => addCopiedServer(source, left, toolCommands),
-        () => props.onAdded(source.name, targets),
+        () => props.onAdded(source.name, environmentIds),
       ),
     );
   };
@@ -399,6 +402,13 @@ function ServerSections(props: {
                   ),
                 )
               }
+              onStartup={() =>
+                void whileBusy([copy.environment], () =>
+                  runToolWrite([copy.environment], () =>
+                    switchCopyStartup(copy.environment, copy.copy.name, toolCommands),
+                  ),
+                )
+              }
               onAdd={(name) =>
                 props.onForm({
                   mode: { kind: "import", name, server: copy.copy },
@@ -468,7 +478,7 @@ function CellRow(props: {
   const note: MatrixNote | null = inNote
     ? {
         tone: state.kind === "failed" ? "danger" : state.kind === "sign-in" ? "warning" : "muted",
-        text: stateText,
+        text: detail === null ? stateText : `${stateText}\n${m(detail)}`,
       }
     : detail === null
       ? null
@@ -589,6 +599,7 @@ function CopyRow(props: {
   readonly named: boolean;
   readonly busy: boolean;
   readonly onSwitch: () => void;
+  readonly onStartup: () => void;
   readonly onAdd: (name: string) => void;
 }) {
   const gt = useGT();
@@ -602,7 +613,7 @@ function CopyRow(props: {
         : copy.state === "unsupported"
           ? gt`Uses SSE, which T3 Code doesn't support.`
           : null;
-  const { addAs, action } = copy;
+  const { addAs, action, startup } = copy;
   const actions = [
     ...(addAs === null
       ? []
@@ -614,6 +625,16 @@ function CopyRow(props: {
             id: "switch",
             title: m(toolActionLabel(action, null)),
             attributes: { disabled: busy },
+          },
+        ]),
+    ...(startup === null
+      ? []
+      : [
+          {
+            id: "startup",
+            title: m(toolActionLabel("startup", null)),
+            attributes: { disabled: busy },
+            state: startup ? ("on" as const) : ("off" as const),
           },
         ]),
   ];
@@ -647,6 +668,7 @@ function CopyRow(props: {
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "add" && addAs !== null) props.onAdd(addAs);
         else if (nativeEvent.event === "switch") props.onSwitch();
+        else if (nativeEvent.event === "startup") props.onStartup();
       }}
     >
       <Pressable

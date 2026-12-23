@@ -20,7 +20,8 @@ import {
 import {
   saveServerDraftTo,
   type ToolsEnvironment,
-  toolFormEnvironments,
+  toggleToolFormEnvironment,
+  toolFormTargets,
   toolNames,
 } from "@t3tools/client-runtime/tools-matrix";
 import { configOf } from "@t3tools/client-runtime/tools-settings";
@@ -40,43 +41,39 @@ import { Sheet } from "../../components/ui/Sheet";
 import { SHEET_BAR_OVERLAP, useSheetContentBottomInset } from "../../components/ui/useBarInset";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
-import { toolCommands, useTools } from "./tools";
+import { toolCommands, useAllToolsEnvironments } from "./tools";
 
 type FormSection = ReturnType<typeof draftProblemSection> | "environments";
 
 export interface McpServerForm {
   readonly mode: McpServerFormMode;
-  /** The environments it saves to until the user picks others; null for every one it can. */
-  readonly environmentIds: ReadonlyArray<EnvironmentId> | null;
+  /** The environments it saves to until the user picks others. An edit stays within them. */
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
 }
 
 /** Adds, edits or imports an MCP server on the chosen environments. */
 export function McpServerSheet(props: {
   readonly form: McpServerForm;
   /** After a server was added everywhere it was meant to go. */
-  readonly onAdded: (name: string, environments: ReadonlyArray<ToolsEnvironment>) => void;
+  readonly onAdded: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { mode, environmentIds } = props.form;
-  const { environments, online } = useTools();
-  // The environments a save already reached stay listed, so a retry can't send them the same again.
-  const [saved, setSaved] = useState<ReadonlyArray<ToolsEnvironment>>([]);
-  const savedIds = new Set(saved.map((environment) => environment.environmentId));
-  const available = toolFormEnvironments(mode, environments).filter(
-    ({ environmentId }) =>
-      !savedIds.has(environmentId) &&
-      (mode.kind !== "edit" || environmentIds === null || environmentIds.includes(environmentId)),
-  );
-  const [picked, setPicked] = useState<ReadonlySet<EnvironmentId>>(
-    () => new Set(environmentIds ?? available.map((environment) => environment.environmentId)),
-  );
-  const chosen = available.filter((environment) => picked.has(environment.environmentId));
-  const listed = [...saved, ...available];
+  const environments = useAllToolsEnvironments();
+  const [picked, setPicked] = useState<ReadonlySet<EnvironmentId>>(() => new Set(environmentIds));
+  const [saved, setSaved] = useState<ReadonlySet<EnvironmentId>>(new Set());
+  const [sending, setSending] = useState<ReadonlySet<EnvironmentId>>(new Set());
+  const saving = sending.size > 0;
+  const targets = toolFormTargets(mode, environments, environmentIds, {
+    picked,
+    saved,
+    saving: sending,
+  });
+  const { listed, chosen } = targets;
   const [draft, setDraft] = useState(() => initialDraft(mode));
   const [attempted, setAttempted] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [outcome, setOutcome] = useState<EnvironmentWriteOutcome<ToolsEnvironment> | null>(null);
   const failed = outcome === null ? null : environmentWriteFailure(outcome, m);
   // With several environments, the title counts the ones that are missing.
@@ -90,7 +87,7 @@ export function McpServerSheet(props: {
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
   const [removed, setRemoved] = useState(false);
-  if (!removed && mode.kind === "edit" && listed.length === 0) setRemoved(true);
+  if (!removed && targets.removed) setRemoved(true);
   const problem = attempted ? draftProblem(draft, taken) : undefined;
   const [variableId, setVariableId] = useState<number | null>(null);
   const variable = draft.variables.find(({ id }) => id === variableId);
@@ -116,7 +113,7 @@ export function McpServerSheet(props: {
     Keyboard.dismiss();
     if (saving || removed) return;
     if (chosen.length === 0) {
-      showSection("environments");
+      showSection(listed.length > 1 ? "environments" : "server");
       return;
     }
     const found = draftProblem(draft, taken);
@@ -124,7 +121,7 @@ export function McpServerSheet(props: {
       showSection(draftProblemSection(found));
       return;
     }
-    setSaving(true);
+    setSending(new Set(chosen.map(({ environmentId }) => environmentId)));
     setOutcome(null);
     const next = await saveServerDraftTo(chosen, mode, draft, toolCommands, (id, name) =>
       configOf(
@@ -132,13 +129,13 @@ export function McpServerSheet(props: {
         name,
       ),
     );
-    const reached = [...saved, ...next.saved];
+    const reached = new Set([...saved, ...next.saved.map(({ environmentId }) => environmentId)]);
     if (next.failed.length === 0) {
       props.onClose();
-      if (mode.kind !== "edit") props.onAdded(draft.name.trim(), reached);
+      if (mode.kind !== "edit") props.onAdded(draft.name.trim(), [...reached]);
       return;
     }
-    setSaving(false);
+    setSending(new Set());
     setSaved(reached);
     setOutcome(next);
     showSection(listed.length > 1 ? "environments" : "server");
@@ -224,12 +221,18 @@ export function McpServerSheet(props: {
             problem={
               removed
                 ? gt`This MCP server no longer exists.`
-                : (problemIn("server") ?? (listed.length > 1 ? undefined : failure))
+                : (problemIn("server") ??
+                  (listed.length > 1
+                    ? undefined
+                    : (failure ??
+                      (attempted && !saving && chosen.length === 0
+                        ? gt`The environment is not connected.`
+                        : undefined))))
             }
             footer={[
               mode.kind === "import"
                 ? gt`Every agent gets it from T3 Code. The agent's own config stays as it is.`
-                : online.length > 1
+                : listed.length > 1
                   ? gt`Every agent on the environments you choose gets it.`
                   : gt`Every agent in this environment gets it.`,
               ...(mode.kind === "copy" && transportHasStoredSecrets(mode.transport)
@@ -286,14 +289,14 @@ export function McpServerSheet(props: {
               separated
               problem={
                 failure ??
-                (attempted && chosen.length === 0
+                (attempted && !saving && chosen.length === 0
                   ? gt`Choose at least one environment.`
                   : undefined)
               }
             >
               {listed.map((environment) => {
                 const { environmentId } = environment;
-                const done = savedIds.has(environmentId);
+                const done = saved.has(environmentId);
                 return (
                   <ListChoiceRow
                     key={environmentId}
@@ -315,11 +318,7 @@ export function McpServerSheet(props: {
                       : {})}
                     selected={done || picked.has(environmentId)}
                     disabled={saving || done}
-                    onPress={() => {
-                      const next = new Set(picked);
-                      if (!next.delete(environmentId)) next.add(environmentId);
-                      setPicked(next);
-                    }}
+                    onPress={() => setPicked(toggleToolFormEnvironment(picked, environmentId))}
                   />
                 );
               })}

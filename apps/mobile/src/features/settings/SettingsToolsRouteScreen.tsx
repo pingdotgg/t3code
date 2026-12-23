@@ -95,7 +95,12 @@ export function SettingsToolsRouteScreen() {
                 icon="plus"
                 label={gt`Add server`}
                 disabled={addable.length === 0}
-                onPress={() => setForm({ mode: { kind: "add" }, environmentIds: null })}
+                onPress={() =>
+                  setForm({
+                    mode: { kind: "add" },
+                    environmentIds: addable.map(({ environmentId }) => environmentId),
+                  })
+                }
               />
             </EnvironmentMatrix>
             <GatewayOffSection environments={online} />
@@ -167,9 +172,9 @@ export function useAddedServerSignIn(
     }
   }
   return {
-    added: (name: string, environments: ReadonlyArray<ToolsEnvironment>) => {
-      if (environments.length === 1) {
-        setAdded({ name, environmentId: environments[0]!.environmentId });
+    added: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => {
+      if (environmentIds.length === 1) {
+        setAdded({ name, environmentId: environmentIds[0]! });
       } else openServer(name);
     },
     start: (environmentId: EnvironmentId, target: McpSignInTarget) =>

@@ -222,6 +222,8 @@ export interface ToolCell {
   readonly gateway: McpGatewayServer | undefined;
   readonly project: { readonly id: ProjectId; readonly workspaceRoot: string } | undefined;
   readonly failures: ReadonlyArray<McpServerFailure>;
+  /** The projects whose threads reported the failures. */
+  readonly failedIn: ReadonlyArray<string>;
   readonly copies: ReadonlyArray<AgentMcpServer>;
   /** The names agents' own copies are turned off under, found or not. */
   readonly agentNamesOff: ReadonlyArray<string>;
@@ -438,6 +440,20 @@ export function buildToolRows(
         gateway: listed,
         project: undefined,
         failures,
+        failedIn: [
+          ...new Set(
+            failures.flatMap(({ projectId }) =>
+              groups.flatMap((group) =>
+                group.projects.some(
+                  (project) =>
+                    project.environmentId === environment.environmentId && project.id === projectId,
+                )
+                  ? [group.label]
+                  : [],
+              ),
+            ),
+          ),
+        ],
         copies,
         agentNamesOff,
         state:
@@ -473,6 +489,7 @@ export function buildToolRows(
           gateway: listed,
           project,
           failures: own,
+          failedIn: [],
           copies: [],
           agentNamesOff: [],
           state:
@@ -828,9 +845,18 @@ export function toolActionLabel(action: ToolAction, environment: string | null):
   }
 }
 
-/** What a row says under the environment's name: what is wrong, or worth knowing. */
-export function toolCellNote({ gateway, config, state, project }: ToolCell): string | Msg | null {
-  if (state.kind === "failed" || state.kind === "sign-in" || state.kind === "found") return null;
+/** What a row adds to its state: the projects it failed in, or what limits it. */
+export function toolCellNote({
+  gateway,
+  config,
+  failedIn,
+  failures,
+  state,
+  project,
+}: ToolCell): string | Msg | null {
+  if (state.kind === "sign-in" || failures.length > 0) {
+    return failedIn.length > 0 ? failedIn.join(", ") : null;
+  }
   if (config === undefined || !config.enabled || gateway === undefined) return null;
   const note = mcpServerNote(gateway, config);
   // Running locally or needing no sign-in is the ordinary case, which "On" already says.
@@ -863,6 +889,21 @@ async function writeAgentNames(
 }
 
 const GONE: RefusedWrite = { refused: msg("This MCP server no longer exists.") };
+
+const writeStartup = ({ settings }: ToolsEnvironment, name: string, { save }: McpServerCommands) =>
+  save({
+    setMcpServerEager: { name, eager: settings?.eagerMcpServers?.includes(name) !== true },
+  });
+
+/** Switches whether Claude starts its own copy with every session. */
+export const switchCopyStartup = (
+  environment: ToolsEnvironment,
+  name: string,
+  commands: EnvironmentCommands,
+) =>
+  writeToEnvironments([environment], () =>
+    writeStartup(environment, name, commands(environment.environmentId)),
+  );
 
 /** Turns one agent copy off or on for the whole environment. */
 export const switchAgentCopy = (
@@ -938,12 +979,7 @@ async function writeCell(
         ...(project === undefined ? {} : { projectId: project.id }),
       });
     case "startup":
-      return commands.save({
-        setMcpServerEager: {
-          name,
-          eager: environment.settings?.eagerMcpServers?.includes(name) !== true,
-        },
-      });
+      return writeStartup(environment, name, commands);
     case "remove":
       return removeMcpServer(
         name,
@@ -1053,7 +1089,7 @@ export function toolAddTargets(
 }
 
 /** The environments a form can save to. An edit reaches only the ones that have the server. */
-export function toolFormEnvironments(
+function toolFormEnvironments(
   mode: McpServerFormMode,
   environments: ReadonlyArray<ToolsEnvironment>,
 ): ReadonlyArray<ToolsEnvironment> {
@@ -1066,6 +1102,60 @@ export function toolFormEnvironments(
       ? has && managedLock(environment, `mcpServers.${mode.name}`) === null
       : !has;
   });
+}
+
+/** Which environments a form is about, by id. */
+export interface ToolFormChoice {
+  readonly picked: ReadonlySet<EnvironmentId>;
+  /** Reached by an earlier try, so a retry leaves them alone. */
+  readonly saved: ReadonlySet<EnvironmentId>;
+  readonly saving: ReadonlySet<EnvironmentId>;
+}
+
+export const toggleToolFormEnvironment = (
+  picked: ReadonlySet<EnvironmentId>,
+  environmentId: EnvironmentId,
+): ReadonlySet<EnvironmentId> => {
+  const next = new Set(picked);
+  if (!next.delete(environmentId)) next.add(environmentId);
+  return next;
+};
+
+/**
+ * The environments a form lists, and the ones its next save goes to. `opened` holds the ones it was
+ * opened for, which an edit stays within.
+ */
+export function toolFormTargets(
+  mode: McpServerFormMode,
+  environments: ReadonlyArray<ToolsEnvironment>,
+  opened: ReadonlyArray<EnvironmentId>,
+  { picked, saved, saving }: ToolFormChoice,
+) {
+  const eligible = toolFormEnvironments(mode, environments).filter(
+    ({ environmentId }) =>
+      !saved.has(environmentId) && (mode.kind !== "edit" || opened.includes(environmentId)),
+  );
+  return {
+    listed: environments.filter(
+      (environment) =>
+        eligible.includes(environment) ||
+        saved.has(environment.environmentId) ||
+        saving.has(environment.environmentId),
+    ),
+    chosen: eligible.filter(({ environmentId }) => picked.has(environmentId)),
+    // An environment that is only disconnected may still have the server.
+    removed:
+      mode.kind === "edit" &&
+      saved.size === 0 &&
+      opened.every((id) => {
+        const environment = environments.find(({ environmentId }) => environmentId === id);
+        return (
+          environment === undefined ||
+          (environment.settings !== null &&
+            configOf(environment.settings.mcpServers, mode.name) === undefined)
+        );
+      }),
+  };
 }
 
 /** The names a draft can't take on any of the chosen environments. */
@@ -1107,6 +1197,8 @@ export interface ToolCopy {
   readonly copy: AgentMcpServer;
   readonly state: "found" | "off" | "added" | "unsupported";
   readonly action: "turn-on" | "turn-off" | null;
+  /** "Start with every Claude session" for Claude's own copy; null where that can't be changed. */
+  readonly startup: boolean | null;
   /** The name to add it under when T3 already runs another server by this one. */
   readonly addAs: string | null;
 }
@@ -1119,6 +1211,10 @@ export function toolCopies(row: ToolRow, projectSelected: boolean): ReadonlyArra
       const off = agentNamesOff.includes(copy.name);
       const added = isAgentMcpServerInT3(copy, configs);
       const locked = agentLock(environment, projectSelected) !== null;
+      const startup =
+        added || (permissionLock(environment) ?? scopeLock(projectSelected)) !== null
+          ? null
+          : mcpServerStartup(environment.settings, environment.policy, copy.name, copy);
       const sources = new Map(
         copy.sources.map((source) => [
           `${source.driver}:${formatAgentSourcesCompact([source])}`,
@@ -1145,6 +1241,10 @@ export function toolCopies(row: ToolRow, projectSelected: boolean): ReadonlyArra
             : canTurnCopyOff(environment, copy)
               ? ("turn-off" as const)
               : null,
+        startup:
+          startup === null || startup.disabled || entry.driver !== "claudeAgent"
+            ? null
+            : startup.value,
         addAs:
           config !== undefined &&
           copy.transport !== undefined &&

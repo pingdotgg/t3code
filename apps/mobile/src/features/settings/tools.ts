@@ -30,6 +30,14 @@ const toolsEnvironmentsAtom = createToolsEnvironmentsAtom({
   sessionStateAtom: environmentSession.sessionStateAtom,
 });
 
+/** Every environment, whatever the Settings filter shows. */
+export function useAllToolsEnvironments() {
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  return useAtomValue(
+    toolsEnvironmentsAtom(JSON.stringify(toolsEnvironmentIds(presentations, null))),
+  );
+}
+
 /** The environments and projects the Settings filter counts, and their servers as one list. */
 export function useTools() {
   const { selectedIds, selectedProjectKey, projectGroups } = useSettingsEnvironmentFilter();
