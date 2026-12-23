@@ -427,9 +427,14 @@ export function createInboxReturnTracker() {
         const orderedAt = thread.activeOrderAt ?? null;
         let hold: InboxTrackState["hold"] = null;
         if (previous !== undefined && key === openThreadKey && previous.orderedAt === orderedAt) {
+          const running =
+            previous.hold !== null && (dragging || previous.hold.deadline > at)
+              ? previous.hold
+              : null;
           const sentAgain =
-            previous.hold !== null &&
-            previous.thread.latestUserAuthoredMessageAt !== thread.latestUserAuthoredMessageAt;
+            running !== null &&
+            (thread.latestUserAuthoredMessageAt ?? "") >
+              (previous.thread.latestUserAuthoredMessageAt ?? "");
           if (
             sentAgain ||
             (actual &&
@@ -443,8 +448,8 @@ export function createInboxReturnTracker() {
               deadline: at + WORKING_ENTRY_HOLD_MS,
               idle: previous.hold?.idle ?? previous.thread,
             };
-          } else if (previous.hold !== null && (dragging || previous.hold.deadline > at)) {
-            hold = previous.hold;
+          } else {
+            hold = running;
           }
         }
         const working = hold === null && (actual || (pending !== null && pending.deadline > at));
