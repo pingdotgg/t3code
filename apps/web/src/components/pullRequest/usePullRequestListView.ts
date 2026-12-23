@@ -310,8 +310,9 @@ export function usePullRequestDisplayGroups({
     readonly source: MergedPullRequestList | null;
     readonly complete: boolean;
     readonly hosts: PullRequestListResult["providers"];
+    readonly hostActions: MergedPullRequestList["hostActions"];
     readonly refined?: ReadonlySet<string> | undefined;
-  }>({ scope: hostScopeKey, source: null, complete: false, hosts: [] });
+  }>({ scope: hostScopeKey, source: null, complete: false, hosts: [], hostActions: new Map() });
   const sameScope = hostsState.scope === hostScopeKey;
   const complete = !host && allHostsAnswered && !!answered?.providers.length;
   const nextComplete = (sameScope && hostsState.complete) || complete;
@@ -326,10 +327,16 @@ export function usePullRequestDisplayGroups({
       source: answered,
       complete: nextComplete,
       hosts: reset ? providers : mergePullRequestHosts(hostsState.hosts, providers),
+      hostActions: new Map([
+        ...(reset ? [] : hostsState.hostActions),
+        ...(answered?.hostActions ?? []),
+      ]),
       refined: new Set([...prevRefined, ...(answered?.refinedProjectKeys ?? [])]),
     });
   }
-  const { hosts, refined } = sameScope ? hostsState : { hosts: [], refined: undefined };
+  const { hosts, hostActions, refined } = sameScope
+    ? hostsState
+    : { hosts: [], hostActions: new Map(), refined: undefined };
   const hostEntries =
     sameScope && hostsState.complete ? hosts : mergePullRequestHosts(expectedHosts, hosts, refined);
   const displayGroups = (() => {
@@ -367,7 +374,7 @@ export function usePullRequestDisplayGroups({
     );
   })();
   const shownCount = displayGroups.reduce((count, group) => count + group.entries.length, 0);
-  const hostActionsOf = pullRequestHostActions(hosts);
+  const hostActionsOf = pullRequestHostActions(hostActions);
   const closeSweepRows = new Map(
     displayGroups.flatMap((group) =>
       group.entries.map(

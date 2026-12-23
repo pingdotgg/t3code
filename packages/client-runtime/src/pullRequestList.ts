@@ -4,12 +4,17 @@ import {
   PullRequestListState,
   resolvePullRequestAuthorFilter,
   type EnvironmentId,
+  type PullRequestAction,
   type PullRequestListEntry,
   type PullRequestListResult,
 } from "@t3tools/contracts";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 
+import {
+  pullRequestRowActionAllowedByState,
+  type PullRequestRowAction,
+} from "./pullRequestActions.ts";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
@@ -397,11 +402,16 @@ export function pullRequestViewMatches(
   return key(view) === key(scope);
 }
 
-/** Whether a list row would draw the same; rows are rebuilt on every answer. */
-export function pullRequestListRowsAreEqual(
-  previous: PullRequestListEntry & { readonly environmentId?: string },
-  next: PullRequestListEntry & { readonly environmentId?: string },
-) {
+export interface PullRequestListRowReport {
+  /** What the row's environment reports its host can do; absent when it reports nothing. */
+  readonly hostActions?: readonly PullRequestAction[] | undefined;
+}
+
+type ComparedRow = PullRequestListEntry &
+  PullRequestListRowReport & { readonly environmentId?: string };
+
+/** Whether a list row would draw the same and offer the same menu; rows are rebuilt on every answer. */
+export function pullRequestListRowsAreEqual(previous: ComparedRow, next: ComparedRow) {
   return (
     previous === next ||
     (previous.environmentId === next.environmentId &&
@@ -430,6 +440,45 @@ export function pullRequestListRowsAreEqual(
       previous.labels.every(
         (label, index) =>
           label.name === next.labels[index]?.name && label.color === next.labels[index]?.color,
-      ))
+      ) &&
+      (previous.hostActions === next.hostActions ||
+        pullRequestListRowActions(previous).join() === pullRequestListRowActions(next).join()))
+  );
+}
+
+const hostActionsKey = (environmentId: string, host: string) =>
+  `${environmentId} ${host.toLowerCase()}`;
+
+/** What each environment reports its hosts can do; undefined where a server reports nothing. */
+export type PullRequestListHostActions = ReadonlyMap<
+  string,
+  readonly PullRequestAction[] | undefined
+>;
+
+export function pullRequestListHostActions(
+  answers: Iterable<readonly [environmentId: string, Pick<PullRequestListResult, "providers">]>,
+): PullRequestListHostActions {
+  const actions = new Map<string, readonly PullRequestAction[] | undefined>();
+  for (const [environmentId, { providers }] of answers)
+    for (const provider of providers)
+      actions.set(hostActionsKey(environmentId, provider.host), provider.actions);
+  return actions;
+}
+
+export const pullRequestListEntryHostActions = (
+  hostActions: PullRequestListHostActions,
+  entry: { readonly environmentId: string; readonly host: string },
+) => hostActions.get(hostActionsKey(entry.environmentId, entry.host));
+
+const ROW_ACTIONS: readonly PullRequestRowAction[] = ["ready", "draft", "close", "reopen"];
+
+/** Servers that report no host actions keep every action the row's state allows. */
+export function pullRequestListRowActions(
+  entry: Pick<PullRequestListEntry, "state" | "isDraft"> & PullRequestListRowReport,
+): readonly PullRequestRowAction[] {
+  return ROW_ACTIONS.filter(
+    (action) =>
+      (entry.hostActions === undefined || entry.hostActions.includes(action)) &&
+      pullRequestRowActionAllowedByState(entry, action),
   );
 }

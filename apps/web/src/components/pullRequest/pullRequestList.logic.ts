@@ -25,6 +25,10 @@ import type {
   ThreadPullRequestSnapshot,
 } from "@t3tools/contracts";
 
+import {
+  pullRequestListEntryHostActions,
+  type PullRequestListHostActions,
+} from "@t3tools/client-runtime/pull-request-list";
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import {
   compareUpdateTimestamps,
@@ -977,22 +981,23 @@ export function settlePullRequestOverrides<Entry extends PullRequestListEntry>(
 export type PullRequestQuickAction = "close" | "merge" | "ready" | "reopen";
 
 export function pullRequestHostActions(
-  providers: ReadonlyArray<PullRequestListResult["providers"][number]>,
+  hostActions: PullRequestListHostActions,
 ): (
-  entry: Pick<EnvironmentPullRequestEntry, "host" | "provider">,
+  entry: Pick<EnvironmentPullRequestEntry, "environmentId" | "host" | "provider">,
 ) => ReadonlySet<PullRequestAction> {
-  const byHost = new Map(
-    providers.flatMap((provider) =>
-      provider.actions === undefined
-        ? []
-        : [[provider.host.toLowerCase(), new Set(provider.actions)] as const],
-    ),
+  // One set per report, so rows keep their props until a report is read again.
+  const sets = new Map(
+    [...hostActions.values()].map((actions) => [actions, new Set(actions)] as const),
   );
   const none = new Set<PullRequestAction>();
-  return (entry) =>
-    byHost.get(entry.host.toLowerCase()) ??
-    sourceControlClients.find(entry.provider)?.changeRequestActionsWhenUnreported ??
-    none;
+  return (entry) => {
+    const reported = pullRequestListEntryHostActions(hostActions, entry);
+    return (
+      (reported && sets.get(reported)) ??
+      sourceControlClients.find(entry.provider)?.changeRequestActionsWhenUnreported ??
+      none
+    );
+  };
 }
 
 export function pullRequestQuickActions(

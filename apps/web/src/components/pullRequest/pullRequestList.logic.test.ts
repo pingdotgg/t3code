@@ -11,6 +11,7 @@ import type {
   ProjectId,
   PullRequestAction,
   PullRequestListEntry,
+  PullRequestListResult,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -342,6 +343,7 @@ describe("partitioning with the hosts' own priority reads", () => {
 
 const ENV_1 = "env-1" as EnvironmentId;
 const ENV_2 = "env-2" as EnvironmentId;
+const ENV_3 = "env-3" as EnvironmentId;
 
 describe("merging the environments' own listings", () => {
   const answer = (
@@ -620,30 +622,46 @@ describe("pull request quick actions", () => {
     ...(actions === undefined ? {} : { actions }),
   });
 
-  it("offers what each host reports, and the host's own set when a server reports none", () => {
-    const actionsOf = pullRequestHostActions([
-      summary("bitbucket.org", "bitbucket", ["merge", "close"]),
-      summary("github.com", "github"),
-      summary("gitlab.com", "gitlab"),
-    ]);
-    const bitbucket = actionsOf({
-      host: "bitbucket.org",
-      provider: SourceControlProviderKind.make("bitbucket"),
+  it("offers what the row's own environment reports, and the host's own set when it reports none", () => {
+    const answer = (...providers: PullRequestListResult["providers"]): PullRequestListResult => ({
+      viewers: {},
+      providers,
+      entries: [],
+      errors: [],
+      truncated: false,
+      nextCursors: {},
     });
-    expect(pullRequestQuickActions({ state: "closed", isDraft: false }, bitbucket)).toEqual([]);
-    const github = actionsOf({
-      host: "github.com",
-      provider: SourceControlProviderKind.make("github"),
-    });
-    expect(pullRequestQuickActions({ state: "open", isDraft: true }, github)).toEqual([
+    const merged = mergePullRequestLists([
+      [
+        ENV_1,
+        answer(
+          summary("bitbucket.org", "bitbucket", ["merge", "close"]),
+          summary("github.com", "github", ["close", "reopen"]),
+        ),
+      ],
+      [ENV_2, answer(summary("github.com", "github", []), summary("gitlab.com", "gitlab"))],
+      [ENV_3, answer(summary("github.com", "github"))],
+    ])!;
+    const actionsOf = pullRequestHostActions(merged.hostActions);
+    const offered = (
+      environmentId: EnvironmentId,
+      host: string,
+      kind: string,
+      row: { state: "open" | "closed"; isDraft: boolean },
+    ) =>
+      pullRequestQuickActions(
+        row,
+        actionsOf({ environmentId, host, provider: SourceControlProviderKind.make(kind) }),
+      );
+    const closed = { state: "closed", isDraft: false } as const;
+    expect(offered(ENV_1, "bitbucket.org", "bitbucket", closed)).toEqual([]);
+    expect(offered(ENV_1, "github.com", "github", closed)).toEqual(["reopen"]);
+    expect(offered(ENV_2, "github.com", "github", closed)).toEqual([]);
+    expect(offered(ENV_3, "github.com", "github", { state: "open", isDraft: true })).toEqual([
       "close",
       "ready",
     ]);
-    const gitlab = actionsOf({
-      host: "gitlab.com",
-      provider: SourceControlProviderKind.make("gitlab"),
-    });
-    expect(pullRequestQuickActions({ state: "open", isDraft: false }, gitlab)).toEqual([]);
+    expect(offered(ENV_2, "gitlab.com", "gitlab", { state: "open", isDraft: false })).toEqual([]);
   });
 });
 

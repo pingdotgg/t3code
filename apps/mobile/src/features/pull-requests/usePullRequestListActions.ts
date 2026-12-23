@@ -15,6 +15,7 @@ import type { MenuProps } from "../../components/ui/Menu.types";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
+import { pullRequestListRowActions } from "@t3tools/client-runtime/pull-request-list";
 import { openOnProviderLabel, pullRequestActionLabel } from "./pullRequestActions";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
@@ -204,27 +205,17 @@ export function usePullRequestListActions(
               title: gt`Request review`,
               image: "person.badge.plus",
             },
-            {
-              id: entry.isDraft ? "ready" : "draft",
-              title: entry.isDraft ? gt`Mark ready for review` : gt`Convert to draft`,
-              image: "pencil",
-            },
-            {
-              id: "close",
-              title: pullRequestActionLabel("close", terminology, m),
-              image: "xmark",
-              attributes: { destructive: true },
-            },
           ]
-        : writableEnvironments.has(entry.environmentId) && entry.state === "closed"
-          ? [
-              {
-                id: "reopen",
-                title: pullRequestActionLabel("reopen", terminology, m),
-                image: "arrow.clockwise",
-              },
-            ]
-          : []),
+        : []),
+      ...(writableEnvironments.has(entry.environmentId)
+        ? pullRequestListRowActions(entry).map((action) => ({
+            id: action,
+            title: pullRequestActionLabel(action, terminology, m),
+            image:
+              action === "close" ? "xmark" : action === "reopen" ? "arrow.clockwise" : "pencil",
+            ...(action === "close" ? { attributes: { destructive: true } } : {}),
+          }))
+        : []),
       {
         id: "share",
         title: gt`Share…`,

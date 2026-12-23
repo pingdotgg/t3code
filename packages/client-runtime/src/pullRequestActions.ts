@@ -36,6 +36,19 @@ export function allowedPullRequestUpdateMethods(pr: {
   );
 }
 
+export type PullRequestRowAction = "ready" | "draft" | "close" | "reopen";
+
+export function pullRequestRowActionAllowedByState(
+  pr: Pick<PullRequestDetail, "state" | "isDraft">,
+  action: PullRequestRowAction,
+): boolean {
+  if (action === "reopen") return pr.state === "closed";
+  if (pr.state !== "open") return false;
+  if (action === "ready") return pr.isDraft;
+  if (action === "draft") return !pr.isDraft;
+  return true;
+}
+
 /** Whether the host supports the action, the viewer may run it, and the change request's state allows it. */
 export function canPerformPullRequestAction(
   pr: PullRequestActionSubject,
@@ -43,7 +56,8 @@ export function canPerformPullRequestAction(
 ): boolean {
   if (!pr.capabilities.actions.includes(action) || !pr.viewerPermissions.actions.includes(action))
     return false;
-  if (action === "reopen") return pr.state === "closed";
+  if (action === "ready" || action === "draft" || action === "close" || action === "reopen")
+    return pullRequestRowActionAllowedByState(pr, action);
   if (action === "revert") return pr.state === "merged";
   if (action === "delete-branch")
     return pr.state !== "open" && pr.capabilities.deleteBranch === true;
@@ -58,10 +72,6 @@ export function canPerformPullRequestAction(
       );
     case "approve-workflows":
       return (pr.workflowApprovalsRequired ?? 0) > 0;
-    case "ready":
-      return pr.isDraft;
-    case "draft":
-      return !pr.isDraft;
     case "merge":
       return (
         !pr.isDraft &&
@@ -77,7 +87,5 @@ export function canPerformPullRequestAction(
       );
     case "disable-auto-merge":
       return pr.autoMergeEnabled === true;
-    case "close":
-      return true;
   }
 }
