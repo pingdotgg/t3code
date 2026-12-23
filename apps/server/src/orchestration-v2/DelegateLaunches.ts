@@ -175,6 +175,8 @@ interface Job {
   ready: Deferred.Deferred<void, DelegateLaunchHeld>;
 }
 interface QuotaHold {
+  /** The gateway route that reported this limit. Different models can have separate windows. */
+  readonly route?: ModelSelection;
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
@@ -285,8 +287,6 @@ function reconcileQuota(
 
 interface Account {
   login?: { auth: ServerProvider["auth"]; at: number };
-  /** The model whose run last reported a limit on this gateway account. */
-  route?: ModelSelection;
   quota?: QuotaHold;
   pressure: Pressure;
   readonly modelResets: Map<string, QuotaHold>;
@@ -711,29 +711,34 @@ const make = Effect.gen(function* () {
       Effect.forkScoped,
     );
 
-  // The gateway's hub reads each account's usage, so it tells when a banked reset refilled one.
-  if (providers && usageSources)
+  // Only the hub serving this route can confirm a refill. Instance usage may be another login's.
+  if (usageSources)
     yield* usageSources.streamChanges.pipe(
       Stream.runForEach((sources) =>
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
-          const snapshots = yield* providers.getProviders;
+          const refilled = (hold: QuotaHold) => {
+            const endpoint = hold.auth?.endpoint;
+            if (!hold.route || !endpoint) return false;
+            const hubs = sources.filter((source) => source.origin === endpoint);
+            const reading = placementReading(hold.route, [], hubs, now);
+            const window = hold.model;
+            return (
+              reading !== null &&
+              reading.checkedAt > hold.at &&
+              reading.windows.length > 0 &&
+              (typeof window !== "object" || reading.windows.some((w) => w.id === window.id)) &&
+              !reading.windows.some((w) => isUsageSpent(w.usedPercent))
+            );
+          };
           for (const account of accounts.values()) {
-            const holds = [
-              ...(account.quota ? [account.quota] : []),
-              ...account.modelResets.values(),
-            ];
-            if (!account.route || !holds.length) continue;
-            const reading = placementReading(account.route, snapshots, sources, now);
-            if (
-              !reading?.windows.length ||
-              reading.windows.some((window) => isUsageSpent(window.usedPercent)) ||
-              holds.some((hold) => !(reading.checkedAt > hold.at))
-            )
-              continue;
-            delete account.quota;
-            account.modelResets.clear();
-            account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+            for (const [id, hold] of account.modelResets) {
+              if (refilled(hold)) account.modelResets.delete(id);
+            }
+            if (account.quota && refilled(account.quota)) {
+              delete account.quota;
+              account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+            }
           }
           yield* signal;
         }),
@@ -1011,7 +1016,6 @@ const make = Effect.gen(function* () {
       const key = launchKey(source.key, model);
       const current = latest.get(key);
       const account = accountFor(key);
-      if (model && key !== source.key) account.route = { instanceId, model };
       for (const report of current ?? latest.get(source.key) ?? []) updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;
@@ -1035,6 +1039,7 @@ const make = Effect.gen(function* () {
       const awaitingProbe =
         restoring && (yield* instance?.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
       const hold: QuotaHold = {
+        ...(model && key !== source.key && { route: { instanceId, model } }),
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
         auth: restoring ? undefined : auth,
@@ -1046,7 +1051,7 @@ const make = Effect.gen(function* () {
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
-          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+          account.modelResets.set(id, { ...hold, model: windowId ? { id } : model, reset: end });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;

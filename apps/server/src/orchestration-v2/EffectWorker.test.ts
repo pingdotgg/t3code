@@ -11,6 +11,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
   UsageLimitSourceId,
@@ -248,13 +249,14 @@ it.effect("a gateway account's usage limit holds only that account's delegate st
     assert.equal(held._tag === "DelegateLaunchHeld" && held.resetAt, resetAt);
 
     // A reading from before the refusal says nothing; one after a banked reset ends the hold.
-    const read = Effect.fnUntraced(function* (usedPercent: number) {
+    const read = Effect.fnUntraced(function* (usedPercent: number, origin = "http://hub") {
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       yield* Queue.offer(usage, [
         {
           id: UsageLimitSourceId.make("hub"),
           kind: "cliproxy",
           label: "hub",
+          origin,
           checkedAt,
           accounts: [
             {
@@ -276,6 +278,11 @@ it.effect("a gateway account's usage limit holds only that account's delegate st
       (yield* Effect.scoped(admit("early", exhausted)).pipe(Effect.result))._tag,
       "Failure",
     );
+    yield* read(0, "http://other-hub");
+    assert.equal(
+      (yield* Effect.scoped(admit("other-hub", exhausted)).pipe(Effect.result))._tag,
+      "Failure",
+    );
     yield* read(100);
     assert.equal(
       (yield* Effect.scoped(admit("spent", exhausted)).pipe(Effect.result))._tag,
@@ -286,6 +293,24 @@ it.effect("a gateway account's usage limit holds only that account's delegate st
   }).pipe(
     Effect.provide(
       DelegateLaunches.layer.pipe(
+        Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Effect.succeed<readonly ServerProvider[]>([
+            {
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "authenticated", endpoint: "http://hub" },
+              checkedAt: "1970-01-01T00:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            },
+          ]),
+        })),
         Layer.provide(
           Layer.mergeAll(
             ProviderInstanceRegistry.layerEmpty,

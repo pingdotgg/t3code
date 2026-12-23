@@ -542,7 +542,7 @@ describe("local placement decisions", () => {
     const weeklyReset = t0 + 5 * 24 * 3_600_000;
     report(weeklyReset);
     expect(next()).toEqual(one);
-    recordPlacementRefill(book, david, [david], { at: t0, shownAt: t0, resets: [weeklyReset] });
+    recordPlacementRefill(book, david, [david], { at: t0, resets: [weeklyReset] });
     expect(next()).toEqual(david);
     report(t0 + 3_600_000);
     expect(next()).toEqual(one);
@@ -1546,7 +1546,11 @@ describe("local placement worker", () => {
 
   it.effect.each([
     { failed: "just now", overrides: {}, resumes: 1 },
-    { failed: "just now as a delegate", overrides: delegated, resumes: 1 },
+    {
+      failed: "as a delegate with a background command",
+      overrides: { ...delegated, pendingBackgroundTasks: [{ taskId: "build", kind: "command" }] },
+      resumes: 1,
+    },
     {
       failed: "in a window that reset long ago",
       overrides: {
@@ -1676,7 +1680,10 @@ describe("local placement worker", () => {
     }),
   );
 
-  it.effect("keeps a run that was under way at a banked reset whose refill shows late", () =>
+  it.effect.each([
+    { when: "before redemption", offset: 0 },
+    { when: "after redemption", offset: 5_000 },
+  ])("keeps a run started $when while the refill is still pending", ({ offset }) =>
     Effect.gen(function* () {
       const start = Date.parse("2026-11-21T18:00:00.000Z");
       let now = start;
@@ -1702,7 +1709,7 @@ describe("local placement worker", () => {
       yield* worker.sweep();
       expect(redeemed).toHaveLength(1);
       now += 20_000;
-      state.thread = outOfUsage(now, { latestRunRequestedAt: DateTime.makeUnsafe(start) });
+      state.thread = outOfUsage(now, { latestRunRequestedAt: DateTime.makeUnsafe(start + offset) });
       for (const later of [0, 30_000, 30_000, 10_000]) {
         now += later;
         yield* worker.heartbeat;
@@ -1785,14 +1792,14 @@ describe("local placement worker", () => {
       }),
   );
 
-  it.effect("reads the usage before it acts on a refusal from before a restart", () =>
+  it.effect("resumes a recent failure when a peer used the last credit before restart", () =>
     Effect.gen(function* () {
       const now = Date.parse("2026-11-21T18:00:00.000Z");
       const { worker, dispatched } = yield* harness({
         thread: profileThread({}),
-        others: [outOfUsage(now - 60 * 60_000, { id: ThreadId.make("thr-refused") })],
+        others: [outOfUsage(now - 60_000, { id: ThreadId.make("thr-refused") })],
         settings: {
-          ...ruled({}),
+          ...ruled({ useBankedResets: true }),
           usageLimitSources: {
             [UsageLimitSourceId.make("hub")]: {
               kind: "cliproxy",
@@ -1811,7 +1818,9 @@ describe("local placement worker", () => {
         },
       });
       yield* worker.sweep();
-      expect(dispatched).toEqual([]);
+      expect(dispatched).toMatchObject([
+        { threadId: "thr-refused", modelSelection: david, manualContinuationOfRunId: "run-active" },
+      ]);
     }),
   );
 
