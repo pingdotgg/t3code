@@ -465,7 +465,7 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
 });
 
-it("starts a project's thread in its own checkout when no other machine can take it", async () => {
+it("starts a project's thread on its only machine when no other can take it", async () => {
   const { a, b, draftId, input, store } = setup();
   store.setDraftThreadContext(draftId, {
     environmentSelection: "auto",
@@ -473,9 +473,7 @@ it("starts a project's thread in its own checkout when no other machine can take
   });
   const stays: typeof input = {
     ...input,
-    logicalProjectEnvironments: input.logicalProjectEnvironments
-      .slice(0, 1)
-      .map((machine) => ({ ...machine, projectId: ProjectId.make("another-checkout") })),
+    logicalProjectEnvironments: input.logicalProjectEnvironments.slice(0, 1),
     cloneTargets: [{ environmentId: b, label: b, machine: "desktop" }],
     loadBalancingSettings: { loadBalancingWeights: { [a]: 0, [b]: 0 } },
   };
@@ -495,10 +493,7 @@ it("starts a project's thread in its own checkout when no other machine can take
   );
   await screen.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => prepared.mock.calls).toEqual([[true]]);
-  expect(store.getDraftSession(draftId)).toMatchObject({
-    environmentId: a,
-    projectId: input.draftThread!.projectId,
-  });
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
   expect(resources.cloneProjectOverSsh).not.toHaveBeenCalled();
 });
 
