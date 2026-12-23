@@ -907,6 +907,11 @@ export interface ProjectionStoreV2Shape {
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  /** The commands of a run that mention `checkout` or `switch` and did not fail, oldest first. */
+  readonly getRunBranchSwitchCommands: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
   /** Bytes of tool output a transcript export is sure to hold, or 0 when it can fit in `limit`. */
   readonly getTranscriptByteFloor: (
     threadId: ThreadId,
@@ -9907,6 +9912,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const getRunBranchSwitchCommands: ProjectionStoreV2Shape["getRunBranchSwitchCommands"] = (
+      threadId,
+      runId,
+    ) =>
+      sql<{ input: string }>`
+        SELECT input FROM (
+          SELECT ordinal,
+            json_extract(payload_json, '$.input') AS input,
+            json_extract(payload_json, '$.exitCode') AS exit_code
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId} AND run_id = ${runId} AND type = 'command_execution'
+        )
+        WHERE (instr(input, 'checkout') > 0 OR instr(input, 'switch') > 0)
+          AND (exit_code IS NULL OR exit_code = 0)
+        ORDER BY ordinal ASC
+      `.pipe(
+        Effect.map((rows) => rows.map((row) => row.input)),
+        Effect.mapError(controlReadError(threadId)),
+      );
     // Settled tool output reaches the export unchanged, so its text bytes are a floor (active
     // commands are excluded because live-tail overlay can shorten them). Other stored bytes are not
     // a floor: decoding drops fields; rolled-back runs hide rows; inherited fork rows only add.
@@ -14823,6 +14847,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunCardRecords: readOnReader(getRunCardRecords),
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
+      getRunBranchSwitchCommands: readOnReader(getRunBranchSwitchCommands),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),

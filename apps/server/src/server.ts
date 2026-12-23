@@ -718,6 +718,9 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(
     RunFinalizationService.layerObserver.pipe(
       Layer.provide(ProjectionStoreV2.layer),
+      Layer.provide(RuntimeLayer.layerEventSink),
+      Layer.provide(IdAllocator.layer),
+      Layer.provide(ThreadCommandExecutor.layer),
       Layer.provide(layerPullRequestService),
       Layer.provide(RuntimeLayer.layerProjectService),
     ),

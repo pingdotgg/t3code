@@ -382,3 +382,85 @@ it.live("a project-folder thread follows the branch its agent checked out during
     assert.equal((yield* projections.getThreadShell(threadId))?.branch, "feature/b");
   }).pipe(Effect.scoped, Effect.provide(layerObserverOnBranch("feature/b"))),
 );
+
+it.live.each([
+  { label: "only read the branch", commands: [{ input: "git diff feature/b" }] },
+  {
+    label: "went back to its own branch afterwards",
+    commands: [{ input: "git checkout feature/b" }, { input: "git checkout feature/a" }],
+  },
+  { label: "failed to check it out", commands: [{ input: "git switch feature/b", exitCode: 1 }] },
+])(
+  "a project-folder thread keeps its branch when another thread moved the folder and its agent $label",
+  ({ commands }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const now = yield* DateTime.now;
+      const switcher = ThreadId.make("thread:finalization-switcher");
+      const switcherRun = RunId.make("run:finalization-switcher");
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({
+        events: [
+          threadCreatedEvent(
+            "evt:reader",
+            makeThread(threadId, now, { branch: "feature/a", worktreePath: null }),
+            now,
+          ),
+          threadCreatedEvent(
+            "evt:switcher",
+            makeThread(switcher, now, { branch: "feature/a", worktreePath: null }),
+            now,
+          ),
+          turnItemUpdatedEvent(
+            "evt:switcher-checkout",
+            makeTurnItem(switcher, TurnItemId.make("item:switcher-checkout"), now, {
+              type: "command_execution",
+              runId: switcherRun,
+              input: "git checkout feature/b",
+            }),
+          ),
+          ...commands.map((command, index) =>
+            turnItemUpdatedEvent(
+              `evt:reader-command:${index}`,
+              makeTurnItem(threadId, TurnItemId.make(`item:reader-command:${index}`), now, {
+                type: "command_execution",
+                runId,
+                ordinal: index + 1,
+                ...command,
+              }),
+            ),
+          ),
+        ],
+      });
+
+      const observer = yield* RunFinalization.RunFinalizationObserver;
+      yield* observer.refresh({ cwd, threadId: switcher, runId: switcherRun });
+      yield* observer.refresh({ cwd, threadId, runId });
+
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      assert.equal((yield* projections.getThreadShell(switcher))?.branch, "feature/b");
+      assert.equal((yield* projections.getThreadShell(threadId))?.branch, "feature/a");
+    }).pipe(Effect.scoped, Effect.provide(layerObserverOnBranch("feature/b"))),
+);
+
+it.effect.each([
+  ["git checkout feature/b", "feature/b"],
+  ["git switch -c feature/b origin/main", "feature/b"],
+  ['/bin/zsh -lc "cd /repo && git fetch && git checkout -q feature/b 2>&1"', "feature/b"],
+  ["git -C /repo -c advice.detachedHead=false checkout 'feature/b'", "feature/b"],
+  ["git checkout feature/b && git checkout -", "-"],
+  ["git diff feature/b", null],
+  ["git log --oneline feature/b # then checkout", null],
+  ["git checkout feature/b -- README.md", null],
+  ["git checkout -p feature/b", null],
+  ["git switch --detach feature/b", null],
+  ["git checkout -b other feature/b", "other"],
+  ["git -C /elsewhere checkout feature/b", null],
+  ["cd /elsewhere && git checkout feature/b", null],
+  ["gh pr checkout 12", null],
+] as const)("reads the branch %s asks for", ([command, expected]) =>
+  Effect.sync(() => {
+    assert.equal(RunFinalization.requestedBranchSwitch(command, "/repo"), expected);
+  }),
+);

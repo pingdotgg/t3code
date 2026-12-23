@@ -1,5 +1,7 @@
-import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { CheckpointScopeId, GitRefName, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
@@ -14,7 +16,9 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
 
@@ -124,6 +128,64 @@ export function shouldRefreshPullRequestStatus(input: {
   return true;
 }
 
+const SHELL = /(?:^|[\\/])(?:(?:ba|z|da)?sh|pwsh|powershell)(?:\.exe)?$/i;
+const BRANCH_CREATING_FLAGS = new Set(["-b", "-B", "-c", "-C", "--create", "--force-create"]);
+const NOT_A_SWITCH_FLAGS = new Set(["-p", "--patch", "-d", "--detach"]);
+
+const isQuote = (character: string | undefined) => character === '"' || character === "'";
+function unquoted(word: string): string {
+  let start = 0;
+  let end = word.length;
+  while (start < end && isQuote(word[start])) start++;
+  while (end > start && isQuote(word[end - 1])) end--;
+  return word.slice(start, end);
+}
+
+/**
+ * The ref the last `git checkout` or `git switch` in a shell command asks `cwd` to be on, or
+ * null when it has none. A command that only mentions a branch (`git diff <branch>`,
+ * `git checkout <branch> -- <file>`) names no target.
+ */
+export function requestedBranchSwitch(command: string, cwd: string): string | null {
+  let target: string | null = null;
+  let elsewhere = false;
+  for (const segment of command.split(/[;|()\n]|&&|&(?=\s|$)/)) {
+    const raw = segment.split(/\s+/);
+    const words = raw
+      .filter((word, index) => !/^\d?[<>]/.test(word) && !/^\d?[<>]+$/.test(raw[index - 1] ?? ""))
+      .map(unquoted)
+      .filter((word) => word !== "");
+    let at = 0;
+    while (/^\w+=/.test(words[at] ?? "")) at++;
+    if (SHELL.test(words[at] ?? "")) {
+      at++;
+      while (words[at]?.startsWith("-")) at++;
+    }
+    if (words[at] === "cd" || words[at] === "pushd") {
+      elsewhere = words[at + 1] !== cwd && words[at + 1] !== ".";
+      continue;
+    }
+    if (words[at++] !== "git") continue;
+    let otherRepository = elsewhere;
+    while (words[at]?.startsWith("-")) {
+      const flag = words[at]!;
+      if (flag === "-C") otherRepository = words[at + 1] !== cwd && words[at + 1] !== ".";
+      if (flag.startsWith("--git-dir") || flag.startsWith("--work-tree")) otherRepository = true;
+      at += flag === "-C" || flag === "-c" ? 2 : 1;
+    }
+    if (otherRepository || (words[at] !== "checkout" && words[at] !== "switch")) continue;
+    const args = words.slice(at + 1);
+    const pathSeparator = args.indexOf("--");
+    if (pathSeparator !== -1 && pathSeparator < args.length - 1) continue;
+    if (args.some((arg) => NOT_A_SWITCH_FLAGS.has(arg))) continue;
+    const created = args.findIndex((arg) => BRANCH_CREATING_FLAGS.has(arg));
+    const refs = args.filter((arg) => arg === "-" || !arg.startsWith("-"));
+    if (created !== -1) target = args[created + 1] ?? null;
+    else if (refs.length === 1) target = refs[0]!;
+  }
+  return target;
+}
+
 export const layerObserver = Layer.effect(
   RunFinalizationObserver,
   Effect.gen(function* () {
@@ -133,6 +195,57 @@ export const layerObserver = Layer.effect(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const projects = yield* ProjectService.ProjectService;
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const ids = yield* IdAllocator.IdAllocatorV2;
+    const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    // The project folder is shared, so a thread follows a checkout only when its own run asked
+    // for it: another thread or a terminal may have moved the folder while this one only read.
+    const followAgentCheckout = Effect.fn("RunFinalizationService.followAgentCheckout")(
+      function* (input: {
+        readonly cwd: string;
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+        readonly from: string;
+        readonly to: string;
+      }) {
+        // Only the run's last request counts: after `git checkout b` then `git checkout a`, a
+        // folder found on `b` was moved by someone else.
+        const requested = (yield* projections.getRunBranchSwitchCommands(
+          input.threadId,
+          input.runId,
+        ))
+          .map((command) => requestedBranchSwitch(command, input.cwd))
+          .findLast((target) => target !== null);
+        if (requested !== input.to) return false;
+        return yield* threadCommands.withLock(
+          input.threadId,
+          Effect.gen(function* () {
+            const thread = yield* projections.findThread(input.threadId);
+            if (
+              thread === null ||
+              thread.deletedAt !== null ||
+              thread.worktreePath !== null ||
+              thread.branch !== input.from
+            ) {
+              return false;
+            }
+            const now = yield* DateTime.now;
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* ids.allocate.event({ threadId: input.threadId }),
+                  type: "thread.metadata-updated",
+                  threadId: input.threadId,
+                  occurredAt: now,
+                  payload: { ...thread, branch: GitRefName.make(input.to), updatedAt: now },
+                },
+              ],
+            });
+            return true;
+          }),
+        );
+      },
+    );
     const pullRequestLookups = yield* FiberMap.make<string>();
     const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
     const repositoryBatches = new WeakMap<
@@ -208,11 +321,23 @@ export const layerObserver = Layer.effect(
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
+          const followed =
+            thread.worktreePath === null &&
+            thread.branch !== null &&
+            local.refName !== null &&
+            thread.branch !== local.refName &&
+            (yield* followAgentCheckout({
+              cwd,
+              threadId,
+              runId,
+              from: thread.branch,
+              to: local.refName,
+            }));
           if (
             !shouldRefreshPullRequestStatus({
               refName: local.refName,
               isDefaultRef: local.isDefaultRef,
-              threadBranch: thread.branch,
+              threadBranch: followed ? local.refName : thread.branch,
               activeRunId: thread.activeRunId,
               completedRunId: runId,
             })
