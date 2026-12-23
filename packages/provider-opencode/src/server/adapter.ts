@@ -1734,6 +1734,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           if (part.text.length === 0) return;
           // Completion replays parts that may predate the retry.
           if (!forceCompleted && turn.retry !== null) yield* settleRetry(state, turn);
+          // Some models send a "\n\n" text part before each tool call.
+          if (
+            part.type === "text" &&
+            !turn.itemOrdinals.has(part.id) &&
+            part.text.trim().length === 0
+          )
+            return;
           const emittedAt = yield* DateTime.now;
           const isCompleted = forceCompleted || part.time?.end !== undefined;
           const startedAt = dateTimeFromEpoch(part.time?.start, emittedAt);

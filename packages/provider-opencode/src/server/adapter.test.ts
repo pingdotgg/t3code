@@ -2128,6 +2128,43 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("publishes a text part only once it holds more than whitespace", () =>
+    Effect.gen(function* () {
+      const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "blank-text" });
+      const turn = yield* thread.startTurn("hello");
+      const delta = (text: string) => ({
+        type: "message.part.delta",
+        properties: {
+          sessionID: "root",
+          messageID: "asst-msg",
+          partID: "prt_answer",
+          field: "text",
+          delta: text,
+        },
+      });
+      const open = { time: { start: 1 } };
+      const ended = { time: { start: 1, end: 2 } };
+      yield* push(
+        ev.user(promptIds[0]!),
+        ev.status("busy"),
+        ev.asst("asst-msg", "root", promptIds[0]!),
+        ev.text("prt_blank", "asst-msg", "\n\n", "root", open),
+        ev.text("prt_blank", "asst-msg", "\n\n", "root", ended),
+        ev.text("prt_answer", "asst-msg", "", "root", open),
+        delta("\n\n"),
+        delta("Hello"),
+        ev.text("prt_answer", "asst-msg", "\n\nHello", "root", ended),
+        ev.asst("asst-msg", "root", promptIds[0]!, 3),
+        ev.status("idle"),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const texts = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem: i }) => (i.type === "assistant_message" ? [i.text] : []));
+      assert.deepEqual([...new Set(texts)], ["\n\nHello"]);
+    }),
+  );
+
   it.effect("projects OpenCode read output, search titles, and MCP calls accurately", () =>
     Effect.gen(function* () {
       const dirOut =
