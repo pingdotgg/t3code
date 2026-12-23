@@ -104,6 +104,18 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
                 sourceJobId: "job-doomed",
               }),
             );
+            yield* Effect.promise(() =>
+              state.ctx.db.insert(RelaySchema.relayDeliveryAttemptsLegacy).values({
+                id: "att-doomed-legacy",
+                createdAt: START_TIME_ISO,
+                userId: doomed.userId,
+                environmentId: doomedBox.id,
+                threadId: "thread-doomed",
+                deviceId: "doomed-ios",
+                kind: "push_notification",
+                sourceJobId: "job-doomed-legacy",
+              }),
+            );
           }),
         ),
 
@@ -172,6 +184,10 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
                     .select()
                     .from(RelaySchema.relayDeliveryAttempts)
                     .where(eq(RelaySchema.relayDeliveryAttempts.userId, doomed.userId)),
+                  state.ctx.db
+                    .select()
+                    .from(RelaySchema.relayDeliveryAttemptsLegacy)
+                    .where(eq(RelaySchema.relayDeliveryAttemptsLegacy.userId, doomed.userId)),
                   state.ctx.db
                     .select()
                     .from(RelaySchema.relayManagedTunnelLimits)

@@ -1,0 +1,422 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "406d7388-524c-48ab-a4cb-b1114d05e781",
+  "prevIds": ["d6bfc09f-e879-4d70-8adc-6969ed1bfa7f"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "relay_delivery_attempts_legacy"],
+      "writes": [
+        "s|tbl|public.relay_delivery_attempts_legacy",
+        "n|tbl|public.relay_delivery_attempts_legacy",
+        "e|tbl|public.relay_delivery_attempts_legacy",
+        "n|rel|public.relay_delivery_attempts_legacy",
+        "n|type|public.relay_delivery_attempts_legacy",
+        "n|rel|public.relay_delivery_attempts_legacy_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_delivery_attempts",
+        "idx_relay_delivery_attempts_source_job"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_delivery_attempts_source_job",
+        "n|idx|public.idx_relay_delivery_attempts_source_job",
+        "e|idx|public.idx_relay_delivery_attempts_source_job",
+        "n|rel|public.idx_relay_delivery_attempts_source_job"
+      ],
+      "reads": [
+        "n|tbl|public.relay_delivery_attempts",
+        "n|sch|public",
+        "e|col|public.relay_delivery_attempts.source_job_id"
+      ],
+      "sharedWrites": ["e|uniqueness|public.relay_delivery_attempts.source_job_id"]
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_delivery_attempts",
+        "idx_relay_delivery_attempts_created"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_delivery_attempts_created",
+        "n|idx|public.idx_relay_delivery_attempts_created",
+        "e|idx|public.idx_relay_delivery_attempts_created",
+        "n|rel|public.idx_relay_delivery_attempts_created"
+      ],
+      "reads": [
+        "e|tbl|public.relay_delivery_attempts",
+        "n|sch|public",
+        "e|col|public.relay_delivery_attempts.created_at"
+      ],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_delivery_attempts",
+        "idx_relay_delivery_attempts_user"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_delivery_attempts_user",
+        "n|idx|public.idx_relay_delivery_attempts_user",
+        "e|idx|public.idx_relay_delivery_attempts_user",
+        "n|rel|public.idx_relay_delivery_attempts_user"
+      ],
+      "reads": [
+        "e|tbl|public.relay_delivery_attempts",
+        "n|sch|public",
+        "e|col|public.relay_delivery_attempts.user_id"
+      ],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "alter_pk",
+      "statementTarget": ["table", "public", "relay_delivery_attempts"],
+      "writes": ["s|pk|public.relay_delivery_attempts"],
+      "reads": [
+        "n|tbl|public.relay_delivery_attempts",
+        "n|sch|public",
+        "n|col|public.relay_delivery_attempts.source_job_id"
+      ],
+      "sharedWrites": ["e|uniqueness|public.relay_delivery_attempts.id"],
+      "sqlHash": "b5929bae00eef5c9"
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_delivery_attempts_legacy",
+        "idx_relay_delivery_attempts_source_job"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_delivery_attempts_source_job",
+        "n|idx|public.idx_relay_delivery_attempts_source_job",
+        "e|idx|public.idx_relay_delivery_attempts_source_job",
+        "n|rel|public.idx_relay_delivery_attempts_source_job"
+      ],
+      "reads": [
+        "n|tbl|public.relay_delivery_attempts_legacy",
+        "n|sch|public",
+        "n|col|public.relay_delivery_attempts_legacy.source_job_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_delivery_attempts_legacy",
+        "idx_relay_delivery_attempts_created"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_delivery_attempts_created",
+        "n|idx|public.idx_relay_delivery_attempts_created",
+        "e|idx|public.idx_relay_delivery_attempts_created",
+        "n|rel|public.idx_relay_delivery_attempts_created"
+      ],
+      "reads": [
+        "n|tbl|public.relay_delivery_attempts_legacy",
+        "n|sch|public",
+        "n|col|public.relay_delivery_attempts_legacy.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_delivery_attempts_legacy",
+        "idx_relay_delivery_attempts_user"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_delivery_attempts_user",
+        "n|idx|public.idx_relay_delivery_attempts_user",
+        "e|idx|public.idx_relay_delivery_attempts_user",
+        "n|rel|public.idx_relay_delivery_attempts_user"
+      ],
+      "reads": [
+        "n|tbl|public.relay_delivery_attempts_legacy",
+        "n|sch|public",
+        "n|col|public.relay_delivery_attempts_legacy.user_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "relay_delivery_attempts_legacy",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "id",
+        "type": "varchar(36)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "created_at",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "user_id",
+        "type": "varchar(255)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "environment_id",
+        "type": "varchar(191)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "thread_id",
+        "type": "varchar(512)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "device_id",
+        "type": "varchar(255)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "kind",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "source_job_id",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "token_suffix",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "apns_status",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "apns_reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "apns_id",
+        "type": "varchar(128)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "transport_error",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_delivery_attempts_legacy",
+        "name": "relay_delivery_attempts_legacy_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"relay_delivery_attempts\",\"source_job_id\"]",
+      "set": {
+        "notNull": true
+      }
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"idx_relay_delivery_attempts_source_job\"]",
+      "set": {
+        "table": "relay_delivery_attempts_legacy"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"idx_relay_delivery_attempts_created\"]",
+      "set": {
+        "table": "relay_delivery_attempts_legacy"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"idx_relay_delivery_attempts_user\"]",
+      "set": {
+        "table": "relay_delivery_attempts_legacy"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "pks\u0000[\"public\",\"relay_delivery_attempts\",\"relay_delivery_attempts_pkey\"]",
+      "set": {
+        "columns": ["source_job_id"]
+      }
+    }
+  ]
+}
