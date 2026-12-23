@@ -89,6 +89,28 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect(
+    "[#63583] an answer given during a conversation turn waits for the session that asked",
+    () => {
+      const t = Thread.ref("scheduled-ask-busy");
+      return story(
+        ...scheduledRunAsks(t),
+        Story.when(Thread.send(t, "keep planning")),
+        Story.turnStarts(t, /keep planning$/),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /Delete these\?\nYes$/),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "what next")),
+        Story.turnStarts(t, "what next"),
+        Story.projection(t, ({ runs }) => {
+          assert.equal(runs[3]?.providerThreadId, runs[1]?.providerThreadId);
+          assert.equal(runs[4]?.providerThreadId, runs[0]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
     return story(
