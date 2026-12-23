@@ -348,6 +348,33 @@ describe("PullRequestWatchService", () => {
     ),
   );
 
+  it.effect("watches a PR saved as merged when the host now reports it open", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // A repository recreated under the same name restarts numbering, so #1 is a new PR.
+        const link = makeLink(1, { headBranch: "old-repository" });
+        const harness = yield* makeHarness({
+          readState: "open",
+          thread: makeThread([
+            {
+              ...link,
+              snapshot: link.snapshot && {
+                ...link.snapshot,
+                state: "merged",
+                mergedAt: "2026-08-19T00:00:00.000Z",
+              },
+            },
+          ]),
+        });
+        expect(
+          yield* harness.setWatching(true, { repository: "t3tools/t3code", number: 1 }),
+        ).toMatchObject({ number: 1, watching: true });
+        const persisted = yield* harness.getThread();
+        expect(persisted?.pullRequests?.find((entry) => entry.number === 1)?.watch).toBeDefined();
+      }),
+    ),
+  );
+
   it.effect("watches a PR linked before a repository rename on its existing link", () =>
     Effect.scoped(
       Effect.gen(function* () {
