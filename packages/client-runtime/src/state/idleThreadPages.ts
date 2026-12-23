@@ -1,10 +1,8 @@
-import {
-  type EnvironmentId,
-  MAX_THREAD_FIRST_LOOKS,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { MAX_THREAD_FIRST_LOOKS } from "@t3tools/contracts/environmentHttp";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
