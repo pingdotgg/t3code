@@ -599,29 +599,26 @@ function boundMcpAppResult(result: unknown): unknown {
       isError: true,
     };
   }
-  // Clients load an omitted image by its position among the markers, so only trailing ones may go.
-  const markers: unknown[] = [];
-  for (const marker of toolOutputImageBlocks(blocks)) {
-    const bytes = jsonBytes(marker) + (markers.length > 0 ? 1 : 0);
-    if (bytes > remaining) break;
-    markers.push(marker);
-    remaining -= bytes;
-  }
   const bounded: unknown[] = [];
-  let full = false;
   for (const block of blocks) {
-    if (markers.includes(block)) {
-      bounded.push(block);
-      continue;
-    }
-    if (full) continue;
     // A comma separates every block after the first.
-    if (bounded.length > 0 || markers.length > 0) remaining -= 1;
+    if (bounded.length > 0) remaining -= 1;
     const bytes = jsonBytes(block);
     if (bytes <= remaining) {
       bounded.push(block);
       remaining -= bytes;
       continue;
+    }
+    // Later images outrank text that is cut anyway. Clients load an omitted image by its position
+    // among the markers, so only trailing ones may go.
+    const markers: unknown[] = [];
+    for (const marker of toolOutputImageBlocks(blocks).slice(
+      toolOutputImageBlocks(bounded).length,
+    )) {
+      const markerBytes = jsonBytes(marker) + 1;
+      if (markerBytes > remaining) break;
+      markers.push(marker);
+      remaining -= markerBytes;
     }
     if (Predicate.isObject(block) && block.type === "text" && typeof block.text === "string") {
       // JSON escaping can grow text up to sixfold: find the longest cut whose encoding fits.
@@ -640,7 +637,8 @@ function boundMcpAppResult(result: unknown): unknown {
       }
       if (fitting !== undefined) bounded.push(fitting);
     }
-    full = true;
+    bounded.push(...markers);
+    break;
   }
   return { ...rest, content: bounded };
 }

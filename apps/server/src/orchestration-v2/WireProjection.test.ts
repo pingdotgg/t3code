@@ -317,6 +317,32 @@ describe("orchestration V2 wire projection", () => {
       }),
     ).toMatchObject({ output: { result: { content: [], structuredContent } } });
 
+    // Content that fits whole outranks a later image marker that does not fit beside it.
+    for (const fitting of [
+      {
+        type: "resource",
+        resource: { uri: "file:///report.csv", text: `a,b\n${"1,2\n".repeat(52_398)}` },
+      },
+      { type: "text", text: `["${"a".repeat(262_040)}"]` },
+    ]) {
+      expect(
+        projectTurnItemForDetail({
+          ...base,
+          type: "dynamic_tool" as const,
+          toolName: "repro.tasks",
+          input: {},
+          output: {
+            t3McpApp,
+            result: {
+              _meta: null,
+              structuredContent: null,
+              content: [fitting, { type: "image", mimeType: "image/png", data: "A".repeat(92) }],
+            },
+          },
+        }),
+      ).toMatchObject({ output: { result: { content: [fitting] } } });
+    }
+
     // JSON escaping grows this text sixfold; it must still be cut, not dropped.
     const escaped = projectTurnItemForDetail({
       ...base,
