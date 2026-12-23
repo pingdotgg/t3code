@@ -4675,7 +4675,7 @@ const CLAUDE_OPAQUE_BACKGROUND_TASK_KINDS: ReadonlyMap<
 ]);
 
 // Claude Code 2.1.292 defers its goal Stop hook for these subagent types.
-// local_bash tasks defer it through the opaque-task roster. mcp_task never defers it (2.1.355).
+// local_bash tasks defer it through the opaque-task roster.
 const CLAUDE_GOAL_DEFERRING_TASK_TYPES: ReadonlySet<string> = new Set([
   "local_agent",
   "remote_agent",
@@ -4683,6 +4683,8 @@ const CLAUDE_GOAL_DEFERRING_TASK_TYPES: ReadonlySet<string> = new Set([
   "local_workflow",
 ]);
 
+// In the opaque-task roster only an mcp_task is a background_task, and Claude Code 2.1.355 runs its
+// goal check while one is still going.
 function defersClaudeGoalCheck(task: OrchestrationV2PendingBackgroundTask): boolean {
   return task.kind !== "background_task";
 }
