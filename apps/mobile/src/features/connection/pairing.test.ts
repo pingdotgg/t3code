@@ -10,6 +10,12 @@ describe("buildPairingUrl", () => {
     );
   });
 
+  it("uses HTTP for a schemeless local name with a port", () => {
+    expect(buildPairingUrl("devbox.local:3773", "pairing-token")).toBe(
+      "http://devbox.local:3773/#token=pairing-token",
+    );
+  });
+
   it("keeps HTTPS as the default for a schemeless hostname", () => {
     expect(buildPairingUrl("remote.example.com", "pairing-token")).toBe(
       "https://remote.example.com/#token=pairing-token",

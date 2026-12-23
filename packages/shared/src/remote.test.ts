@@ -86,8 +86,11 @@ describe("remote", () => {
 
   it.each([
     ["[fd00::10]:3773", "http"],
-    ["203.0.113.7:3773", "http"],
-    ["10.0.0.10", "http"],
+    ["[fd7a:115c:a1e0::10]:3773", "http"],
+    ["203.0.113.7", "https"],
+    ["203.0.113.7:8443", "https"],
+    ["[2001:db8::10]:8443", "https"],
+    ["10.0.0.10", "https"],
     ["10.0.0.10:443", "https"],
     ["devbox:3773", "http"],
     ["devbox.local:3773", "http"],
@@ -95,7 +98,7 @@ describe("remote", () => {
     ["devbox.local", "https"],
     ["devbox.tailnet.ts.net:3773", "https"],
     ["backend.example.com:3773", "https"],
-    ["10.0.0.10@backend.example.com", "https"],
+    ["10.0.0.10@backend.example.com:3773", "https"],
   ])("defaults %s to %s", (address, scheme) => {
     expect(defaultRemoteScheme(address)).toBe(scheme);
   });

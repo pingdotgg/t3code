@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { isPrivateNetworkHost, isTailnetHost } from "./hostClassification.ts";
+import { isPrivateNetworkHost } from "./hostClassification.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
@@ -78,20 +78,14 @@ const hasSupportedRemoteBackendProtocol = (url: URL): boolean =>
   SUPPORTED_REMOTE_BACKEND_PROTOCOLS.has(url.protocol);
 
 /**
- * The scheme for an address typed without one. A server reached directly serves plain HTTP; public
- * names, MagicDNS names (`tailscale serve`) and names on the default port sit behind TLS.
+ * The scheme for an address typed without one. A server reached directly on a private network serves
+ * plain HTTP on its own port; public hosts, MagicDNS names (`tailscale serve`) and addresses on the
+ * default port sit behind TLS.
  */
 export const defaultRemoteScheme = (address: string): "http" | "https" => {
   const url = parseUrl(`https://${address}`);
-  if (!url) return "https";
-  const { hostname, port } = url;
-  if (hostname.startsWith("[") || /^\d+(?:\.\d+){3}$/.test(hostname)) {
-    // An `https:` URL drops an explicit :443, so read it from the `http:` form.
-    return parseUrl(`http://${address}`)?.port === "443" ? "https" : "http";
-  }
-  const isLanName =
-    !isTailnetHost(hostname) && (isPrivateNetworkHost(hostname) || hostname.endsWith(".lan"));
-  return isLanName && port !== "" ? "http" : "https";
+  if (!url || url.port === "" || url.hostname.endsWith(".ts.net")) return "https";
+  return isPrivateNetworkHost(url.hostname) || url.hostname.endsWith(".lan") ? "http" : "https";
 };
 
 const normalizeRemoteBaseUrl = (
