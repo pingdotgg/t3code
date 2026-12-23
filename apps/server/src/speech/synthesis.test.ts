@@ -213,7 +213,12 @@ it.effect("lists ElevenLabs voices by name and sends its key only in its own hea
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>(async (url) =>
       String(url).includes("/v2/voices")
-        ? Response.json({ voices: [{ voice_id: "voice-123", name: "Rachel" }] })
+        ? Response.json({
+            // A page of 100 library voices passes 1 MiB, mostly in fields the catalog ignores.
+            voices: [
+              { voice_id: "voice-123", name: "Rachel", description: "x".repeat(1.5 * 1024 * 1024) },
+            ],
+          })
         : String(url).endsWith("/v1/models")
           ? Response.json([
               {

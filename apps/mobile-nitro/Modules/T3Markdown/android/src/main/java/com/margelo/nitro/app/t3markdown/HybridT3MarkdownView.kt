@@ -141,6 +141,15 @@ private constructor(
     onLinkMenuActionListener = listener
   }
 
+  override fun citationText(): String = container.citationText()
+
+  override fun setOnCite(label: String, listener: Callback<(text: String, start: Double, end: Double) -> Unit>?) {
+    container.callbacks.citeLabel = label
+    container.callbacks.onCite = listener?.let { callback ->
+      { text, start, end -> callback.callAndForget(text, start.toDouble(), end.toDouble()) }
+    }
+  }
+
   override fun setOnImagePress(listener: Callback<(url: String) -> Unit>?) {
     onImagePressListener = listener
   }
@@ -1251,6 +1260,7 @@ private constructor(
             itemMargin = itemIndent + context.dp(if (task != null) TASK_MARKER_DP else 16f)
             val body = task?.groupValues?.get(2) ?: bodyRaw
             sb.append(marker)
+            sb.setSpan(ListMarkerSpan(), itemStart, sb.length, EXCLUSIVE)
             sb.setSpan(
               if (task != null) {
                 TaskCheckboxSpan(
@@ -2532,6 +2542,14 @@ internal class MarkdownTextView(context: Context) : View(context) {
       }
       MotionEvent.ACTION_UP -> {
         removeCallbacks(linkLongPress)
+        // JavaScript shares the main thread, so a busy app can take the release before the timer.
+        if (
+          activeLinkUrl != null &&
+            event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
+        ) {
+          linkLongPress.run()
+          return true
+        }
         val link = activeLinkUrl
         val img = activeImageUrl
         val task = activeTask
