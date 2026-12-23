@@ -386,21 +386,20 @@ export function revokeOtherClientsConsequence(
 ): string {
   const paragraphs = [
     resolve(msg("Other paired clients will need a new pairing link before reconnecting.")),
-    ...(revokesLinkedEnvironments(lists)
-      ? [
-          resolve(
-            msg(
-              "This also ends other environments' links to this one. Their agents can no longer work here until they are linked again.",
-            ),
-          ),
-        ]
-      : []),
+    ...(revokesLinkedEnvironments(lists) ? [linkedEnvironmentsRevokeWarning(resolve)] : []),
     ...(revokesConnectDevices(lists) && approvalRequired !== true
       ? [connectDeviceReturnsWarning(resolve)]
       : []),
   ];
   return paragraphs.join("\n\n");
 }
+
+export const linkedEnvironmentsRevokeWarning = (resolve: M = mSource) =>
+  resolve(
+    msg(
+      "This also ends other environments' links to this one. Their agents can no longer work here until they are linked again.",
+    ),
+  );
 
 const connectDeviceReturnsWarning = (resolve: M) =>
   resolve(

@@ -512,15 +512,8 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       expect(refused?.status).toBe("failing");
       expect(refused?.lastError).toContain("revoked there");
       // Clients are sent what ones built before `failing` can read, and go by the reason.
-      // One row they could not read would lose them the healthy ones beside it.
-      const healthy = { ...refused!, status: "reachable" as const, lastError: null };
-      const forClients = yield* encodeForClients(
-        [healthy, refused!].map(PeerLinks.summaryForClients),
-      );
-      expect(forClients).toMatchObject([
-        { status: "reachable", lastError: null },
-        { status: "reachable", lastError: refused!.lastError },
-      ]);
+      const forClients = yield* a.links.summaries.pipe(Effect.flatMap(encodeForClients));
+      expect(forClients).toMatchObject([{ status: "reachable", lastError: refused!.lastError }]);
       // A refusal is no proof the credential is gone: a kept link keeps its pairing code unused.
       const kept = yield* a.links.linkUnlessLinked({
         url: b.url,

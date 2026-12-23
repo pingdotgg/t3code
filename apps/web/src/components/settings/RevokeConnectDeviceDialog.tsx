@@ -16,6 +16,8 @@ import { Spinner } from "../ui/spinner";
 
 export interface ConnectDeviceRevokeRequest {
   readonly title: string;
+  /** What else the revoke ends, said above the choice about approval. */
+  readonly note?: string;
   /** Revokes the device; resolves once the attempt finished, failed or not. */
   readonly revoke: () => Promise<void>;
 }
@@ -80,6 +82,9 @@ function RevokeConnectDeviceDialogPopup({
     <AlertDialogPopup>
       <AlertDialogHeader>
         <AlertDialogTitle>{request.title}</AlertDialogTitle>
+        {request.note === undefined ? null : (
+          <AlertDialogDescription>{request.note}</AlertDialogDescription>
+        )}
         <AlertDialogDescription>
           <T>
             Approval for new devices is off, so a revoked device signed in to your T3 Connect

@@ -14,6 +14,7 @@ import {
   type PeerLinkCreateInput,
   type PeerLinkListedStatus,
   type PeerLinkName,
+  type PeerLinkStatus,
   type PeerLinkSummary,
   PeerLinkError,
 } from "@t3tools/contracts/peerLink";
@@ -97,12 +98,6 @@ export interface ListedPeerLink extends PeerLink {
   readonly status: PeerLinkListedStatus;
 }
 
-/** The link as clients are sent it: `failing` is theirs to work out from `lastError`. */
-export const summaryForClients = (link: ListedPeerLink): PeerLinkSummary => ({
-  ...link,
-  status: link.status === "failing" ? "reachable" : link.status,
-});
-
 /** What a link's session is called in the peer's Connections, before this environment's label. */
 export const LINK_CLIENT_NAME_PREFIX = PEER_LINK_CLIENT_NAME_PREFIX;
 
@@ -126,6 +121,8 @@ export class PeerLinks extends Context.Service<
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<ListedPeerLink>, PeerLinkError>;
+    /** `list` as clients are sent it: `failing` is theirs to work out from `lastError`. */
+    readonly summaries: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
     /** The unexpired links' names, from what is stored, without asking any peer. */
     readonly names: Effect.Effect<ReadonlyArray<PeerLinkName>, PeerLinkError>;
     /** The stored link, without asking the peer whether it answers. */
@@ -674,10 +671,11 @@ const make = Effect.gen(function* () {
           WHERE environment_id = ${link.environmentId}
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
-  const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
+  const statusOf = Effect.fn("PeerLinks.statusOf")(function* <Refused extends PeerLinkListedStatus>(
     link: PeerLink,
     now: DateTime.Utc,
-  ): Effect.fn.Return<ListedPeerLink> {
+    refused: Refused,
+  ): Effect.fn.Return<PeerLink & { readonly status: PeerLinkStatus | Refused }> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
     // A race over no addresses never settles.
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
@@ -690,24 +688,31 @@ const make = Effect.gen(function* () {
     return {
       ...(yield* withLabel(link, answered.value.label)),
       // The descriptor is public, so a peer that revoked the link still answers it.
-      status: link.lastError === null ? "reachable" : "failing",
+      status: link.lastError === null ? "reachable" : refused,
     };
   });
 
-  const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
+  /** Every link with its status; `refused` is what a peer that turned the last call away gets. */
+  const listAs = Effect.fn("PeerLinks.list")(function* <Refused extends PeerLinkListedStatus>(
+    refused: Refused,
+  ) {
     const links = yield* Effect.forEach(yield* readRows, toLink);
     const now = yield* DateTime.now;
     if (disabled !== undefined) {
       return links.map((link) => ({
         ...link,
-        status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
+        status: DateTime.isLessThanOrEqualTo(link.expiresAt, now)
+          ? ("expired" as const)
+          : ("unreachable" as const),
         lastError: disabled,
       }));
     }
-    return yield* Effect.forEach(links, (link) => statusOf(link, now), {
+    return yield* Effect.forEach(links, (link) => statusOf(link, now, refused), {
       concurrency: "unbounded",
     });
   });
+  const list: PeerLinks["Service"]["list"] = listAs("failing");
+  const summaries: PeerLinks["Service"]["summaries"] = listAs("reachable");
 
   const names: PeerLinks["Service"]["names"] = Effect.gen(function* () {
     const links = yield* Effect.forEach(yield* readRows, toLink);
@@ -899,6 +904,7 @@ const make = Effect.gen(function* () {
     link,
     linkUnlessLinked,
     list,
+    summaries,
     names,
     get,
     unlink,

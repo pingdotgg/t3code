@@ -9,6 +9,7 @@ import {
   isConnectClientSession,
   isLinkedEnvironmentSession,
   isTailscaleHttpsEndpoint,
+  linkedEnvironmentsRevokeWarning,
   revokeClientConsequence,
   revokedOtherClientsMessage,
   revokeOtherClientsConsequence,
@@ -827,19 +828,24 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     }
   };
   const requestRevokeOtherClients = () => {
-    const revoke = async () => {
-      const confirmed =
-        !revokesLinkedEnvironments(accessLists) ||
-        (await confirmRevoke(
-          gt`Revoke all other clients?`,
-          revokeOtherClientsConsequence(accessLists, approvalRequired, m),
-        ));
-      if (confirmed === true) await handleRevokeOtherDesktopClients();
-    };
-    if (revokesConnectDevices(accessLists)) {
-      requestConnectRevoke(gt`Revoke all other clients?`, revoke);
+    const title = gt`Revoke all other clients?`;
+    const endsLinks = revokesLinkedEnvironments(accessLists);
+    if (revokesConnectDevices(accessLists) && connectApprovalOff && canWriteAccess) {
+      // One dialog decides both: a second one would ask after approval was already saved.
+      setPendingConnectRevoke({
+        title,
+        revoke: handleRevokeOtherDesktopClients,
+        ...(endsLinks ? { note: linkedEnvironmentsRevokeWarning(m) } : {}),
+      });
+    } else if (endsLinks) {
+      void confirmRevoke(
+        title,
+        revokeOtherClientsConsequence(accessLists, approvalRequired, m),
+      ).then((confirmed) => {
+        if (confirmed === true) void handleRevokeOtherDesktopClients();
+      });
     } else {
-      void revoke();
+      void handleRevokeOtherDesktopClients();
     }
   };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;

@@ -1,9 +1,10 @@
-import type {
-  AuthClientMetadata,
-  AuthClientSession,
-  AuthConnectDevice,
-  AuthConnectDeviceRequest,
-  AuthPairingLink,
+import {
+  type AuthClientMetadata,
+  type AuthClientSession,
+  type AuthConnectDevice,
+  type AuthConnectDeviceRequest,
+  type AuthPairingLink,
+  peerLinkSessionLabel,
 } from "@t3tools/contracts/auth";
 import * as DateTime from "effect/DateTime";
 
@@ -188,7 +189,12 @@ export function formatSessionList(
           `  client: ${formatClientMetadata(session.client)}`,
           `  issued: ${toIsoString(session.issuedAt)}`,
           `  last connected: ${
-            session.lastConnectedAt ? toIsoString(session.lastConnectedAt) : "never"
+            session.lastConnectedAt
+              ? toIsoString(session.lastConnectedAt)
+              : // A link's agents call in over HTTP and never hold the socket this follows.
+                peerLinkSessionLabel(session) === null
+                ? "never"
+                : "not tracked (linked environment, in use without staying connected)"
           }`,
           `  expires: ${toIsoString(session.expiresAt)}`,
         ].join(newline),
