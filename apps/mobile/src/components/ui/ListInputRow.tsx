@@ -137,6 +137,8 @@ export function ListInputRow(props: ListInputRowProps) {
             accessibilityLabel={props.remove.label}
             disabled={disabled}
             hitSlop={12}
+            // In a sheet, iOS reports a touch twice, and the row would take the second.
+            cancelable={false}
             onPress={props.remove.onPress}
             className="size-6 items-center justify-center active:opacity-70"
           >

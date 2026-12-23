@@ -193,6 +193,8 @@ export interface EnvironmentWriteOutcome<Environment extends MatrixEnvironment> 
   readonly failed: ReadonlyArray<{
     readonly environment: Environment;
     readonly reason: (resolve: MFunctionType) => string;
+    /** Nothing was sent. */
+    readonly refused?: true;
   }>;
 }
 
@@ -213,7 +215,11 @@ export async function writeToEnvironments<Environment extends MatrixEnvironment>
   const failed: Array<EnvironmentWriteOutcome<Environment>["failed"][number]> = [];
   for (const { environment, result } of results) {
     if ("refused" in result) {
-      failed.push({ environment, reason: (resolve) => resolve(result.refused) });
+      failed.push({
+        environment,
+        reason: (resolve) => resolve(result.refused),
+        refused: true,
+      });
     } else if (result._tag === "Success") {
       saved.push(environment);
     } else {

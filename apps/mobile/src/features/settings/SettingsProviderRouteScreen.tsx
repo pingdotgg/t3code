@@ -60,7 +60,7 @@ import { PROVIDER_ACCENT_COLORS } from "./providerAccentColors";
 import { ProviderSubscriptionUsage } from "./ProviderSubscriptionUsage";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
-import { ProviderAccount } from "./SettingsProviderAccountsRouteScreen";
+import { ProviderAccount } from "./ProviderAccount";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 export function SettingsProviderRouteScreen({
@@ -529,7 +529,7 @@ const SWATCH_ROWS = Array.from(
   (_, row) => PROVIDER_ACCENT_COLORS.slice(row * SWATCHES_PER_ROW, (row + 1) * SWATCHES_PER_ROW),
 );
 
-function AccentSwatches(props: {
+export function AccentSwatches(props: {
   readonly value: string | undefined;
   readonly disabled: boolean;
   readonly onPick: (color: string) => void;

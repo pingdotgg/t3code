@@ -890,6 +890,14 @@
     "./providers-matrix": {
       "types": "./src/providersMatrix.ts",
       "default": "./src/providersMatrix.ts"
+    },
+    "./environment-form": {
+      "types": "./src/environmentForm.ts",
+      "default": "./src/environmentForm.ts"
+    },
+    "./new-provider": {
+      "types": "./src/newProvider.ts",
+      "default": "./src/newProvider.ts"
     }
   },
   "scripts": {
