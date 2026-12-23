@@ -592,21 +592,29 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   });
 
   it.effect(
-    "[#63583] an answer continues the asking session after the thread changes provider",
+    "[#63583] an answer after a provider switch leaves the thread on its new provider",
     () => {
       const t = Thread.ref("scheduled-question-switched");
       return story(
         ...scheduledQuestion(t),
         Story.when(Thread.switchProvider(t, claudeModel)),
-        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
         // The main and the scheduled native thread both unload.
         Story.call(codex.unloadThread, { threadId: t }),
         Story.succeed(codex.unloadThread),
         Story.call(codex.unloadThread, { threadId: t }),
         Story.succeed(codex.unloadThread),
-        Story.turnStarts(t, /^Delete these\?\nYes$/, { provider: codex }),
-        Story.projection(t, ({ runs }) => {
-          assert.equal(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+        Story.when(Thread.send(t, "status")),
+        Story.turnStarts(t, /status$/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        Story.turnStarts(t, /^Delete these\?\nYes$/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "next")),
+        Story.turnStarts(t, "next", { provider: claude }),
+        Story.projection(t, ({ thread, runs }) => {
+          assert.equal(thread.modelSelection.instanceId, claudeModel.instanceId);
+          assert.equal(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
+          assert.equal(runs[4]?.providerThreadId, runs[2]?.providerThreadId);
         }),
       );
     },

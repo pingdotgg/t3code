@@ -1962,17 +1962,19 @@ export const layer: Layer.Layer<
         !isSlashCommandMessage(reply);
       let scheduledContext = "";
       // An answered question continues the schedule's session in a run that is not fresh itself.
-      const scheduledRun =
-        previous === undefined || previous.providerThreadId === providerThread.id
-          ? undefined
-          : projection.runs.find(
-              (source) =>
-                source.freshContext === true &&
-                source.providerThreadId === previous?.providerThreadId,
-            );
+      const answeredSchedule =
+        previous !== undefined &&
+        previous.providerThreadId !== providerThread.id &&
+        answeredRequestId(previous.userMessageId) !== undefined &&
+        projection.runs.some(
+          (source) =>
+            source.providerThreadId === previous?.providerThreadId &&
+            isScheduledFreshRun(source, projection.turnItems),
+        );
       if (
         previous !== undefined &&
-        scheduledRun !== undefined &&
+        (previous.freshContext === true || answeredSchedule) &&
+        previous.providerThreadId !== providerThread.id &&
         previous.ordinal === firstSend.ordinal - 1 &&
         previous.status === "completed" &&
         previous.completedAt !== null &&
@@ -1986,18 +1988,21 @@ export const layer: Layer.Layer<
       ) {
         // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
         const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-          turnItemRunIds: [previous.id, scheduledRun.id],
+          turnItemRunIds: [previous.id],
           turnItemTypes: ["user_message", "assistant_message"],
         });
         const original =
           firstSend === followUp
             ? providerMessage
             : yield* projectionStore.getRunMessage(threadId, firstSend.id);
-        if (original && eligibleReply(original) && isScheduledFreshRun(scheduledRun, turnItems)) {
+        if (
+          original &&
+          eligibleReply(original) &&
+          (answeredSchedule || isScheduledFreshRun(previous, turnItems))
+        ) {
           const answer = turnItems.findLast(
             (item) =>
               item.type === "assistant_message" &&
-              item.runId === previous.id &&
               item.providerThreadId === previous.providerThreadId,
           );
           if (
