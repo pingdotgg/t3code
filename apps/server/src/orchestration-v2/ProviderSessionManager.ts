@@ -375,6 +375,65 @@ export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2Shape
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
+interface IdleReleaseTrigger {
+  readonly hold: Effect.Effect<void, never, Scope.Scope>;
+  readonly triggerForever: Effect.Effect<void>;
+  readonly isActive: Effect.Effect<boolean>;
+  readonly snapshot: Effect.Effect<{ readonly active: boolean; readonly epoch: number }>;
+  readonly awaitNext: (afterEpoch: number) => Effect.Effect<number>;
+}
+
+const makeIdleReleaseTrigger = Effect.gen(function* (): Effect.fn.Return<IdleReleaseTrigger> {
+  const state = yield* Ref.make({
+    epoch: 0,
+    activeHolds: 0,
+    permanent: false,
+    next: yield* Deferred.make<number>(),
+  });
+  const bump = Effect.fn("ProviderSessionManager.requestIdleRelease")(function* (
+    permanent: boolean,
+  ) {
+    const fresh = yield* Deferred.make<number>();
+    const previous = yield* Ref.modify(state, (current) => {
+      const epoch = current.epoch + 1;
+      return [
+        { deferred: current.next, epoch },
+        {
+          epoch,
+          activeHolds: current.activeHolds + (permanent ? 0 : 1),
+          permanent: current.permanent || permanent,
+          next: fresh,
+        },
+      ] as const;
+    });
+    yield* Deferred.succeed(previous.deferred, previous.epoch);
+  });
+  return {
+    hold: Effect.acquireRelease(bump(false), () =>
+      Ref.update(state, (current) => ({
+        ...current,
+        activeHolds: Math.max(0, current.activeHolds - 1),
+      })),
+    ),
+    triggerForever: bump(true),
+    isActive: Ref.get(state).pipe(
+      Effect.map((current) => current.permanent || current.activeHolds > 0),
+    ),
+    snapshot: Ref.get(state).pipe(
+      Effect.map((current) => ({
+        active: current.permanent || current.activeHolds > 0,
+        epoch: current.epoch,
+      })),
+    ),
+    awaitNext: (afterEpoch) =>
+      Ref.get(state).pipe(
+        Effect.flatMap((current) =>
+          current.epoch > afterEpoch ? Effect.succeed(current.epoch) : Deferred.await(current.next),
+        ),
+      ),
+  };
+});
+
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly lastDetachedThreadId?: ThreadId;
@@ -393,7 +452,7 @@ interface LiveSessionEntry {
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
-  readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
+  readonly requestIdleRelease: IdleReleaseTrigger | undefined;
   readonly superseded: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
@@ -752,7 +811,7 @@ export const layerWithOptions = (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         check: Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
-        requestIdleRelease?: Deferred.Deferred<void>,
+        requestIdleRelease?: IdleReleaseTrigger,
       ) {
         const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
         const canResume =
@@ -772,7 +831,7 @@ export const layerWithOptions = (
             const policy = entry.viewedIdlePolicy;
             if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
             // A requested update closes this process anyway, so a viewer no longer keeps it warm.
-            if (requestIdleRelease && (yield* Deferred.isDone(requestIdleRelease))) break;
+            if (requestIdleRelease && (yield* requestIdleRelease.isActive)) break;
             const remaining = startedAt + policy.timeoutMs - (yield* Clock.currentTimeMillis);
             if (remaining <= 0) break;
             const invalidated = yield* policy.invalidated.pipe(
@@ -782,18 +841,30 @@ export const layerWithOptions = (
           }
           return true;
         });
-        let update = requestIdleRelease;
+        let handledEpoch: number | undefined;
         do {
-          const ready =
-            update === undefined
-              ? yield* wait
-              : yield* Effect.raceFirst(
-                  wait,
-                  Deferred.await(update).pipe(Effect.as("update" as const)),
-                );
+          let ready: boolean | "update" | undefined;
+          if (requestIdleRelease === undefined) {
+            ready = yield* wait;
+          } else {
+            if (handledEpoch === undefined) {
+              const current = yield* requestIdleRelease.snapshot;
+              handledEpoch = current.epoch;
+              if (current.active) ready = "update";
+            }
+            if (ready === undefined) {
+              ready = yield* Effect.raceFirst(
+                wait,
+                requestIdleRelease.awaitNext(handledEpoch).pipe(
+                  Effect.map((epoch) => {
+                    handledEpoch = epoch;
+                    return "update" as const;
+                  }),
+                ),
+              );
+            }
+          }
           if (!ready) return;
-          // Keep listening across timer retries, but consume the update only once while pinned.
-          if (ready === "update") update = undefined;
         } while ((yield* check) === "retry");
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
@@ -3837,7 +3908,7 @@ export const layerWithOptions = (
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
               const requestIdleRelease =
                 adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
-                  ? yield* Deferred.make<void>()
+                  ? yield* makeIdleReleaseTrigger
                   : undefined;
               const superseded =
                 adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
@@ -3845,7 +3916,7 @@ export const layerWithOptions = (
                 // A model-list edit lets the running turn finish, then reopens on the new catalog.
                 yield* adapter.superseded.pipe(
                   Effect.andThen(Deferred.succeed(superseded, undefined)),
-                  Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
+                  Effect.andThen(requestIdleRelease.triggerForever),
                   Effect.forkIn(sessionScope),
                 );
               }
@@ -3875,7 +3946,11 @@ export const layerWithOptions = (
                         }),
                   }),
                   requestIdleRelease && adapter.requiresInstallationWhileRunning
-                    ? { scope: sessionScope, requestIdleRelease, closed: sessionClosed }
+                    ? {
+                        scope: sessionScope,
+                        requestIdleRelease: requestIdleRelease.hold,
+                        closed: sessionClosed,
+                      }
                     : undefined,
                 )
                 .pipe(

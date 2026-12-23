@@ -1328,6 +1328,145 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
   },
 );
 
+effectIt.effect(
+  "ignores macOS LaunchServices .app bundles and their helpers that inherit a thread id",
+  () => {
+    const appThread = ThreadId.make("macos-app-thread");
+    const helperThread = ThreadId.make("macos-app-helper-thread");
+    const devThread = ThreadId.make("macos-dev-thread");
+    const childDevThread = ThreadId.make("macos-child-dev-thread");
+    const processes = new Map<
+      number,
+      {
+        readonly parent: number;
+        readonly group: number;
+        readonly comm: string;
+        readonly command: string;
+      }
+    >([
+      [
+        9001,
+        {
+          parent: 1,
+          group: 9001,
+          comm: "/Applications/Epic Games Launcher.app/Contents/MacOS/EpicGamesLauncher",
+          command: `/Applications/Epic Games Launcher.app/Contents/MacOS/EpicGamesLauncher ${PortScanner.AGENT_THREAD_ENV}=${appThread}`,
+        },
+      ],
+      [
+        9002,
+        {
+          parent: 9001,
+          group: 9002,
+          comm: "/Applications/Epic Games Launcher.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper",
+          command: `/Applications/Epic Games Launcher.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper ${PortScanner.AGENT_THREAD_ENV}=${helperThread}`,
+        },
+      ],
+      [
+        9003,
+        {
+          parent: 1,
+          group: 9003,
+          comm: "/opt/homebrew/bin/node",
+          command: `/opt/homebrew/bin/node server.js /Applications/My App.app/Contents/MacOS/My App ${PortScanner.AGENT_THREAD_ENV}=${devThread}`,
+        },
+      ],
+      [
+        9004,
+        {
+          parent: 9005,
+          group: 9004,
+          comm: "/opt/homebrew/bin/node",
+          command: `/opt/homebrew/bin/node vite ${PortScanner.AGENT_THREAD_ENV}=${childDevThread}`,
+        },
+      ],
+      [
+        9005,
+        {
+          parent: process.pid,
+          group: 9005,
+          comm: "/opt/homebrew/bin/codex",
+          command: "/opt/homebrew/bin/codex app-server",
+        },
+      ],
+      [
+        process.pid,
+        {
+          parent: 9006,
+          group: process.pid,
+          comm: "/Applications/Cue.app/Contents/MacOS/Cue",
+          command: "/Applications/Cue.app/Contents/MacOS/Cue",
+        },
+      ],
+      [
+        9006,
+        {
+          parent: 1,
+          group: 9006,
+          comm: "/Applications/Cue.app/Contents/MacOS/Cue",
+          command: "/Applications/Cue.app/Contents/MacOS/Cue",
+        },
+      ],
+    ]);
+
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (isLsofProbe(input)) {
+                return Effect.succeed(
+                  processOutput(
+                    "p9001\ncEpicGames\nn127.0.0.1:36783\n" +
+                      "p9002\ncHelper\nn127.0.0.1:36784\n" +
+                      "p9003\ncnode\nn127.0.0.1:36785\n" +
+                      "p9004\ncnode\nn127.0.0.1:36786\n",
+                  ),
+                );
+              }
+              const pids = (input.args.at(-1) ?? "").split(",").map(Number);
+              const columns = input.args[input.args.indexOf("-o") + 1];
+              return Effect.succeed(
+                processOutput(
+                  pids
+                    .flatMap((pid) => {
+                      const row = processes.get(pid);
+                      if (row === undefined) return [];
+                      if (input.args.includes("-E")) {
+                        return [`${pid} ${row.parent} ${row.group} ${row.command}`];
+                      }
+                      if (columns === "pid=,ppid=,comm=") {
+                        return [`${pid} ${row.parent} ${row.comm}`];
+                      }
+                      return [`${pid} ${row.parent}`];
+                    })
+                    .join("\n"),
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      expect(yield* scanner.hasAgentServerForThreads(new Set([appThread]))).toBe(false);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([helperThread]))).toBe(false);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([devThread]))).toBe(true);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([childDevThread]))).toBe(true);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+      Effect.provideService(WindowsTcpListeners.NativeBinding, null),
+    );
+  },
+);
+
 effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
   // macOS `U` state: the killed child never reports exit, so the spawner's release never ends.
   const spawner = ChildProcessSpawner.make(() =>

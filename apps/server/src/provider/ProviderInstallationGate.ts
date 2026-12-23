@@ -14,7 +14,7 @@ import { fileInstallingMarker } from "./providerMaintenanceCommandCoordinator.ts
 
 interface RunningSession {
   readonly scope: Scope.Scope;
-  readonly requestIdleRelease: Deferred.Deferred<void>;
+  readonly requestIdleRelease: Effect.Effect<void, never, Scope.Scope>;
   readonly closed: Deferred.Deferred<void>;
 }
 
@@ -175,9 +175,12 @@ export const make = (marker: InstallingMarker) => {
           // No launch can register another session while all rooms are held. Wake every idle
           // check before waiting, so a busy session doesn't delay teardown of its siblings.
           const sessions = instanceGates.flatMap((gate) => [...gate.sessions]);
-          for (const session of sessions)
-            yield* Deferred.succeed(session.requestIdleRelease, undefined);
-          for (const session of sessions) yield* Deferred.await(session.closed);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              for (const session of sessions) yield* session.requestIdleRelease;
+              for (const session of sessions) yield* Deferred.await(session.closed);
+            }),
+          );
         });
         if (options !== undefined) {
           if (Option.isNone(yield* drain.pipe(Effect.timeoutOption(options.drainTimeout))))

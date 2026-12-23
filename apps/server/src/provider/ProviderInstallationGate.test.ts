@@ -159,7 +159,18 @@ it.effect("releases the gate on drain timeout and never times out a started inst
   Effect.gen(function* () {
     const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
     const sessionScope = yield* Scope.make();
-    const requestIdleRelease = yield* Deferred.make<void>();
+    let releaseRequests = 0;
+    let activeRequests = 0;
+    const requestIdleRelease = Effect.acquireRelease(
+      Effect.sync(() => {
+        releaseRequests += 1;
+        activeRequests += 1;
+      }),
+      () =>
+        Effect.sync(() => {
+          activeRequests -= 1;
+        }),
+    );
     const sessionClosed = yield* Deferred.make<void>();
     yield* gate.execute(INSTANCE_ID, Effect.void, {
       scope: sessionScope,
@@ -176,12 +187,27 @@ it.effect("releases the gate on drain timeout and never times out a started inst
     const queued = yield* gate
       .execute(INSTANCE_ID, Effect.succeed("later"))
       .pipe(Effect.forkScoped({ startImmediately: true }));
+    assert.strictEqual(releaseRequests, 1);
+    assert.strictEqual(activeRequests, 1);
     yield* TestClock.adjust("5 seconds");
     assert.strictEqual(yield* Fiber.join(timedOut), "timed-out");
+    assert.strictEqual(activeRequests, 0);
     assert.strictEqual(yield* Fiber.join(queued), "later");
 
+    // A second attempt requests idle release again rather than reusing a consumed signal.
+    const retry = yield* gate
+      .update([INSTANCE_ID], Effect.succeed("retried"), null, {
+        drainTimeout: "5 seconds",
+        onTimeout: Effect.succeed("timed-out"),
+      })
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    assert.strictEqual(releaseRequests, 2);
+    assert.strictEqual(activeRequests, 1);
     yield* Scope.close(sessionScope, yield* Effect.exit(Effect.void));
     yield* Deferred.succeed(sessionClosed, undefined);
+    assert.strictEqual(yield* Fiber.join(retry), "retried");
+    assert.strictEqual(activeRequests, 0);
+
     const install = yield* gate
       .update([INSTANCE_ID], Effect.sleep("1 minute").pipe(Effect.as("installed")), null, {
         drainTimeout: "5 seconds",

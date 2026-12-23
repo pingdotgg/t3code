@@ -1530,6 +1530,75 @@ it.effect(
     }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
+it.effect(
+  "retrying an update wakes a previously pinned session immediately once its server stops",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const listening = yield* Ref.make(true);
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-update-retry-after-pin");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.resumeThread({
+          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+        });
+
+        const first = yield* gate
+          .update([modelSelection.instanceId], Effect.succeed("ran"), null, {
+            drainTimeout: "5 seconds",
+            onTimeout: Effect.succeed("timed-out"),
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust("5 seconds");
+        assert.strictEqual(yield* Fiber.join(first), "timed-out");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        yield* Ref.set(listening, false);
+        const second = yield* gate.update(
+          [modelSelection.instanceId],
+          Effect.succeed("ran"),
+          null,
+          {
+            drainTimeout: "5 seconds",
+            onTimeout: Effect.succeed("timed-out"),
+          },
+        );
+        assert.strictEqual(second, "ran");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 120_000,
+            portDiscoveryLayer: PortScanner.layerTestWith({
+              hasAgentServerForThreads: () => Ref.get(listening),
+            }),
+            installationGateLayer: Layer.succeed(
+              ProviderInstallationGate.ProviderInstallationGate,
+              gate,
+            ),
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
+
 it.effect("ProviderSessionManagerV2 releases sessions when their provider instance retires", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

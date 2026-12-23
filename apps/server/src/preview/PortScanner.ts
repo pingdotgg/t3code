@@ -499,6 +499,22 @@ const parsePsParents = (raw: string): ReadonlyMap<number, number> => {
   return parents;
 };
 
+const MACOS_APP_BUNDLE_EXECUTABLE = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
+const MACOS_APP_ANCESTOR_DEPTH = 8;
+
+const parsePsExecutableRows = (
+  raw: string,
+): ReadonlyMap<number, { readonly parent: number; readonly executable: string }> => {
+  const rows = new Map<number, { readonly parent: number; readonly executable: string }>();
+  for (const line of raw.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line.trimEnd());
+    if (match) {
+      rows.set(Number(match[1]), { parent: Number(match[2]), executable: match[3]! });
+    }
+  }
+  return rows;
+};
+
 const windowsAgentListeners = (
   processes: ReadonlyMap<number, WindowsProcessEnvironment.WindowsProcessEnvironment>,
   mcpServers: ReadonlySet<number>,
@@ -775,7 +791,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
             ))
         );
       };
-      return new Map<number, AgentListener | null>(
+      const listeners = new Map<number, AgentListener | null>(
         [...rows].map(([pid, { parent, group, threadId, mcpServer }]) => [
           pid,
           threadId === null
@@ -789,6 +805,75 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
               },
         ]),
       );
+      const isKnownServerDescendant = (pid: number): boolean => {
+        let current = pid;
+        const seen = new Set<number>();
+        while (!seen.has(current)) {
+          if (current === process.pid || (launcherPid !== undefined && current === launcherPid)) {
+            return true;
+          }
+          seen.add(current);
+          const parent = rows.get(current)?.parent;
+          if (parent === undefined || parent <= 1) return false;
+          current = parent;
+        }
+        return false;
+      };
+      const candidatePids =
+        hostPlatform === "darwin"
+          ? [...listeners].flatMap(([pid, listener]) =>
+              listener !== null && !listener.isAgentCli && !isKnownServerDescendant(pid)
+                ? [pid]
+                : [],
+            )
+          : [];
+      if (candidatePids.length === 0) return listeners;
+      // LaunchServices `.app` bundles inherit `T3CODE_THREAD_ID` with `ppid === 1`; they are
+      // desktop apps rather than agent dev servers, and closing a session does not stop them.
+      const executables = new Map<
+        number,
+        { readonly parent: number; readonly executable: string }
+      >();
+      let toQuery = candidatePids;
+      for (let depth = 0; depth < MACOS_APP_ANCESTOR_DEPTH && toQuery.length > 0; depth += 1) {
+        const fetched = yield* ps(["-ww", "-o", "pid=,ppid=,comm=", "-p", toQuery.join(",")]).pipe(
+          Effect.map((result) => parsePsExecutableRows(result.stdout)),
+          Effect.orElseSucceed(
+            () => new Map<number, { readonly parent: number; readonly executable: string }>(),
+          ),
+        );
+        for (const [pid, row] of fetched) executables.set(pid, row);
+        const next = new Set<number>();
+        for (const pid of toQuery) {
+          const row = executables.get(pid);
+          if (
+            row !== undefined &&
+            row.parent > 1 &&
+            !executables.has(row.parent) &&
+            !isKnownServerDescendant(row.parent)
+          ) {
+            next.add(row.parent);
+          }
+        }
+        toQuery = [...next];
+      }
+      const isLaunchServicesAppBundle = (pid: number): boolean => {
+        let current = pid;
+        const seen = new Set<number>();
+        while (!seen.has(current)) {
+          if (isKnownServerDescendant(current)) return false;
+          seen.add(current);
+          const entry = executables.get(current);
+          if (entry === undefined) return false;
+          if (entry.parent === 1) return MACOS_APP_BUNDLE_EXECUTABLE.test(entry.executable);
+          current = entry.parent;
+        }
+        return false;
+      };
+      for (const pid of candidatePids) {
+        if (isLaunchServicesAppBundle(pid)) listeners.set(pid, null);
+      }
+      return listeners;
     });
     const readWindowsMcpServers = Effect.fnUntraced(function* (
       processes: ReadonlyMap<number, WindowsProcessEnvironment.WindowsProcessEnvironment>,
