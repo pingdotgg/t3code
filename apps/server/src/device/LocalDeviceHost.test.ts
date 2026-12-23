@@ -214,6 +214,35 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  // regression: #63983 agent-device refuses a state directory below a folder others can write to
+  it.effect("names the folder agent-device refused", () =>
+    Effect.gen(function* () {
+      const { host } = yield* agentFixture(() =>
+        Effect.succeed(
+          processOutput(
+            1,
+            JSON.stringify({
+              success: false,
+              error: {
+                code: "COMMAND_FAILED",
+                message:
+                  "Refusing to use the daemon state directory /srv/shared/t3/userdata/device/agent-device: /srv/shared is writable by group or others, so another account can steer the path.",
+                details: {
+                  reason: "daemon_state_root_unsafe",
+                  stateDir: "/srv/shared/t3/userdata/device/agent-device",
+                  component: "/srv/shared",
+                  problem: "group-or-other-writable-ancestor",
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
+      expect(error.message).toContain("/srv/shared");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   // regression: #51442 a registration without a start time left the client waiting forever
   it.effect("reports an unproven daemon registration when startup times out on it", () =>
     Effect.gen(function* () {
