@@ -9,7 +9,9 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Notification,
 } from "@t3tools/contracts";
@@ -105,6 +107,130 @@ const makeGuard = Effect.fnUntraced(function* () {
   });
   return { capture };
 });
+
+const activeProviderThreadId = ProviderThreadId.make("provider-thread:fresh-session");
+
+/** Wakes the earlier of two sessions of one instance while the later one is active. */
+const wakeEarlierSession = (laterStartedBySchedule: boolean) =>
+  Effect.gen(function* () {
+    yield* createThread(threadId);
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    yield* sink.write({
+      events: [providerThreadId, activeProviderThreadId].map((id, index) => ({
+        id: EventId.make(`evt:${id}`),
+        type: "provider-thread.updated" as const,
+        threadId,
+        occurredAt: now,
+        payload: {
+          id,
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: { driver, nativeId: `native:${index}`, strength: "strong" as const },
+          nativeConversationHeadRef: null,
+          status: "idle" as const,
+          firstRunOrdinal: index + 1,
+          lastRunOrdinal: index + 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      })),
+    });
+    const scheduledRunId = RunId.make("run:fresh-session");
+    const scheduledMessageId = MessageId.make("message:fresh-session");
+    if (laterStartedBySchedule) {
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:run:fresh-session"),
+            type: "run.created",
+            threadId,
+            runId: scheduledRunId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: scheduledRunId,
+              threadId,
+              ordinal: 2,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId: activeProviderThreadId,
+              userMessageId: scheduledMessageId,
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+              freshContext: true,
+            },
+          },
+          {
+            id: EventId.make("evt:item:fresh-session"),
+            type: "turn-item.updated",
+            threadId,
+            runId: scheduledRunId,
+            occurredAt: now,
+            payload: {
+              createdBy: "user",
+              creationSource: "server",
+              id: TurnItemId.make("item:fresh-session"),
+              threadId,
+              runId: scheduledRunId,
+              nodeId: null,
+              providerThreadId: activeProviderThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "user_message",
+              messageId: scheduledMessageId,
+              scheduledTaskId: ScheduledTaskId.make("scheduled-task:fresh-session"),
+              inputIntent: "turn_start",
+              text: "Scheduled",
+              attachments: [],
+            },
+          },
+        ],
+      });
+    }
+    assert.equal(
+      (yield* orchestrator.getThreadProjection(threadId)).thread.activeProviderThreadId,
+      activeProviderThreadId,
+    );
+
+    const runCreated = yield* awaitEvent((event) => event.type === "run.created");
+    const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+    yield* requests.offer({
+      threadId,
+      providerThreadId,
+      driver,
+      detail: null,
+      notification: {
+        source: { kind: "monitor" },
+        outcome: "updated",
+        summary: "Monitor updated",
+      },
+    });
+    yield* Fiber.join(runCreated);
+
+    return (yield* orchestrator.getThreadProjection(threadId)).runs.map(
+      (run) => run.providerThreadId,
+    );
+  });
 
 describe("ProviderContinuationService", () => {
   it.effect("delivers a message_text wake as a real prompt, not a buffered wake", () =>
@@ -621,61 +747,13 @@ describe("ProviderContinuationService", () => {
 
   it.effect("opens a wake's run on the session that woke, not on the active one", () =>
     Effect.gen(function* () {
-      yield* createThread(threadId);
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      const activeProviderThreadId = ProviderThreadId.make("provider-thread:fresh-session");
-      yield* sink.write({
-        events: [providerThreadId, activeProviderThreadId].map((id, index) => ({
-          id: EventId.make(`evt:${id}`),
-          type: "provider-thread.updated" as const,
-          threadId,
-          occurredAt: now,
-          payload: {
-            id,
-            driver,
-            providerInstanceId: instanceId,
-            providerSessionId: null,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: { driver, nativeId: `native:${index}`, strength: "strong" as const },
-            nativeConversationHeadRef: null,
-            status: "idle" as const,
-            firstRunOrdinal: index + 1,
-            lastRunOrdinal: index + 1,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          },
-        })),
-      });
-      assert.equal(
-        (yield* orchestrator.getThreadProjection(threadId)).thread.activeProviderThreadId,
-        activeProviderThreadId,
-      );
-
-      const runCreated = yield* awaitEvent((event) => event.type === "run.created");
-      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-      yield* requests.offer({
-        threadId,
-        providerThreadId,
-        driver,
-        detail: null,
-        notification: {
-          source: { kind: "monitor" },
-          outcome: "updated",
-          summary: "Monitor updated",
-        },
-      });
-      yield* Fiber.join(runCreated);
-
-      const { runs } = yield* orchestrator.getThreadProjection(threadId);
-      assert.deepEqual(
-        runs.map((run) => run.providerThreadId),
-        [providerThreadId],
-      );
+      assert.deepEqual(yield* wakeEarlierSession(true), [activeProviderThreadId, providerThreadId]);
     }).pipe(Effect.provide(harnessLayer("continuation-waking-session")), Effect.scoped),
+  );
+
+  it.effect("keeps a wake on the active session when the conversation moved on to it", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* wakeEarlierSession(false), [activeProviderThreadId]);
+    }).pipe(Effect.provide(harnessLayer("continuation-superseded-session")), Effect.scoped),
   );
 });

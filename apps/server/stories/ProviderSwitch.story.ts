@@ -480,6 +480,66 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   );
 
   it.effect(
+    "[#63693] a wake after a fresh scheduled run opens on the session that woke, and stays rewindable",
+    () => {
+      const t = Thread.ref("wake-after-schedule");
+      const sessions = (indexes: ReadonlyArray<number>) =>
+        Story.projection(t, (p) => {
+          const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
+          assert.notEqual(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+          for (const index of indexes) {
+            assert.equal(runs[index]?.providerThreadId, runs[0]?.providerThreadId);
+          }
+          assert.equal(p.thread.activeProviderThreadId, runs[0]?.providerThreadId);
+        });
+      return story(
+        Story.runningTurn(t, "start a monitor"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(
+          Thread.send(t, "daily check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          }),
+        ),
+        Story.turnStarts(t, /daily check/),
+        // It queues behind the scheduled run and still starts on its own session.
+        Story.when(Thread.wake(t, 0, "Monitor event one")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, "Monitor event one"),
+        Story.emit(Provider.turnCompleted(t)),
+        sessions([2]),
+        Story.when(
+          Thread.send(t, "daily check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          }),
+        ),
+        Story.turnStarts(t, /daily check/),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.wake(t, 0, "Monitor event two")),
+        Story.turnStarts(t, "Monitor event two"),
+        Story.emit(Provider.turnCompleted(t)),
+        sessions([2, 4]),
+        Story.when(Thread.send(t, "what did the monitor say")),
+        Story.turnStarts(t, "what did the monitor say"),
+        Story.emit(Provider.turnCompleted(t)),
+        sessions([2, 4, 5]),
+        // The app offers rewinds on the active session's runs; the server must accept them.
+        Story.when(Thread.rollback(t, 1, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: t }),
+        Story.succeed(Provider.rollbackThread),
+        Story.projection(t, (p) => {
+          const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
+          assert.deepEqual(
+            [0, 2, 4, 5].map((index) => runs[index]?.status),
+            ["completed", "rolled_back", "rolled_back", "rolled_back"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "[#62929] queued messages that name their model do not follow a scheduled run queued ahead of them",
     () => {
       const t = Thread.ref("queued-behind-queued-schedule");

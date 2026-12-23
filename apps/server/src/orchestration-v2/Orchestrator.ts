@@ -1822,13 +1822,40 @@ function dispatchProviderThread(
     OrchestrationV2ThreadProjection,
     "thread" | "providerThreads" | "runs" | "turnItems"
   >,
-  message: Pick<OrchestrationV2ConversationMessage, "notification" | "delegatedCompletion">,
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "creationSource" | "notification" | "delegatedCompletion"
+  > & { readonly wakeProviderThreadId?: ProviderThreadId | undefined },
   freshContext: boolean,
 ): OrchestrationV2ProviderThread | undefined {
   if (freshContext || message.notification !== undefined) {
-    return projection.providerThreads.find(
+    const active = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
+    const wakingId = message.wakeProviderThreadId;
+    if (
+      freshContext ||
+      wakingId === undefined ||
+      active === undefined ||
+      wakingId === active.id ||
+      !isBufferedProviderNotification(message)
+    ) {
+      return active;
+    }
+    const waking = projection.providerThreads.find((candidate) => candidate.id === wakingId);
+    // A buffered wake drains only the session that woke. A fresh-session schedule keeps its own
+    // session beside the conversation's, so the wake runs on whichever of the two woke. Any other
+    // session (another provider's, a retired or cleared one) is one the conversation left: a run
+    // there would make it the conversation again without the newer context.
+    return waking !== undefined &&
+      waking.appThreadId === projection.thread.id &&
+      waking.ownerNodeId === null &&
+      waking.providerInstanceId === active.providerInstanceId &&
+      waking.providerInstanceId === projection.thread.modelSelection.instanceId &&
+      (startedByScheduledFreshRun(projection, waking) ||
+        conversationProviderThread(projection)?.id === waking.id)
+      ? waking
+      : active;
   }
   const parentRunId = message.delegatedCompletion?.parentRunId;
   const parentProviderThreadId =

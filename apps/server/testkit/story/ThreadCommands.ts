@@ -219,6 +219,36 @@ export const Thread = {
       ),
   }),
 
+  /** A provider's buffered wake, raised by the session that run `runIndex` ran on. */
+  wake: (threadId: ThreadId, runIndex: number, text: string): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `wake ${quote(text)}`,
+    threadId,
+    build: Effect.fn("Story.Thread.wake")(function* (ctx, tid) {
+      const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+      const providerThreadId = yield* orFail(
+        runs.toSorted((left, right) => left.ordinal - right.ordinal)[runIndex]?.providerThreadId ??
+          undefined,
+        `Thread.wake: run ${runIndex} on ${tid} has no provider thread`,
+      );
+      return {
+        ...dispatchMessage(
+          ctx,
+          tid,
+          "wake",
+          text,
+          { type: "queue_after_active" },
+          {
+            createdBy: "agent",
+            creationSource: "provider",
+            notification: { source: { kind: "monitor" }, outcome: "updated", summary: text },
+          },
+        ),
+        wakeProviderThreadId: providerThreadId,
+      };
+    }),
+  }),
+
   steer: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `steer ${quote(text)}`,
