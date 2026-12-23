@@ -3,6 +3,7 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/e
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { isThreadPoppedOut, threadPopoutWindow } from "../../threadPopoutStore";
 
@@ -33,11 +34,15 @@ export function dismissChatOverlays(threadKey: string) {
 
 /** For an action that moves the cursor to the message box in `view`, behind any open overlay. */
 export function dismissChatOverlaysIn(view: Window) {
-  const inOtherWindow = (key: string) => {
+  const staysOpen = (key: string) => {
     const threadRef = parseScopedThreadKey(key);
-    return threadRef !== null && (threadPopoutWindow(threadRef) ?? window) !== view;
+    if (threadRef === null) return false;
+    if ((threadPopoutWindow(threadRef) ?? window) !== view) return true;
+    // A link clicked in the overlay may still be looking up its file; it must not reopen this.
+    useRightPanelStore.getState().markUserAction(threadRef);
+    return false;
   };
-  for (const retain of chatRetainers) retain(inOtherWindow);
+  for (const retain of chatRetainers) retain(staysOpen);
 }
 
 /**
