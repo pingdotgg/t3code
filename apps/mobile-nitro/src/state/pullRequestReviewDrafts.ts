@@ -35,8 +35,8 @@ function load() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
     .then((raw) => {
-      const drafts = decodeReviewDrafts(raw);
-      saved = drafts;
+      saved = decodeReviewDrafts(raw);
+      const drafts = { ...appAtomRegistry.get(state).drafts, ...saved };
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
     })
     .catch(() => {
@@ -79,17 +79,23 @@ function flush(): Promise<boolean> {
   return writes;
 }
 
-/** The pull request's unsent summary, comment and line comments, saved across launches. */
-export function usePullRequestReviewDraft(params: Parameters<typeof pullRequestReviewKey>[0]) {
+/** The pull request's unsent review, or with a discussion its reply, saved across launches. */
+export function usePullRequestReviewDraft(
+  params: Parameters<typeof pullRequestReviewKey>[0],
+  discussionId?: string,
+) {
   // Retry the file read on reopen, never on the render that reports a failed read.
   useEffect(() => {
     void load();
+    return () => void flush();
   }, []);
-  const snapshot = useAtomValue(state);
-  const key = pullRequestReviewKey(params);
+  const key = pullRequestReviewKey(params, discussionId);
+  // Typing in one draft must not redraw the screens that show another.
+  const draft = useAtomValue(state, (current) => current.drafts[key] ?? EMPTY_REVIEW_DRAFT);
+  const ready = useAtomValue(state, (current) => current.ready);
+  const error = useAtomValue(state, (current) => current.error);
   const update = (transform: (current: ReviewDraft) => ReviewDraft) => {
     const current = appAtomRegistry.get(state);
-    if (!current.ready) return;
     appAtomRegistry.set(state, {
       ...current,
       drafts: { ...current.drafts, [key]: transform(current.drafts[key] ?? EMPTY_REVIEW_DRAFT) },
@@ -97,11 +103,5 @@ export function usePullRequestReviewDraft(params: Parameters<typeof pullRequestR
     clearTimeout(timer);
     timer = setTimeout(() => void flush(), SAVE_DELAY_MS);
   };
-  return {
-    draft: snapshot.drafts[key] ?? EMPTY_REVIEW_DRAFT,
-    ready: snapshot.ready,
-    error: snapshot.error,
-    update,
-    flush,
-  };
+  return { draft, ready, error, update, flush };
 }

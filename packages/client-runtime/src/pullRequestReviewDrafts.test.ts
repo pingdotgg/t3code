@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   clearSubmittedReview,
   decodeReviewDrafts,
+  pullRequestReviewKey,
+  restoreFailedReply,
   reviewDraftReplacement,
   type ReviewDraft,
 } from "./pullRequestReviewDrafts.ts";
@@ -44,6 +46,30 @@ describe("mobile review draft recovery", () => {
       resetOnReload: { replacingDraftId: undefined },
     });
   });
+});
+
+it("keeps an unsent reply with its own discussion and restores one that failed to post", () => {
+  const params = { environmentId: "mac", projectId: "app", repository: "acme/app", number: 7 };
+  const reply: ReviewDraft = { summary: "", comment: "Half a reply", comments: [] };
+  const drafts = decodeReviewDrafts(
+    JSON.stringify({
+      version: 1,
+      drafts: {
+        [pullRequestReviewKey(params)]: draft,
+        [pullRequestReviewKey(params, "one")]: reply,
+      },
+    }),
+  );
+  expect(drafts[pullRequestReviewKey(params)]).toEqual(draft);
+  expect(drafts[pullRequestReviewKey(params, "one")]).toEqual(reply);
+  expect(drafts[pullRequestReviewKey(params, "two")]).toBeUndefined();
+  expect(drafts[pullRequestReviewKey({ ...params, number: 8 }, "one")]).toBeUndefined();
+  expect(drafts[pullRequestReviewKey({ ...params, environmentId: "pi" }, "one")]).toBeUndefined();
+  const sent = { ...reply, comment: "" };
+  expect(restoreFailedReply(sent, "Half a reply")).toEqual(reply);
+  expect(restoreFailedReply({ ...sent, comment: "Newer" }, "Half a reply").comment).toBe(
+    "Half a reply\n\nNewer",
+  );
 });
 
 describe("decodeReviewDrafts", () => {

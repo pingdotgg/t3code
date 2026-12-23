@@ -23,19 +23,24 @@ export function reviewDraftReplacement(draft: ReviewDraft, headSha: string | nul
     : { resetOnReload: { replacingDraftId: undefined } };
 }
 
-export function pullRequestReviewKey(params: {
-  readonly environmentId: string;
-  readonly projectId: string;
-  readonly host?: string | undefined;
-  readonly repository: string;
-  readonly number: number;
-}) {
+/** With a discussion, the key of its unsent reply, which is that entry's `comment`. */
+export function pullRequestReviewKey(
+  params: {
+    readonly environmentId: string;
+    readonly projectId: string;
+    readonly host?: string | undefined;
+    readonly repository: string;
+    readonly number: number;
+  },
+  discussionId?: string,
+) {
   return JSON.stringify([
     params.environmentId,
     params.projectId,
     params.host ?? "",
     params.repository,
     params.number,
+    ...(discussionId === undefined ? [] : [discussionId]),
   ]);
 }
 const ReviewDraftDocument = Schema.Struct({
@@ -61,6 +66,10 @@ const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(ReviewDraf
 /** A missing file starts empty; one that does not decode throws, so callers never save over it. */
 export function decodeReviewDrafts(raw: string | undefined): Readonly<Record<string, ReviewDraft>> {
   return raw === undefined ? {} : decodeDocument(raw).drafts;
+}
+/** A reply leaves the saved drafts when it is sent. One that failed goes back, above newer text. */
+export function restoreFailedReply(current: ReviewDraft, reply: string): ReviewDraft {
+  return { ...current, comment: current.comment ? `${reply}\n\n${current.comment}` : reply };
 }
 export function clearSubmittedReview(current: ReviewDraft, submitted: ReviewDraft): ReviewDraft {
   return {

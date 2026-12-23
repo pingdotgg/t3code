@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
@@ -129,6 +129,9 @@ export function CommentComposer(props: {
   readonly placeholder: string;
   /** Defaults to the bottom safe area. */
   readonly bottomInset?: number;
+  /** The caller's saved text, which `onDraftChange` keeps up to date. */
+  readonly savedDraft?: string;
+  readonly onDraftChange?: (text: string) => void;
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
@@ -136,11 +139,23 @@ export function CommentComposer(props: {
   const sides = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const input = useRef<TextInputRef>(null);
-  const draftRef = useRef("");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(props.savedDraft ?? "");
+  const draftRef = useRef(draft);
+  // `setText` waits for a composing word to end; the input then reports its old text once more.
+  const replacing = useRef(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canSend = draft.trim() !== "" && !sending;
+
+  // The native input owns its text, so a draft the caller loads, clears or restores is pushed in.
+  useLayoutEffect(() => {
+    if (props.savedDraft === undefined || props.savedDraft === draftRef.current) return;
+    draftRef.current = props.savedDraft;
+    setDraft(props.savedDraft);
+    replacing.current = input.current?.markedTextRange !== undefined;
+    input.current?.setText(props.savedDraft);
+    if (replacing.current) input.current?.blur();
+  }, [props.savedDraft]);
 
   const send = () => {
     if (!canSend) return;
@@ -153,9 +168,10 @@ export function CommentComposer(props: {
         setError(failure);
         return;
       }
-      if (draftRef.current !== body) return;
+      if (draftRef.current !== body && draftRef.current !== "") return;
       draftRef.current = "";
       setDraft("");
+      replacing.current = input.current?.markedTextRange !== undefined;
       input.current?.setText("");
       input.current?.blur();
     });
@@ -209,8 +225,13 @@ export function CommentComposer(props: {
           defaultValue={draft}
           placeholder={props.placeholder}
           onTextChanged={(change) => {
+            if (replacing.current) {
+              replacing.current = change.markedTextRange !== undefined;
+              return;
+            }
             draftRef.current = change.text;
             setDraft(change.text);
+            props.onDraftChange?.(change.text);
           }}
           layout={{
             flex: 1,
