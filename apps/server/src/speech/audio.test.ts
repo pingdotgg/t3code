@@ -30,6 +30,13 @@ it("retains pre-roll, onset and offline/streaming tails without duplicating edge
     expect(retained).toEqual([
       ...pcm.subarray(6 * frame, (24 + (nativeStreaming ? 52 : 15)) * frame),
     ]);
+
+    // One voiced frame after a pause, then the quiet 300 ms clients record past Stop.
+    const ending = frames(11);
+    audio.append(ending);
+    audio.score(100, [0.9, ...Array.from({ length: 10 }, () => 0)]);
+    const last = [...audio.take(), ...audio.take(true)].flatMap((chunk) => [...chunk]);
+    expect(last.slice(-ending.length)).toEqual([...ending]);
   }
 });
 
