@@ -2601,7 +2601,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             harness
               .eventsOf("turn_item.updated")
               .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem.text] : [])),
-            ["Before", "Before", "Before and after.", "Before and after."],
+            ["Before", "Before", "Before and after."],
           );
           assert.deepEqual(
             harness
@@ -2664,7 +2664,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("sends waiting text before reading a finished shell's output", () =>
+  it.effect("sends waiting text on time while a finished shell's output is read", () =>
     Effect.gen(function* () {
       const shellID = "sh_background";
       const textDelta = (delta: string) =>
@@ -2704,6 +2704,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       const turn = yield* thread.startTurn("hi");
       yield* Deferred.await(reading);
+      yield* TestClock.adjust("50 millis");
       yield* harness.awaitEventOf(
         "message.updated",
         (e) => e.message.streaming && e.message.text === "One two",

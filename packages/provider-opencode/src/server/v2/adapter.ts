@@ -1011,12 +1011,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       { readonly state: ThreadState; readonly turn: ActiveTurn }
     >();
     let textFlushScheduled = false;
-    const flushPendingText = Effect.fnUntraced(function* () {
-      for (const [open, { state, turn }] of Array.from(pendingText)) {
-        if (!pendingText.delete(open) || state.active !== turn) continue;
-        yield* publishText(state, turn, open, false);
-      }
-    });
+    // Runs in one step, so the timer needs no lock and slow work under it cannot hold text back.
+    const flushPendingText = () =>
+      Effect.map(DateTime.now, (now) => {
+        for (const [open, { state, turn }] of pendingText) {
+          if (state.active === turn) publishText(state, turn, open, false, now);
+        }
+        pendingText.clear();
+      });
     const emit = (event: ProviderAdapter.ProviderAdapterEvent): Effect.Effect<void> =>
       Effect.suspend(() => (pendingText.size > 0 ? flushPendingText() : Effect.void)).pipe(
         Effect.andThen(Queue.offer(events, event)),
@@ -1027,12 +1029,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       textFlushScheduled = true;
       return Effect.sleep(TEXT_COALESCE_WINDOW).pipe(
         Effect.andThen(
-          lock.withPermit(
-            Effect.suspend(() => {
-              textFlushScheduled = false;
-              return flushPendingText();
-            }),
-          ),
+          Effect.suspend(() => {
+            textFlushScheduled = false;
+            return flushPendingText();
+          }),
         ),
         Effect.forkIn(sessionScope),
         Effect.asVoid,
@@ -1397,19 +1397,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       pendingText.delete(entry);
       yield* flushPendingText();
-      yield* publishText(state, turn, entry, completed, phase);
+      publishText(state, turn, entry, completed, updatedAt, phase);
     });
 
-    const publishText = Effect.fnUntraced(function* (
+    const publishText = (
       state: ThreadState,
       turn: ActiveTurn,
       entry: OpenBlock,
       completed: boolean,
+      updatedAt: DateTime.Utc,
       phase?: "final_answer",
-    ): Effect.fn.Return<void> {
+    ) => {
       const { block, kind } = entry;
       const nativeId = `${block.assistantMessageID}:${kind}:${block.ordinal}`;
-      const updatedAt = yield* DateTime.now;
+      // A running snapshot must never land after the block's completion.
+      if (!completed && turn.texts.get(nativeId) !== entry) return;
       const status = completed ? "completed" : "running";
       const completedAt = completed ? updatedAt : null;
       const nodeKind = kind === "text" ? "assistant_message" : "reasoning";
@@ -1460,14 +1462,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           },
         );
       }
-      // One step, so a running snapshot never lands after the block's completion.
-      yield* Effect.sync(() => {
-        if (!completed && turn.texts.get(nativeId) !== entry) return;
-        Queue.offerAllUnsafe(events, out);
-        entry.published = true;
-        entry.publishedFor = publishedFor;
-      });
-    });
+      Queue.offerAllUnsafe(events, out);
+      entry.published = true;
+      entry.publishedFor = publishedFor;
+    };
 
     // Background reports delivered into a running turn never reach a wake, so show them here.
     const emitDeliveredReport = Effect.fnUntraced(function* (
@@ -2282,7 +2280,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       id: string,
     ) {
       if (!state.scriptJobs.has(id)) return;
-      yield* flushPendingText();
       yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
       state.scriptJobs.delete(id);
       state.pendingScriptDiscovery?.add(id);
@@ -2293,7 +2290,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
       const shell = shells.get(id);
       if (shell === undefined || !shell.running) return;
-      yield* flushPendingText();
       const fromStart = shell.cursor === 0;
       const delta = yield* readShellDelta(id, true);
       // Replace when reading from byte 0 or after a >256 KiB settled skip where delta is the whole tail.
@@ -4154,8 +4150,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
             }
           }
-          // Recovery can hold the lock for seconds next, which would keep the flush timer waiting.
-          yield* flushPendingText();
           // The dropped events may have included the start of a command a steer is waiting on.
           yield* backgroundForSteers(state, turn);
           return idle === undefined ? undefined : { outcome: idle.outcome };
@@ -4427,8 +4421,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Stream.runForEach((event) =>
           lock.withPermit(
             Effect.gen(function* () {
-              // Handling can hold the lock for seconds, which would keep the flush timer waiting.
-              if (!/^session\.(text|reasoning)\./.test(event.type)) yield* flushPendingText();
               yield* handleEvent(event);
               if (
                 event.type === "session.execution.started" ||
