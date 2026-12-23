@@ -112,7 +112,7 @@ export const gatewayStillAllows = (
   } | null,
   upstream: McpGatewayUpstream | StdioServer,
 ): boolean => {
-  if (!settings.mcpGatewayEnabled || thread === null) return false;
+  if (thread === null) return false;
   const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
   if ("fromClaude" in upstream && upstream.fromClaude)
     return !tools.disabledAgentMcpServers?.includes(upstream.name);
@@ -134,7 +134,7 @@ export const gatewayCandidate = (
   thread: Parameters<typeof gatewayStillAllows>[1],
   name: string,
 ): McpGatewayUpstream | undefined => {
-  if (!settings.mcpGatewayEnabled || thread === null) return undefined;
+  if (thread === null) return undefined;
   const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
     (candidate) => candidate.name === name,
   );

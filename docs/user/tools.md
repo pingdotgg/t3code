@@ -68,11 +68,12 @@ agent like any other key:
 }
 ```
 
-With **Settings → Labs → MCP gateway** on, T3 Code signs in to such servers itself, and every agent
-that gets your servers reaches them through T3 Code, which keeps the sign-in out of the agent's
-config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
+T3 Code signs in to such servers itself through its MCP gateway, and every agent that gets your
+servers reaches them through T3 Code, which keeps the sign-in out of the agent's config. If an agent
+was already signed in to a server you added here, sign in once more in T3 Code. To leave sign-in to
+an agent, keep the server in that agent's own config instead.
 
-The gateway can also start command servers on demand in Claude sessions. The first session
+The gateway also starts command servers on demand in Claude sessions. The first session
 starts the server and saves the tool list Claude receives. Later sessions in the same project,
 including other worktrees, see those tools immediately and start the server on first use.
 Changing the server or its environment can require a new list. Servers that return a list
@@ -95,7 +96,8 @@ in a private settings file until Claude exits.
 Project and plugin servers stay with Claude. A subagent that uses the exact same command and
 arguments as a user server can lose access to that command.
 For these servers, or for one that must start right away to watch files or open a port, turn on
-**Start with every Claude session** in Settings → Tools. This applies to every server with the
+**Start with every Claude session**: edit the server in Settings → Tools, or open its **⋯** menu
+under **Found in your agents**. This applies to every server with the
 same name across all projects in the environment.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and

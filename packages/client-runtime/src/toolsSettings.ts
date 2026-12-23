@@ -51,17 +51,6 @@ export interface GroupedMcpServers {
   readonly servers: ReadonlyArray<McpGatewayServer>;
 }
 
-/** Whether Settings → Tools has anything to show for an environment's settings. */
-export function hasToolsSettings(
-  settings: Pick<ServerSettings, "mcpGatewayEnabled" | "disabledAgentMcpServers" | "mcpServers">,
-): boolean {
-  return (
-    settings.mcpGatewayEnabled ||
-    settings.disabledAgentMcpServers.length > 0 ||
-    Object.keys(settings.mcpServers).length > 0
-  );
-}
-
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
 export function configOf(
   configs: Readonly<Record<string, McpServerConfig>>,
@@ -255,7 +244,7 @@ export function projectCheckouts(
 }
 
 /**
- * The Labs gateway being off is stated once for the section, so rows still group by whether T3
+ * The gateway being off is stated once for the section, so rows still group by whether T3
  * holds a sign-in or can sign in once the gateway is on.
  */
 export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup {
@@ -359,7 +348,7 @@ export function groupMcpServers(servers: ReadonlyArray<McpGatewayServer>): {
   return { groups, showGroupHeaders };
 }
 
-/** Which OAuth-backed servers are affected while the Labs MCP gateway switch is off. */
+/** Which OAuth-backed servers are affected while the MCP gateway switch is off. */
 export function gatewayOffImpact(
   enabled: boolean,
   servers: ReadonlyArray<McpGatewayServer>,
@@ -436,30 +425,36 @@ export function isAgentMcpServerInT3(
   );
 }
 
-export function mcpServerStartup(
+/**
+ * Whether the user picks how a command server starts in Claude sessions: `null` when the gateway
+ * is off, since Claude then starts them all.
+ */
+export const mcpStartupChoice = (policy: ManagedPolicySummary | undefined) =>
+  policy?.limits?.mcpGateway === false
+    ? null
+    : isManagedSettingPath(policy, "eagerMcpServers")
+      ? "locked"
+      : "editable";
+
+/** The startup choice for a server Claude loads from the user's own config; null when it has none. */
+export function agentMcpServerStartup(
   settings: ServerSettings | null,
   policy: ManagedPolicySummary | undefined,
-  name: string,
-  server: McpServerConfig | AgentMcpServer | undefined,
+  server: AgentMcpServer,
 ) {
-  if (!settings?.mcpGatewayEnabled || server?.transport?.type !== "stdio") return null;
-  const agent = "sources" in server;
+  const choice = mcpStartupChoice(policy);
   if (
-    agent &&
+    settings === null ||
+    choice === null ||
+    server.transport?.type !== "stdio" ||
+    isAgentMcpServerOff(settings, server.name) ||
     !server.sources.some(
       (source) => source.driver === "claudeAgent" && source.project === undefined,
     )
   ) {
     return null;
   }
-  return {
-    value: settings.eagerMcpServers?.includes(name) ?? false,
-    disabled:
-      isManagedSettingPath(policy, "eagerMcpServers") ||
-      (agent
-        ? isAgentMcpServerOff(settings, name)
-        : isManagedSettingPath(policy, `mcpServers.${name}`)),
-  };
+  return { eager: settings.eagerMcpServers.includes(server.name), locked: choice === "locked" };
 }
 
 function sortAgentMcpServers(
@@ -563,7 +558,9 @@ export const GATEWAY_OFF_MESSAGES: Readonly<
 > = {
   "sign-in": msg("The MCP gateway is off, so you can't sign in here."),
   use: msg("The MCP gateway is off, so agents don't use these sign-ins."),
-  "sign-in-and-use": msg("The MCP gateway is off. Turn it on in Labs to use sign-ins here."),
+  "sign-in-and-use": msg(
+    "The MCP gateway is off, so you can't sign in here and agents don't use these sign-ins.",
+  ),
 };
 
 /** A row note's short label and the full explanation behind it. */
