@@ -1,6 +1,6 @@
 import { Debouncer } from "@tanstack/react-pacer";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { clampHtmlRenderFitHeight } from "@t3tools/shared/htmlRender";
+import { clampHtmlRenderFitHeight, HTML_RENDER_MAX_FIT_HEIGHT } from "@t3tools/shared/htmlRender";
 import * as Schema from "effect/Schema";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
@@ -9,13 +9,19 @@ const STORAGE_KEY = "t3code:html-render-heights:v1";
 const MAX_MEASUREMENTS = 200;
 const Measurements = Schema.Array(Schema.Tuple([Schema.String, Schema.Int]));
 
-const pending = new Map<string, number>();
+const pending = new Map<string, number | undefined>();
 
 function flush() {
   if (pending.size === 0) return;
   writeLocalStorageValue(
     STORAGE_KEY,
-    (saved) => [...saved.filter(([key]) => !pending.has(key)), ...pending].slice(-MAX_MEASUREMENTS),
+    (saved) =>
+      [
+        ...saved.filter(([key]) => !pending.has(key)),
+        ...[...pending].flatMap(([key, height]) =>
+          height === undefined ? [] : [[key, height] as const],
+        ),
+      ].slice(-MAX_MEASUREMENTS),
     [],
     Measurements,
     { keepRejected: true },
@@ -29,15 +35,19 @@ export function renderHeightKey(environmentId: EnvironmentId, attachmentId: stri
   return JSON.stringify([environmentId, attachmentId, Math.round(width)]);
 }
 
-export function rememberRenderHeight(key: string, height: number) {
+/** An undefined height forgets the saved one. */
+export function rememberRenderHeight(key: string, height: number | undefined) {
   pending.delete(key);
-  pending.set(key, clampHtmlRenderFitHeight(height));
+  pending.set(key, height === undefined ? undefined : clampHtmlRenderFitHeight(height));
   if (pending.size > MAX_MEASUREMENTS) pending.delete(pending.keys().next().value!);
   window.addEventListener("pagehide", flush, { once: true });
   save.maybeExecute();
 }
 
 export function readRenderHeights() {
-  const saved = readLocalStorageValue(STORAGE_KEY, [], Measurements);
+  // A height at the cap may be left from a page that grew without end.
+  const saved = readLocalStorageValue(STORAGE_KEY, [], Measurements).filter(
+    ([, height]) => height < HTML_RENDER_MAX_FIT_HEIGHT,
+  );
   return new Map([...saved.slice(-MAX_MEASUREMENTS), ...pending]);
 }

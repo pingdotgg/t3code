@@ -1,5 +1,6 @@
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
+  clampHtmlRenderFitHeight,
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
@@ -111,10 +112,12 @@ export function HtmlRenderFrame(props: {
             className="block size-full"
             containScroll
             onContentHeight={(displayHeight, measured) => {
+              // A page held below what it asks for would reopen taller each time.
+              const held = displayHeight < clampHtmlRenderFitHeight(measured.height);
               // Older published pages only send a height.
               rememberRenderHeight(
                 renderHeightKey(props.environmentId, attachmentId, measured.width ?? width),
-                measured.height,
+                held ? undefined : measured.height,
               );
               setContentHeight(displayHeight);
             }}
