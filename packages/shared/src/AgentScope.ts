@@ -162,7 +162,7 @@ export const AgentScopeThreadId = Context.Reference<string | undefined>(
 // A per-user daemon every terminal and app reaches through a fixed socket. An agent's command can
 // start one (gpg launches gpg-agent for a signed commit), but it is not the agent's work to stop.
 export const isSharedUserDaemon = (executable: string) =>
-  executable === "gpg-agent" || executable.endsWith("/gpg-agent");
+  /(?:^|[\\/])gpg-agent(?:\.exe)?$/i.test(executable);
 
 // Above the user manager's default (200) so agents die before the session, but close
 // to it: jobs agents detach with `systemd-run --user` get that default, so a detached

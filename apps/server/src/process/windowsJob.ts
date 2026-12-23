@@ -1,5 +1,7 @@
 import * as NodeModule from "node:module";
 
+import { isSharedUserDaemon } from "@t3tools/shared/AgentScope";
+
 // A single-executable server resolves packages on disk only through `require`.
 const requireForFfi = NodeModule.createRequire(import.meta.url);
 
@@ -11,6 +13,8 @@ const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const TH32CS_SNAPPROCESS = 0x2;
 // PROCESSENTRY32W on 64-bit Windows: th32ProcessID at 8, th32ParentProcessID at 32.
 const PROCESS_ENTRY_SIZE = 568;
+const IMAGE_PATH_MAX_CHARS = 32_768;
+const MAX_SPARING_PASSES = 100;
 
 let ffi: typeof import("ffi-rs") | undefined;
 
@@ -147,6 +151,69 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
   }
 };
 
+const executablePath = (process: bigint) => {
+  const { DataType, load } = loadFfi();
+  const image = Buffer.allocUnsafe(IMAGE_PATH_MAX_CHARS * 2);
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(IMAGE_PATH_MAX_CHARS, 0);
+  const ok = load({
+    library: KERNEL32,
+    funcName: "QueryFullProcessImageNameW",
+    retType: DataType.I32,
+    paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U8Array],
+    paramsValue: [process, 0, image, size],
+  });
+  return ok === 0 ? "" : image.toString("utf16le", 0, size.readUInt32LE(0) * 2);
+};
+
+const isInJob = (job: bigint, process: bigint) => {
+  const { DataType, load } = loadFfi();
+  const member = Buffer.alloc(4);
+  const ok = load({
+    library: KERNEL32,
+    funcName: "IsProcessInJob",
+    retType: DataType.I32,
+    paramsType: [DataType.BigInt, DataType.BigInt, DataType.U8Array],
+    paramsValue: [process, job, member],
+  });
+  return ok !== 0 && member.readUInt32LE(0) !== 0;
+};
+
+const withProcess = <A>(pid: number, use: (process: bigint) => A): A | undefined => {
+  const process = openProcess(pid);
+  if (process === 0n) return undefined;
+  try {
+    return use(process);
+  } finally {
+    call("CloseHandle", [process], false);
+  }
+};
+
+/**
+ * Ends the job's processes but for shared daemons, which can never leave a job. Without one the
+ * whole job ends at once. Otherwise the others end one by one, again for what they started
+ * meanwhile, and closing the job's handle leaves the daemon running.
+ */
+const endJob = (job: bigint) => {
+  const isDaemon = (pid: number) =>
+    withProcess(pid, (process) => isSharedUserDaemon(executablePath(process))) === true;
+  const daemons = new Set(jobPids(job).filter(isDaemon));
+  // A process stays listed until it has fully exited.
+  const handled = new Set(daemons);
+  for (let pass = 0; daemons.size > 0 && pass < MAX_SPARING_PASSES; pass++) {
+    const others = jobPids(job).filter((pid) => !handled.has(pid));
+    if (others.length === 0) return;
+    for (const pid of others) {
+      handled.add(pid);
+      withProcess(pid, (process) => {
+        // The pid may have been reused since it was listed.
+        if (isInJob(job, process)) call("TerminateProcess", [process, 1], false);
+      });
+    }
+  }
+  call("TerminateJobObject", [job, 1], false);
+};
+
 /**
  * Puts a running process and what it has started so far in a new job object. What they start
  * later joins the job and stays in it after its launching shell exits, so ending the job also
@@ -154,6 +221,7 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
  */
 export interface WindowsKillJob {
   readonly add: (pid: number) => boolean;
+  /** Ends what is in the job, except a daemon the whole user session shares. */
   readonly stop: () => void;
   /** Processes in the job now, or none once it has been stopped. */
   readonly pids: () => ReadonlyArray<number>;
@@ -189,7 +257,7 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
       if (ended) return;
       ended = true;
       try {
-        call("TerminateJobObject", [job, 1], false);
+        endJob(job);
         call("CloseHandle", [job], false);
       } catch {}
     };

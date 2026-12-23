@@ -541,11 +541,16 @@ export const make = Effect.gen(function* () {
     controlGroup: string,
   ) {
     const pids = (yield* readCgroupFile(controlGroup, "cgroup.procs")).split("\n").filter(Boolean);
-    for (const pid of pids) {
-      const comm = yield* fileSystem
-        .readFileString(`/proc/${pid}/comm`)
-        .pipe(Effect.orElseSucceed(() => ""));
-      if (!isSharedUserDaemon(comm.trim())) continue;
+    const daemons = yield* Effect.filter(
+      pids,
+      (pid) =>
+        fileSystem.readFileString(`/proc/${pid}/comm`).pipe(
+          Effect.map((comm) => isSharedUserDaemon(comm.trim())),
+          Effect.orElseSucceed(() => false),
+        ),
+      { concurrency: 16 },
+    );
+    for (const pid of daemons) {
       const moved = yield* run("busctl", [
         "--user",
         "call",
@@ -554,7 +559,7 @@ export const make = Effect.gen(function* () {
         "org.freedesktop.systemd1.Manager",
         "StartTransientUnit",
         "ssa(sv)a(sa(sv))",
-        unitName(comm.trim(), "scope"),
+        unitName("gpg-agent", "scope"),
         "fail",
         "2",
         "PIDs",
