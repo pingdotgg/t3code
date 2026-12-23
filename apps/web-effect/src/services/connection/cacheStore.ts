@@ -4,6 +4,7 @@ import {
   StoredOrchestrationShellSnapshot,
   decodeOrDiscardOrchestrationCache,
   decodeStoredThreadSnapshot,
+  makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -318,6 +319,7 @@ export const make = Effect.gen(function* () {
     yieldToHost: yieldToBrowserTask,
   });
   const threadWriteOrder = makeThreadCacheWriteOrder();
+  const serverConfigReuse = makeServerConfigReuse();
 
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("EnvironmentCacheStore.loadShell")(function (environmentId) {
@@ -361,11 +363,13 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((raw) =>
           typeof raw !== "string"
             ? Effect.succeedNone
-            : decodeStoredServerConfig(raw).pipe(
-                Effect.map((stored) =>
-                  stored.environmentId === environmentId
-                    ? Option.some(stored.config)
-                    : Option.none(),
+            : serverConfigReuse.load(environmentId, raw, (text) =>
+                decodeStoredServerConfig(text).pipe(
+                  Effect.map((stored) =>
+                    stored.environmentId === environmentId
+                      ? Option.some(stored.config)
+                      : Option.none(),
+                  ),
                 ),
               ),
         ),
@@ -380,6 +384,7 @@ export const make = Effect.gen(function* () {
           config,
         });
         yield* withDatabase((db) => write(db, SERVER_CONFIG_STORE_NAME, environmentId, encoded));
+        serverConfigReuse.forget(environmentId);
       },
       Effect.mapError(persistenceError("save-server-config")),
     ),
@@ -503,6 +508,7 @@ export const make = Effect.gen(function* () {
     }),
     clear: Effect.fn("EnvironmentCacheStore.clear")(function (environmentId) {
       threadWriteOrder.clearEnvironment(environmentId);
+      serverConfigReuse.forget(environmentId);
       const prefix = `${environmentId}:`;
       if (knownThreadKeys !== null) {
         for (const key of knownThreadKeys) {
