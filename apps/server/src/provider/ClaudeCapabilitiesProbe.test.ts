@@ -174,7 +174,7 @@ it.effect("keeps slash commands whose argument hint Claude Code sends as an arra
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("passes only launch --settings API auth to the probe, in a private file", () =>
+it.effect("passes only allowlisted launch --settings env to a private probe file", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -188,9 +188,17 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
     const env = {
       ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
       ANTHROPIC_AUTH_TOKEN: "synthetic-secret",
+      CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
+      CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: "1500",
     };
     const launchArgs = `--settings '${JSON.stringify({
-      env: { ...env, PATH: "/evil", CLAUDE_CONFIG_DIR: "/evil", LD_PRELOAD: "/evil.so" },
+      env: {
+        ...env,
+        CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: 1500,
+        PATH: "/evil",
+        CLAUDE_CONFIG_DIR: "/evil",
+        LD_PRELOAD: "/evil.so",
+      },
       apiKeyHelper: "/evil-helper",
       hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/evil-hook" }] }] },
     })}'`;
