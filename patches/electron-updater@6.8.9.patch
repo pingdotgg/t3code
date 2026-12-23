@@ -331,7 +331,7 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..a3de736059583743fda9e9a04e473278
          const options = this.options;
          // do not use API for GitHub to avoid limit, only for custom host or GitHub Enterprise
 diff --git a/out/differentialDownloader/DifferentialDownloader.js b/out/differentialDownloader/DifferentialDownloader.js
-index c6e948a79d1bb85122b21d8ddd61a5a842ca2e8d..1a0061118a5ac1efc994fe437ed68fe128288010 100644
+index c6e948a79d1bb85122b21d8ddd61a5a842ca2e8d..0cb756251e4a2555e73e88349d3f6f2d55fb2283 100644
 --- a/out/differentialDownloader/DifferentialDownloader.js
 +++ b/out/differentialDownloader/DifferentialDownloader.js
 @@ -9,6 +9,7 @@ const url_1 = require("url");
@@ -346,51 +346,70 @@ index c6e948a79d1bb85122b21d8ddd61a5a842ca2e8d..1a0061118a5ac1efc994fe437ed68fe1
              throw new Error(`version is different (${oldBlockMap.version} - ${newBlockMap.version}), full download is required`);
          }
          const logger = this.logger;
-+        if ((0, installerDownload_1.canDownloadInstaller)(this, oldBlockMap, newBlockMap)) {
++        if (oldBlockMap.files.length === 1 && newBlockMap.files.length === 1) {
 +            return (0, installerDownload_1.downloadInstaller)(this, oldBlockMap, newBlockMap);
 +        }
          const operations = (0, downloadPlanBuilder_1.computeOperations)(oldBlockMap, newBlockMap, logger);
          if (logger.debug != null) {
              logger.debug(JSON.stringify(operations, null, 2));
+@@ -226,16 +230,12 @@ class DifferentialDownloader {
+     }
+     async readRemoteBytes(start, endInclusive) {
+         const buffer = Buffer.allocUnsafe(endInclusive + 1 - start);
+-        const requestOptions = this.createRequestOptions();
+-        requestOptions.headers.range = `bytes=${start}-${endInclusive}`;
+-        let position = 0;
+-        await this.request(requestOptions, chunk => {
+-            chunk.copy(buffer, position);
+-            position += chunk.length;
++        const state = { requests: 0, retries: 0, redirect: null };
++        await (0, installerDownload_1.downloadRange)(this, state, this.options.cancellationToken, { offset: start }, endInclusive + 1, () => (chunk, position, end) => {
++            const length = Math.min(chunk.length, end - position.offset);
++            chunk.copy(buffer, position.offset - start, 0, length);
++            position.offset += length;
+         });
+-        if (position !== buffer.length) {
+-            throw new Error(`Received data length ${position} is not equal to expected ${buffer.length}`);
+-        }
+         return buffer;
+     }
+     request(requestOptions, dataHandler) {
 diff --git a/out/AppUpdater.js b/out/AppUpdater.js
-index d6d5debc7943011135e97124b755a41268199313..b62463d651f1281ffd0a6e040bc92aa62be3f9b5 100644
+index d6d5debc7943011135e97124b755a41268199313..729d0dac06c8ad3dadd470f8aed35bcf234ea294 100644
 --- a/out/AppUpdater.js
 +++ b/out/AppUpdater.js
-@@ -695,10 +695,23 @@ class AppUpdater extends events_1.EventEmitter {
-             await saveBlockMapToCacheDir(newBlockMapData, this.downloadedUpdateHelper.cacheDirForPendingUpdate);
-             // get old blockmap from cache dir first, if not found, download it
-             let oldBlockMapData = await getBlockMapFromCacheDir(this.downloadedUpdateHelper.cacheDir);
-+            const isOldBlockMapCached = oldBlockMapData != null;
+@@ -698,6 +698,21 @@ class AppUpdater extends events_1.EventEmitter {
              if (oldBlockMapData == null) {
                  oldBlockMapData = await downloadBlockMap(blockmapFileUrls[0]);
              }
--            await new GenericDifferentialDownloader_1.GenericDifferentialDownloader(fileInfo.info, this.httpExecutor, downloadOptions).download(oldBlockMapData, newBlockMapData);
-+            const download = (oldBlockMap) => new GenericDifferentialDownloader_1.GenericDifferentialDownloader(fileInfo.info, this.httpExecutor, downloadOptions).download(oldBlockMap, newBlockMapData);
-+            try {
-+                await download(oldBlockMapData);
-+            }
-+            catch (e) {
-+                // The cached map can describe another installer than the one cached beside it. The
-+                // published map for the running version is small; fetch it rather than the whole installer.
-+                if (!isOldBlockMapCached || e.code !== "ERR_UPDATER_OLD_BLOCKMAP_MISMATCH") {
-+                    throw e;
++            else {
++                // The cached map can describe another installer than the one cached beside it.
++                const oldSize = (await (0, fs_extra_1.stat)(downloadOptions.oldFile)).size;
++                const mapSize = oldBlockMapData.files[0].sizes.reduce((sum, size) => sum + size, oldBlockMapData.files[0].offset);
++                if (mapSize !== oldSize) {
++                    this._logger.warn(`The cached block map covers ${mapSize} bytes, the installer has ${oldSize}. Downloading the published block map.`);
++                    try {
++                        oldBlockMapData = await downloadBlockMap(blockmapFileUrls[0]);
++                    }
++                    catch (e) {
++                        // The map can still be right and the installer cut off; blocks that do not match are repaired.
++                        this._logger.warn(`Cannot download the published block map, using the cached one: ${e.message}`);
++                    }
 +                }
-+                this._logger.warn(`${e.message}. Downloading the old block map.`);
-+                await download(await downloadBlockMap(blockmapFileUrls[0]));
 +            }
+             await new GenericDifferentialDownloader_1.GenericDifferentialDownloader(fileInfo.info, this.httpExecutor, downloadOptions).download(oldBlockMapData, newBlockMapData);
              return false;
          }
-         catch (e) {
 diff --git a/out/differentialDownloader/installerDownload.js b/out/differentialDownloader/installerDownload.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca15c4d6514bf499b6c8fe3b10be39b4e5d2c656
+index 0000000000000000000000000000000000000000..533bd63a99da7eb5af9d51e2a16bb6267a724f6e
 --- /dev/null
 +++ b/out/differentialDownloader/installerDownload.js
-@@ -0,0 +1,455 @@
+@@ -0,0 +1,450 @@
 +"use strict";
 +Object.defineProperty(exports, "__esModule", { value: true });
-+exports.canDownloadInstaller = canDownloadInstaller;
 +exports.downloadInstaller = downloadInstaller;
++exports.downloadRange = downloadRange;
 +const builder_util_runtime_1 = require("builder-util-runtime");
 +const crypto_1 = require("crypto");
 +const fs_extra_1 = require("fs-extra");
@@ -407,22 +426,14 @@ index 0000000000000000000000000000000000000000..ca15c4d6514bf499b6c8fe3b10be39b4
 +// Checking blocks yields to the event loop after each slice, keeping the main process responsive.
 +const HASH_SLICE = 1024 * 1024;
 +/**
-+ * Covers a single-file block map (an NSIS installer) downloaded one range per request, which is
-+ * how GitHub and the generic provider serve Windows updates.
-+ */
-+function canDownloadInstaller(downloader, oldBlockMap, newBlockMap) {
-+    return (!downloader.options.isUseMultipleRangeRequest &&
-+        downloader.fileMetadataBuffer == null &&
-+        downloader.options.newUrl.pathname.endsWith(".exe") &&
-+        oldBlockMap.files.length === 1 &&
-+        newBlockMap.files.length === 1);
-+}
-+/**
 + * Builds the new installer from the old one and the changed ranges, and recovers from failures
 + * without falling back to a full download:
 + * - a range that is cut off resumes at the byte where it stopped;
 + * - when the result fails its SHA-512 check, each block of it is checked against the new block
 + *   map, and only the blocks that do not match are downloaded again, each verified on arrival.
++ *
++ * Every range is a request of its own, also on servers that accept several in one: a multipart
++ * response that is cut off cannot be resumed.
 + */
 +async function downloadInstaller(downloader, oldBlockMap, newBlockMap) {
 +    const { options, logger } = downloader;
@@ -434,14 +445,13 @@ index 0000000000000000000000000000000000000000..ca15c4d6514bf499b6c8fe3b10be39b4
 +    const oldOffsets = blockOffsets(oldFile);
 +    const newOffsets = blockOffsets(newFile);
 +    const newSize = downloader.blockAwareFileInfo.size;
-+    if (newOffsets[newOffsets.length - 1] !== newSize) {
++    const metadataSize = downloader.fileMetadataBuffer == null ? 0 : downloader.fileMetadataBuffer.length;
++    if (newOffsets[newOffsets.length - 1] + metadataSize !== newSize) {
 +        throw new Error(`Internal error, size mismatch: new block map covers ${newOffsets[newOffsets.length - 1]} bytes, file has ${newSize}`);
 +    }
 +    const oldSize = (await (0, fs_extra_1.stat)(options.oldFile)).size;
-+    if (oldOffsets[oldOffsets.length - 1] !== oldSize) {
-+        throw (0, builder_util_runtime_1.newError)(`The old block map does not describe the old installer: it covers ${oldOffsets[oldOffsets.length - 1]} bytes, the installer has ${oldSize}`, "ERR_UPDATER_OLD_BLOCKMAP_MISMATCH");
-+    }
-+    // Copy each new block from the first old block with the same checksum and size, as computeOperations does.
++    // Copy each new block from the first old block with the same checksum and size, as computeOperations
++    // does, unless the old installer was cut off before the end of that block.
 +    const oldByChecksum = new Map();
 +    for (let i = 0; i < oldFile.checksums.length; i++) {
 +        if (!oldByChecksum.has(oldFile.checksums[i])) {
@@ -451,7 +461,7 @@ index 0000000000000000000000000000000000000000..ca15c4d6514bf499b6c8fe3b10be39b4
 +    const sources = new Int32Array(newFile.checksums.length).fill(-1);
 +    for (let j = 0; j < sources.length; j++) {
 +        const i = oldByChecksum.get(newFile.checksums[j]);
-+        if (i !== undefined && oldFile.sizes[i] === newFile.sizes[j]) {
++        if (i !== undefined && oldFile.sizes[i] === newFile.sizes[j] && oldOffsets[i + 1] <= oldSize) {
 +            sources[j] = i;
 +        }
 +    }
@@ -581,6 +591,10 @@ index 0000000000000000000000000000000000000000..ca15c4d6514bf499b6c8fe3b10be39b4
 +                await Promise.race([downloadRange(downloader, state, cancellationToken, { offset: operation.start }, operation.end, () => streamTo(out)), failure]);
 +                progress === null || progress === void 0 ? void 0 : progress.endRangeDownload();
 +            }
++        }
++        if (downloader.fileMetadataBuffer != null) {
++            progress === null || progress === void 0 ? void 0 : progress.beginFileCopy();
++            out.write(downloader.fileMetadataBuffer);
 +        }
 +        out.end();
 +        await Promise.race([closed, failure]);

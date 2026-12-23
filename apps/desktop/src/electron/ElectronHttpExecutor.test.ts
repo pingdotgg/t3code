@@ -8,9 +8,11 @@ import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 import * as NodeZlib from "node:zlib";
 import { AppUpdater } from "electron-updater/out/AppUpdater.js";
+import { FileWithEmbeddedBlockMapDifferentialDownloader } from "electron-updater/out/differentialDownloader/FileWithEmbeddedBlockMapDifferentialDownloader.js";
 import { GenericDifferentialDownloader } from "electron-updater/out/differentialDownloader/GenericDifferentialDownloader.js";
 import { blockChecksum } from "electron-updater/out/differentialDownloader/blockChecksum.js";
 import { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor.js";
+import { createClient } from "electron-updater/out/providerFactory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 type DownloadOptions = Parameters<ElectronHttpExecutor["download"]>[2];
@@ -219,7 +221,7 @@ describe("ElectronHttpExecutor idle timeout", () => {
   });
 });
 
-describe("Windows differential installer downloads", () => {
+describe("differential update downloads", () => {
   beforeEach(() => {
     // Retries back off for seconds; file reads and setImmediate stay real.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -249,8 +251,9 @@ describe("Windows differential installer downloads", () => {
     );
   });
 
-  it("resumes a range that is cut off at the byte where it stopped", async () => {
+  it.each(["exe", "zip"])("resumes a cut off .%s range where it stopped", async (extension) => {
     const download = await downloadInstaller(OLD, NEW, {
+      extension,
       reply: (body, request) =>
         request === 0 ? { body: body.slice(0, 500), abort: true } : { body },
     });
@@ -337,25 +340,39 @@ describe("Windows differential installer downloads", () => {
     expect(download.ranges).toEqual(["bytes=0-999999", "bytes=1032769-3065536"]);
   });
 
-  it("uses the published old block map when the cached one is stale", async () => {
+  it.each([
+    {
+      name: "fetches the published block map when the cached one describes another installer",
+      cachedMap: [a, b, c + "!"],
+      installer: OLD.join(""),
+      expected: RANGES,
+    },
+    {
+      name: "downloads the blocks missing from a cached installer that was cut off",
+      cachedMap: OLD,
+      installer: OLD.join("").slice(0, -1),
+      expected: ["bytes=0-3099"],
+    },
+  ])("$name", async ({ cachedMap, installer, expected }) => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "installer-cache-"));
     try {
       const cacheDir = NodePath.join(dir, "cache");
       NodeFS.mkdirSync(cacheDir);
-      NodeFS.writeFileSync(NodePath.join(cacheDir, "installer.exe"), OLD.join(""));
-      // A stale map describes another build of the running version, one byte longer.
-      const cachedMap = blockMap([a, b, c + "!"]);
+      NodeFS.writeFileSync(NodePath.join(cacheDir, "installer.exe"), installer);
       NodeFS.writeFileSync(
         NodePath.join(cacheDir, "current.blockmap"),
-        NodeZlib.gzipSync(JSON.stringify(cachedMap)),
+        NodeZlib.gzipSync(JSON.stringify(blockMap(cachedMap))),
       );
       const target = NEW.join("");
-      const { executor, ranges } = serveRanges(target, (body) => ({ body }));
+      // The first response arrives corrupted, so each case also needs a repair.
+      const { executor, ranges } = serveRanges(target, (body, request) => ({
+        body: request === 0 ? `!${body.slice(1)}` : body,
+      }));
       const maps: string[] = [];
       executor.downloadToBuffer = async (url: URL) => {
         maps.push(url.pathname);
         return NodeZlib.gzipSync(
-          JSON.stringify(blockMap(url.pathname.includes("old") ? OLD : NEW)),
+          JSON.stringify(blockMap(url.pathname.includes("1.0.0") ? OLD : NEW)),
         );
       };
       const updater = Object.assign(Object.create(AppUpdater.prototype) as AppUpdater, {
@@ -368,21 +385,21 @@ describe("Windows differential installer downloads", () => {
           cacheDirForPendingUpdate: NodePath.join(cacheDir, "pending"),
         },
       });
-      const provider = {
-        isUseMultipleRangeRequest: false,
-        getBlockMapFiles: async () => [
-          new URL("https://example.com/old.exe.blockmap"),
-          new URL("https://example.com/new.exe.blockmap"),
-        ],
-      };
+      // A managed feed. electron-updater turns on several ranges per request for it.
+      const provider = createClient(
+        { provider: "generic", url: "https://updates.example.com/t3code/" },
+        updater,
+        { isUseMultipleRangeRequest: true, platform: "win32", executor },
+      );
+      expect(provider.isUseMultipleRangeRequest).toBe(true);
       const newFile = NodePath.join(dir, "new.exe");
-      const fullDownload = (
+      const needsFullDownload = await (
         updater as unknown as {
           differentialDownloadInstaller: (...args: unknown[]) => Promise<boolean>;
         }
       ).differentialDownloadInstaller(
         {
-          url: new URL("https://example.com/update.exe"),
+          url: new URL("https://updates.example.com/t3code/update-1.0.1.exe"),
           info: {
             size: target.length,
             sha512: NodeCrypto.createHash("sha512").update(target).digest("base64"),
@@ -397,10 +414,62 @@ describe("Windows differential installer downloads", () => {
         provider,
         "installer.exe",
       );
-      expect(await fullDownload).toBe(false);
+      expect(needsFullDownload).toBe(false);
       expect(NodeFS.readFileSync(newFile, "utf8")).toBe(target);
-      expect(maps).toEqual(["/new.exe.blockmap", "/old.exe.blockmap"]);
-      expect(ranges).toEqual(RANGES);
+      expect(maps).toEqual([
+        "/t3code/update-1.0.1.exe.blockmap",
+        "/t3code/update-1.0.0.exe.blockmap",
+      ]);
+      expect(ranges).toEqual([...expected, "bytes=0-999"]);
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("recovers an AppImage, which ends with its own block map", async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "appimage-"));
+    try {
+      const withMap = (blocks: readonly string[]) => {
+        const map = NodeZlib.deflateRawSync(JSON.stringify(blockMap(blocks)));
+        const size = Buffer.alloc(4);
+        size.writeUInt32BE(map.length);
+        return { file: Buffer.concat([Buffer.from(blocks.join("")), map, size]), map };
+      };
+      const oldFile = NodePath.join(dir, "old.AppImage");
+      const newFile = NodePath.join(dir, "new.AppImage");
+      NodeFS.writeFileSync(oldFile, withMap(OLD).file);
+      const { file: target, map } = withMap(NEW);
+      // The block map drops after 10 bytes, then the first range arrives corrupted.
+      const { executor, ranges } = serveRanges(target.toString("latin1"), (body, request) =>
+        request === 0
+          ? { body: body.slice(0, 10), abort: true }
+          : { body: request === 2 ? `!${body.slice(1)}` : body },
+      );
+      await new FileWithEmbeddedBlockMapDifferentialDownloader(
+        {
+          size: target.length,
+          blockMapSize: map.length,
+          sha512: NodeCrypto.createHash("sha512").update(target).digest("base64"),
+        },
+        executor,
+        {
+          oldFile,
+          newFile,
+          newUrl: new URL("https://example.com/update.AppImage"),
+          isUseMultipleRangeRequest: false,
+          requestHeaders: null,
+          logger: { info: vi.fn(), warn: skipRetryBackoff, error: vi.fn() },
+          cancellationToken: new CancellationToken(),
+        },
+      ).download();
+      expect(NodeFS.readFileSync(newFile).equals(target)).toBe(true);
+      const last = target.length - 1;
+      expect(ranges).toEqual([
+        `bytes=3100-${last}`,
+        `bytes=3110-${last}`,
+        ...RANGES,
+        "bytes=0-999",
+      ]);
     } finally {
       NodeFS.rmSync(dir, { recursive: true, force: true });
     }
@@ -429,9 +498,11 @@ async function downloadInstaller(
   newBlocks: readonly string[],
   {
     cancellationToken = new CancellationToken(),
+    extension = "exe",
     reply = (body: string): Reply => ({ body }),
   }: {
     cancellationToken?: DownloadOptions["cancellationToken"];
+    extension?: string;
     reply?: (body: string, request: number) => Reply;
   } = {},
 ) {
@@ -452,7 +523,7 @@ async function downloadInstaller(
       {
         oldFile,
         newFile,
-        newUrl: new URL("https://example.com/update.exe"),
+        newUrl: new URL(`https://example.com/update.${extension}`),
         isUseMultipleRangeRequest: false,
         onProgress,
         requestHeaders: null,
@@ -504,13 +575,13 @@ function serveRanges(target: string, reply: (body: string, request: number) => R
       end: () => {
         const response = startResponse(request, answer.status ?? 206, {});
         if (answer.stall) {
-          response.write(answer.body);
+          response.write(Buffer.from(answer.body, "latin1"));
         } else if (answer.abort) {
-          response.write(answer.body);
+          response.write(Buffer.from(answer.body, "latin1"));
           // Let the bytes arrive before the connection drops.
           setImmediate(() => response.emit("aborted"));
         } else {
-          response.end(answer.body);
+          response.end(Buffer.from(answer.body, "latin1"));
         }
       },
     });
