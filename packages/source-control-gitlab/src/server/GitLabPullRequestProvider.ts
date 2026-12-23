@@ -279,6 +279,65 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const projectMergeKey = (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+  }) => JSON.stringify([input.cwd, input.repository, input.host]);
+
+  const projectMerge = (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+  }) => Cache.get(projectMergeCapabilities, projectMergeKey(input));
+
+  const mergeTrainsOn = (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+  }) =>
+    recoverRead(
+      projectMerge(input).pipe(Effect.map((caps) => caps.mergeTrainsEnabled === true)),
+      false,
+    );
+
+  const withMergeTrain = <
+    T extends {
+      readonly state: string;
+      readonly baseBranch: string;
+      readonly autoMergeEnabled?: boolean;
+    },
+  >(
+    input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly repository: string;
+      readonly number: number;
+    },
+    mergeRequest: T,
+    mergeTrainsEnabled?: boolean,
+  ) =>
+    mergeRequest.state !== "open" || mergeRequest.autoMergeEnabled !== true
+      ? Effect.succeed(mergeRequest)
+      : (mergeTrainsEnabled === undefined
+          ? mergeTrainsOn(input)
+          : Effect.succeed(mergeTrainsEnabled)
+        ).pipe(
+          Effect.flatMap((enabled) =>
+            enabled
+              ? recoverRead(
+                  cli.getMergeTrainEntry({ ...input, targetBranch: mergeRequest.baseBranch }),
+                  undefined,
+                )
+              : Effect.undefined,
+          ),
+          Effect.map((mergeQueue) =>
+            mergeQueue === undefined
+              ? mergeRequest
+              : { ...mergeRequest, autoMergeEnabled: true, mergeQueue },
+          ),
+        );
+
   // REST omits line counts; the CLI recovers optional stats failures per batch.
   const mergeRequestWithStats = (
     input: {
@@ -397,21 +456,22 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       ).pipe(
-        Effect.map(([mergeRequest, states]) => withListState(mergeRequest, states)),
+        Effect.flatMap(([mergeRequest, states]) =>
+          withMergeTrain(input, withListState(mergeRequest, states)),
+        ),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
 
     getChangeRequest: (input) =>
-      Effect.all(
-        [
-          mergeRequestWithStats(input, mergeRequestDetail(input)),
-          Cache.get(
-            projectMergeCapabilities,
-            JSON.stringify([input.cwd, input.repository, input.host]),
+      Effect.all([mergeRequestWithStats(input, mergeRequestDetail(input)), projectMerge(input)], {
+        concurrency: 2,
+      }).pipe(
+        Effect.flatMap(([mergeRequest, { mergeTrainsEnabled, ...mergeCapabilities }]) =>
+          Effect.map(
+            withMergeTrain(input, mergeRequest, mergeTrainsEnabled === true),
+            (enriched) => [enriched, mergeCapabilities] as const,
           ),
-        ],
-        { concurrency: 2 },
-      ).pipe(
+        ),
         Effect.mapError(fail("getChangeRequest")),
         Effect.map(([mergeRequest, mergeCapabilities]): ProviderChangeRequestDetail => ({
           ...mergeRequest,
@@ -652,20 +712,43 @@ export const make = Effect.gen(function* () {
     ),
 
     runAction: writing((input) =>
-      cli
-        .runMergeRequestAction({
+      Effect.gen(function* () {
+        const mergeTrainsEnabled =
+          input.action === "merge"
+            ? yield* Cache.invalidate(projectMergeCapabilities, projectMergeKey(input)).pipe(
+                Effect.andThen(projectMerge(input)),
+                Effect.map((caps) => caps.mergeTrainsEnabled === true),
+              )
+            : false;
+        const summary = yield* cli.runMergeRequestAction({
           cwd: input.cwd,
           host: input.host,
           repository: input.repository,
           number: input.number,
           action: input.action,
+          ...(mergeTrainsEnabled ? { mergeTrainsEnabled: true } : {}),
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
           ...(input.removeAgentCreditsOnMerge === true ? { removeAgentCreditsOnMerge: true } : {}),
           ...(input.expectedHeadSha === undefined
             ? {}
             : { expectedHeadSha: input.expectedHeadSha }),
-        })
-        .pipe(Effect.mapError(fail("runAction"))),
+        });
+        if (summary !== undefined || !mergeTrainsEnabled) return summary;
+        const mr = yield* cli.getMergeRequestDetail({ ...input, maintainerEdits: false }).pipe(
+          Effect.flatMap((detail) =>
+            withMergeTrain(input, detail, true).pipe(Effect.orElseSucceed(() => detail)),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (mr === undefined) return;
+        const {
+          additions: _additions,
+          deletions: _deletions,
+          changedFiles: _changedFiles,
+          ...rest
+        } = mr;
+        return rest;
+      }).pipe(Effect.mapError(fail("runAction"))),
     ),
 
     updateChangeRequest: writing((input) =>

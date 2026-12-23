@@ -1519,17 +1519,31 @@ export const evaluate = async (
     awaitPromise: input.awaitPromise ?? true,
     returnByValue: true,
   };
+  const runEvaluation = async (options: typeof params & { replMode?: true }) => {
+    const response = await cdp.send("Runtime.evaluate", options);
+    // Chromium can return handles for thrown objects even with returnByValue.
+    // Release them on arrival, including replies that arrive after the deadline.
+    const handles = new Set([
+      response.result.objectId,
+      response.exceptionDetails?.exception?.objectId,
+    ]);
+    for (const objectId of handles) {
+      if (objectId !== undefined)
+        void cdp.send("Runtime.releaseObject", { objectId }).catch(constVoid);
+    }
+    return response;
+  };
   // The devtools console's replMode allows top-level await but returns a trailing promise unawaited,
   // so it only retries what the page's parser rejected. A parse error has a scriptId but no stack and
   // ran nothing; a browser-internal rejection has neither.
-  const evaluation = cdp.send("Runtime.evaluate", params).then((classic) => {
+  const evaluation = runEvaluation(params).then((classic) => {
     const failure = classic.exceptionDetails;
     const unparsed =
       failure?.exception?.className === "SyntaxError" &&
       failure.scriptId !== undefined &&
       failure.stackTrace === undefined;
     return unparsed && !timedOut && input.expression.includes("await")
-      ? cdp.send("Runtime.evaluate", { ...params, replMode: true })
+      ? runEvaluation({ ...params, replMode: true })
       : classic;
   });
   void evaluation.catch(constVoid);
