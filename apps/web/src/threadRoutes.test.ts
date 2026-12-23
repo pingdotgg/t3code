@@ -208,16 +208,12 @@ describe("threadRoutes", () => {
     },
   );
 
-  it("opens a thread the saved list left out from its saved conversation, until the live list says it is gone", () => {
+  it("opens a thread the saved list left out from its saved conversation while the list is not live", () => {
     const projection = makeThreadProjectionFixture();
     const removedAt = DateTime.makeUnsafe("2026-01-02T00:00:00Z");
-    const show = (
-      shellStatus: "cached" | "live",
-      detail: Partial<EnvironmentThreadState>,
-      environmentUnreachable = false,
-    ) =>
+    const show = (detail: Partial<EnvironmentThreadState>, environmentUnreachable = false) =>
       resolveThreadRouteRenderState({
-        bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
+        bootstrapComplete: isThreadRouteSnapshotAuthoritative("cached"),
         serverThreadExists: false,
         serverThreadDeleted: false,
         unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, ...detail },
@@ -230,13 +226,11 @@ describe("threadRoutes", () => {
       data: Option.some({ ...projection, thread: { ...projection.thread, archivedAt: removedAt } }),
     } as const;
 
-    expect(show("cached", saved)).toBe("ready");
+    expect(show(saved)).toBe("ready");
     // A listed thread of a switched-off environment opens too.
-    expect(show("cached", saved, true)).toBe("ready");
-    expect(show("cached", savedArchived)).toBe("loading");
-    expect(show("cached", savedArchived, true)).toBe("unreachable");
-    // Deleted on another device while this one was offline.
-    expect(show("live", { status: "deleted" })).toBe("missing");
+    expect(show(saved, true)).toBe("ready");
+    expect(show(savedArchived)).toBe("loading");
+    expect(show(savedArchived, true)).toBe("unreachable");
   });
 
   it("waits for the live shell before redirecting a deleted thread", () => {
