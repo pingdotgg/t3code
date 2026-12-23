@@ -114,6 +114,30 @@ export const DEFAULT_PLACEMENT_POLICY: PlacementPolicy = {
 export const PlacementProfiles = Schema.Record(PlacementProfileId, PlacementProfile);
 export type PlacementProfiles = typeof PlacementProfiles.Type;
 
+export const MAX_PLACEMENT_MINIMUM_PERCENT = 99;
+
+const PlacementMinimumPercent = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: MAX_PLACEMENT_MINIMUM_PERCENT }),
+);
+
+/** What every profile keeps to on one account. A model picked outside a profile ignores it. */
+export const PlacementRule = Schema.Struct({
+  /** Percent of the session (5-hour) window profiles leave unused. */
+  minSessionPercent: Schema.optionalKey(PlacementMinimumPercent),
+  /** Percent of the weekly window profiles leave unused. */
+  minWeeklyPercent: Schema.optionalKey(PlacementMinimumPercent),
+  /** Redeem a banked reset once a window that limits a profile's model is spent. */
+  useBankedResets: Schema.optionalKey(Schema.Boolean),
+});
+export type PlacementRule = typeof PlacementRule.Type;
+
+/** Rules by account, as `placementAccountKey` names it. */
+export const PlacementRules = Schema.Record(TrimmedNonEmptyString, PlacementRule);
+export type PlacementRules = typeof PlacementRules.Type;
+
+/** A profile's turn did not start because its account is at the minimum its rule keeps. */
+export const PLACEMENT_MINIMUM_FAILURE_CODE = "placement_minimum";
+
 /** The first loop of profiles that include each other, as ids from its start back to it; null when none. */
 export function placementProfileCycle(
   profiles: Readonly<Record<string, Pick<PlacementProfile, "entries">>>,

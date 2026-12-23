@@ -451,6 +451,7 @@ export function applyServerSettingsPatch(
     worktreeCleanup: worktreeCleanupPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
+    placementRules: placementRulesPatch,
     textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
     sourceControlHosts: sourceControlHostsPatch,
@@ -464,7 +465,7 @@ export function applyServerSettingsPatch(
     setMcpServerEager,
     // Sent whole, so a machine the user put back to its default weight drops out.
     autoPlacement,
-    // Clients send the complete profile inventory and policy, including removed profiles and roles.
+    // Clients send the complete profile inventory and policy, including removed ones.
     placementProfiles,
     placementPolicy,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
@@ -712,6 +713,9 @@ export function applyServerSettingsPatch(
             usageLimitSourcesPatch,
           ),
         }
+      : {}),
+    ...(placementRulesPatch !== undefined
+      ? { placementRules: mergeSettingsEntries(current.placementRules, placementRulesPatch) }
       : {}),
     ...(textGeneratorsPatch !== undefined
       ? {
