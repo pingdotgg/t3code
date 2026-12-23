@@ -1,6 +1,13 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { PrimaryConnectionRegistration } from "../src/connection/catalog.ts";
+import { PrimaryConnectionTarget } from "../src/connection/model.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -665,6 +672,45 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("publishes platform environments registered together in one catalog update", () => {
+    const boxes = Array.from({ length: 3 }, (_, index) =>
+      Story.Host.define(`env-platform-${index}`, {
+        label: `Platform ${index}`,
+        httpBaseUrl: `https://platform-${index}.example.test`,
+      }),
+    );
+
+    return Story.make({ name: "platform-registrations-publish-together", hosts: boxes })(
+      Story.do("register every platform environment and record the catalog sizes", (state) =>
+        Effect.gen(function* () {
+          const subscribed = yield* Deferred.make<void>();
+          const sizes = yield* SubscriptionRef.changes(state.registry().entries).pipe(
+            Stream.map((entries) => entries.size),
+            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+            Stream.takeUntil((size) => size === boxes.length),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* Deferred.await(subscribed);
+          yield* state.platform.setPlatformRegistrations(
+            boxes.map((box) => {
+              const host = state.host(box);
+              return new PrimaryConnectionRegistration({
+                target: new PrimaryConnectionTarget({
+                  environmentId: host.environmentId,
+                  label: host.descriptor.label,
+                  httpBaseUrl: host.httpBaseUrl,
+                  wsBaseUrl: host.wsBaseUrl,
+                }),
+              });
+            }),
+          );
+          expect([...(yield* Fiber.join(sizes))]).toEqual([0, boxes.length]);
+        }),
+      ),
+    );
+  });
 
   it.effect(
     "rotates platform-managed bearer tokens live without dropping WS and rolls back failed storage writes",
