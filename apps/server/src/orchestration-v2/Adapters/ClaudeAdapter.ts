@@ -3633,7 +3633,14 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
         (usage.usageStatus === "complete" && usage.inputTokens === 0 && usage.outputTokens === 0))
     ) {
       const cursor = claudeTurnCursor(previous);
-      if (cursor !== null) return cursor;
+      // A result-only reply can have zero usage and no assistant snapshot.
+      if (
+        cursor !== null &&
+        input.sourceRunHasAssistantMessage !== undefined &&
+        !(yield* input.sourceRunHasAssistantMessage)
+      ) {
+        return cursor;
+      }
     }
 
     const compactionCursor = claudeCursorBeforeCompaction(sourceTurns, boundary, input.message);
