@@ -187,7 +187,11 @@ export function extractAppStackFrames(error: unknown, maxFrames = 8): Array<stri
   let stack = error.stack;
   const message = typeof error.message === "string" ? error.message : "";
   const nameEnd = message === "" ? stack.search(/\n|$/u) : stack.indexOf(`: ${message}\n`);
-  if (nameEnd !== -1 && HEADER_NAME.test(stack.slice(0, nameEnd))) {
+  const name = stack.slice(0, Math.max(0, nameEnd));
+  if (message !== "" && stack.startsWith(`${message}\n`)) {
+    // V8 writes the message alone when the name is empty.
+    stack = stack.slice(message.length);
+  } else if (nameEnd !== -1 && (name === error.name || HEADER_NAME.test(name))) {
     stack = stack.slice(nameEnd + (message === "" ? 0 : message.length + 2));
   } else if (!isFrame(stack.split("\n", 1)[0]!.trim())) {
     // A V8 header with other text than the error's message now, which can have been changed or

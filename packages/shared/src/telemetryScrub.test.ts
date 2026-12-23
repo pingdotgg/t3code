@@ -167,6 +167,13 @@ describe("extractAppStackFrames", () => {
     expect(
       extractAppStackFrames(Object.assign(new TypeError("cannot read"), { stack: captured })),
     ).toEqual([]);
+    // The message of an error with an empty name is the whole header.
+    const quoted = "at /home/test/project/apps/acme/src/accounts/quarterly.csv:12:3";
+    expect(
+      extractAppStackFrames(
+        Object.assign(new Error(quoted), { name: "", stack: `${quoted}\n${frames}` }),
+      ),
+    ).toEqual(extractAppStackFrames(failure(stack)));
     // An error that never had a message keeps its frames.
     expect(extractAppStackFrames(cleared(stack.replace(`: ${message}`, "")))).toEqual(
       extractAppStackFrames(failure(stack)),
