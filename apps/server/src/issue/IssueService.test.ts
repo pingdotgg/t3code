@@ -5,16 +5,15 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { EventId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
-  EventId,
   IssueTrackerAccountId,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
-  type RepositoryIdentity,
-  SourceControlProviderKind,
-  type OrchestrationProjectShell,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   IssueTrackerError,
   type IssueTrackerApi,
