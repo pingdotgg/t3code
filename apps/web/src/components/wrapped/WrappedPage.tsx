@@ -170,9 +170,9 @@ export function WrappedPage() {
   const isBusy =
     live.isPending || connecting.size > 0 || (machines.length === 0 && relay.refreshing);
   const hasStory = playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS;
-  // Another computer can still bring enough.
+  // Another computer can still bring enough, and there is no report while one is being read.
   const isTooFew =
-    playing !== null && !hasStory && (live.report?.prompts ?? 0) < WRAPPED_MIN_PROMPTS;
+    playing !== null && live.report !== null && live.report.prompts < WRAPPED_MIN_PROMPTS;
   const canStart = !isBusy && !isTooFew && live.report !== null;
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
   const start = () => setPlaying(live.report);

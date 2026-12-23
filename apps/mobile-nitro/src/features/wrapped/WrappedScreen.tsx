@@ -146,9 +146,9 @@ export function WrappedScreen() {
 
   const isBusy = live.isPending || connectable.connectingIds.size > 0;
   const hasStory = playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS;
-  // Another computer can still bring enough.
+  // Another computer can still bring enough, and there is no report while one is being read.
   const isTooFew =
-    playing !== null && !hasStory && (live.report?.prompts ?? 0) < WRAPPED_MIN_PROMPTS;
+    playing !== null && live.report !== null && live.report.prompts < WRAPPED_MIN_PROMPTS;
   const unread = live.environments.filter(
     ({ status }) => status === "offline" || status === "failed",
   );
