@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -90,6 +91,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* writeTextFile(cwd, ".env", "secret=value");
         if (platform !== "win32") yield* writeTextFile(cwd, ":(draft).md");
         yield* writeTextFile(cwd, "node_modules/pkg/index.js");
+        // Git labels only the ignored ancestor of a path it reads literally.
+        yield* writeTextFile(cwd, "node_modules/pkg/[id].js");
         yield* writeTextFile(cwd, "src/index.ts");
         yield* fileSystem.makeDirectory(path.join(cwd, "empty"));
         yield* git(cwd, ["init", "sub"]);
@@ -117,7 +120,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(root.entries.some((entry) => entry.path === ".git")).toBe(false);
         expect(root.truncated).toBe(false);
         expect(yield* workspaceEntries.list({ cwd, directoryPath: "node_modules/pkg" })).toEqual({
-          entries: [{ path: "node_modules/pkg/index.js", kind: "file", ignored: true }],
+          entries: expect.arrayContaining([
+            { path: "node_modules/pkg/index.js", kind: "file", ignored: true },
+            { path: "node_modules/pkg/[id].js", kind: "file", ignored: true },
+          ]),
           truncated: false,
         });
         // Git refuses pathspecs inside a submodule from the outer repository.
@@ -430,6 +436,48 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("finds pasted paths that already name a nested worktree", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, ".gitignore", ".worktrees/\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+        yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
+        yield* git(cwd, ["worktree", "add", ".worktrees/xyz"]);
+        yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+        yield* writeTextFile(cwd, ".worktrees/xyz/src/only.ts");
+        const search = (query: string) =>
+          searchWorkspaceEntries({ cwd, query, limit: 10, kind: "file" }).pipe(
+            Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
+          );
+
+        expect(yield* search(".worktrees/x/src/only.ts")).toEqual([".worktrees/x/src/only.ts"]);
+
+        expect(
+          yield* search(String.raw`.worktrees\x\src\only.ts`).pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+          ),
+        ).toEqual([".worktrees/x/src/only.ts"]);
+
+        // A pasted POSIX path can contain a literal backslash and must not select its slash sibling.
+        if (!(yield* HostProcess.isWindows)) {
+          const literal = String.raw`src/back\slash.ts`;
+          yield* writeTextFile(cwd, `.worktrees/x/${literal}`);
+          yield* writeTextFile(cwd, ".worktrees/x/src/back/slash.ts");
+          expect(yield* search(literal)).toEqual([`.worktrees/x/${literal}`]);
+        }
+        // `x` holds a `.worktrees/x` directory of its own, absent from the parent.
+        yield* writeTextFile(cwd, ".worktrees/x/.worktrees/x/inner.ts");
+        expect(yield* search(".worktrees/x/inner.ts")).toEqual([
+          ".worktrees/x/.worktrees/x/inner.ts",
+        ]);
+        expect(yield* search("src/only.ts")).toEqual([
+          ".worktrees/x/src/only.ts",
+          ".worktrees/xyz/src/only.ts",
+        ]);
+      }),
+    );
+
     it.effect("lists worktrees once outside a Git repository", () =>
       Effect.gen(function* () {
         const vcsProcess = yield* VcsProcess.VcsProcess;
@@ -462,6 +510,61 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("asks Git for nested worktrees only when the checkout may have some", () =>
+      Effect.gen(function* () {
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const listedIn: Array<string> = [];
+        const wrappedVcsProcess = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => {
+              // Count only the first `-z` call; pre-2.36 Git retries without it.
+              if (
+                input.operation === "WorkspaceEntries.listWorktrees" &&
+                input.args.includes("-z")
+              ) {
+                listedIn.push(input.cwd);
+              }
+              return vcsProcess.run(input);
+            },
+          }),
+        );
+        const workspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(wrappedVcsProcess),
+        );
+        const search = (cwd: string) =>
+          searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 }).pipe(
+            Effect.map((result) => result.entries),
+            Effect.provide(workspaceEntriesLayer),
+          );
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, ".gitignore", ".worktrees/\nwt/\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+
+        expect(yield* search(cwd)).toEqual([]);
+        expect(listedIn).toEqual([]);
+
+        yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
+        yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+        expect(yield* search(cwd)).toEqual([{ path: ".worktrees/x/src/only.ts", kind: "file" }]);
+        expect(listedIn).toEqual([cwd]);
+
+        // Git skips an inner `.git` without HEAD and objects and finds the parent repository.
+        const inner = (yield* Path.Path).join(cwd, "sub");
+        yield* writeTextFile(inner, ".gitignore", "wt/\n");
+        yield* writeTextFile(inner, ".git/refs/heads/main");
+        yield* git(cwd, ["worktree", "add", "sub/wt"]);
+        yield* writeTextFile(inner, "wt/src/only.ts");
+        expect(yield* search(inner)).toEqual([{ path: "wt/src/only.ts", kind: "file" }]);
+        expect(listedIn).toEqual([cwd, inner]);
+      }),
+    );
+
     it.effect("indexes symlinked files and directories inside the workspace", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
@@ -487,7 +590,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
-    it.effect("filters symlinked files by glob and exclusion words like fff", () =>
+    it.effect("filters symlinked files by glob, exclusion, and multi-word queries like fff", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-symlink-globs-" });
@@ -522,6 +625,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         ]);
         expect(yield* search("!*.{ts}")).toEqual([longLink, "keep.txt"].toSorted());
         expect(yield* search("!*.{ts,md}")).toEqual(["keep.txt"]);
+        expect(yield* search("link index")).toContain("index-link.ts");
+        expect(yield* search("*.ts link nested")).toEqual(["src/nested-link.ts"]);
         // A backtracking regex would stall the server on this pattern against the long link.
         expect(yield* search(`${"*a".repeat(12)}*b`)).toEqual([]);
         expect(yield* search(`*${"{".repeat(20_000)}a${"}".repeat(20_000)}`)).toEqual([]);
@@ -701,6 +806,99 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           finders: 1,
         });
       }),
+    );
+
+    it.effect(
+      "retires inactive search variants on passive refresh while keeping active ones live",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTempDir({ prefix: "t3code-workspace-passive-retire-" });
+          yield* writeTextFile(cwd, "src/notes.ts", "const needle = 1;\n");
+          const rescans = { paths: 0, content: 0 };
+          const destroyed = { paths: 0, content: 0 };
+          const workspaceEntriesLayer = Layer.effect(
+            WorkspaceEntries.WorkspaceEntries,
+            WorkspaceEntries.make,
+          ).pipe(
+            Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+            Layer.provide(
+              Layer.succeed(WorkspaceSearchIndex.FileFinderCreate, (options) => {
+                const created = FileFinder.create(options);
+                if (!created.ok) return created;
+                const variant = options.disableContentIndexing ? "paths" : "content";
+                const finder = created.value;
+                const scanFilesAsync = finder.scanFilesAsync.bind(finder);
+                finder.scanFilesAsync = () => {
+                  rescans[variant] += 1;
+                  return scanFilesAsync();
+                };
+                const destroy = finder.destroy.bind(finder);
+                finder.destroy = () => {
+                  destroyed[variant] += 1;
+                  destroy();
+                };
+                return created;
+              }),
+            ),
+          );
+
+          const observed = yield* Effect.gen(function* () {
+            const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+            yield* TestClock.adjust("1 hour");
+            yield* workspaceEntries.search({ cwd, query: "notes", limit: 10 });
+            yield* workspaceEntries.searchContents({
+              cwd,
+              query: "needle",
+              limit: 10,
+              caseSensitive: true,
+              wholeWord: false,
+              useRegex: false,
+            });
+
+            // Both variants stay live inside the active window.
+            yield* TestClock.adjust("65 seconds");
+            yield* workspaceEntries.refresh(cwd, "passive");
+
+            // Keep `paths` active while `content` goes past the 2-minute passive window.
+            yield* workspaceEntries.search({ cwd, query: "notes", limit: 10 });
+            yield* TestClock.adjust("65 seconds");
+            yield* workspaceEntries.refresh(cwd, "passive");
+
+            // Explicit refresh still refreshes a live index past the 2-minute passive window.
+            yield* TestClock.adjust("3 minutes");
+            yield* workspaceEntries.refresh(cwd);
+
+            // A subsequent passive refresh retires `paths` once inactive, and later passive refreshes no-op.
+            yield* workspaceEntries.refresh(cwd, "passive");
+            yield* TestClock.adjust("65 seconds");
+            yield* workspaceEntries.refresh(cwd, "passive");
+            const beforeRebuild = {
+              rescans: { ...rescans },
+              destroyed: { ...destroyed },
+            };
+
+            // A retired variant rebuilds cleanly on the next search.
+            yield* writeTextFile(cwd, "src/later.ts", "const needle = 2;\n");
+            const rebuilt = yield* workspaceEntries.searchContents({
+              cwd,
+              query: "needle",
+              limit: 10,
+              caseSensitive: true,
+              wholeWord: false,
+              useRegex: false,
+            });
+            return {
+              ...beforeRebuild,
+              afterRebuild: rebuilt.matches.map((match) => match.path).toSorted(),
+            };
+          }).pipe(Effect.provide(Layer.provideMerge(workspaceEntriesLayer, TestClock.layer())));
+
+          expect(observed).toEqual({
+            rescans: { paths: 3, content: 1 },
+            destroyed: { paths: 1, content: 1 },
+            afterRebuild: ["src/later.ts", "src/notes.ts"],
+          });
+        }),
     );
   });
 

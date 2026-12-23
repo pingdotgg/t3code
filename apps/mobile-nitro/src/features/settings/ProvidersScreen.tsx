@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -28,20 +29,29 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { promptSecret, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import {
+  settingsConfigPendingAtom,
+  type SettingsTarget,
+  settingsTargetsAtom,
+} from "./EnvironmentPicker.tsx";
 
 export function ProvidersScreen() {
   const m = useMessages();
   const targets = useAtomValue(settingsTargetsAtom);
+  const configPending = useAtomValue(settingsConfigPendingAtom);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   return (
-    <SettingsPage>
-      {targets.length === 0 ? <Note>{m(msg("Select a connected environment."))}</Note> : null}
+    <SettingsPage lazy>
+      {targets.length === 0 ? (
+        <Note>
+          {configPending ? m(msg("Loading…")) : m(msg("Select a connected environment."))}
+        </Note>
+      ) : null}
       {targets.map((target) => (
         <EnvironmentProviders
           key={target.environmentId}
@@ -169,6 +179,7 @@ function ProviderAccount(props: {
   const showCallback =
     url !== null &&
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
+  const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
 
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     if (pending) return false;
@@ -197,6 +208,16 @@ function ProviderAccount(props: {
       }),
     );
   };
+  const complete = (callbackUrl: string | undefined) => {
+    const flowId = state?.flowId;
+    if (!flowId || !callbackUrl?.trim()) return;
+    void run(() =>
+      runAtomCommand(appAtomRegistry, serverEnvironment.completeProviderAuth, {
+        environmentId,
+        input: { instanceId, flowId, callbackUrl },
+      }),
+    );
+  };
   const start = (methodId?: string) =>
     void run(() =>
       runAtomCommand(
@@ -217,9 +238,11 @@ function ProviderAccount(props: {
             ? m(msg("Discovering sign-in methods…"))
             : needsExternalSetup
               ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-              : !provider.installed
-                ? m(msg("Not installed"))
-                : m(msg("Not signed in"));
+              : isProviderCheckPending(provider)
+                ? m(msg("Checking…"))
+                : !provider.installed
+                  ? m(msg("Not installed"))
+                  : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
@@ -325,7 +348,20 @@ function ProviderAccount(props: {
           />
         </>
       ) : null}
-      {showCallback ? (
+      {showCallback && callbackIsCode ? (
+        <ActionRow
+          icon="key"
+          title={m(msg("Paste the code"))}
+          disabled={disabled}
+          onPress={() =>
+            void promptSecret({
+              title: name,
+              placeholder: m(msg("Paste the code")),
+              confirmText: m(msg("Continue")),
+            }).then(complete)
+          }
+        />
+      ) : showCallback ? (
         <>
           <FieldRow
             key={`${draftId}:callback`}
@@ -337,17 +373,7 @@ function ProviderAccount(props: {
             icon="arrow.right"
             title={m(msg("Continue"))}
             disabled={disabled || !fields.callback?.trim()}
-            onPress={() => {
-              const flowId = state?.flowId;
-              const callbackUrl = fields.callback;
-              if (!flowId || callbackUrl === undefined) return;
-              void run(() =>
-                runAtomCommand(appAtomRegistry, serverEnvironment.completeProviderAuth, {
-                  environmentId,
-                  input: { instanceId, flowId, callbackUrl },
-                }),
-              );
-            }}
+            onPress={() => complete(fields.callback)}
           />
         </>
       ) : null}
