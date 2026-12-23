@@ -618,6 +618,8 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
+  /** Stop keeps the live queue, latest runs, and older runs with work it still owns. */
+  readonly stopRunIds?: ReadonlyArray<RunId>;
   /** For each run in `runIds`, follows its earliest restart continuation at each hop. */
   readonly includeRestartContinuations?: true;
   /** Limits loaded runs to this thread's runs at or before `throughRunId`'s ordinal. */
@@ -5232,6 +5234,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const recentCommandRunIds = Effect.fn("ProjectionStore.recentCommandRunIds")(function* (
       threadId: ThreadId,
       keep: NonNullable<ProjectionRecordFilter["recentCommandRuns"]>,
+      forStop = false,
     ) {
       const recent = yield* sql<{ readonly run_id: RunId }>`
         SELECT run_id
@@ -5251,7 +5254,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT run_id FROM (
           SELECT run_id
           FROM orchestration_v2_projection_runs
-          WHERE thread_id = ${threadId}
+          WHERE thread_id = ${threadId} ${forStop ? sql`AND status <> 'queued'` : sql``}
           ORDER BY ordinal DESC
           LIMIT 1
         )
@@ -5274,6 +5277,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_messages AS message
         WHERE message.message_id = ${keep.keepMessageId}
           AND message.thread_id = ${threadId} AND message.run_id IS NOT NULL`
+        }
+        ${
+          forStop
+            ? sql`
+        UNION
+        SELECT run_id
+        FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${threadId}
+          AND CASE WHEN json_valid(payload_json)
+            THEN json_type(payload_json, '$.delegatedCompletion.delivery') = 'object'
+            ELSE 0 END
+        UNION
+        SELECT substr(effect_id, length('effect:restart-continuation:') + 1)
+        FROM orchestration_v2_effect_outbox
+        WHERE thread_id = ${threadId}
+          AND status IN ('pending', 'running')
+          AND effect_type = 'provider-runtime.continue'
+          AND effect_id GLOB 'effect:restart-continuation:*'`
+            : sql``
         }
       `;
       return [...new Set([...recent.map((row) => row.run_id), ...keep.keepRunIds])];
@@ -5373,6 +5395,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? yield* runIdsSinceLastCompaction(threadId, filter.sinceLastCompaction)
               : null;
         const recentRunIds = recentRuns === null ? null : encodeIdList(recentRuns);
+        const selectedRunIds =
+          window === undefined && filter?.stopRunIds !== undefined
+            ? yield* recentCommandRunIds(threadId, { keepRunIds: filter.stopRunIds }, true)
+            : filter?.runIds;
         const readsWholeHistory =
           (fields === undefined || fields.includes("runs")) &&
           PROMPT_NARROWING_BLOCKING_FILTERS.every((key) => filter?.[key] === undefined);
@@ -5695,7 +5721,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ] = yield* Effect.all([
           (fields !== undefined && !fields.includes("runs")) ||
           (window === undefined &&
-            (matchesNothing(filter?.runIds) ||
+            (matchesNothing(selectedRunIds) ||
               (matchesNothing(filter?.runStatuses) &&
                 filter?.includeLatestRun !== true &&
                 filter?.includeLatestExecutedRun !== true &&
@@ -5711,10 +5737,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (forkSource === undefined || forkSource.withLaterWork === true) &&
                 filter?.includeLatestExecutedRun !== true &&
                 !(filter?.runStatuses !== undefined && filter.includeLatestRun === true)
-                ? (filter?.runIds ?? (filter?.runForMessageId === undefined ? undefined : []))
+                ? (selectedRunIds ?? (filter?.runForMessageId === undefined ? undefined : []))
                 : [],
             )} = ${threadId}
-              ${filter?.runIds === undefined ? sql`` : runIdsMatch(threadId, filter.runIds, filter.includeRestartContinuations)}
+              ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRestartContinuations)}
               ${
                 filter?.throughRunId === undefined
                   ? sql``
