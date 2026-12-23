@@ -41,6 +41,13 @@ const PREFLIGHT_TIMEOUT = Duration.minutes(3);
 const FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE = "0.0.46-nightly.20261014.3105";
 // The first nightly whose rollback both snapshots the WAL and restores under a lock.
 const FIRST_LAUNCHER_WITH_SAFE_ROLLBACK = "0.1.17-nightly.20261217.6373";
+// Previews share the nightlies' date and run number, but sort after every nightly.
+const rollsBackSafely = (version: string) =>
+  isExactServiceVersion(version) &&
+  compareExactServiceVersions(
+    version.replace("-preview.", "-nightly."),
+    FIRST_LAUNCHER_WITH_SAFE_ROLLBACK,
+  ) >= 0;
 const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export type ServicePreflightResult =
@@ -62,6 +69,8 @@ export interface ServicePreflightTrial {
   /** Updates the same T3 home from a shell on the host. */
   readonly updateCommand: string;
   readonly platform?: NodeJS.Platform | undefined;
+  /** The Task Scheduler name of this account's service on Windows. */
+  readonly windowsTask?: string | undefined;
   /** The launcher process that would run the trial; null when it cannot be identified. */
   readonly runningLauncherVersion?: string | null | undefined;
   /** The runtime a protocol-3 launcher was installed from. */
@@ -108,8 +117,7 @@ export function runServicePreflight(input: {
   if (
     trial !== undefined &&
     running !== undefined &&
-    (running === null ||
-      compareExactServiceVersions(running, FIRST_LAUNCHER_WITH_SAFE_ROLLBACK) < 0)
+    (running === null || !rollsBackSafely(running))
   ) {
     return {
       status: "blocked",
@@ -124,10 +132,10 @@ export function runServicePreflight(input: {
         trial.platform === "darwin"
           ? "run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist."
           : trial.platform === "win32"
-            ? "disable your `t3code-<domain>-<user>` task in Task Scheduler, then end it. Keep the task."
+            ? `disable the \`${trial.windowsTask}\` task in Task Scheduler, then end it. Keep the task.`
             : "run `systemctl --user stop t3code.service`. Keep the unit installed.",
         `Wait for the launcher and server to exit, then copy ${input.databasePath} and any -wal and -shm files beside it (this way makes no backup).`,
-        `In a fresh terminal outside T3 Code, run \`${trial.updateCommand}\`.`,
+        `In a fresh ${trial.platform === "win32" ? "PowerShell window" : "terminal"} outside T3 Code, run \`${trial.updateCommand}\`.`,
         "With the updated CLI and the same `--base-dir`, check `t3 service status` and run `t3 service install` if stopped, disabled or missing.",
       ].join(" "),
     };
@@ -202,26 +210,28 @@ export function runServicePreflight(input: {
   return { status: "ready", version, launcherProtocol };
 }
 
-/** The version of the launcher process this command runs under, or null when it cannot be told.
-    A committed update repoints the unit while the old launcher keeps running. */
+/** The version of the launcher process whose server runs this command: null when it cannot be
+    told, undefined when no launcher is there. A committed update repoints the unit while the old
+    launcher keeps running. */
 export const runningLauncherVersion = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
   const fs = yield* FileSystem.FileSystem;
   const versionOf = (program: string | undefined) =>
-    program?.match(/[\\/]versions[\\/]([^\\/]+)[\\/]t3(?:\.exe)?$/i)?.[1];
+    program?.match(/[\\/]versions[\\/]([^\\/]+)[\\/]t3(?:\.exe)?(?: \(deleted\))?$/i)?.[1] ?? null;
   const parentPid = process.ppid;
   if (platform === "linux") {
     // Linux servers can spawn preflight through their long-lived process launcher.
     let pid = String(parentPid);
     for (;;) {
-      const args = yield* fs.readFileString(`/proc/${pid}/cmdline`);
-      const [program, command] = args.split("\0");
-      if (command === "__service-launcher") return versionOf(program);
+      const command = (yield* fs.readFileString(`/proc/${pid}/cmdline`)).split("\0")[1];
+      if (command === "__service-launcher") {
+        return versionOf(yield* fs.readLink(`/proc/${pid}/exe`));
+      }
       if (command !== "__process-launcher" && command !== "serve") return undefined;
       const status = yield* fs.readFileString(`/proc/${pid}/status`);
       const parent = /^PPid:\s*(\d+)$/m.exec(status)?.[1];
-      if (!parent) return undefined;
+      if (!parent) return null;
       pid = parent;
     }
   }
@@ -233,34 +243,38 @@ export const runningLauncherVersion = Effect.gen(function* () {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `(Get-Process -Id (Get-CimInstance Win32_Process -Filter 'ProcessId=${parentPid}').ParentProcessId).Path`,
+        `$s = Get-CimInstance Win32_Process -Filter 'ProcessId=${parentPid}'; $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $s.ParentProcessId); if ($p.CommandLine -match '\\s\\W?__service-launcher\\b') { $p.ExecutablePath } elseif ($p.CommandLine) { 'other' }`,
       ],
-      timeout: Duration.seconds(5),
+      // A cold PowerShell start on a busy machine takes several seconds.
+      timeout: Duration.seconds(20),
     });
-    return versionOf(result.stdout.trim());
+    const program = result.stdout.trim();
+    return program === "other" ? undefined : versionOf(program);
   }
-  const parent = yield* runner.run({
-    command: "/bin/ps",
-    args: ["-o", "ppid=", "-p", String(parentPid)],
-    timeout: Duration.seconds(5),
-  });
-  const pid = parent.stdout.trim();
-  if (!/^\d+$/.test(pid)) return undefined;
-  const result = yield* runner.run({
-    command: "/bin/ps",
-    args: ["-ww", "-o", "command=", "-p", pid],
-    timeout: Duration.seconds(5),
-  });
-  const program = result.stdout.trim().match(/^(.*) __service-launcher(?: |$)/)?.[1];
-  if (!program?.endsWith("/runtime/launcher/t3")) return versionOf(program);
+  const ps = (...args: ReadonlyArray<string>) =>
+    runner
+      .run({ command: "/bin/ps", args, timeout: Duration.seconds(5) })
+      .pipe(Effect.map(({ stdout }) => stdout.trim()));
+  const pid = yield* ps("-o", "ppid=", "-p", String(parentPid));
+  if (!/^\d+$/.test(pid)) return null;
+  const command = yield* ps("-ww", "-o", "command=", "-p", pid);
+  if (command === "") return null;
+  const launchedAs = /^(.*?) __service-launcher(?: |$)/.exec(command)?.[1];
+  if (launchedAs === undefined) return undefined;
 
-  // The executable and marker are renamed separately. Ask the executable itself,
-  // and check that launchd still maps the same inode after the version probe.
+  // The path it was started by can be a link, so ask which files the process maps.
   const images = yield* runner.run({
     command: "/usr/sbin/lsof",
-    args: ["-a", "-p", pid, "-d", "txt", "-Fi", "--", program],
+    args: ["-a", "-p", pid, "-d", "txt", "-Fin"],
     timeout: Duration.seconds(5),
   });
+  const image = images.stdout
+    .split(/^f/m)
+    .map((file) => ({ ino: /^i(\d+)$/m.exec(file)?.[1], name: /^n(.*)$/m.exec(file)?.[1] }))
+    .find(({ name }) => name && /\/runtime\/(?:versions\/[^/]+|launcher)\/t3$/.test(name));
+  const program = image?.name ?? launchedAs;
+  if (!program.endsWith("/runtime/launcher/t3")) return versionOf(program);
+
   const probe = yield* runner.run({
     command: program,
     args: ["--version"],
@@ -268,13 +282,23 @@ export const runningLauncherVersion = Effect.gen(function* () {
     timeout: Duration.seconds(5),
   });
   const { ino } = yield* fs.stat(program);
-  if (images.code !== 0 || probe.code !== 0 || Option.isNone(ino)) return undefined;
-  return images.stdout.split("\n").includes(`i${ino.value}`)
-    ? probe.stdout.trim().replace(/^t3 v/, "")
-    : undefined;
+  if (probe.code === 0 && Option.isSome(ino) && image?.ino === String(ino.value)) {
+    return probe.stdout.trim().replace(/^t3 v/, "");
+  }
+  // An update replaced the file under the running launcher. Its own PATH still names the runtime
+  // it was installed from, and remote updates only move forward, so it is at least that version.
+  // Read it from the launcher: each server points its own PATH at itself.
+  const launched = yield* ps("-E", "-ww", "-o", "command=", "-p", pid);
+  const path = / PATH=(.*?)(?= [A-Za-z_][A-Za-z0-9_]*=|$)/.exec(launched)?.[1]?.split(":") ?? [];
+  const versions = launchedAs.replace(/launcher\/t3$/, "versions/");
+  const installed = new Set(path.filter((directory) => directory.startsWith(versions)));
+  const oldest = installed.size === 1 ? [...installed][0]!.slice(versions.length) : "";
+  return rollsBackSafely(oldest) ? oldest : null;
 }).pipe(
-  Effect.orElseSucceed(() => undefined),
-  Effect.map((version) => (version && isExactServiceVersion(version) ? version : null)),
+  Effect.orElseSucceed(() => null),
+  Effect.map((version) =>
+    typeof version === "string" && !isExactServiceVersion(version) ? null : version,
+  ),
   Effect.withSpan("cloud.service_preflight.running_launcher_version"),
 );
 

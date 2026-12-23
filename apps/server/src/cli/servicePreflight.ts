@@ -20,21 +20,25 @@ import { databaseLiveBytes } from "../persistence/databaseMigrationHead.ts";
 import { migrationPrefetchBytes } from "../persistence/Migrations.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { serviceTaskName } from "../serviceLauncher.ts";
 import { hostShellWord } from "./invocation.ts";
 
-// Remote and local updates pass the same arguments. Only the server's own request runs here
-// with its launcher's context and no agent thread. T3 terminals and most agents name their thread.
-// CLIs that clear the context for a local update need no thread id; older ones pass it on.
+// Remote and local updates pass the same arguments, but only the server's own request runs here
+// with its launcher's context and directly under it. CLIs that clear the context for a local update
+// need no more; older ones pass it on, so there a thread id from a T3 terminal or agent marks it.
+// A server can inherit a thread id too, so finding its launcher comes first.
 export const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(function* (
   databasePath: string,
   launcherProtocol: number,
 ) {
   const environment = yield* HostProcess.Environment;
   const launcher = decodeServiceLauncherContext(environment[SERVICE_LAUNCHER_CONTEXT_ENV] ?? "");
-  if (launcher === undefined || environment[AGENT_THREAD_ENV]) return undefined;
+  if (launcher === undefined) return undefined;
   // Only the running launcher can say this. The installed unit can name a newer runtime than the
   // one still running: a committed update repoints it without restarting the launcher.
   if (launcher.waitsForMigrations) return undefined;
+  const running = yield* runningLauncherVersion;
+  if (running === undefined && environment[AGENT_THREAD_ENV]) return undefined;
   const available = yield* HostProcess.AvailableMemoryBytes;
   const platform = yield* HostProcess.Platform;
   // The server's database is in <T3 home>/userdata. Always pass --base-dir so an outside shell's
@@ -42,9 +46,10 @@ export const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(funct
   const path = yield* Path.Path;
   const baseDir = path.dirname(path.dirname(databasePath));
   return {
-    updateCommand: `t3 update --yes --base-dir ${hostShellWord(platform, baseDir)}`,
+    updateCommand: `t3 update ${packageJson.version} --yes --base-dir ${hostShellWord(platform, baseDir)}`,
     platform,
-    runningLauncherVersion: yield* runningLauncherVersion,
+    windowsTask: serviceTaskName(environment.USERDOMAIN ?? "", environment.USERNAME ?? ""),
+    runningLauncherVersion: running ?? null,
     launcherVersion:
       launcherProtocol === 3
         ? yield* installedLauncherVersion().pipe(Effect.provide(ProcessRunner.layer))
