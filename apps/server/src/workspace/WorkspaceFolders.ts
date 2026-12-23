@@ -2,6 +2,7 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
+  type OrchestrationProjectShell,
   type ProjectId,
   type ProjectTrackedFolder,
   type TaskFolder,
@@ -55,6 +56,20 @@ const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
 // Each one costs a status per turn.
 const THREAD_SUBMODULES_MAX = 32;
 
+export class RepositorySelectionError extends Schema.TaggedError<RepositorySelectionError>()(
+  "RepositorySelectionError",
+  {
+    reason: Schema.Literals(["unavailable", "ambiguous"]),
+    candidates: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return this.reason === "ambiguous"
+      ? `This folder holds several repositories (${this.candidates.join(", ")}).`
+      : "The selected path must be a Git checkout in this thread.";
+  }
+}
+
 export class WorkspaceFolders extends Context.Service<
   WorkspaceFolders,
   {
@@ -66,6 +81,15 @@ export class WorkspaceFolders extends Context.Service<
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
+    /** Resolve against this thread's checkouts, never the project copies they came from. */
+    readonly resolveRepository: (input: {
+      readonly project: Pick<
+        OrchestrationProjectShell,
+        "id" | "workspaceRoot" | "repositoryIdentity"
+      >;
+      readonly worktreePath: string | null;
+      readonly repositoryPath?: string | undefined;
+    }) => Effect.Effect<string, WorkspaceFoldersError | RepositorySelectionError>;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
      * they get there, so they are reviewed like the folders but never granted or announced.
@@ -753,6 +777,37 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
 
+  const resolveRepository: WorkspaceFolders["Service"]["resolveRepository"] = Effect.fn(
+    "WorkspaceFolders.resolveRepository",
+  )(function* ({ project, worktreePath, repositoryPath }) {
+    const root = worktreePath ?? project.workspaceRoot;
+    const selected = repositoryPath === undefined ? undefined : path.resolve(root, repositoryPath);
+    if (selected === undefined && project.repositoryIdentity != null) return root;
+    if (
+      (selected === undefined || selected === path.resolve(root)) &&
+      (yield* exists(path.join(root, ".git")))
+    ) {
+      return root;
+    }
+
+    const { folders } = yield* forThread({ projectId: project.id, worktreePath });
+    const repositories = folders.filter((folder) => folder.isGitRepository);
+    if (selected !== undefined) {
+      const checkout = repositories.find((folder) => path.resolve(folder.path) === selected);
+      // A recorded worktree can lose its .git file. Git would then use its parent repository.
+      if (checkout && (yield* exists(path.join(checkout.path, ".git")))) return checkout.path;
+      return yield* new RepositorySelectionError({
+        reason: "unavailable",
+        candidates: [],
+      });
+    }
+    if (repositories.length <= 1) return repositories[0]?.path ?? root;
+    return yield* new RepositorySelectionError({
+      reason: "ambiguous",
+      candidates: repositories.map((folder) => path.relative(root, folder.path)),
+    });
+  });
+
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
     "WorkspaceFolders.submodules",
   )(function* (input) {
@@ -812,7 +867,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  return WorkspaceFolders.of({ forThread, submodules, list, scan });
+  return WorkspaceFolders.of({ forThread, resolveRepository, submodules, list, scan });
 });
 
 export const layer = Layer.effect(WorkspaceFolders, make);

@@ -27,10 +27,8 @@ import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as GitManager from "../../../git/GitManager.ts";
@@ -459,8 +457,6 @@ const make = Effect.gen(function* () {
   const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
   const git = yield* GitManager.GitManager;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -511,51 +507,6 @@ const make = Effect.gen(function* () {
     pullRequests
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
-
-  const hasGitEntry = (folder: string) =>
-    fileSystem.exists(path.join(folder, ".git")).pipe(Effect.orElseSucceed(() => false));
-
-  const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
-    thread: OrchestrationV2ThreadShell,
-    project: OrchestrationProjectShell,
-    repositoryPath: string | undefined,
-  ) {
-    const own = thread.worktreePath ?? project.workspaceRoot;
-    const selected = repositoryPath === undefined ? undefined : path.resolve(own, repositoryPath);
-    if (selected === undefined && project.repositoryIdentity != null) return own;
-    if ((selected === undefined || selected === path.resolve(own)) && (yield* hasGitEntry(own))) {
-      return own;
-    }
-    const { folders } = yield* workspaceFolders
-      .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
-      .pipe(
-        Effect.mapError(
-          (error) =>
-            new PullRequestForgeError({
-              local: "project-unreadable",
-              detail: error.message,
-              cause: error,
-            }),
-        ),
-      );
-    const repositories = folders.filter((folder) => folder.isGitRepository);
-    if (selected !== undefined) {
-      const checkout = repositories.find((folder) => path.resolve(folder.path) === selected);
-      // A missing worktree's directory can remain inside another repository. Git would use its parent.
-      if (checkout && (yield* hasGitEntry(checkout.path))) return checkout.path;
-      return yield* new PullRequestForgeError({
-        local: "not_a_repository",
-        detail: "repositoryPath must name a Git checkout in this thread. Nothing was pushed.",
-      });
-    }
-    if (repositories.length <= 1) return repositories[0]?.path ?? own;
-    return yield* new PullRequestForgeError({
-      local: "several-repositories",
-      detail: `This folder holds several repositories (${repositories
-        .map((folder) => path.relative(own, folder.path))
-        .join(", ")}). Pass repositoryPath to select one.`,
-    });
-  });
 
   const dispatchFailure =
     (Failure: typeof PullRequestLinkFailedError | typeof PullRequestUnlinkFailedError) =>
@@ -1440,7 +1391,31 @@ const make = Effect.gen(function* () {
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
-        const cwd = yield* pullRequestCwd(thread, project, input.repositoryPath);
+        const cwd = yield* workspaceFolders
+          .resolveRepository({
+            project,
+            worktreePath: thread.worktreePath,
+            repositoryPath: input.repositoryPath,
+          })
+          .pipe(
+            Effect.mapError((cause) => {
+              if (cause._tag === "WorkspaceFoldersError") {
+                return new PullRequestForgeError({
+                  local: "project-unreadable",
+                  detail: cause.detail,
+                  cause,
+                });
+              }
+              const ambiguous = cause.reason === "ambiguous";
+              return new PullRequestForgeError({
+                local: ambiguous ? "several-repositories" : "not_a_repository",
+                detail: ambiguous
+                  ? `${cause.message} Pass repositoryPath to select one.`
+                  : "repositoryPath must name a Git checkout in this thread. Nothing was pushed.",
+                cause,
+              });
+            }),
+          );
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]

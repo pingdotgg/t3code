@@ -667,6 +667,24 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           folders: [],
           extraRoots: [],
         });
+        const project = { id: projectId, workspaceRoot };
+        assert.equal(
+          yield* workspaceFolders.resolveRepository({
+            project,
+            worktreePath: null,
+            repositoryPath: repository.path,
+          }),
+          repository.path,
+        );
+        // A single worktree does not inherit access to the project's other checkouts.
+        const outside = yield* workspaceFolders
+          .resolveRepository({
+            project,
+            worktreePath: worktree,
+            repositoryPath: repository.path,
+          })
+          .pipe(Effect.flip);
+        assert.equal(outside._tag, "RepositorySelectionError");
         const { folders } = yield* workspaceFolders.forThread({ projectId, worktreePath: null });
         assert.deepEqual(
           yield* workspaceFolders.submodules({ projectId, worktreePath: null, folders }),
