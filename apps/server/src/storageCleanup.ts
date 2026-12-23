@@ -1138,6 +1138,34 @@ const make = Effect.gen(function* () {
     return path.basename(resolved) === ".git" ? path.dirname(resolved) : resolved;
   });
 
+  // Force-deletes, so every check must prove the commits are on the remote: a missing remote, a
+  // missing ref and a failed read all keep the branch. `git branch -d` compares with the project
+  // checkout instead, which can hold unpushed commits or lag behind the remote.
+  const deleteShippedBranch = Effect.fn("StorageCleanup.deleteShippedBranch")(
+    function* (repository: string, branch: string) {
+      // Recorded when T3 creates a branch. A person's own branch has none, or names itself.
+      const base = yield* git.readConfigValue(repository, `branch.${branch}.t3-merge-base`);
+      if (base === null || base === branch) return;
+      const remote = yield* git
+        .resolvePrimaryRemoteName(repository)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (remote === null) return;
+      // A resumed thread rebuilds its branch from the pushed copy, so that must be current too.
+      const pushed = yield* git.resolvePublishedBranchRef(repository, branch);
+      for (const ref of [`refs/remotes/${remote}/HEAD`, ...(pushed === null ? [] : [pushed])]) {
+        const contained = yield* git.execute({
+          operation: "StorageCleanup.deleteShippedBranch",
+          cwd: repository,
+          args: ["merge-base", "--is-ancestor", `refs/heads/${branch}`, ref],
+          allowNonZeroExit: true,
+        });
+        if (contained.exitCode !== 0) return;
+      }
+      yield* git.deleteLocalBranch({ cwd: repository, refName: branch, force: true });
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
     cwd: string,
     rules: WorktreeCleanupRules,
@@ -2501,8 +2529,10 @@ const make = Effect.gen(function* () {
               run: cleanupGit,
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
+            if (thread.branch !== null) yield* deleteShippedBranch(repository, thread.branch);
             yield* gitManager.invalidateStatus(project.workspaceRoot);
-            // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
+            // The thread keeps its branch and path so ProviderTurnStartService can recreate the
+            // checkout on resume.
             yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
           }),
         );

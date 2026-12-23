@@ -3028,6 +3028,63 @@ describe("storage cleanup reports and local file policies", () => {
         }),
       ),
   );
+  it.effect("deletes a removed worktree's branch only when the remote default holds it", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const { service, fs, repo, worktree, command, setThreads } = yield* cleanupFixture();
+        const remote = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" }),
+        );
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        yield* command(repo, ["push", "origin", "main"]);
+        yield* command(repo, ["remote", "set-head", "origin", "main"]);
+        const threads = [];
+        for (const [index, branch] of [
+          "t3/read-only",
+          "t3/unmerged",
+          "t3/merged-unpushed",
+          "t3/ahead-of-pushed",
+          "personal",
+        ].entries()) {
+          const worktreePath = `${worktree}-${index}`;
+          yield* command(repo, ["worktree", "add", "-b", branch, worktreePath, "main"]);
+          if (branch !== "personal")
+            yield* command(repo, ["config", `branch.${branch}.t3-merge-base`, "main"]);
+          threads.push(
+            shell({
+              id: ThreadId.make(branch),
+              branch,
+              worktreePath,
+              archivedAt: at(-DAY_MS),
+            }),
+          );
+        }
+        const commit = (index: number) =>
+          command(`${worktree}-${index}`, ["commit", "--allow-empty", "-m", `work ${index}`]);
+        yield* commit(1);
+        yield* command(repo, ["push", "origin", "t3/ahead-of-pushed"]);
+        yield* commit(3);
+        yield* command(repo, ["push", "origin", "t3/ahead-of-pushed:main"]);
+        // Only this checkout's own `main` holds the work, so `git branch -d` would delete it.
+        yield* commit(2);
+        yield* command(repo, ["merge", "--ff-only", "t3/merged-unpushed"]);
+        setThreads(threads);
+
+        expect((yield* service.runNow).counts).toMatchObject({ removed: threads.length });
+        const branches = yield* command(repo, ["branch", "--format=%(refname:short)"]);
+        expect(branches.stdout.trim().split("\n")).toEqual([
+          "feature",
+          "main",
+          "personal",
+          "t3/ahead-of-pushed",
+          "t3/merged-unpushed",
+          "t3/unmerged",
+        ]);
+      }),
+    ),
+  );
   it.effect("removes an idle No project thread's scratch folder past the retention", () =>
     runCleanupTest(
       Effect.gen(function* () {
