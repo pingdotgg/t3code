@@ -2892,10 +2892,9 @@ const subagentInstructions =
 
 /** The mode the CLI runs in: a permission launch argument outranks the thread's mode. */
 function claudeLaunchPermissionMode(
-  settings: ClaudeSettings,
+  flags: ReturnType<typeof parseCliArgs>["flags"],
   requested: PermissionMode,
 ): PermissionMode {
-  const flags = parseCliArgs(settings.launchArgs, claudeLaunchArgParseOptions).flags;
   const skipPermissions = flags["dangerously-skip-permissions"];
   return (
     (flags["permission-mode"] as PermissionMode | null | undefined) ??
@@ -2945,6 +2944,10 @@ export function makeClaudeQueryOptions(input: {
   readonly claudeInChrome?: boolean;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
+  const launchFlags =
+    input.settings === undefined
+      ? {}
+      : parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags;
   const {
     // claudeLaunchArgDirectories reads every --add-dir into additionalDirectories.
     "add-dir": _launchArgAddDir,
@@ -2958,9 +2961,7 @@ export function makeClaudeQueryOptions(input: {
     // The SDK replaces this flag with options.settings, so it arrives read as sdkSettings.
     settings: _launchArgSettings,
     ...extraArgs
-  } = input.settings === undefined
-    ? {}
-    : parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags;
+  } = launchFlags;
   // Claude Code overwrites its CLI append text with the SDK's initialize
   // appendSystemPrompt, so launch-argument text has to travel in that value.
   // The CLI puts file text before inline text and trims one trailing newline.
@@ -3046,10 +3047,7 @@ export function makeClaudeQueryOptions(input: {
     // T3 names threads; a supplied title skips Claude's redundant naming request.
     ...(input.title === undefined ? {} : { title: input.title }),
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
-    permissionMode:
-      input.settings === undefined
-        ? (input.permissionMode ?? "default")
-        : claudeLaunchPermissionMode(input.settings, input.permissionMode ?? "default"),
+    permissionMode: claudeLaunchPermissionMode(launchFlags, input.permissionMode ?? "default"),
     includePartialMessages: true,
     promptSuggestions: input.promptSuggestions === true,
     ...(compiledSelection.effort === undefined
@@ -4510,7 +4508,7 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
     readonly sdkSettings?: ClaudeSdkSettings;
-    /** `runtimePolicyEnvironmentKey`: a process keeps the variables it started with. */
+    /** Identifies the workspace variables: a process keeps the ones it started with. */
     readonly environmentKey?: string;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
@@ -6286,7 +6284,8 @@ interface ClaudeLiveQueryContext {
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   queryPolicyKey: string;
-  queryPolicyKeyWithoutWorkspace: string;
+  /** Leaves out what may change without ending background work: folders and renewed tokens. */
+  backgroundWorkPolicyKey: string;
   readonly mcpToolsFingerprint: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
@@ -16133,9 +16132,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             { ...mcpOverrides, environmentKey },
             turnInput.runtimePolicy.workspace,
           );
-          const queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(queryPolicy, {
+          const accountKey = ProviderAdapter.runtimePolicyEnvironmentAccountKey(
+            turnInput.runtimePolicy,
+          );
+          const backgroundWorkPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, {
             ...mcpOverrides,
-            environmentKey,
+            environmentKey: accountKey,
           });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -16163,23 +16165,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return existing;
           }
-          // A changed folder list or a switch into or out of Plan must not end background work,
-          // including a finished task whose notification has not arrived yet; a later process
-          // picks the folders up.
-          const keptForWork =
+          const changedProcess =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
-            existing.queryPolicyKey !== openedQueryPolicyKey &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
+            existing.queryPolicyKey !== openedQueryPolicyKey
               ? existing
               : null;
           // Claude refuses bypass to a process launched without its flag. Plan cannot launch with
           // it: Claude Code before 2.1.282 then writes in Plan without asking, and root cannot start.
           const livePolicy =
-            keptForWork?.options.permissionMode === "plan" &&
-            keptForWork.options.allowDangerouslySkipPermissions !== true &&
+            changedProcess?.options.permissionMode === "plan" &&
+            changedProcess.options.allowDangerouslySkipPermissions !== true &&
             queryPolicy.permissionMode === "bypassPermissions"
               ? claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy, {
                   bypassDisabled: true,
@@ -16187,23 +16184,35 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 })
               : queryPolicy;
           const switchesPlanMode =
-            keptForWork !== null &&
-            (keptForWork.queryPolicy.permissionMode === "plan") !==
+            changedProcess !== null &&
+            (changedProcess.queryPolicy.permissionMode === "plan") !==
               (livePolicy.permissionMode === "plan");
+          const backgroundWorkKeyFor = (policy: ClaudeRuntimeQueryPolicy) =>
+            policy === queryPolicy
+              ? backgroundWorkPolicyKey
+              : claudeEffectiveQueryPolicyKey(policy, {
+                  ...mcpOverrides,
+                  environmentKey: accountKey,
+                });
+          // A changed folder list, a renewed token or a switch into or out of Plan must not end
+          // background work, including a finished task whose notification has not arrived yet; a
+          // later process picks the folders and the token up.
           const queryPolicyKey =
-            keptForWork !== null &&
-            keptForWork.queryPolicyKeyWithoutWorkspace ===
-              claudeEffectiveQueryPolicyKey(
+            changedProcess !== null &&
+            changedProcess.backgroundWorkPolicyKey ===
+              backgroundWorkKeyFor(
                 switchesPlanMode
                   ? {
                       ...livePolicy,
-                      permissionMode: keptForWork.queryPolicy.permissionMode,
-                      installPermissionCallback: keptForWork.queryPolicy.installPermissionCallback,
+                      permissionMode: changedProcess.queryPolicy.permissionMode,
+                      installPermissionCallback:
+                        changedProcess.queryPolicy.installPermissionCallback,
                     }
                   : livePolicy,
-                { ...mcpOverrides, environmentKey },
-              )
-              ? keptForWork.queryPolicyKey
+              ) &&
+            ((yield* liveProcessRunsBackgroundWork(changedProcess)) ||
+              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
+              ? changedProcess.queryPolicyKey
               : openedQueryPolicyKey;
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
           const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
@@ -16238,7 +16247,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !(yield* existing.query.hasListeningServer)
             ) {
               replaceIdleProcess = true;
-            } else if (yield* liveProcessMissedTranscriptMessages(existing)) {
+            } else if (
+              // Work keeps the process either way, so a turn leaving Plan skips the file read.
+              !(keepsWork && (switchesPlanMode || livePolicy !== queryPolicy)) &&
+              (yield* liveProcessMissedTranscriptMessages(existing))
+            ) {
               if (keepsWork) {
                 yield* Effect.logWarning(
                   "orchestration-v2.claude-stale-process-kept-for-background-work",
@@ -16318,7 +16331,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             if (switchesPlanMode) {
               const mode = claudeLaunchPermissionMode(
-                adapterOptions.settings,
+                parseCliArgs(adapterOptions.settings.launchArgs, claudeLaunchArgParseOptions).flags,
                 livePolicy.permissionMode,
               );
               if (existing.permissionMode !== mode) {
@@ -16338,15 +16351,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               existing.requestedPermissionMode = mode;
               existing.openedPermissionMode = existing.permissionMode;
               existing.queryPolicy = livePolicy;
+              // Tied to what the process was opened with, so changes since then apply once work ends.
               existing.queryPolicyKey = claudeEffectiveQueryPolicyKey(
                 livePolicy,
-                { ...mcpOverrides, environmentKey },
+                {
+                  ...mcpOverrides,
+                  environmentKey: ProviderAdapter.runtimePolicyEnvironmentKey(
+                    existing.runtimePolicy,
+                  ),
+                },
                 existing.runtimePolicy.workspace,
               );
-              existing.queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(livePolicy, {
-                ...mcpOverrides,
-                environmentKey,
-              });
+              existing.backgroundWorkPolicyKey = backgroundWorkKeyFor(livePolicy);
             }
             // A denied ExitPlanMode leaves Claude in plan mode. Restore only from plan:
             // Auto/default may reflect a policy restriction that forbids restoring bypass.
@@ -16609,7 +16625,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             launchArgSettings,
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
-            queryPolicyKeyWithoutWorkspace,
+            backgroundWorkPolicyKey,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
             selection: compiledSelection,
             pendingSelection: undefined,

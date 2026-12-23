@@ -4796,6 +4796,39 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("leaves Plan beside background work with a renewed token, used once work ends", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      const turn = (interactionMode: "plan" | "default", token: string) => ({
+        runtimePolicy: {
+          interactionMode,
+          environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+        },
+      });
+      yield* h.startTurn("Request 1", turn("plan", "first-token"));
+      const planOpts = h.claude.latestOptions();
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 2", turn("default", "second-token"));
+      yield* h.finishTurn();
+      yield* h.startTurn("Request 3", turn("default", "third-token"));
+      yield* h.finishTurn();
+      assert.strictEqual(h.claude.latestOptions(), planOpts);
+      assert.deepEqual(h.claude.permissionModeWrites(), ["default"]);
+
+      yield* h.claude.emitAndWait(wakeNotification);
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.claude.emitAndWait(wakeAssistant);
+      yield* h.awaitContinuation(1);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 4 });
+      yield* h.claude.emitAndWait(wakeResult);
+      yield* h.awaitTerminal(4);
+      yield* h.startTurn("Request 4", turn("default", "third-token"));
+      assert.equal(h.claude.latestOptions()?.env?.GH_TOKEN, "third-token");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { when: "Claude refuses Auto", launchArgs: "", writes: ["auto", "default"] as const },
     {
@@ -4867,6 +4900,41 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.strictEqual(h.claude.latestOptions(), originalOpts);
         assert.lengthOf(h.claude.offers(), 2);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #63514 a renewed GH_TOKEN must not fail as a model/setting change
+  it.effect("keeps background shell work when the repository's GitHub token is renewed", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const withToken = (token: string, label?: string) => ({
+        runtimePolicy: { environment: { GH_TOKEN: Redacted.make(token, { label }) } },
+      });
+      yield* h.startTurn("Request 1", withToken("first-token", "github.com/work"));
+      const originalOpts = h.claude.latestOptions();
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 2", withToken("renewed-token", "github.com/work"));
+      yield* h.finishTurn("Understood.");
+      assert.deepEqual(
+        h.publishedRoster().map((t) => t.taskId),
+        [WAKE_TASK_ID],
+      );
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
+      assert.lengthOf(h.claude.offers(), 2);
+
+      // Another login, or a token whose login is unknown, must not run as the old one.
+      for (const label of ["github.com/other", undefined]) {
+        const switched = yield* h
+          .startTurn("Request 3", withToken("other-token", label))
+          .pipe(Effect.flip);
+        assert.instanceOf(
+          switched.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+      }
+      assert.lengthOf(h.claude.offers(), 2);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #34549 #45785 model changes sent with a steer or during a turn before a wake
