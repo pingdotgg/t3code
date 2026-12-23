@@ -1617,6 +1617,21 @@ describe("SSH launch during desktop update", () => {
       }),
   );
 
+  it.effect("adopts another account's server only when that account owns the runtime record", () =>
+    Effect.gen(function* () {
+      const script = yield* captureLauncher;
+      const adopted = runLauncher(script, { loginUid: 4_242_424 });
+      assert.deepEqual(adopted.output, { remotePort: 4888, serverKind: "external" });
+      assert.isFalse(adopted.events.some((event) => /^(start|kill) /.test(event)));
+
+      const refused = runLauncher(script, {
+        loginUid: 4_242_424,
+        recordedServer: { uid: 4_242_425, ruid: 4_242_425 },
+      });
+      assert.deepEqual(refused.output, { remotePort: 5999, serverKind: "managed" });
+    }),
+  );
+
   // Root passes kill -0 for any PID, so a recycled PID with a matching command line is not enough.
   // A setuid program another account started keeps that account as its real uid.
   it.effect.each([
