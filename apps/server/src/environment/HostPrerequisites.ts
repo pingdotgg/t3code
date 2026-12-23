@@ -113,7 +113,8 @@ const make = Effect.gen(function* () {
       if (!git || (needsBash && !(yield* gitBashInstalled))) {
         missing.push({
           kind: git ? "gitBash" : "git",
-          fix: (yield* onPath("winget"))
+          // winget is an app execution alias, which a file lookup cannot stat.
+          fix: (yield* succeeds("winget", ["--version"]))
             ? {
                 type: "command",
                 command: "winget install --id Git.Git -e --source winget",
