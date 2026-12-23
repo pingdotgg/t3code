@@ -814,7 +814,6 @@ export function PullRequestsPage() {
   const shownHeldReviewing = usePendingListEntries(overlayInput, heldPartitions?.reviewing);
   const scrollRef = useRef<HTMLDivElement>(null);
   const {
-    entries,
     listedPullRequestTabStatuses,
     groups,
     entriesByStatsKey,
@@ -1402,7 +1401,7 @@ export function PullRequestsPage() {
           }
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
           searchErrors={answered?.errors ?? []}
-          canLoadMore={listData?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
+          canLoadMore={answered?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
           onClearQuery={() => updateListScope({ q: undefined })}
           onLoadMore={loadMore}
@@ -1446,7 +1445,7 @@ export function PullRequestsPage() {
           </div>
         </div>
       ) : null}
-      {listData?.truncated && entries.length > 0 ? (
+      {listData?.truncated && shownCount > 0 ? (
         <div className="flex justify-center py-3 text-xs text-muted-foreground">
           {loadingMore ? (
             <span className="flex items-center gap-2">
