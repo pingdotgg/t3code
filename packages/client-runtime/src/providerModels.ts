@@ -168,6 +168,25 @@ export function moveProviderModel(
   return order;
 }
 
+/**
+ * `moveProviderModel` for a page that lists only the shown models: `to` counts those, and a hidden
+ * one keeps its place.
+ */
+export function moveShownModel(
+  rows: ReadonlyArray<ListedModel>,
+  slug: string,
+  to: number | "up" | "down",
+): ReadonlyArray<string> | null {
+  const order = moveProviderModel(
+    rows.filter(({ hidden }) => !hidden),
+    slug,
+    to,
+  );
+  if (order === null) return null;
+  let next = 0;
+  return rows.map(({ model, hidden }) => (hidden ? model.slug : order[next++]!));
+}
+
 /** "40 models · 3 favorites · 28 hidden" */
 export function providerModelCounts(
   models: ReadonlyArray<ServerProviderModel>,
@@ -299,6 +318,20 @@ export const hideModelsPatch = (
   setModelsHidden: models.map((model) => ({ provider, model, hidden })),
 });
 
+/** Asked before all are hidden: which ones were hidden before isn't kept. */
+export const hideAllQuestion = (count: number, environment: string, resolve: M) => ({
+  title: resolve(
+    msg`${plural(
+      { count },
+      { one: part`Disable ${{ count }} model?`, other: part`Disable all ${{ count }} models?` },
+    )}`,
+  ),
+  message: resolve(
+    msg`They leave the model picker on ${{ environment }}. Which ones you had hidden before isn't kept.`,
+  ),
+  confirmText: resolve(msg("Disable all")),
+});
+
 export const orderModelsPatch = (
   provider: ProviderInstanceId,
   modelOrder: ReadonlyArray<string>,
@@ -373,20 +406,18 @@ export function providerModelLocks(input: {
 export type ProviderModelLocks = ReturnType<typeof providerModelLocks>;
 
 /** What the page says under its actions: how the lists are shared, and each reason once. */
-export function providerModelsNote(locks: ProviderModelLocks, driver: string, resolve: M): string {
+export function providerModelsNote(
+  locks: ProviderModelLocks,
+  driver: string,
+  environment: string,
+  resolve: M,
+): string {
   const reasons = [
     locks.lists,
     locks.favorites,
     ...(supportsCustomModels(driver) ? [locks.customModels] : []),
   ].flatMap((reason) => (reason === null ? [] : [resolve(reason)]));
   return [
-    ...new Set([
-      resolve(
-        msg(
-          "Model preferences and custom models are saved on the selected environment and shared across connected devices.",
-        ),
-      ),
-      ...reasons,
-    ]),
+    ...new Set([resolve(msg`Saved on ${{ environment }} for all your devices.`), ...reasons]),
   ].join("\n");
 }

@@ -12,10 +12,11 @@ import {
   describeModelCapabilities,
   favoriteModelPatch,
   forgetModelPatch,
+  hideAllQuestion,
   hideModelsPatch,
   type ListedModel,
   listProviderModels,
-  moveProviderModel,
+  moveShownModel,
   orderModelsPatch,
   providerModelCounts,
   providerModelsNote,
@@ -38,6 +39,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { confirm } from "../../ui/uikit.ts";
 import { useTextRoles } from "../../ui/typography.ts";
 import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
 import { customModelPageAtom, startCustomModel } from "./customModelForm.ts";
@@ -179,7 +181,7 @@ function ProviderModels(props: {
         <ProviderModelOrder
           rows={listing.rows}
           onMove={(slug, to) => {
-            const order = moveProviderModel(listing.rows, slug, to);
+            const order = moveShownModel(listing.rows, slug, to);
             if (order !== null) void write(orderModelsPatch(instanceId, order));
           }}
         />
@@ -221,7 +223,7 @@ function ProviderModels(props: {
             <GroupedSection
               separated
               title={providerModelCounts(lists.models, listing, m)}
-              footer={providerModelsNote(locks, description.row.driver, m)}
+              footer={providerModelsNote(locks, description.row.driver, environment.label, m)}
             >
               {customModels ? (
                 <ActionRow
@@ -238,16 +240,23 @@ function ProviderModels(props: {
                   icon={allBuiltInHidden ? "eye" : "eye.slash"}
                   title={allBuiltInHidden ? m(msg("Enable all")) : m(msg("Disable all"))}
                   disabled={locks.lists !== null}
-                  onPress={() => {
+                  onPress={async () => {
+                    const slugs = builtIn.map(({ slug }) => slug);
+                    if (
+                      !allBuiltInHidden &&
+                      !(await confirm({
+                        ...hideAllQuestion(slugs.length, environment.label, m),
+                        destructive: true,
+                      }))
+                    ) {
+                      return;
+                    }
                     setHeld(new Map());
-                    hide(
-                      builtIn.map(({ slug }) => slug),
-                      !allBuiltInHidden,
-                    );
+                    hide(slugs, !allBuiltInHidden);
                   }}
                 />
               )}
-              {listing.rows.filter(({ group }) => group !== "hidden").length < 2 ? null : (
+              {listing.rows.filter(({ hidden }) => !hidden).length < 2 ? null : (
                 <ActionRow
                   key="order"
                   icon="line.3.horizontal"
@@ -255,6 +264,7 @@ function ProviderModels(props: {
                   disabled={locks.lists !== null}
                   onPress={() => {
                     setQuery("");
+                    setHeld(new Map());
                     setOrdering(true);
                   }}
                 />

@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/grouped-row-drag";
 import type { ListedModel, ProviderModelGroup } from "@t3tools/client-runtime/provider-models";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import {
   AnimationCurve,
   GestureRecognizerState,
@@ -24,7 +25,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { useTextRoles } from "../../ui/typography.ts";
+import { rem, useTextRoles } from "../../ui/typography.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { useScreenSize } from "../thread/embedWidth.ts";
 
@@ -32,6 +33,8 @@ type ShownGroup = Exclude<ProviderModelGroup, "hidden">;
 type Row = DraggableRow<ShownGroup, ListedModel>;
 
 const SHOWN_GROUPS: ReadonlyArray<ShownGroup> = ["favorite", "visible"];
+/** Above the first row where no title is. */
+const TOP_SPACE = 16;
 /** Rows are drawn this many at a time, one batch beyond the screen on each side. */
 const BATCH = 10;
 
@@ -50,14 +53,16 @@ export function ProviderModelOrder(props: {
   const bottom = Math.max(useBottomInset(), 24);
   const screen = useScreenSize();
   const rowHeight = Math.max(56, Math.ceil(size("body") * 2.8) + 10);
-  const headerHeight = Math.max(44, Math.ceil(size("footnote") * 1.4) + 24);
+  const favorites = props.rows.some(({ group, hidden }) => group === "favorite" && !hidden);
+  const headerHeight = favorites ? Math.max(44, Math.ceil(size("footnote") * 1.4) + 24) : TOP_SPACE;
   const { rows, height } = layOutOrderRows(
     SHOWN_GROUPS.map((group) => ({
       group,
-      items: props.rows.filter((row) => row.group === group),
+      items: props.rows.filter((row) => row.group === group && !row.hidden),
     })),
     { row: rowHeight, header: headerHeight },
   );
+  const side = Platform.OS === "ios" ? rem(1.25) : 16;
   const batchHeight = BATCH * rowHeight;
   const [batch, setBatch] = useState(0);
   const offset = useRef(0);
@@ -68,7 +73,6 @@ export function ProviderModelOrder(props: {
   const dragged =
     rows.find((row): row is Row => row.kind === "row" && row.item.model.slug === drag?.slug) ??
     null;
-  const favorites = props.rows.some(({ group }) => group === "favorite");
   const drawn = rows.filter(
     (row) =>
       row.offset + rowHeight >= (batch - 1) * batchHeight &&
@@ -113,7 +117,7 @@ export function ProviderModelOrder(props: {
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }}
-      style={{ background: theme.sheetSolid }}
+      style={{ background: Platform.OS === "ios" ? theme.sheetSolid : theme.screen }}
     >
       <View ref={container} layout={{ flex: 1, overflow: "hidden" }}>
         <ScrollView
@@ -137,7 +141,7 @@ export function ProviderModelOrder(props: {
                     right: 0,
                     height: headerHeight,
                     justifyContent: "flex-end",
-                    paddingLeft: 20,
+                    paddingLeft: side + 8,
                     paddingBottom: 8,
                   }}
                 >
@@ -153,7 +157,10 @@ export function ProviderModelOrder(props: {
                 <OrderRow
                   key={`model:${row.item.model.slug}`}
                   top={row.offset}
+                  side={side}
                   height={rowHeight}
+                  first={row.index === 0}
+                  last={row.index === row.count - 1}
                   shift={gapShift(row, dragged, drag?.to ?? 0, rowHeight)}
                   dragging={drag !== null}
                   lifted={row === dragged}
@@ -231,7 +238,10 @@ export function ProviderModelOrder(props: {
 
 function OrderRow(props: {
   readonly top: number;
+  readonly side: number;
   readonly height: number;
+  readonly first: boolean;
+  readonly last: boolean;
   readonly shift: number;
   readonly dragging: boolean;
   readonly lifted: boolean;
@@ -239,7 +249,7 @@ function OrderRow(props: {
 }) {
   const theme = useTheme();
   const view = useRef<ViewRef | null>(null);
-  const { shift, dragging } = props;
+  const { first, last, shift, dragging } = props;
   useEffect(() => {
     const row = view.current;
     if (row === null) return;
@@ -252,21 +262,41 @@ function OrderRow(props: {
   return (
     <View
       ref={view}
-      layout={{ position: "absolute", top: props.top, left: 0, right: 0, height: props.height }}
-      style={{ opacity: props.lifted ? 0 : 1 }}
+      layout={{
+        position: "absolute",
+        top: props.top,
+        left: props.side,
+        right: props.side,
+        height: props.height,
+        overflow: "hidden",
+      }}
+      style={{
+        opacity: props.lifted ? 0 : 1,
+        background: theme.groupedCard,
+        ...(first || last
+          ? {
+              cornerRadius: Platform.OS === "android" ? 28 : 24,
+              maskedCorners: [
+                ...(first ? (["topLeft", "topRight"] as const) : []),
+                ...(last ? (["bottomLeft", "bottomRight"] as const) : []),
+              ],
+            }
+          : {}),
+      }}
     >
       <View
         layout={{
           flex: 1,
           flexDirection: "row",
           alignItems: "center",
-          paddingLeft: 20,
-          paddingRight: 8,
+          paddingLeft: 16,
         }}
       >
         {props.children}
       </View>
-      <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
+      {last ? null : (
+        <View layout={{ height: 1, marginLeft: 16 }} style={{ background: theme.separator }} />
+      )}
     </View>
   );
 }

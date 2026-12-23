@@ -14,10 +14,11 @@ import {
   describeModelCapabilities,
   favoriteModelPatch,
   forgetModelPatch,
+  hideAllQuestion,
   hideModelsPatch,
   type ListedModel,
   listProviderModels,
-  moveProviderModel,
+  moveShownModel,
   orderModelsPatch,
   providerModelCounts,
   providerModelsNote,
@@ -33,6 +34,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -174,12 +176,13 @@ function ProviderModels(props: {
       ) : ordering && locks.lists === null ? (
         <SettingsScreen
           title={gt`Reorder models`}
+          search={null}
           confirm={{ label: gt`Done`, onPress: () => setOrdering(false) }}
         >
           <ProviderModelOrderList
             rows={listing.rows}
             onMove={(slug, to) => {
-              const order = moveProviderModel(listing.rows, slug, to);
+              const order = moveShownModel(listing.rows, slug, to);
               if (order !== null) void write(orderModelsPatch(instanceId, order));
             }}
           />
@@ -190,7 +193,7 @@ function ProviderModels(props: {
           onQuery={setQuery}
           listing={listing}
           counts={providerModelCounts(lists.models, listing, m)}
-          note={providerModelsNote(locks, driver, m)}
+          note={providerModelsNote(locks, driver, environment.label, m)}
           canHide={locks.lists === null}
           canStar={locks.favorites === null}
           customModels={supportsCustomModels(driver) ? locks.customModels === null : null}
@@ -201,14 +204,24 @@ function ProviderModels(props: {
           }}
           onReorder={() => {
             setQuery("");
+            setHeld(new Map());
             setOrdering(true);
           }}
           onHideAll={(hidden) => {
-            setHeld(new Map());
-            hide(
-              listing.builtIn.map(({ slug }) => slug),
-              hidden,
-            );
+            const slugs = listing.builtIn.map(({ slug }) => slug);
+            const apply = () => {
+              setHeld(new Map());
+              hide(slugs, hidden);
+            };
+            if (!hidden) {
+              apply();
+              return;
+            }
+            void Dialog.confirm({
+              ...hideAllQuestion(slugs.length, environment.label, m),
+              destructive: true,
+              onConfirm: apply,
+            });
           }}
           onHide={({ model, hidden }) => {
             // The row stays where it is until all are switched or the page opens again.
@@ -350,7 +363,7 @@ function ModelList(props: {
                     onPress={() => props.onHideAll(!allBuiltInHidden)}
                   />
                 )}
-                {listing.rows.filter(({ group }) => group !== "hidden").length < 2 ? null : (
+                {listing.rows.filter(({ hidden }) => !hidden).length < 2 ? null : (
                   <ListActionRow
                     icon="line.3.horizontal"
                     label={gt`Reorder models`}
@@ -494,6 +507,7 @@ function ModelRow(props: {
             {text}
             <ThemedSwitch
               accessibilityLabel={gt`Show ${{ name: model.name }} in the model picker`}
+              style={{ alignSelf: "center" }}
               value={!hidden}
               disabled={!props.canHide}
               onValueChange={() => props.onHide(row)}
