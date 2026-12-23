@@ -76,11 +76,11 @@ describe("orchestration V2 wire projection", () => {
       ...item,
       status: "failed",
     });
-    const completedWithError = {
+    const error = { isError: true, content: [{ type: "text", text: "Access denied" }] };
+    expect(compactThreadReadForStorage({ ...item, output: structuredClone(error) })).toEqual({
       ...item,
-      output: { isError: true, content: [{ type: "text", text: "Access denied" }] },
-    };
-    expect(compactThreadReadForStorage(completedWithError)).toEqual(completedWithError);
+      output: error,
+    });
     expect(item.output.items).toHaveLength(1);
   });
 
