@@ -938,6 +938,9 @@ describe("UsageService", () => {
           },
         };
         const auxiliary = [
+          // Skipped, while the unattributed entries after them still count.
+          { ...parent, id: "faux", message: { ...parent.message, provider: "faux" } },
+          { type: "usage", id: "faux-usage", provider: "faux", model: "faux-1", usage },
           {
             type: "message",
             id: "tool",

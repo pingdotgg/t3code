@@ -332,6 +332,8 @@ export function HostedBrowserWebview(props: {
     const bridge = window.desktopBridge?.preview;
     if (!clientSettingsHydrated || !bridge || !serverDriven) return;
     withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, shown));
+    // Registration can already have reported the new visibility before the old effect cleans up.
+    if (!shown) return;
     return () => withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false));
   }, [clientSettingsHydrated, runtimeTabId, serverDriven, shown]);
 

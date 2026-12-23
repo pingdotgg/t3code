@@ -209,6 +209,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
 
@@ -1392,6 +1393,107 @@ describe("source file highlight quoting", () => {
       expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull();
     });
   });
+
+  it("shows a submitted comment inline again after the file view remounts", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const commentThread = { environmentId, threadId: ThreadId.make("comment-remount-thread") };
+    const contents = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+    state.file = {
+      relativePath: "src/remount.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    useComposerDraftStore.getState().addReviewComment(
+      commentThread,
+      buildFileReviewComment({
+        id: "remounted-comment",
+        filePath: "src/remount.ts",
+        startLine: 1,
+        endLine: 2,
+        text: "Rename these",
+        contents,
+      }),
+    );
+
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/remount.ts", null, null, commentThread)}
+      </div>,
+    );
+
+    await vi.waitFor(() =>
+      expect(
+        screen.container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector('[data-line="2"]'),
+      ).toBeTruthy(),
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("[data-diff-comment-annotation]")?.textContent ?? "",
+      ).toContain("Rename these"),
+    );
+  });
+
+  it.each(["before the file view opens", "after it opened on cached contents"])(
+    "keeps the code a comment quotes when the file changed %s",
+    async (when) => {
+      using _settings = setup();
+      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+      const thread = { environmentId, threadId: ThreadId.make(`stale-comment ${when}`) };
+      const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+      const show = (contents: string) => {
+        state.file = {
+          relativePath: "src/stale.ts",
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+        };
+        return (
+          <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+            {filePreview("src/stale.ts", null, null, thread)}
+          </div>
+        );
+      };
+      useComposerDraftStore.getState().addReviewComment(
+        thread,
+        buildFileReviewComment({
+          id: "stale-comment",
+          filePath: "src/stale.ts",
+          startLine: 2,
+          endLine: 2,
+          text: "Rename this",
+          contents: original,
+        }),
+      );
+      const changed = `// new a\n// new b\n${original}`;
+      const openedOnCache = when.startsWith("after");
+
+      await using screen = await render(show(openedOnCache ? original : changed));
+      const annotation = () => screen.container.querySelector("[data-diff-comment-annotation]");
+      if (openedOnCache) {
+        await vi.waitFor(() => expect(annotation()?.textContent).toContain("Rename this"));
+        await screen.rerender(show(changed));
+      }
+      const editor = await vi.waitFor(() => {
+        const content = screen.container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+        expect(content?.textContent).toContain("// new b");
+        return content!;
+      });
+      await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+      await userEvent.keyboard("x");
+      await vi.waitFor(() => expect(state.optimistic?.contents).toContain("x"));
+
+      expect(annotation()).toBeNull();
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments[0],
+      ).toMatchObject({ startIndex: 1, diff: "const two = 2;" });
+    },
+  );
 
   it("dismisses the floating toolbar on Escape and when the file reloads from disk", async () => {
     using _settings = setup();
