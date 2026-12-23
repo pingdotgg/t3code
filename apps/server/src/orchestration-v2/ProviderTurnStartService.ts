@@ -1,4 +1,5 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import { providerSignInMessage } from "./providerSignInMessage.ts";
 import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
@@ -1677,6 +1678,9 @@ export const layer: Layer.Layer<
           "cause" in failure &&
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
+        const signInMessage = requiresSignIn
+          ? providerSignInMessage(failure, "send your message again")
+          : undefined;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
         if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
         yield* settleStartFailure({
@@ -1685,7 +1689,9 @@ export const layer: Layer.Layer<
           error: failure,
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
-            : {}),
+            : signInMessage === undefined
+              ? {}
+              : { message: signInMessage }),
         });
         return;
       }
