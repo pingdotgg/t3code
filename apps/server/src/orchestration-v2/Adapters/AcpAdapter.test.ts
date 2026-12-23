@@ -1809,6 +1809,27 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps an earlier turn's tool when a later turn reuses its tool call id", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            ctrl
+              .emitSessionUpdate(u.tc("call_1", "Read file", "read", "completed"))
+              .pipe(Effect.as(END_TURN)),
+        },
+      });
+      const first = yield* acp.thread.turn("turn 1");
+      const second = yield* acp.thread.turn("turn 2");
+      const [firstTool] = acp.harness.turnItems(first.turn);
+      const [secondTool] = acp.harness.turnItems(second.turn);
+      assert.equal(firstTool?.nativeItemRef?.nativeId, "call_1");
+      assert.equal(secondTool?.nativeItemRef?.nativeId, "call_1");
+      assert.notEqual(firstTool?.id, secondTool?.id);
+      assert.notEqual(firstTool?.nodeId, secondTool?.nodeId);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("replaces and removes identified ACP plans across turns", () =>
     Effect.gen(function* () {
       let ordinal = 0;
