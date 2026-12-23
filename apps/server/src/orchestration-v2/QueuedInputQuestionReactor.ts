@@ -1,0 +1,121 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  liveQuestionRequestIds,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts/orchestrationV2";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import { forkParked } from "../serverActivation.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+
+/** The agent reads this in place of an answer, so it must never pass for one. */
+export const UNANSWERED_QUESTION =
+  "The user has not answered yet. Other messages are waiting for this thread, so the question no longer holds this turn. It stays open, and any answer will arrive later as a new message. Do not assume an answer and do not ask again. Continue only with work that does not depend on it, or end your turn.";
+
+const releasableSessionId = ({ responseCapability }: OrchestrationV2RuntimeRequest) =>
+  responseCapability.type === "live" && responseCapability.releasable === true
+    ? responseCapability.providerSessionId
+    : undefined;
+
+const canHoldQueue = (event: OrchestrationV2DomainEvent) =>
+  event.type === "run.created" || event.type === "run.updated"
+    ? event.payload.status === "queued" && event.payload.queueHeld !== true
+    : event.type === "runtime-request.updated" &&
+      event.payload.status === "pending" &&
+      releasableSessionId(event.payload) !== undefined;
+
+/**
+ * A live question keeps its turn running until someone answers, and everything queued behind the
+ * turn waits with it. Once input waits, the question becomes a message-mode question, as after a
+ * restart: its card stays open, its answer arrives as a message, and the turn can end.
+ */
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+
+    // Under the thread lock an answer or a stop either lands first or sees the message-mode question.
+    const detachQuestions = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const records = yield* projections.getThreadRecords(
+        threadId,
+        ["runs", "runtimeRequests", "providerTurns"],
+        {
+          runStatuses: ["queued"],
+          runtimeRequestStatuses: ["pending"],
+          runningProviderTurnsOnly: true,
+        },
+      );
+      if (!records.runs.some((run) => run.queueHeld !== true)) return [];
+      const live = new Set(liveQuestionRequestIds(records));
+      const detached = [];
+      for (const request of records.runtimeRequests) {
+        const providerSessionId = releasableSessionId(request);
+        if (providerSessionId === undefined || !live.has(request.id)) continue;
+        const session = yield* sessions.get(providerSessionId);
+        if (Option.isNone(session)) continue;
+        const { node } = yield* projections.getRuntimeResponseContext(threadId, request.id);
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "runtime-request.updated",
+              threadId,
+              ...(node?.runId == null ? {} : { runId: node.runId }),
+              nodeId: request.nodeId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...request, responseCapability: { type: "message" } },
+            },
+          ],
+        });
+        detached.push({ session: session.value, requestId: request.id });
+      }
+      return detached;
+    });
+
+    const releaseQuestions = Effect.fn("QueuedInputQuestionReactor.releaseQuestions")(
+      function* (threadId: ThreadId) {
+        const detached = yield* threadCommands.withLock(threadId, detachQuestions(threadId));
+        for (const { session, requestId } of detached) {
+          yield* session.respondToRuntimeRequest({ requestId, feedback: UNANSWERED_QUESTION });
+        }
+      },
+      (effect, threadId) =>
+        effect.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("releasing a question that holds queued input failed", {
+              threadId,
+              cause,
+            }),
+          ),
+        ),
+    );
+
+    const releases = yield* KeyedLock.makeRunner<ThreadId>();
+    yield* forkParked(
+      Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
+        canHoldQueue(event)
+          ? releases.run(event.threadId, releaseQuestions(event.threadId))
+          : Effect.void,
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("queued input question event stream failed", { cause }),
+        ),
+      ),
+    );
+  }),
+);
