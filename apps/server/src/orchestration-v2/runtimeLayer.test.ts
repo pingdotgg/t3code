@@ -4076,9 +4076,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   it.effect.each([
     { name: "blank", text: "blank", settled: false },
     { name: "chip", text: "chip", settled: false },
+    { name: "skill", text: "skill", settled: false },
     { name: "settled", text: "blank", settled: true },
   ] as const)(
-    "titles a voice-only thread again once its first turn completes ($name)",
+    "titles a voice thread again once its first turn completes ($name)",
     ({ name, text, settled }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4123,7 +4124,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ...(text === "blank"
             ? { text: "" }
             : {
-                text: formatComposerContextReference(chip),
+                text: `${text === "skill" ? "$review " : ""}${formatComposerContextReference(chip)}`,
                 context: {
                   version: 1,
                   records: [
