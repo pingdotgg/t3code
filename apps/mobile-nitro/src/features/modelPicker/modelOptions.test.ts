@@ -1,7 +1,8 @@
-import type { ModelSelection, ServerConfig } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildModelOptions } from "./modelOptions.ts";
+import { buildModelOptions, groupByProvider } from "./modelOptions.ts";
 
 const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
   ({
@@ -43,5 +44,51 @@ describe("buildModelOptions", () => {
       "codex:c",
     ]);
     expect(keys(buildModelOptions(config, select("b"), null))).toEqual(["codex:a", "codex:b"]);
+  });
+
+  it("preserves official ACP provider icon URLs on options and groups", () => {
+    const iconUrl = "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg";
+    const config = {
+      providers: [
+        {
+          instanceId: "acpRegistry_devin",
+          driver: "acpRegistry",
+          displayName: "Devin",
+          iconUrl,
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "swe-2-flash", name: "SWE-2 Flash", isCustom: false }],
+        },
+        {
+          instanceId: "codex",
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "gpt", name: "GPT", isCustom: false }],
+        },
+      ],
+      settings: {
+        providerInstances: {
+          acpRegistry_devin: { enabled: true, driver: "acpRegistry" },
+        },
+        projectSettingsOverrides: {},
+        providerModelPreferences: {},
+      },
+    } as unknown as ServerConfig;
+
+    const options = buildModelOptions(config, null, null);
+    expect(options.map((o) => [o.providerKey, o.providerIconUrl])).toEqual([
+      ["acpRegistry_devin", iconUrl],
+      ["codex", null],
+    ]);
+
+    const groups = groupByProvider(options);
+    expect(groups.map((g) => [g.providerKey, g.providerIconUrl])).toEqual([
+      ["acpRegistry_devin", iconUrl],
+      ["codex", null],
+    ]);
   });
 });

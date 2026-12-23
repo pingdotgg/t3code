@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   collectComposerModelMentions,
+  composerModelMentionsToPlainText,
   formatComposerModelMention,
   rankComposerModelMentions,
   endsComposerModelMention,
@@ -59,13 +60,13 @@ describe("rankComposerModelMentions", () => {
   it("matches accents by meaning, not encoding, and keeps marks inside words", () => {
     const accented = [
       { id: "cafe", name: "Caf\u00e9 Pro", driverKind: "pi", providerDisplayName: "Pi" },
-      // x + combining diaeresis has no precomposed form, so the mark stays inside the word.
-      { id: "xyz", name: "X\u0308yz", driverKind: "pi", providerDisplayName: "Pi" },
+      // Cyrillic х + combining diaeresis has no precomposed form and is not folded, so the mark stays inside the word.
+      { id: "cyrillic", name: "Х\u0308уз", driverKind: "pi", providerDisplayName: "Pi" },
     ];
     const rankAccented = (query: string) =>
       rankComposerModelMentions(accented, query, (model) => model).map((model) => model.id);
     expect(rankAccented("cafe\u0301")).toEqual(["cafe"]);
-    expect(rankAccented("yz")).toEqual([]);
+    expect(rankAccented("уз")).toEqual([]);
   });
 
   it("splits words a mention joins with :, / or -", () => {
@@ -124,5 +125,17 @@ describe("collectComposerModelMentions", () => {
 
   it("does not treat a marker run that runs into a word as a closer", () => {
     expect(endsComposerModelMention("b**x", 1)).toBe(false);
+  });
+});
+
+describe("composerModelMentionsToPlainText", () => {
+  it("writes known models as their labels and leaves unknown ones raw", () => {
+    const labels = new Map([["model:codex/gpt-6.1", "GPT-6.1"]]);
+    expect(
+      composerModelMentionsToPlainText(
+        "Compare model:codex/gpt-6.1. with model:pi/other",
+        (source) => labels.get(source),
+      ),
+    ).toBe("Compare GPT-6.1. with model:pi/other");
   });
 });
