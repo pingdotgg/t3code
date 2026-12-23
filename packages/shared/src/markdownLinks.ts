@@ -816,7 +816,7 @@ export function extractInlineCodeSpans(text: string): string[] {
   // An enclosing image is visited after the links in its label and replaces their ranges.
   const links: Array<[number, number]> = [];
   if (markdown.includes("](")) {
-    visitLinkTails(markdown, (_href, _from, end, start) => {
+    visitLinkTails(markdown, (_href, { end }, start) => {
       while ((links.at(-1)?.[0] ?? -1) >= start) links.pop();
       links.push([start, end]);
     });
@@ -958,6 +958,8 @@ export function visitMarkdownLines(
       }
       if (
         (first === "-" || first === "*" || first === "_") &&
+        // Its last character tells first, so a line of many list markers stays linear.
+        content.trimEnd().endsWith(first) &&
         THEMATIC_BREAK_PATTERN.test(content)
       ) {
         // A rule holds no inline text, so it is blanked like code and ends labels like a blank line.
@@ -1121,26 +1123,44 @@ const NOT_ONE_PATH = [
 
 /** Whether text with spaces is clearly one local path, not prose, two paths or a command. */
 function isSpacedPath(path: string): boolean {
-  if (!path.includes(" ") || NOT_ONE_PATH.some((pattern) => pattern.test(path))) return false;
+  // No file system takes a longer path.
+  if (
+    path.length > 4096 ||
+    !path.includes(" ") ||
+    NOT_ONE_PATH.some((pattern) => pattern.test(path))
+  )
+    return false;
   const nameStart = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
   const name = path.slice(nameStart);
   const file = name.split(/[#?]/, 1)[0]!;
   const hasExtension = EXTENSION.test(file);
   if ((file !== name && !hasExtension) || FILE_THEN_WORD.test(file)) return false;
-  if (!LOCAL_ROOT.test(path)) {
+  const local = LOCAL_ROOT.test(path);
+  if (!local) {
     const firstName = path.split(/[\\/]/, 1)[0]!;
     if (nameStart === 0 || !hasExtension || firstName.includes(":") || PROSE.test(firstName))
       return false;
   } else if (!hasExtension && name.includes(" ") && (!FOLDER_ROOT.test(path) || PROSE.test(name))) {
     return false;
   }
-  return path.startsWith("\\\\") || parseMarkdownFileLink(path) !== null;
+  return (
+    path.startsWith("\\\\") ||
+    // The parser takes any such file, and this rule runs for every path of a streaming reply.
+    (local && hasExtension && !/^(?:file|sandbox):|\.{3}|\u2026/i.test(path)) ||
+    parseMarkdownFileLink(path) !== null
+  );
 }
 
-// Text before what is no destination: one on a new line, or one Words would hide, as it reads
-// `<a title=[x](/a.b)>` as a tag and, after `$$` math, `[r]: [x](/a.b)` as a definition.
-const NO_DESTINATION =
-  /(?:<[a-z][^<>]*=|(?:^|[\r\n])(?:[ \t>]|[-+*] |\d+[.)] )*\[[^^[\]][^[\]]*\]:)\s*[^\s<>]*\]\([ \t]*$|[\r\n][ \t]*$/i;
+// Text before a destination that Words would hide, as it reads `<a title=[x](/a.b)>` as a tag and,
+// after `$$` math, `[r]: [x](/a.b)` as a definition.
+const HIDDEN =
+  /(?:<[a-z](?:[^<>]*=|[\w+.-]*:)\s*[^\s<>]*|(?:^|[\r\n])(?:[ \t>]|[-+*] |\d+[.)] |\[\^[^[\]]*\]:)*\[[^^[\]](?:[^[\]\\]|\\.)*\]:[\s>]*\S*)\]\([ \t]*$/i;
+function isHidden(markdown: string, hrefStart: number): boolean {
+  const before = markdown.slice(Math.max(0, hrefStart - 200), hrefStart);
+  if (!before.includes("]:") && !before.includes("<")) return false;
+  // Where the text is cut, `x` keeps the cut from passing for a line start.
+  return HIDDEN.test(hrefStart > 200 ? `x${before}` : before);
+}
 const TITLE_END = /(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')[ \t]*\)/y;
 // The rest of an enclosing link's label: `[outer [x](/a b.ts) and [1]](/c.md)`. Bounded, so a line
 // of many links stays linear.
@@ -1150,7 +1170,7 @@ const INSIDE_LINK = /(?:(?!\n[ \t]*\n)[^[\]]|\[[^[\]]*\]){0,200}\][([]/y;
  * CommonMark ends a bare destination at its first space, so `[a](C:/My Dir/a.ts)` is text. Where
  * such a local path ends, and the end of its link. Stopping at the next `](` keeps scans linear.
  */
-function spacedPathDestination(markdown: string, hrefStart: number) {
+function spacedPathDestination(markdown: string, hrefStart: number, outermost: boolean) {
   const windows = hasWindowsRoot(markdown.slice(hrefStart, hrefStart + 3));
   const delimiter = /[ \t]["']|[\\()<>\t\r\n]|\]\(/g;
   delimiter.lastIndex = hrefStart;
@@ -1170,19 +1190,12 @@ function spacedPathDestination(markdown: string, hrefStart: number) {
     } else return null;
     if (end === 0) continue;
     const path = markdown.slice(hrefStart, match.index).trimEnd();
-    // Where the text is cut, `x` keeps the cut from passing for a line start.
-    const before =
-      (hrefStart > 200 ? "x" : "") + markdown.slice(Math.max(0, hrefStart - 200), hrefStart);
     // Judged as the parser reads it: `shot \(1\).png` is `shot (1).png`, but not after `C:\`.
     const read = windows ? path : path.replace(/\\\(([^()\\]*)\\\)/g, "($1)");
-    if (!isSpacedPath(read) || NO_DESTINATION.test(before)) return null;
+    if (!isSpacedPath(read) || isHidden(markdown, hrefStart)) return null;
     INSIDE_LINK.lastIndex = end;
-    return {
-      hrefStart,
-      hrefEnd: hrefStart + path.length,
-      end,
-      insideLink: INSIDE_LINK.test(markdown),
-    };
+    if (!outermost && INSIDE_LINK.test(markdown)) return null;
+    return { hrefStart, hrefEnd: hrefStart + path.length, end, spaced: true };
   }
   return null;
 }
@@ -1193,7 +1206,8 @@ export function markdownLinkDestinationScanner(markdown: string) {
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
   const angleTail = markdownLinkTailScanner(markdown);
   const bareTail = markdownLinkTailScanner(markdown);
-  return (start: number, image = false) => {
+  // `outermost` says no open bracket before the link can make it part of another's label.
+  return (start: number, outermost = false) => {
     if (markdown[start] !== "(") return null;
     const hrefStart = whitespaceEnd(start + 1);
     if (markdown[hrefStart] === "<") {
@@ -1206,8 +1220,10 @@ export function markdownLinkDestinationScanner(markdown: string) {
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
     const end = hrefEnd === null ? null : bareTail(hrefEnd);
     if (hrefEnd !== null && end !== null) return { hrefStart, hrefEnd, end };
-    const spaced = spacedPathDestination(markdown, hrefStart);
-    return image || !spaced?.insideLink ? spaced : null;
+    // A path with spaces must start on the line of its bracket.
+    return /[\r\n]/.test(markdown.slice(start, hrefStart))
+      ? null
+      : spacedPathDestination(markdown, hrefStart, outermost);
   };
 }
 
@@ -1235,7 +1251,12 @@ function linkScanSource(text: string) {
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (
+    href: string,
+    destination: ScannedLink["destination"],
+    start: number,
+    image: boolean,
+  ) => void,
   visitCode?: (start: number, end: number) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
@@ -1250,7 +1271,7 @@ function visitLinkTails(
   }
   // Only punctuation forms an escape pair. A newline still starts a paragraph break.
   const bracket = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/g;
-  const openers: Array<{ start: number; generation?: number }> = [];
+  const openers: Array<{ start: number; generation: number | undefined }> = [];
   let generation = 0;
   let boundaryIndex = 0;
   for (let match = bracket.exec(markdown); match; match = bracket.exec(markdown)) {
@@ -1276,18 +1297,18 @@ function visitLinkTails(
     } else if (match[0].startsWith("\n")) {
       openers.length = 0;
     } else if (match[0].endsWith("[")) {
-      openers.push({ start: match.index, ...(match[0] === "![" ? {} : { generation }) });
+      openers.push({ start: match.index, generation: match[0] === "![" ? undefined : generation });
     } else if (openers.length > 0) {
       const opener = openers.pop()!;
       const image = opener.generation === undefined;
       if (!image && opener.generation !== generation) continue;
-      const destination = scanDestination(match.index + 1, image);
+      const destination = scanDestination(match.index + 1, image || openers.length === 0);
       if (!destination || destination.end > nextBoundary) continue;
       // Deactivate older links without dropping enclosing image labels.
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, destination, opener.start, image);
     }
   }
 }
@@ -1306,15 +1327,42 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
+interface ScannedLink {
+  readonly href: string;
+  readonly start: number;
+  readonly image: boolean;
+  readonly destination: NonNullable<ReturnType<ReturnType<typeof markdownLinkDestinationScanner>>>;
+}
+// A client renders a message and lists its links from the same text, so both share one scan.
+let lastScan: { readonly text: string; readonly links: readonly ScannedLink[] } | undefined;
+function scanLinks(text: string): readonly ScannedLink[] {
+  if (lastScan?.text === text) return lastScan.links;
+  const links: ScannedLink[] = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href, destination, start, image) => {
+    links.push({ href, destination, start, image });
+  });
+  lastScan = { text, links };
+  return links;
+}
+
+// Most messages have no space in a destination, except before a title, and need no scan.
+const MAY_HOLD_SPACED_PATH = /\]\([ \t]*(?!<)(?:[^\s()\\]|\\[()]?)*(?: (?!")|\()/;
+
+/** Where `text` has a link or image whose bare local path has spaces, which parsers read as text. */
+export function spacedLinkPaths(text: string) {
+  if (!MAY_HOLD_SPACED_PATH.test(text)) return [];
+  return scanLinks(text).flatMap(({ destination }) => ("spaced" in destination ? destination : []));
+}
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
+  for (const { href, destination, start, image } of scanLinks(text)) {
     if (image) {
       while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
     }
-    if (href) hrefs.push({ href, offset: from });
-  });
+    if (href) hrefs.push({ href, offset: destination.hrefStart });
+  }
   return hrefs.map(({ href }) => href);
 }
 

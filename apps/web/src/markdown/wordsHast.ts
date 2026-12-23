@@ -749,15 +749,16 @@ interface Walk {
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
 function utf16Offsets(source: string): (byte: number) => number {
   if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
-  const offsets: number[] = [];
+  // Masked paths bring ASCII messages here too, so this is a plain array filled in one pass.
+  const offsets = new Uint32Array(source.length * 3 + 1);
+  let end = 0;
   for (let index = 0; index < source.length; index++) {
     const code = source.codePointAt(index)!;
     const bytes = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    for (let byte = 0; byte < bytes; byte++) offsets.push(index);
+    for (let byte = 0; byte < bytes; byte++) offsets[end++] = index;
     if (code >= 0x10000) index++;
   }
-  offsets.push(source.length);
-  return (byte) => offsets[byte] ?? source.length;
+  return (byte) => (byte < end ? offsets[byte] : undefined) ?? source.length;
 }
 
 const sourceOf = (node: Element, source: string) =>
