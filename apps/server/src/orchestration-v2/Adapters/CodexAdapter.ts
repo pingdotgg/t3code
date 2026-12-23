@@ -67,6 +67,7 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { commandCwdOutside } from "@t3tools/shared/path";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
@@ -1668,10 +1669,6 @@ interface TrackedRunningCommandItem {
   readonly aggregatedOutput?: string;
   readonly processId?: string;
 }
-
-/** Codex reports a folder for every command; only one other than the thread's says anything. */
-const codexCommandCwd = (context: ActiveCodexTurnContext, cwd: string) =>
-  cwd === context.input.runtimePolicy.cwd ? {} : { cwd };
 
 function isPersistentCodexDynamicTool(item: CodexDynamicToolItem): boolean {
   const input = item.arguments;
@@ -3733,7 +3730,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               updatedAt: completedAt,
               type: "command_execution",
               input: tracked.command,
-              ...codexCommandCwd(context, tracked.cwd),
+              ...commandCwdOutside(context.input.runtimePolicy.cwd, tracked.cwd),
               ...(tracked.aggregatedOutput === undefined
                 ? {}
                 : { output: tracked.aggregatedOutput }),
@@ -5310,7 +5307,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ...(declined ? { toolNonExecutionKind: "declined" } : {}),
             type: "command_execution",
             input: item.command,
-            ...codexCommandCwd(context, item.cwd),
+            ...commandCwdOutside(context.input.runtimePolicy.cwd, item.cwd),
             ...(output === null || output === undefined ? {} : { output }),
             ...(item.exitCode === null || item.exitCode === undefined
               ? {}

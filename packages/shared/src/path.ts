@@ -74,6 +74,20 @@ export function isSameOrInsideProjectPath(root: string, target: string): boolean
   return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
 }
 
+/**
+ * The `cwd` to store on a command's row: none for a folder inside the thread's own, because every
+ * client that opens the thread downloads its rows.
+ */
+export function commandCwdOutside(
+  threadFolder: string | null | undefined,
+  cwd: string | undefined,
+): { readonly cwd?: string } {
+  if (cwd === undefined) return {};
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(cwd) || cwd.startsWith("~")) return { cwd };
+  if (!isAbsolutePath(cwd)) return {};
+  return threadFolder != null && isSameOrInsideProjectPath(threadFolder, cwd) ? {} : { cwd };
+}
+
 export function normalizeFileMetadataPath(value: string): string {
   const trimmed = value.trim();
   return isWindowsDrivePath(trimmed) || isUncPath(trimmed)

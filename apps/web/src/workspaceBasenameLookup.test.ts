@@ -257,6 +257,38 @@ describe("agentDirectoryGroups", () => {
     // A bare name is not searched for inside a folder a call only named.
     expect(await find(item, "missing.md", file)).toBeNull();
   });
+
+  it("searches a folder entered by cd after four others were passed through", async () => {
+    const commands = ["cd /work/guides && ls docs"].concat(
+      ["backend", "cli", "infra", "ui"].map((name) => `git -C /work/${name} status`),
+    );
+    const reply = { sourceThreadId: "t", sourceItemId: "reply" };
+    const searchRoot = vi.fn(async (root: string) => ({
+      root,
+      entries: root === "/work/guides" ? [{ path: "docs/setup.md", kind: "file" as const }] : [],
+    }));
+    const groups = agentDirectoryGroups(
+      [
+        ...commands.map((input, index) => ({
+          sourceThreadId: "t",
+          sourceItemId: `${index}`,
+          item: { ...base, type: "command_execution" as const, input },
+        })),
+        { ...reply, item: { ...base, type: "system_notice", message: "" } },
+      ],
+      reply,
+      "/work/app",
+      async () => [],
+    );
+    expect(await findAgentReplyFile("setup.md", groups, async () => null, searchRoot)).toBe(file);
+    expect(searchRoot.mock.calls.map(([root]) => root)).toEqual([
+      "/work/ui",
+      "/work/infra",
+      "/work/cli",
+      "/work/backend",
+      "/work/guides",
+    ]);
+  });
 });
 
 // regression: #56754 a path the agent cited inside a worktree its delegate wrote

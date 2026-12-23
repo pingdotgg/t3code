@@ -243,6 +243,8 @@ const LEAVES_FOLDER = /^["']?(?:\/|[A-Za-z]:[\\/]|~[\\/]|\.\.(?:[\\/]|["']?$))/;
 interface ShellFolders {
   /** The folders its commands ran in, in order. */
   readonly worked: Array<string>;
+  /** Those of them a `cd` named in full. */
+  readonly entered: Array<string>;
   /** The other paths outside the current folder its commands were given, in order. */
   readonly named: Array<string>;
 }
@@ -276,6 +278,7 @@ function readShellFolders(
         (absolute !== null || !isSameOrInsideProjectPath(workspaceRoot, folder))
       ) {
         found.worked.push(folder);
+        if (absolute !== null) found.entered.push(folder);
       }
       return;
     }
@@ -415,7 +418,7 @@ interface CommandItem {
 }
 
 function commandFolders(item: CommandItem, workspaceRoot: string): ShellFolders {
-  const found: ShellFolders = { worked: [], named: [] };
+  const found: ShellFolders = { worked: [], entered: [], named: [] };
   if (item.type !== "command_execution" || typeof item.input !== "string") return found;
   const cwd =
     typeof item.cwd === "string" ? resolveFolder(item.cwd, workspaceRoot, workspaceRoot) : null;
@@ -428,15 +431,17 @@ function commandFolders(item: CommandItem, workspaceRoot: string): ShellFolders 
  * The folders the commands above `reply` in a thread's timeline ran in, the latest first.
  * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
  * Rows below the reply, a fork's own commands under an inherited one included, came after it.
+ * `entered` lists only the folders a `cd` named in full.
  */
 export function agentWorkingDirectories(
   items: ReadonlyArray<TimelineItemSource & { readonly item: CommandItem }>,
   reply: TimelineItemSource,
   workspaceRoot: string,
+  kind: "worked" | "entered" = "worked",
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
   for (const item of itemsBefore(items, reply)) {
-    for (const directory of commandFolders(item, workspaceRoot).worked.reverse()) {
+    for (const directory of commandFolders(item, workspaceRoot)[kind].reverse()) {
       directories.add(directory);
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
     }
@@ -573,6 +578,20 @@ export function agentDirectoryGroups(
   );
   return [
     { roots: () => visited },
+    {
+      // Folders only passed through, such as by `git -C`, can use up the limits on `visited`.
+      roots: (relativePath) => {
+        const tried = new Set([
+          workspaceRoot,
+          ...(needsWorkspaceBasenameLookup(relativePath)
+            ? visited.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)
+            : visited),
+        ]);
+        return agentWorkingDirectories(items, reply, workspaceRoot, "entered").filter(
+          (root) => !tried.has(root),
+        );
+      },
+    },
     {
       roots: async () =>
         agentDelegateWorktrees(

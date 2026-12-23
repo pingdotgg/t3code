@@ -8,6 +8,7 @@ import type {
   SettingSource,
   ToolCall,
 } from "@cursor/sdk";
+import { commandCwdOutside } from "@t3tools/shared/path";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
@@ -1733,7 +1734,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 ...base,
                 type: "command_execution",
                 input: toolCall.args.command,
-                ...(toolCall.args.workingDirectory ? { cwd: toolCall.args.workingDirectory } : {}),
+                ...commandCwdOutside(session.cwd, toolCall.args.workingDirectory || undefined),
                 ...(outputText.length === 0 ? {} : { output: outputText }),
                 ...(toolCall.result?.status === "success"
                   ? { exitCode: toolCall.result.value.exitCode }

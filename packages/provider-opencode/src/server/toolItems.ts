@@ -2,6 +2,7 @@ import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import { commandCwdOutside } from "@t3tools/shared/path";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
   commandDescription,
@@ -351,17 +352,17 @@ export function openCodeToolTurnItem(
     readonly completedMetadata: unknown;
     readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }> | undefined;
   },
+  threadDirectory?: string,
 ): OrchestrationV2TurnItem {
   const { input, output } = tool;
   switch (openCodeToolProjectionKind(tool.name)) {
     case "command_execution": {
       const exitCode = recordNumber(tool.completedMetadata, "exit", "exitCode");
-      const cwd = recordString(input, "workdir");
       return {
         ...base,
         type: "command_execution",
         input: recordString(input, "command", "cmd") ?? stableJson(input),
-        ...(cwd === undefined ? {} : { cwd }),
+        ...commandCwdOutside(threadDirectory, recordString(input, "workdir")),
         ...commandDescription(input),
         ...(output === undefined ? {} : { output }),
         ...(exitCode === undefined ? {} : { exitCode }),

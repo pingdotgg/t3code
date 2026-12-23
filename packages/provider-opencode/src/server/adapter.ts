@@ -2313,14 +2313,18 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   ? {}
                   : { output: openCodeToolOutput(output, files) }),
               }
-            : openCodeToolTurnItem(base, {
-                name: part.tool,
-                input,
-                output,
-                files,
-                completedMetadata:
-                  part.state.status === "completed" ? part.state.metadata : undefined,
-              });
+            : openCodeToolTurnItem(
+                base,
+                {
+                  name: part.tool,
+                  input,
+                  output,
+                  files,
+                  completedMetadata:
+                    part.state.status === "completed" ? part.state.metadata : undefined,
+                },
+                cwd,
+              );
           yield* emitProviderEvent({
             type: "node.updated",
             driver: OPENCODE_PROVIDER,

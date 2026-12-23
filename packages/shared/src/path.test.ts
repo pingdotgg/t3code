@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  commandCwdOutside,
   workspaceRelativeFilePath,
   newProjectFolderName,
   normalizeProjectPathForComparison,
@@ -9,6 +10,17 @@ import {
 } from "./path.ts";
 
 describe("path helpers", () => {
+  it("keeps a command's folder only outside the thread's", () => {
+    const kept = (cwd: string, root = "/work/app") => commandCwdOutside(root, cwd).cwd;
+    for (const inside of ["/work/app", "/work/app/", "/work/app/src", "src", "."]) {
+      expect(kept(inside)).toBeUndefined();
+    }
+    for (const outside of ["/work/app-2", "../guides", "/work/app/../guides", "~/guides"]) {
+      expect(kept(outside)).toBe(outside);
+    }
+    expect(kept("c:/Work/App/src", "C:\\work\\app")).toBeUndefined();
+  });
+
   // regression: #17923 literal colons in names are kept, not parsed as positions
   it.each([
     ["report:123", "/workspace", "/workspace/report:123"],

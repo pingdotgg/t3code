@@ -1528,7 +1528,7 @@ describe("CursorAdapter", () => {
           };
         }),
       });
-      workspace = harness.defaultRuntimePolicy.cwd!;
+      workspace = `${harness.defaultRuntimePolicy.cwd!}-guides`;
       yield* thread.turn("hi");
       const completedCommands = harness
         .eventsOf("turn_item.updated")
