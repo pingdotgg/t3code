@@ -15,6 +15,7 @@ import {
   ProviderSessionId,
   RunAttemptId,
   RunId,
+  type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -1730,6 +1731,7 @@ describe("CursorAdapter", () => {
         Effect.acquireRelease(
           runner.open({
             operation: "create",
+            // Full access prewarms a second SDK store that stays open during Windows cleanup.
             options: liveAgentOptions(
               model,
               home,
@@ -2184,12 +2186,7 @@ describe("CursorAdapter", () => {
   );
 });
 
-const liveAgentOptions = (
-  model: string,
-  cwd: string,
-  threadId: string,
-  runtimeMode: "full-access" | "auto-accept-edits",
-) =>
+const liveAgentOptions = (model: string, cwd: string, threadId: string, runtimeMode: RuntimeMode) =>
   makeCursorAgentOptions({
     apiKey: "synthetic-cursor-api-key",
     modelSelection: { instanceId: CURSOR_INSTANCE, model },
