@@ -138,6 +138,7 @@ const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
 const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const DRIVE_INDEX_REFRESH_WAIT_MS = 3_000;
+const RELAXED_STAT_CONFIG_ARGS = ["-c", "core.checkStat=minimal"] as const;
 // On macOS, APFS serializes metadata writes in the kernel; checkout.workers=0 spawns one worker
 // per logical core and saturates the host on high-core Macs or concurrent worktree checkouts.
 const MACOS_DEFAULT_CHECKOUT_WORKERS_CAP = 6;
@@ -1581,11 +1582,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           .readFileString("/proc/self/mountinfo")
           .pipe(Effect.orElseSucceed(() => ""))
       : "";
-  // Windows resolves a mapped network drive to its UNC path.
-  const isPhysicalPathOnSharedDrive = (physicalPath: string) =>
-    hostPlatform === "win32"
-      ? isUncPath(physicalPath)
-      : driveMountInfo !== "" && windowsMountFor(driveMountInfo, physicalPath) !== undefined;
   // Untraced: it runs on every status poll. The caller has already resolved the common dir, so a
   // local checkout on Windows does no work here.
   const isOnSharedDrive = Effect.fnUntraced(function* (
@@ -1597,7 +1593,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     // A symlinked alias must classify by the mount the checkout really lives on.
     const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
-    return isPhysicalPathOnSharedDrive(physicalCwd);
+    // Windows resolves a mapped network drive to its UNC path.
+    return hostPlatform === "win32"
+      ? isUncPath(physicalCwd)
+      : windowsMountFor(driveMountInfo, physicalCwd) !== undefined;
   });
   type StatusFetchState = {
     phase: "queued" | "running" | "claimed";
@@ -4965,6 +4964,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
     );
 
+  // The background refresh already reads a whole network share's checkout, and scans running beside
+  // it and each other all outlast their limits. Relaxed ones take turns and get the refresh's limit.
+  const relaxedShareScans = yield* KeyedLock.make<string>();
+  const scanWorktree = <A, E, R>(
+    worktreeRoot: string,
+    relaxed: boolean,
+    scan: (limit: { readonly timeoutMs?: number }) => Effect.Effect<A, E, R>,
+  ) =>
+    relaxed && hostPlatform === "win32"
+      ? relaxedShareScans.withLock(
+          path.resolve(worktreeRoot),
+          scan({ timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS }),
+        )
+      : scan({});
+
+  // A network share waits as long as a full check may take, so a relaxed one never replaces a full
+  // check that could have finished.
+  const driveRefreshWaitMs =
+    hostPlatform === "win32" ? DEFAULT_TIMEOUT_MS : DRIVE_INDEX_REFRESH_WAIT_MS;
   // On a shared drive the refresh runs in the background, since rehashing an index the other OS
   // wrote can outlast the read. "slow" means a full stat check would not finish either: the refresh
   // is still running, or failed after outlasting a read's own limit.
@@ -5012,7 +5030,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const now = yield* Clock.currentTimeMillis;
       const waited = now - (driveRefreshStartedAt.get(key) ?? now);
       const finished = yield* Fiber.await(running.value).pipe(
-        Effect.timeoutOption(Math.max(0, DRIVE_INDEX_REFRESH_WAIT_MS - waited)),
+        Effect.timeoutOption(Math.max(0, driveRefreshWaitMs - waited)),
       );
       if (Option.isNone(finished)) return "slow" as const;
     }
@@ -5215,11 +5233,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
     const readStatus = (env: NodeJS.ProcessEnv | undefined, args: readonly string[]) =>
-      executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, args, {
-        allowNonZeroExit: true,
-        maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-        ...(env ? { env } : {}),
-      }).pipe(
+      scanWorktree(scanRoot, relaxStatCheck, (limit) =>
+        executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, args, {
+          allowNonZeroExit: true,
+          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+          ...limit,
+          ...(env ? { env } : {}),
+        }),
+      ).pipe(
         Effect.catchTags({
           GitCommandError: (error) =>
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
@@ -5231,15 +5252,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       env: NodeJS.ProcessEnv | undefined,
       statusConfig: readonly string[] = WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
     ) =>
-      executeGitWithStableDiagnostics(
-        "GitVcsDriver.statusDetails.numstat",
-        cwd,
-        [...statusConfig, ...pollStatConfig, "diff-index", "-M", "--numstat", "-z", ref, "--"],
-        {
-          allowNonZeroExit: true,
-          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-          ...(env ? { env } : {}),
-        },
+      scanWorktree(scanRoot, relaxStatCheck, (limit) =>
+        executeGitWithStableDiagnostics(
+          "GitVcsDriver.statusDetails.numstat",
+          cwd,
+          [...statusConfig, ...pollStatConfig, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+          {
+            allowNonZeroExit: true,
+            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+            ...limit,
+            ...(env ? { env } : {}),
+          },
+        ),
       );
     const readWorkingTree = (
       ref: string,
@@ -5277,11 +5301,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       indexPath !== undefined &&
       options?.fullStatCheck !== true &&
       (yield* isOnSharedDrive(cwd, repositoryPaths?.gitCommonDir));
-    // Until a refresh succeeds, polls compare only size and whole-second mtime.
+    const driveState = onSharedDrive
+      ? yield* driveIndexState(cwd, path.resolve(cwd, indexPath), repositoryPaths)
+      : "ready";
+    // Relaxed polls compare only size and whole-second mtime. A WSL drive mount relaxes until a
+    // refresh succeeds, a network share only while a full check would time out.
     const relaxStatCheck =
-      onSharedDrive &&
-      (yield* driveIndexState(cwd, path.resolve(cwd, indexPath), repositoryPaths)) !== "ready";
-    const pollStatConfig = relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
+      hostPlatform === "win32" ? driveState === "slow" : driveState !== "ready";
+    const pollStatConfig = relaxStatCheck ? RELAXED_STAT_CONFIG_ARGS : [];
+    const scanRoot = repositoryPaths?.worktreeRoot ?? cwd;
     // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
     const resolvedIndexPath = indexPath ? path.resolve(cwd, indexPath) : undefined;
@@ -7956,27 +7984,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
     untrackedTotalsFailures.delete(cwd);
-    const pollStatConfig = options?.relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
+    const relaxStatCheck = options?.relaxStatCheck === true;
+    const pollStatConfig = relaxStatCheck ? RELAXED_STAT_CONFIG_ARGS : [];
     const readNumstat = (ref: string) =>
-      executeGit(
-        "GitVcsDriver.readBranchChangeTotals",
-        cwd,
-        // Plumbing: porcelain diff refreshes and rewrites the real index, taking index.lock.
-        [
-          ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-          ...pollStatConfig,
-          "diff-index",
-          "-M",
-          "--numstat",
-          "-z",
-          ref,
-          "--",
-        ],
-        {
-          allowNonZeroExit: true,
-          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-          env: { ...options?.env, ...untracked.env },
-        },
+      scanWorktree(cwd, relaxStatCheck, (limit) =>
+        executeGit(
+          "GitVcsDriver.readBranchChangeTotals",
+          cwd,
+          // Plumbing: porcelain diff refreshes and rewrites the real index, taking index.lock.
+          [
+            ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+            ...pollStatConfig,
+            "diff-index",
+            "-M",
+            "--numstat",
+            "-z",
+            ref,
+            "--",
+          ],
+          {
+            allowNonZeroExit: true,
+            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+            ...limit,
+            env: { ...options?.env, ...untracked.env },
+          },
+        ),
       );
     let result = yield* readNumstat(mergeBase).pipe(
       Effect.tapError((error) =>
@@ -9270,27 +9302,47 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? { baseRef: input.baseRef ?? null, mergeBase: previewMergeBase }
           : yield* resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef));
 
-    // A relaxed check can hide an edit, so the file list uses it only when a full one would time
-    // out. Reads of named files check only those files and stay full.
-    const relaxStatCheck =
-      input.file === undefined &&
-      repository.gitDir !== null &&
-      isPhysicalPathOnSharedDrive(repository.physicalCwd ?? cwd) &&
-      (yield* driveIndexState(cwd, path.join(repository.gitDir, "index"), repository)) === "slow";
+    // A relaxed check can hide an edit, so only a file list whose full check would time out uses it.
+    // Checked at the first scan: a reused preview needs none.
+    const relaxedStatCheck = yield* Effect.cached(
+      Effect.gen(function* () {
+        return (
+          hostPlatform === "win32" &&
+          input.file === undefined &&
+          repository.gitDir !== null &&
+          isUncPath(repository.physicalCwd ?? cwd) &&
+          (yield* driveIndexState(cwd, path.join(repository.gitDir, "index"), repository)) ===
+            "slow"
+        );
+      }),
+    );
     const diffArgs = [
-      ...(relaxStatCheck ? ["-c", "core.checkStat=minimal"] : []),
       ...REVIEW_DIFF_ARGS,
       ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
     ];
+    const executeDiff = Effect.fnUntraced(function* (
+      operation: string,
+      args: ReadonlyArray<string>,
+      options: ExecuteGitOptions,
+    ) {
+      const relaxed = yield* relaxedStatCheck;
+      return yield* scanWorktree(cwd, relaxed, (limit) =>
+        executeGit(
+          operation,
+          cwd,
+          [...(relaxed ? RELAXED_STAT_CONFIG_ARGS : []), ...diffArgs, ...args],
+          { ...options, ...limit },
+        ),
+      );
+    });
     const readStats = Effect.fn("GitVcsDriver.getReviewDiffPreview.stat")(function* (
       ref: string,
       env?: NodeJS.ProcessEnv,
       probeEol = true,
     ) {
-      const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
-      const result = yield* executeGit(
+      const args = ["--raw", "--no-abbrev", "--numstat", "-z"];
+      const result = yield* executeDiff(
         "GitVcsDriver.getReviewDiffPreview.stat",
-        cwd,
         [...args, ref, "--", ...pathArgs],
         { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
       );
@@ -9306,9 +9358,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
         const emptyTree = yield* readEmptyTreeHash(cwd);
-        const stdout = yield* runGitStdoutWithOptions(
+        const { stdout } = yield* executeDiff(
           "GitVcsDriver.getReviewDiffPreview.unbornStat",
-          cwd,
           [...args, emptyTree, "--", ...pathArgs],
           { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
         );
@@ -9348,10 +9399,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
       );
     const readPatch = (ref: string, env: NodeJS.ProcessEnv | undefined, allowNonZeroExit = false) =>
-      executeGit(
+      executeDiff(
         "GitVcsDriver.getReviewDiffPreview.patch",
-        cwd,
-        [...diffArgs, ...patchArgs, ref, "--", ...pathArgs],
+        [...patchArgs, ref, "--", ...pathArgs],
         {
           allowNonZeroExit,
           maxOutputBytes: patchLimit,
