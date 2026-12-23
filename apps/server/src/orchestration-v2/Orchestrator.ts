@@ -7430,7 +7430,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runStatuses: [],
               includeLatestExecutedRun: true,
             })
-            .pipe(mapDispatchError(command))).runs,
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestratorProjectionError({ threadId: command.sourceThreadId, cause }),
+              ),
+            )).runs,
         )) ||
         (yield* worktreeSetupTracker.workspaceIsHeld(command.sourceThreadId)))
     ) {
