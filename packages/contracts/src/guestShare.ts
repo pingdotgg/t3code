@@ -11,11 +11,16 @@ import {
 } from "./baseSchemas.ts";
 
 /**
- * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
- * messages the owner must send or dismiss. The thread projection holds this public state; the
- * credentials are derived from the share id with a server key and never stored.
+ * A guest share lets one browser follow a thread over T3 Connect with the access its owner
+ * granted. Only public state is persisted. The server derives credentials from the share id.
  */
-export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
+export const GUEST_SHARE_DEFAULT_MINUTES = 24 * 60;
+export const GUEST_SHARE_MAX_MINUTES = 30 * 24 * 60;
+export const GUEST_SHARE_TTL_MS = GUEST_SHARE_DEFAULT_MINUTES * 60_000;
+export const GuestShareDurationMinutes = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: GUEST_SHARE_MAX_MINUTES }),
+);
+export const isGuestShareDurationMinutes = Schema.is(GuestShareDurationMinutes);
 export const GUEST_MESSAGE_MAX_LENGTH = 4_000;
 export const GUEST_NAME_MAX_LENGTH = 40;
 export const GUEST_PENDING_MESSAGE_LIMIT = 3;
@@ -40,7 +45,12 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
+/** Missing on links created before access modes. Those always require review. */
+export const GuestShareMode = Schema.Literals(["read-only", "review", "direct", "full-access"]);
+export type GuestShareMode = typeof GuestShareMode.Type;
+
 export const ThreadGuestShare = Schema.Struct({
+  mode: Schema.optional(GuestShareMode),
   id: GuestShareId,
   /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
   host: TrimmedNonEmptyString,
@@ -55,7 +65,11 @@ export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  mode: Schema.optional(GuestShareMode),
+  durationMinutes: Schema.optional(GuestShareDurationMinutes),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -68,6 +82,9 @@ const GUEST_SHARE_CREATE_MESSAGES = {
   disabled: "Guest links are off. Turn them on in Settings > Labs.",
   connect_unavailable: "Guest links need a running T3 Connect tunnel.",
   thread_unavailable: "This thread cannot be shared.",
+  supervised_required: "Switch this thread to Supervised to enable direct chat.",
+  full_access_required: "Switch this thread to Full access to enable this option.",
+  invalid_duration: "Choose a duration from 1 minute to 30 days.",
   read_failed: "Failed to read the shared thread.",
   changed: "The guest link changed while it was being created.",
 } as const;
@@ -79,6 +96,9 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
       "disabled",
       "connect_unavailable",
       "thread_unavailable",
+      "supervised_required",
+      "full_access_required",
+      "invalid_duration",
       "read_failed",
       "changed",
     ]),
@@ -89,8 +109,7 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
   }
 }
 
-// The name lands in the agent's attribution line, so it must stay one plain line, and the owner
-// reads it, so direction overrides cannot make it look like another name.
+// The owner's attribution label must fit on one line without direction overrides.
 const NAME_BREAKING_CHARACTER = /[\p{Cc}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
 
 export const GuestRedeemRequest = Schema.Struct({

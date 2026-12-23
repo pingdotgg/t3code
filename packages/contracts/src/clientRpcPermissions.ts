@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
+import { GuestShareCreateInput } from "./guestShare.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -123,6 +124,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
+const decodeGuestShare = Schema.decodeUnknownSync(GuestShareCreateInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
 
 export function clientRpcRequiredScopes(
@@ -148,7 +150,11 @@ export function clientRpcRequiredScopes(
     return [AuthAccessWriteScope, ...held];
   }
   if (method === WS_METHODS.guestShareCreate) {
-    return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+    const mode = input === undefined ? undefined : decodeGuestShare(input).mode;
+    if (mode === "full-access") return [AuthAccessWriteScope, ...mcpClientScopes("full-access")];
+    return mode === "direct"
+      ? [AuthAccessWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
+      : [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {

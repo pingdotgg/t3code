@@ -2,11 +2,25 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  GUEST_DURATION_ERROR,
+  GUEST_DURATION_LABEL,
+  GUEST_DURATION_UNIT_LABEL,
+  GUEST_DURATION_UNITS,
+  type GuestDurationUnit,
+  GUEST_SHARE_MODE_DESCRIPTION,
+  GUEST_SHARE_MODE_LABEL,
+  GUEST_SHARE_MODES,
+  getGuestDirectModeHint,
+  getGuestFullAccessHint,
+  guestDurationMinutes,
+  guestLinkMatchesRequest,
+} from "@t3tools/client-runtime/state/guest-share";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ThreadGuestShare, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, GuestShareMode, ThreadGuestShare, ThreadId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import { useMemo, useState } from "react";
@@ -15,15 +29,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { serverEnvironment } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadGuestShare } from "./ThreadGuestShareBar";
@@ -72,6 +89,39 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
+  const supportsModes = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.supportsGuestShareModes === true,
+  );
+  const supportsOptions = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.supportsGuestShareOptions === true,
+  );
+  const canCreateDirect = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(environmentId, { threadId, mode: "direct" }),
+  );
+  const canCreateFullAccess = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(environmentId, {
+      threadId,
+      mode: "full-access",
+    }),
+  );
+  const runtimeMode = thread?.projection.thread.runtimeMode;
+  const modeHints = {
+    "read-only": undefined,
+    review: undefined,
+    direct: getGuestDirectModeHint(canCreateDirect, runtimeMode),
+    "full-access": getGuestFullAccessHint(canCreateFullAccess, runtimeMode),
+  };
+  const [mode, setMode] = useState<GuestShareMode>("review");
+  const [duration, setDuration] = useState("24");
+  const [unit, setUnit] = useState<GuestDurationUnit>("hours");
+  const durationMinutes = guestDurationMinutes(duration, unit);
+  const unavailable =
+    (!supportsModes && mode !== "review") ||
+    (!supportsOptions && (mode === "full-access" || unit !== "hours" || duration !== "24")) ||
+    modeHints[mode] !== undefined ||
+    durationMinutes === null;
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
@@ -84,13 +134,31 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   usePreventRemove(creating, () => {});
 
   const create = async () => {
+    if (creating || !canCreate || !threadLoaded || unavailable || durationMinutes === null) return;
     if (hasPendingMessages) {
       Dialog.alert(gt`Guest messages are waiting`, m(PENDING_MESSAGES_NOTICE));
       return;
     }
     setState({ status: "creating" });
-    const result = await createGuestShare({ environmentId, input: { threadId } });
+    const result = await createGuestShare({
+      environmentId,
+      input: {
+        threadId,
+        ...(supportsModes ? { mode } : {}),
+        ...(supportsOptions ? { durationMinutes } : {}),
+      },
+    });
     if (result._tag === "Success") {
+      if (!guestLinkMatchesRequest(result.value.share, mode, durationMinutes)) {
+        setState({
+          status: "failed",
+          message: m(msg("Update the host to use these sharing options.")),
+        });
+        return;
+      }
+      setMode("review");
+      setDuration("24");
+      setUnit("hours");
       setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
     }
@@ -138,6 +206,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const content = (
     <ScrollView
       nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
       className="flex-1"
       contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
       contentContainerClassName="gap-5 px-5 pt-4"
@@ -146,13 +215,19 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       {createdLink !== null ? (
         <>
           <View className="gap-2">
+            <Text className="text-sm text-foreground">
+              {m(GUEST_SHARE_MODE_LABEL[createdLink.share.mode ?? "review"])}
+            </Text>
             <View className="rounded-2xl border border-input-border bg-input px-3.5 py-3">
               <Text selectable numberOfLines={3} className="text-sm text-foreground">
                 {createdLink.url}
               </Text>
             </View>
             <Text className="px-1 text-xs text-foreground-muted">
-              <T>Send it to one person. It works once and expires in 24 hours.</T>
+              {m(msg("Send this single-use link to one person."))}
+            </Text>
+            <Text className="px-1 text-xs text-foreground-muted">
+              {m(msg`Expires ${{ time: new Date(createdLink.share.expiresAt).toLocaleString() }}`)}
             </Text>
           </View>
           <View className="flex-row gap-3">
@@ -186,13 +261,68 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               />
             </View>
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
-              <T>
-                The guest sees the thread as you do, including command output and the agent's
-                reasoning. Each message they send waits for you.
-              </T>
+              {m(
+                msg(
+                  "Guests can see this thread, including files, command output and the agent's reasoning.",
+                ),
+              )}
             </Text>
           </View>
+          {supportsModes ? (
+            <ListSection title={m(msg("Guest access"))} separated>
+              {GUEST_SHARE_MODES.filter(
+                (option) => supportsOptions || option !== "full-access",
+              ).map((option) => (
+                <ListChoiceRow
+                  key={option}
+                  label={m(GUEST_SHARE_MODE_LABEL[option])}
+                  description={m(modeHints[option] ?? GUEST_SHARE_MODE_DESCRIPTION[option])}
+                  selected={mode === option}
+                  disabled={creating || modeHints[option] !== undefined}
+                  onPress={() => setMode(option)}
+                />
+              ))}
+            </ListSection>
+          ) : (
+            <Text className="text-sm text-foreground-secondary">
+              {m(GUEST_SHARE_MODE_DESCRIPTION.review)}
+            </Text>
+          )}
+          {supportsOptions ? (
+            <ListSection
+              title={m(GUEST_DURATION_LABEL)}
+              problem={durationMinutes === null ? m(GUEST_DURATION_ERROR) : undefined}
+            >
+              <View className="gap-2 px-4 py-3">
+                <AppTextInput
+                  accessibilityLabel={m(GUEST_DURATION_LABEL)}
+                  keyboardType="number-pad"
+                  value={duration}
+                  onChangeText={setDuration}
+                  editable={!creating}
+                  selectTextOnFocus
+                />
+                <SegmentedControl
+                  options={GUEST_DURATION_UNITS.map((value) => ({
+                    value,
+                    label: m(GUEST_DURATION_UNIT_LABEL[value]),
+                  }))}
+                  selected={unit}
+                  onSelect={(value) => {
+                    if (!creating) setUnit(value);
+                  }}
+                />
+              </View>
+            </ListSection>
+          ) : null}
           <View className="gap-1.5">
+            {activeShare !== null ? (
+              <Text className="text-sm text-foreground">
+                {m(
+                  msg`Current access: ${{ mode: m(GUEST_SHARE_MODE_LABEL[activeShare.mode ?? "review"]) }}`,
+                )}
+              </Text>
+            ) : null}
             {!threadLoaded ? (
               <Text className="text-sm text-foreground-muted">
                 {threadDeleted
@@ -209,9 +339,18 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               </Text>
             ) : (
               <Text className="text-sm text-foreground">
-                <T>The link works once and expires in 24 hours.</T>
+                {supportsOptions ? (
+                  m(msg("Send this single-use link to one person."))
+                ) : (
+                  <T>The link works once and expires in 24 hours.</T>
+                )}
               </Text>
             )}
+            {activeShare !== null ? (
+              <Text className="text-sm text-foreground-secondary">
+                {m(msg`Expires ${{ time: new Date(activeShare.expiresAt).toLocaleString() }}`)}
+              </Text>
+            ) : null}
             {hasPendingMessages ? (
               <Text className="text-sm text-foreground-muted">{m(PENDING_MESSAGES_NOTICE)}</Text>
             ) : null}
@@ -225,16 +364,18 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             label={
               creating
                 ? gt`Creating link…`
-                : state.status === "failed"
-                  ? gt`Try again`
-                  : activeShare !== null
-                    ? gt`Create new link`
-                    : gt`Create link`
+                : mode === "full-access"
+                  ? m(msg("Create full access link"))
+                  : state.status === "failed"
+                    ? gt`Try again`
+                    : activeShare !== null
+                      ? gt`Create new link`
+                      : gt`Create link`
             }
             tone="primary"
             fullWidth
             loading={creating}
-            disabled={!canCreate || !threadLoaded || hasPendingMessages}
+            disabled={!canCreate || !threadLoaded || hasPendingMessages || unavailable}
             onPress={() => void create()}
           />
         </>

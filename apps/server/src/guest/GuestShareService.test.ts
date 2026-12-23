@@ -5,6 +5,7 @@ import {
   ChatAttachmentId,
   CommandId,
   EventId,
+  GUEST_SHARE_MAX_MINUTES,
   GUEST_SHARE_TTL_MS,
   type GuestStreamEvent,
   MessageId,
@@ -19,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -487,16 +489,63 @@ it.effect("refuses new links and every guest request while the beta is off", () 
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("ends an open guest stream when the link expires", () =>
+it.effect("a late join gets only the remaining time and its stream closes at the deadline", () =>
   Effect.gen(function* () {
-    const { guestShares, credential } = yield* shareThread;
-    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const { guestShares } = yield* shareThread;
+    const { url, share } = yield* guestShares.create({ threadId, durationMinutes: 1 });
+    assert.equal(Date.parse(share.expiresAt) - Date.parse(share.createdAt), 60_000);
+    yield* TestClock.adjust("10 seconds");
+    const { token: session, maxAge } = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    assert.equal(Duration.toMillis(maxAge), 50_000);
     const collecting = yield* Stream.runCollect(yield* guestShares.stream(session)).pipe(
       Effect.forkChild,
     );
-    yield* TestClock.adjust("25 hours");
+    yield* TestClock.adjust(49_999);
+    yield* guestShares.check(session);
+    assert.isUndefined(collecting.pollUnsafe());
+    yield* TestClock.adjust(1);
     const received = Array.from(yield* Fiber.join(collecting));
     assert.equal(received.at(-1)?.type, "ended");
+    assert.equal((yield* Effect.flip(guestShares.check(session))).reason, "inactive");
+    const rejected = yield* Effect.flip(
+      guestShares.submit(session, { shareId: share.id, text: "late" }, []),
+    );
+    assert.equal(rejected.reason, "inactive");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("invalid durations leave the original link intact and a long link expires on time", () =>
+  Effect.gen(function* () {
+    const { guestShares, credential } = yield* shareThread;
+    for (const durationMinutes of [0, -1, 1.5, GUEST_SHARE_MAX_MINUTES + 1, NaN, Infinity]) {
+      const invalid = yield* Effect.flip(guestShares.create({ threadId, durationMinutes }));
+      assert.equal(invalid.reason, "invalid_duration");
+    }
+    const initial = yield* guestShares.redeem({ credential, name: "Sam" });
+    assert.equal(Duration.toMillis(initial.maxAge), GUEST_SHARE_TTL_MS);
+    const { url } = yield* guestShares.create({
+      threadId,
+      mode: "full-access",
+      durationMinutes: GUEST_SHARE_MAX_MINUTES,
+    });
+    assert.equal((yield* Effect.flip(guestShares.check(initial.token))).reason, "inactive");
+    yield* TestClock.adjust("26 days");
+    const joined = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    assert.equal(Duration.toDays(joined.maxAge), 4);
+    yield* guestShares.check(joined.token, "submit");
+    yield* TestClock.adjust("4 days");
+    assert.equal((yield* Effect.flip(guestShares.check(joined.token))).reason, "inactive");
+    const refused = yield* Effect.flip(
+      guestShares.submit(joined.token, { shareId: joined.shareId, text: "Too late" }, []),
+    );
+    assert.equal(refused.reason, "inactive");
+    assert.deepEqual(yield* waitingMessages, []);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -884,6 +933,127 @@ const waitingMessages = Effect.gen(function* () {
   const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
   return thread.guestShare?.messages ?? [];
 });
+
+it.effect("streams a read-only share but refuses messages before inspecting attachments", () =>
+  Effect.gen(function* () {
+    const { guestShares } = yield* shareThread;
+    const { url } = yield* guestShares.create({ threadId, mode: "read-only" });
+    const { token, shareId } = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    yield* guestShares.check(token);
+    const [opening] = yield* Stream.runCollect(Stream.take(yield* guestShares.stream(token), 1));
+    if (opening?.type !== "view") return assert.fail("Expected the guest view first.");
+    assert.equal(opening.view.mode, "read-only");
+
+    const error = yield* Effect.flip(
+      guestShares.submit(token, { shareId, text: "Look" }, [
+        { name: "not-stored.png", contentType: "image/png", path: "" },
+      ]),
+    );
+    assert.equal(error.reason, "read_only");
+    assert.deepEqual(yield* waitingMessages, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("requires supervised mode both to create a direct link and to keep sending", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares } = yield* shareThread;
+    const refused = yield* Effect.flip(guestShares.create({ threadId, mode: "direct" }));
+    assert.equal(refused.reason, "supervised_required");
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("supervise"),
+      threadId,
+      runtimeMode: "approval-required",
+    });
+    const { url } = yield* guestShares.create({ threadId, mode: "direct" });
+    const { token, shareId } = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    yield* guestShares.check(token, "submit");
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("raise-mode"),
+      threadId,
+      runtimeMode: "full-access",
+    });
+    yield* guestShares.check(token);
+    const check = yield* Effect.flip(guestShares.check(token, "submit"));
+    assert.equal(check.reason, "supervised_required");
+    const error = yield* Effect.flip(guestShares.submit(token, { shareId, text: "Continue" }, []));
+    assert.equal(error.reason, "supervised_required");
+    assert.deepEqual(yield* waitingMessages, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access requires the matching thread mode on both creation and submission", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares } = yield* shareThread;
+    const { url } = yield* guestShares.create({ threadId, mode: "full-access" });
+    const { token, shareId } = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    yield* guestShares.check(token, "submit");
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("lower-mode"),
+      threadId,
+      runtimeMode: "approval-required",
+    });
+    const refused = yield* Effect.flip(guestShares.create({ threadId, mode: "full-access" }));
+    assert.equal(refused.reason, "full_access_required");
+    yield* guestShares.check(token);
+    const check = yield* Effect.flip(guestShares.check(token, "submit"));
+    assert.equal(check.reason, "full_access_required");
+    const error = yield* Effect.flip(guestShares.submit(token, { shareId, text: "Continue" }, []));
+    assert.equal(error.reason, "full_access_required");
+    assert.deepEqual(yield* waitingMessages, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("concurrent direct sends commit one turn and keep only the accepted file", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares } = yield* shareThread;
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("supervised-chat"),
+      threadId,
+      runtimeMode: "approval-required",
+    });
+    const { url } = yield* guestShares.create({ threadId, mode: "direct" });
+    const { token, shareId } = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    const outcomes = yield* Effect.forEach(
+      ["first", "second"],
+      (text) =>
+        Effect.gen(function* () {
+          const uploads = yield* uploadsOf([png(text + ".png")]);
+          return yield* guestShares
+            .submit(token, { shareId, text }, uploads)
+            .pipe(Effect.match({ onSuccess: () => "sent", onFailure: (error) => error.reason }));
+        }),
+      { concurrency: 2 },
+    );
+    assert.deepEqual(outcomes.toSorted(), ["direct_busy", "sent"]);
+    const { projection } = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 20 });
+    assert.lengthOf(projection.runs, 1);
+    assert.lengthOf(yield* storedFiles, 1);
+    const [accepted] = yield* waitingMessages;
+    assert.equal(accepted?.status, "sent");
+    const attachment = accepted?.attachments?.[0];
+    if (!attachment) return assert.fail("Expected the accepted message to keep its image.");
+    assert.equal(
+      (yield* guestShares.attachment(token, attachment.id)).attachment.name,
+      accepted.text + ".png",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("refuses too many files, too many bytes, and images that are not what they say", () =>
   Effect.gen(function* () {

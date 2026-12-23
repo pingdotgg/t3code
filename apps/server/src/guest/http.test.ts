@@ -257,9 +257,13 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
         ],
       });
 
-      const { url } = yield* realGuestShares.create({ threadId });
+      const { url, share } = yield* realGuestShares.create({
+        threadId,
+        mode: "read-only",
+        durationMinutes: 2 * 24 * 60,
+      });
       const credential = url.slice(url.indexOf("#") + 1);
-      const { token, shareId } = yield* realGuestShares.redeem({ credential, name: "Sam" });
+      const shareId = share.id;
 
       const seenStreamOptions: Array<
         Parameters<GuestShareService.GuestShareService["Service"]["stream"]>[1]
@@ -283,7 +287,34 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       );
       const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const cookie = `${guestSessionCookieName(shareId)}=${token}`;
+      const joined = yield* Effect.promise(() =>
+        handler(
+          new Request(`http://localhost${GUEST_ROUTE_PREFIX}/redeem`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ credential, name: "Sam" }),
+          }),
+        ),
+      );
+      assert.strictEqual(joined.status, 204);
+      const setCookie = joined.headers.get("set-cookie") ?? "";
+      const maxAge = Number(/Max-Age=(\d+)/iu.exec(setCookie)?.[1]);
+      assert.isAbove(maxAge, 24 * 60 * 60);
+      assert.isAtMost(maxAge, 2 * 24 * 60 * 60);
+      const cookie = setCookie.split(";")[0]!;
+      assert.isTrue(cookie.startsWith(`${guestSessionCookieName(shareId)}=`));
+
+      // A read-only link must be rejected before the server even parses the invalid body.
+      const refused = yield* Effect.promise(() =>
+        handler(
+          new Request(
+            `http://localhost${GUEST_ROUTE_PREFIX}/messages?${GUEST_SHARE_PARAM}=${shareId}`,
+            { method: "POST", headers: { cookie }, body: "not JSON" },
+          ),
+        ),
+      );
+      assert.strictEqual(refused.status, 403);
+      assert.include(yield* Effect.promise(() => refused.json()), { reason: "read_only" });
 
       // Default requests without opt-in flags stay uncompacted for older guest pages.
       const defaultStreamResponse = yield* Effect.promise(() =>

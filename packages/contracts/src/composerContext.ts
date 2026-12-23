@@ -315,8 +315,8 @@ export const COMPOSER_CONTEXT_MAX_RECORDS = 200;
 const COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS = 16_000_000;
 
 /**
- * Marks a user message as a guest's, sent by the owner. The message `text` keeps the attributed
- * form the agent reads; clients show `text` here with `name` beside it. Only the server sets it.
+ * Only the server sets guest attribution. Clients can show the original text and a
+ * separate author label without embedding the guest name in the agent prompt.
  */
 export const GuestMessageAttribution = Schema.Struct({
   guestMessageId: GuestMessageId,

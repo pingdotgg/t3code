@@ -154,7 +154,7 @@ export function resolveUserMessagePresentation(message: {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
   }
-  // The stored text names the guest for the agent; people see the guest's own words.
+  // Older messages include a sender prefix and command-like input is quoted for providers.
   const guest = message.context?.guest;
   if (guest !== undefined) {
     return {

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { GUEST_SHARE_MODE_LABEL } from "@t3tools/client-runtime/state/guest-share";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -15,12 +16,13 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { useDeadlinePassed } from "../../state/threadList.ts";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -68,18 +70,7 @@ export function ThreadGuestShareBar(props: {
   const m = useMessages();
   const share = useThreadGuestShare(threadRef);
   const [busy, setBusy] = useState(false);
-  const [expiredAt, setExpiredAt] = useState<string | null>(null);
-  const expiresAt = share?.expiresAt;
-
-  useEffect(() => {
-    if (expiresAt === undefined) return;
-    const timer = setTimeout(
-      () => setExpiredAt(expiresAt),
-      Math.max(0, Date.parse(expiresAt) - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [expiresAt]);
-
+  const expired = useDeadlinePassed(share ? Date.parse(share.expiresAt) : null);
   if (!share) return null;
   const disabled = busy || !props.canOperateThread;
 
@@ -115,19 +106,20 @@ export function ThreadGuestShareBar(props: {
       }}
     >
       <Icon name="person.2" size={12} color={theme.muted} />
-      <Text
-        fontSize={12}
-        color={theme.muted}
-        numberOfLines={1}
-        iosRenderer="label"
-        layout={{ flex: 1, minWidth: 0 }}
-      >
-        {expiredAt === share.expiresAt
-          ? m(msg("Guest link expired"))
-          : share.guestName === null
-            ? m(msg("Guest link active"))
-            : m(msg`${{ guestName: share.guestName }} is a guest`)}
-      </Text>
+      <View layout={{ flex: 1, minWidth: 0 }}>
+        <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
+          {expired
+            ? m(msg("Guest link expired"))
+            : share.guestName === null
+              ? m(msg("Guest link active"))
+              : m(msg`${{ guestName: share.guestName }} is a guest`)}
+        </Text>
+        {!expired ? (
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            {m(GUEST_SHARE_MODE_LABEL[share.mode ?? "review"])}
+          </Text>
+        ) : null}
+      </View>
       <Button
         label={m(msg("Stop sharing"))}
         tone="text"

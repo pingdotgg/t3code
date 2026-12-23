@@ -210,6 +210,7 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
+  GUEST_FAILURE,
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
   releasedGuestAttachmentIds,
@@ -5343,6 +5344,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (decided.success === thread) return;
+    // Direct submissions resolve in this same command. Never publish a pending owner request.
+    if (
+      command.type === "thread.guest-message.submit" &&
+      (decided.success.guestShare?.mode === "direct" ||
+        decided.success.guestShare?.mode === "full-access")
+    ) {
+      return { submission: command, thread: decided.success };
+    }
     yield* emit(
       events,
       command,
@@ -8686,6 +8695,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: {
       readonly preserveQueueHold: boolean;
+      readonly directGuest?: boolean;
       readonly askingProviderThreadId?: ProviderThreadId | undefined;
     },
   ) {
@@ -8713,6 +8723,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    if (
+      options?.directGuest &&
+      (projection.runs.some((run) => isActiveRun(run) || run.status === "queued") ||
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        (yield* pendingRollback(projection.thread).pipe(mapDispatchError(command))))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: GUEST_FAILURE.directBusy,
+      });
+    }
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
       options?.askingProviderThreadId ??
@@ -9644,6 +9666,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    if (options?.directGuest && shouldQueue) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: GUEST_FAILURE.directBusy,
+      });
+    }
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -19243,9 +19272,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.guest-share.redeem":
       case "thread.guest-share.close":
       case "thread.guest-message.submit":
-      case "thread.guest-message.dismiss":
-        yield* dispatchGuestShare(command, events, effects);
+      case "thread.guest-message.dismiss": {
+        const direct = yield* dispatchGuestShare(command, events, effects);
+        if (!direct) break;
+        const { submission, thread } = direct;
+        yield* refuseNativeSubagentMessage(submission);
+        yield* refuseMovedThread(submission, thread.handoff);
+        const message = {
+          type: "message.dispatch",
+          commandId: submission.commandId,
+          threadId: submission.threadId,
+          messageId: MessageId.make(`guest:${submission.guestMessageId}`),
+          guestMessageId: submission.guestMessageId,
+          text: submission.text,
+          attachments: submission.attachments ?? [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+        } satisfies Extract<OrchestrationV2Command, { type: "message.dispatch" }>;
+        const sent = yield* emitGuestMessageSent(
+          message,
+          submission.guestMessageId,
+          thread,
+          events,
+        );
+        const dispatched = {
+          ...message,
+          text: sent.text,
+          context: { version: 1 as const, records: [], guest: sent.guest },
+        };
+        cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects, {
+          preserveQueueHold: true,
+          directGuest: true,
+        });
+        yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
+      }
       case "provider-session.detach":
         yield* dispatchProviderSessionDetach(command, events, effects);
         break;

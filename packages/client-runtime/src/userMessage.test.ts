@@ -74,7 +74,7 @@ describe("resolveUserMessageFileCards", () => {
 });
 
 describe("resolveUserMessagePresentation", () => {
-  it("shows a guest's own words and name, not the attributed text the agent reads", () => {
+  it("uses structured attribution for legacy messages with a guest prefix", () => {
     expect(
       resolveUserMessagePresentation({
         role: "user",

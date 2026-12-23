@@ -29,6 +29,7 @@ export function guestShareView(
   if (!share || share.guestName === null) return null;
   return {
     shareId: share.id,
+    ...(share.mode === undefined ? {} : { mode: share.mode }),
     title: thread.title,
     guestName: share.guestName,
     expiresAt: share.expiresAt,

@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -18,6 +19,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { GUEST_FAILURE } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -134,10 +136,7 @@ it.effect("redeems a guest link once and sends each guest message once, with its
       ["sent"],
     );
     const sent = projection.messages.find((message) => message.id === MessageId.make("send-1"));
-    assert.equal(
-      sent?.text,
-      "Message from guest Sam, sent by the owner:\n\nWhy not keep the old cache?",
-    );
+    assert.equal(sent?.text, "Why not keep the old cache?");
     assert.deepEqual(sent?.context?.guest, {
       guestMessageId,
       name: "Sam",
@@ -207,5 +206,221 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
     const { thread } = yield* projections.getThreadProjection(threadId);
     assert.isNull(thread.settledOverride);
     assert.isNull(thread.settledAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+const openLink = (
+  mode: "direct" | "full-access" | "read-only",
+  id: string,
+  durationMinutes?: number,
+) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.open",
+      commandId: CommandId.make(id),
+      threadId,
+      shareId,
+      host: "env.t3.test",
+      mode,
+      durationMinutes,
+      expiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 24 })),
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.redeem",
+      commandId: CommandId.make("accept-guest-link"),
+      threadId,
+      shareId,
+      guestName: "Sam",
+    });
+  });
+
+const submitGuest = (id: string, text = "你好", withImage = true) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    return yield* orchestrator.dispatch({
+      type: "thread.guest-message.submit",
+      commandId: CommandId.make(id),
+      threadId,
+      shareId,
+      guestMessageId: GuestMessageId.make(id),
+      text,
+      attachments: withImage
+        ? [
+            {
+              type: "image",
+              id: "guestimage",
+              name: "review.png",
+              mimeType: "image/png",
+              sizeBytes: 32,
+            },
+          ]
+        : [],
+    });
+  });
+
+const changeMode = (runtimeMode: "full-access" | "approval-required") =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("set-" + runtimeMode),
+      threadId,
+      runtimeMode,
+    });
+  });
+
+it.effect(
+  "only a supervised, idle direct share starts one attributed turn, without an owner request",
+  () =>
+    Effect.gen(function* () {
+      yield* setup;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      assert.propertyVal(
+        yield* Effect.flip(openLink("direct", "unsupervised")),
+        "cause",
+        GUEST_FAILURE.supervisedRequired,
+      );
+      yield* changeMode("approval-required");
+      yield* openLink("direct", "direct");
+      yield* submitGuest("direct-one");
+      yield* submitGuest("direct-one");
+      assert.propertyVal(
+        yield* Effect.flip(submitGuest("busy")),
+        "cause",
+        GUEST_FAILURE.directBusy,
+      );
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.equal(projection.thread.guestShare?.mode, "direct");
+      assert.deepEqual(
+        projection.thread.guestShare?.messages.map((m) => m.status),
+        ["sent"],
+      );
+      assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 0);
+      assert.lengthOf(projection.runs, 1);
+      const [run] = projection.runs;
+      assert.equal(run?.status, "starting");
+      const sent = projection.messages.find((message) => message.id === run?.userMessageId);
+      assert.equal(sent?.text, "你好");
+      assert.deepEqual(sent?.context?.guest, {
+        guestMessageId: GuestMessageId.make("direct-one"),
+        name: "Sam",
+        text: "你好",
+        shareId,
+      });
+      assert.equal(sent?.attachments[0]?.id, "guestimage");
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("rechecks the current grant and runtime mode at submission under the thread lock", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* changeMode("approval-required");
+    yield* openLink("direct", "direct");
+    yield* changeMode("full-access");
+    assert.propertyVal(
+      yield* Effect.flip(submitGuest("unsafe")),
+      "cause",
+      GUEST_FAILURE.supervisedRequired,
+    );
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("end-share"),
+      threadId,
+    });
+    assert.propertyVal(
+      yield* Effect.flip(submitGuest("after-close")),
+      "cause",
+      GUEST_FAILURE.inactive,
+    );
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.isNull(projection.thread.guestShare);
+    assert.lengthOf(projection.runs, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a view-only link never records a request or starts a turn", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* openLink("read-only", "view");
+    const error = yield* Effect.flip(submitGuest("read-only-message"));
+    assert.propertyVal(error, "cause", GUEST_FAILURE.readOnly);
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(projection.thread.guestShare?.messages, []);
+    assert.lengthOf(projection.runs, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a new full-access grant dispatches one attributed turn without an owner request", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* openLink("full-access", "full-grant", 45);
+    yield* submitGuest("granted", "/compact", false);
+    const projection = yield* projections.getThreadProjection(threadId);
+    const share = projection.thread.guestShare;
+    if (!share) return assert.fail("Missing full-access grant");
+    assert.equal(share.mode, "full-access");
+    assert.equal(Date.parse(share.expiresAt) - Date.parse(share.createdAt), 45 * 60_000);
+    assert.equal(projection.thread.runtimeMode, "full-access");
+    assert.deepEqual(
+      share.messages.map((message) => message.status),
+      ["sent"],
+    );
+    assert.lengthOf(projection.runs, 1);
+    assert.equal(projection.runs[0]?.status, "starting");
+    const msg = projection.messages.find((m) => m.id === projection.runs[0]?.userMessageId);
+    assert.equal(msg?.context?.guest?.shareId, shareId);
+    assert.equal(msg?.text, "> /compact");
+    assert.equal(msg?.context?.guest?.text, "/compact");
+    assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 0);
+    assert.propertyVal(
+      yield* Effect.flip(submitGuest("busy-full")),
+      "cause",
+      GUEST_FAILURE.directBusy,
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "a full-access link cannot issue turns after a downgrade or be created on a supervised thread",
+  () =>
+    Effect.gen(function* () {
+      yield* setup;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* openLink("full-access", "full-grant");
+      yield* changeMode("approval-required");
+      assert.propertyVal(
+        yield* Effect.flip(submitGuest("downgraded")),
+        "cause",
+        GUEST_FAILURE.fullAccessRequired,
+      );
+      assert.propertyVal(
+        yield* Effect.flip(openLink("full-access", "refused")),
+        "cause",
+        GUEST_FAILURE.fullAccessRequired,
+      );
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.equal(projection.thread.runtimeMode, "approval-required");
+      assert.lengthOf(projection.runs, 0);
+      assert.deepEqual(projection.thread.guestShare?.messages, []);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a guest can send only an attachment without adding a name to the prompt", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* changeMode("approval-required");
+    yield* openLink("direct", "image-link");
+    yield* submitGuest("image-only", "");
+    const { messages } = yield* projections.getThreadProjection(threadId);
+    const sent = messages.find((message) => message.context?.guest?.shareId === shareId);
+    assert.equal(sent?.text, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
+    assert.equal(sent?.context?.guest?.name, "Sam");
+    assert.equal(sent?.context?.guest?.text, "");
+    assert.equal(sent?.attachments[0]?.id, "guestimage");
   }).pipe(Effect.provide(layerTest)),
 );

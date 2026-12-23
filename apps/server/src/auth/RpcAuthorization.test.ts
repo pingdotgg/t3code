@@ -412,6 +412,11 @@ it.effect("hands out a link code or a guest link only within what the session it
       yield* manager[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
 
+    const reader = yield* clientWith([AuthAccessWriteScope, AuthOrchestrationReadScope]);
+    expect(
+      yield* reader[WS_METHODS.guestShareCreate]({ threadId, mode: "direct" }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+
     const supervisor = yield* clientWith([
       AuthAccessWriteScope,
       AuthOrchestrationReadScope,
@@ -423,14 +428,33 @@ it.effect("hands out a link code or a guest link only within what the session it
         access: "full-access",
       }).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+    expect(
+      yield* supervisor[WS_METHODS.guestShareCreate]({ threadId, mode: "full-access" }).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
     expect(handled).toBe(0);
 
     expect(
       (yield* supervisor[WS_METHODS.peerLinksPairLink]({ environmentId, access: "auto" })).type,
     ).toBe("unsupported");
     expect(handled).toBe(1);
-    yield* supervisor[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.exit);
-    expect(handled).toBe(2);
+    yield* reader[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.exit);
+    yield* reader[WS_METHODS.guestShareCreate]({ threadId, mode: "read-only" }).pipe(Effect.exit);
+    yield* supervisor[WS_METHODS.guestShareCreate]({ threadId, mode: "direct" }).pipe(Effect.exit);
+    const owner = yield* clientWith([
+      AuthAccessWriteScope,
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+      AuthSettingsWriteScope,
+      AuthSourceControlWriteScope,
+    ]);
+    yield* owner[WS_METHODS.guestShareCreate]({
+      threadId,
+      mode: "full-access",
+      durationMinutes: 15,
+    }).pipe(Effect.exit);
+    expect(handled).toBe(5);
   }).pipe(Effect.scoped),
 );
 

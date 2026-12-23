@@ -2,6 +2,7 @@ import {
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
+  isGuestShareDurationMinutes,
   type GuestMessageAttribution,
   type GuestMessageId,
   type OrchestrationMessageContext,
@@ -10,6 +11,7 @@ import {
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
@@ -30,6 +32,12 @@ export const GUEST_FAILURE = {
   inactive: "This guest link is no longer active.",
   used: "This guest link was already used.",
   busy: "Wait for the owner to answer your earlier messages.",
+  readOnly: "This link is view only.",
+  directBusy:
+    "The thread is busy. Try again when the agent is idle and there are no pending requests.",
+  supervisedRequired: "Direct chat needs the owner to switch this thread to Supervised.",
+  fullAccessRequired:
+    "The owner must set this thread to Full access for this link to send messages.",
   filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
 } as const;
 
@@ -113,14 +121,30 @@ export function decideGuestShareCommand(input: {
   switch (command.type) {
     case "thread.guest-share.open": {
       if (thread.archivedAt !== null) return Result.fail("Archived threads cannot be shared.");
+      if (command.mode === "direct" && thread.runtimeMode !== "approval-required") {
+        return Result.fail(GUEST_FAILURE.supervisedRequired);
+      }
+      if (command.mode === "full-access" && thread.runtimeMode !== "full-access") {
+        return Result.fail(GUEST_FAILURE.fullAccessRequired);
+      }
+      if (
+        command.durationMinutes !== undefined &&
+        !isGuestShareDurationMinutes(command.durationMinutes)
+      ) {
+        return Result.fail("Invalid guest link duration.");
+      }
       if (share?.messages.some((message) => message.status === "pending")) {
         return Result.fail("Answer or dismiss waiting guest messages before replacing this link.");
       }
       return withShare({
         id: command.shareId,
+        mode: command.mode ?? "review",
         host: command.host,
         createdAt: DateTime.formatIso(now),
-        expiresAt: command.expiresAt,
+        expiresAt:
+          command.durationMinutes === undefined
+            ? command.expiresAt
+            : DateTime.formatIso(DateTime.add(now, { minutes: command.durationMinutes })),
         guestName: null,
         messages: [],
       });
@@ -150,6 +174,13 @@ export function decideGuestShareCommand(input: {
         isExpired(share, now)
       ) {
         return Result.fail(GUEST_FAILURE.inactive);
+      }
+      if (share.mode === "read-only") return Result.fail(GUEST_FAILURE.readOnly);
+      if (share.mode === "full-access" && thread.runtimeMode !== "full-access") {
+        return Result.fail(GUEST_FAILURE.fullAccessRequired);
+      }
+      if (share.mode === "direct" && thread.runtimeMode !== "approval-required") {
+        return Result.fail(GUEST_FAILURE.supervisedRequired);
       }
       if (
         share.messages.filter((message) => message.status === "pending").length >=
@@ -201,11 +232,13 @@ export function decideGuestShareCommand(input: {
   }
 }
 
-/**
- * Marks a guest message sent. `text` is what the agent receives: it names the guest so the agent
- * does not mistake it for the owner's words, and so a guest cannot start a slash command.
- * `guest` lets clients show the guest's own text with their name beside it.
- */
+// A guest's name stays in structured attribution. Quote leading slashes to keep native
+// commands such as /compact and /logout inert, even when a provider trims whitespace.
+function guestPrompt(text: string): string {
+  if (!text.trim()) return ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
+  return text.trimStart().startsWith("/") ? `> ${text}` : text;
+}
+
 export function decideGuestMessageSend(input: {
   readonly thread: OrchestrationV2AppThread;
   readonly guestMessageId: GuestMessageId;
@@ -225,7 +258,7 @@ export function decideGuestMessageSend(input: {
   const guestText = message?.text ?? "";
   return Result.map(resolveMessage(share, input.guestMessageId, "sent"), (next) => ({
     thread: { ...input.thread, guestShare: next, updatedAt: input.now },
-    text: `Message from guest ${name}, sent by the owner:\n\n${guestText}`,
+    text: guestPrompt(guestText),
     guest: { guestMessageId: input.guestMessageId, name, text: guestText, shareId: share.id },
   }));
 }

@@ -436,7 +436,7 @@ function NameForm({
           <T context="verb, join a shared thread">Join</T>
         </Button>
         <p className="text-xs text-muted-foreground">
-          <T>The owner sees your name and approves each message before the agent gets it.</T>
+          <T>The owner sees your name when you join.</T>
         </p>
       </form>
     </main>
@@ -445,7 +445,7 @@ function NameForm({
 
 /** The owner's timeline, read-only, with the guest's own messages and composer below it. */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, title, expiresAt, messages, model, mode = "review" },
   projection,
   awaitingRowIds,
   historyControls,
@@ -506,7 +506,13 @@ function GuestThread({
           >
             {({ scrollToEnd }) => (
               <div className={cn(LANE, "shrink-0 pb-4")}>
-                <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+                {mode === "read-only" ? (
+                  <p className="text-center text-xs text-muted-foreground">
+                    <T>This link is view only.</T>
+                  </p>
+                ) : (
+                  <GuestComposer shareId={shareId} model={model} mode={mode} onSent={scrollToEnd} />
+                )}
               </div>
             )}
           </ReadOnlyThreadTimeline>
@@ -623,10 +629,12 @@ function StagedImage({ file }: { readonly file: File }) {
 function GuestComposer({
   shareId,
   model,
+  mode,
   onSent,
 }: {
   readonly shareId: GuestShareView["shareId"];
   readonly model: GuestThreadModel;
+  readonly mode: Exclude<GuestShareView["mode"], "read-only" | undefined>;
   /** The guest's own message comes into view even if they had scrolled up, as the owner's does. */
   readonly onSent: () => void;
 }) {
@@ -792,8 +800,14 @@ function GuestComposer({
             {error}
           </p>
         ) : (
-          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            <T>The owner approves each message</T>
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+            {mode === "full-access" ? (
+              <T>The agent can run commands and edit files without owner review.</T>
+            ) : mode === "direct" ? (
+              <T>Messages go directly to the agent</T>
+            ) : (
+              <T>The owner approves each message</T>
+            )}
           </p>
         )}
         <button

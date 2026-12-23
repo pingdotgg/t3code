@@ -2,7 +2,8 @@ import {
   type ChatAttachment,
   ChatAttachmentId,
   CommandId,
-  GUEST_SHARE_TTL_MS,
+  GUEST_SHARE_DEFAULT_MINUTES,
+  isGuestShareDurationMinutes,
   GuestMessageId,
   GuestShareCreateError,
   type GuestShareCreateInput,
@@ -105,6 +106,10 @@ const GUEST_ACCESS_MESSAGES = {
   too_large: "Attached files can total up to 10 MB per message.",
   unsupported_file: "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
   files_busy: GUEST_FAILURE.filesBusy,
+  read_only: GUEST_FAILURE.readOnly,
+  direct_busy: GUEST_FAILURE.directBusy,
+  supervised_required: GUEST_FAILURE.supervisedRequired,
+  full_access_required: GUEST_FAILURE.fullAccessRequired,
 } as const;
 
 /** What a guest is told. The message comes from `reason`, never from a cause. */
@@ -124,6 +129,10 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "too_large",
       "unsupported_file",
       "files_busy",
+      "read_only",
+      "direct_busy",
+      "supervised_required",
+      "full_access_required",
     ]),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -133,16 +142,28 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
   }
 }
 
-const guestFailureReason = (cause: unknown): GuestShareAccessError["reason"] =>
-  cause === GUEST_FAILURE.inactive
-    ? "inactive"
-    : cause === GUEST_FAILURE.used
-      ? "used"
-      : cause === GUEST_FAILURE.busy
-        ? "busy"
-        : cause === GUEST_FAILURE.filesBusy
-          ? "files_busy"
-          : "rejected";
+const guestFailureReason = (cause: unknown): GuestShareAccessError["reason"] => {
+  switch (cause) {
+    case GUEST_FAILURE.inactive:
+      return "inactive";
+    case GUEST_FAILURE.used:
+      return "used";
+    case GUEST_FAILURE.busy:
+      return "busy";
+    case GUEST_FAILURE.filesBusy:
+      return "files_busy";
+    case GUEST_FAILURE.readOnly:
+      return "read_only";
+    case GUEST_FAILURE.directBusy:
+      return "direct_busy";
+    case GUEST_FAILURE.supervisedRequired:
+      return "supervised_required";
+    case GUEST_FAILURE.fullAccessRequired:
+      return "full_access_required";
+    default:
+      return "rejected";
+  }
+};
 
 const SessionClaims = Schema.Struct({
   kind: Schema.Literal("session"),
@@ -161,14 +182,19 @@ export class GuestShareService extends Context.Service<
       input: GuestShareCreateInput,
     ) => Effect.Effect<GuestShareCreateResult, GuestShareCreateError>;
     /** Spends an invite and returns the session token for the guest's cookie. */
-    readonly redeem: (
-      request: GuestRedeemRequest,
-    ) => Effect.Effect<
-      { readonly token: string; readonly shareId: GuestShareId },
+    readonly redeem: (request: GuestRedeemRequest) => Effect.Effect<
+      {
+        readonly token: string;
+        readonly shareId: GuestShareId;
+        readonly maxAge: Duration.Duration;
+      },
       GuestShareAccessError
     >;
-    /** Succeeds while the session can still open its share. */
-    readonly check: (session: string) => Effect.Effect<void, GuestShareAccessError>;
+    /** Check access before reading a request body, including temporary multipart files. */
+    readonly check: (
+      session: string,
+      action?: "read" | "submit",
+    ) => Effect.Effect<void, GuestShareAccessError>;
     /** Stores the guest's files as the thread's attachments and records the message with them. */
     readonly submit: (
       session: string,
@@ -370,6 +396,7 @@ const make = Effect.gen(function* () {
   const authorize = Effect.fn("GuestShareService.authorize")(function* (
     token: string,
     kind: "invite" | "session",
+    action: "read" | "submit" = "read",
   ) {
     const claims = yield* kind === "invite" ? verifyInvite(token) : verifySession(token);
     if (Option.isNone(claims)) {
@@ -392,6 +419,17 @@ const make = Effect.gen(function* () {
     ) {
       return yield* inactive;
     }
+    if (action === "submit") {
+      if (share.mode === "read-only") {
+        return yield* new GuestShareAccessError({ reason: "read_only" });
+      }
+      if (share.mode === "direct" && thread.runtimeMode !== "approval-required") {
+        return yield* new GuestShareAccessError({ reason: "supervised_required" });
+      }
+      if (share.mode === "full-access" && thread.runtimeMode !== "full-access") {
+        return yield* new GuestShareAccessError({ reason: "full_access_required" });
+      }
+    }
     return { thread, share };
   });
 
@@ -399,25 +437,38 @@ const make = Effect.gen(function* () {
     if (!(yield* sharingEnabled)) {
       return yield* new GuestShareCreateError({ reason: "disabled" });
     }
+    const durationMinutes = input.durationMinutes ?? GUEST_SHARE_DEFAULT_MINUTES;
+    if (!isGuestShareDurationMinutes(durationMinutes)) {
+      return yield* new GuestShareCreateError({ reason: "invalid_duration" });
+    }
     const host = yield* connectHostname;
     if (host === null) {
       return yield* new GuestShareCreateError({ reason: "connect_unavailable" });
     }
     const shareId = GuestShareId.make(base64UrlEncode(yield* random.randomBytes(SHARE_ID_BYTES)));
     const now = yield* DateTime.now;
-    const expiresAt = DateTime.formatIso(DateTime.add(now, { milliseconds: GUEST_SHARE_TTL_MS }));
+    const expiresAt = DateTime.formatIso(DateTime.add(now, { minutes: durationMinutes }));
     yield* orchestrator
       .dispatch({
         type: "thread.guest-share.open",
         commandId: yield* commandId("open"),
         threadId: input.threadId,
         shareId,
+        ...(input.mode === undefined ? {} : { mode: input.mode }),
         host,
+        durationMinutes,
         expiresAt,
       })
       .pipe(
-        // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
-        Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })),
+        Effect.mapError((error) => {
+          const reason = guestFailureReason("cause" in error ? error.cause : undefined);
+          return new GuestShareCreateError({
+            reason:
+              reason === "supervised_required" || reason === "full_access_required"
+                ? reason
+                : "thread_unavailable",
+          });
+        }),
       );
     const { thread } = yield* orchestrator.getThreadRecords(input.threadId, []).pipe(
       // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
@@ -442,11 +493,16 @@ const make = Effect.gen(function* () {
     // Guests have no client connection, so their events carry no surface.
     yield* analytics.record("feature.used", { feature: "guest_share.join" });
     const token = yield* signSession({ kind: "session", threadId: thread.id, shareId: share.id });
-    return { token, shareId: share.id };
+    const remainingMs = Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now);
+    if (remainingMs <= 0) return yield* inactive;
+    return { token, shareId: share.id, maxAge: Duration.millis(remainingMs) };
   });
 
-  const check = Effect.fn("GuestShareService.check")(function* (session: string) {
-    yield* authorize(session, "session");
+  const check = Effect.fn("GuestShareService.check")(function* (
+    session: string,
+    action?: "read" | "submit",
+  ) {
+    yield* authorize(session, "session", action);
   });
 
   const uploadFailed = new GuestShareAccessError({ reason: "rejected" });
@@ -515,7 +571,7 @@ const make = Effect.gen(function* () {
     request: GuestSubmitRequest,
     uploads: ReadonlyArray<GuestUpload>,
   ) {
-    const { thread, share } = yield* authorize(session, "session");
+    const { thread, share } = yield* authorize(session, "session", "submit");
     if (request.shareId !== share.id) {
       return yield* new GuestShareAccessError({ reason: "stale_page" });
     }

@@ -133,9 +133,9 @@ const view: GuestShareView = {
 const opening = (
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
-  historyCursor?: string,
+  { historyCursor, share = view }: { historyCursor?: string; share?: GuestShareView } = {},
 ): ReadonlyArray<GuestStreamEvent> => [
-  { type: "view", view },
+  { type: "view", view: share },
   {
     type: "thread",
     item: {
@@ -241,6 +241,56 @@ describe("GuestPage", () => {
     // The composer names the thread's model, as the owner's does, with nothing to pick.
     await expect.element(screen.getByLabelText("Model: GPT-5.4")).toBeVisible();
   });
+
+  it("keeps read-only guests in the timeline without message or attachment controls", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const events = opening([run("run-1", 1, "completed")], items, {
+      share: { ...view, mode: "read-only" },
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(events) as never);
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("All checks pass.")).toBeInTheDocument();
+    await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+    await expect.element(screen.getByLabelText("Files to attach")).not.toBeInTheDocument();
+  });
+
+  it.each(["direct", "full-access"] as const)(
+    "preserves a %s guest's draft and files if another turn starts first",
+    async (mode) => {
+      using _page = visit(`/guest?share=${SHARE_ID}`);
+      const events = opening([run("run-1", 1, "completed")], items, {
+        share: { ...view, mode },
+      });
+      using _stream = vi
+        .spyOn(window, "EventSource")
+        .mockImplementation(fakeEventSource(events) as never);
+      using _post = vi
+        .spyOn(window, "fetch")
+        .mockImplementation(async () => Response.json({ message: "Thread busy" }, { status: 409 }));
+      await using screen = await render(<GuestPage />);
+      const composer = screen.getByRole("textbox");
+      await expect
+        .element(
+          screen.getByText(
+            mode === "full-access"
+              ? "The agent can run commands and edit files without owner review."
+              : "Messages go directly to the agent",
+          ),
+        )
+        .toBeInTheDocument();
+      await userEvent.fill(composer, "Review this");
+      await userEvent.upload(
+        screen.getByLabelText("Files to attach"),
+        new File(["hello"], "notes.txt"),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Send" }));
+      await expect.element(screen.getByRole("alert")).toHaveTextContent("Thread busy");
+      await expect.element(composer).toHaveValue("Review this");
+      await expect.element(screen.getByText("notes.txt")).toBeInTheDocument();
+    },
+  );
 
   it("sends attached files with the message, as form data", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
@@ -360,13 +410,13 @@ describe("GuestPage", () => {
       }
       return new Response(null, { status: 204 });
     });
-    using _stream = vi
-      .spyOn(window, "EventSource")
-      .mockImplementation(
-        fakeEventSource(
-          opening([run("run-1", 1, "completed")], [reply("tail", 2, "Latest reply")], "cursor-2"),
-        ) as never,
-      );
+    using _stream = vi.spyOn(window, "EventSource").mockImplementation(
+      fakeEventSource(
+        opening([run("run-1", 1, "completed")], [reply("tail", 2, "Latest reply")], {
+          historyCursor: "cursor-2",
+        }),
+      ) as never,
+    );
     await using screen = await render(<GuestPage />);
     await expect.element(screen.getByText("Latest reply")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Load earlier turns" }));
