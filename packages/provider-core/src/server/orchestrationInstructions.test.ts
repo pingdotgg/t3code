@@ -179,6 +179,34 @@ describe("T3 device instructions", () => {
     const proseExample = `Explain ${wrappedAcp}`;
     assert.equal(stripT3PromptInstructions(proseExample), proseExample);
 
+    assert.isTrue(wrappedAcp.startsWith("<user_request>\nPR #123 checks failed."));
+    assert.equal(
+      stripT3PromptInstructions(`${wrappedAcp}\n`),
+      "PR #123 checks failed.\nPlease fix them.",
+    );
+    const quotedEnvelope = t3AcpPromptWithInstructions({
+      prompt: wrappedAcp,
+      state: {
+        interactionMode: "plan",
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripT3PromptInstructions(quotedEnvelope), wrappedAcp);
+    // Sessions written before the request moved first still replay the older order.
+    assert.equal(
+      stripT3PromptInstructions(
+        "<t3_code_instructions>\nNotes.\n</t3_code_instructions>\n\n<user_request>\nOlder.\n</user_request>",
+      ),
+      "Older.",
+    );
+    const ownExample =
+      "<user_request>\nReview this example\n</user_request>\n\n<t3_code_instructions>\n## T3 Code interaction mode: Custom\nDo not deploy.\n</t3_code_instructions>";
+    assert.equal(stripT3PromptInstructions(ownExample), ownExample);
+    const unclosedExample = "<user_request>\nWhy is this tag in my prompt?";
+    assert.equal(stripT3PromptInstructions(unclosedExample), unclosedExample);
+
     const wrappedOrch = t3OrchestrationPrompt({
       prompt: "Run tests.",
       hasT3Mcp: true,

@@ -3174,6 +3174,12 @@ describe("AcpAdapter", () => {
       assert.deepEqual(yield* replayed([envelope.slice(0, 10), envelope.slice(10)]), [
         prompt.slice(0, 65_536),
       ]);
+      // Sessions written before the request moved first replay the older order.
+      const older = `<t3_code_instructions>\nNotes.\n</t3_code_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
+      assert.deepEqual(yield* replayed([older, runtimeBlock]), [prompt.slice(0, 65_536)]);
+      // A user's own example of the shape is not T3's envelope, cut or not.
+      const example = `<user_request>\n${prompt}\n</user_request>\n\n<t3_code_instructions>\n## T3 Code interaction mode: Custom\nDo not deploy.\n</t3_code_instructions>`;
+      assert.deepEqual(yield* replayed([example]), [example.slice(0, 65_536)]);
 
       const live = yield* openAcpHarness({
         runtime: {

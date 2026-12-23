@@ -162,6 +162,7 @@ import {
   stripT3PromptInstructions,
   t3RuntimeSuffixStart,
   t3AcpPromptWithInstructions,
+  t3RequestBeforeInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -2619,7 +2620,11 @@ const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): s
   if (!startsWithT3PromptInstructions(uncut.text)) {
     // The cut can clip a quoted block or split a real one: judge on the uncut text, cut only the block.
     const end = t3RuntimeSuffixStart(uncut.text);
-    return end === -1 ? text : text.slice(0, shownOffset(uncut.parts, end));
+    const shown = end === -1 ? text : text.slice(0, shownOffset(uncut.parts, end));
+    // The cut can drop the instructions that close a request-first envelope: the uncut text still ends with them.
+    const request = t3RequestBeforeInstructions(end === -1 ? uncut.text : uncut.text.slice(0, end));
+    if (request === null) return shown;
+    return t3RequestBeforeInstructions(shown) ?? boundedContentText(request);
   }
   const shown = stripT3PromptInstructions(text);
   if (shown !== text) return shown;

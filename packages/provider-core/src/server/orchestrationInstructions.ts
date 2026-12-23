@@ -114,7 +114,14 @@ export interface T3AcpInstructionState {
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
-/** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
+const T3_REQUEST_FIRST_OPEN = "<user_request>\n";
+const T3_REQUEST_FIRST_SEPARATOR = "\n</user_request>\n\n<t3_code_instructions>\n";
+const T3_REQUEST_FIRST_CLOSE = "\n</t3_code_instructions>";
+
+/**
+ * ACP lacks system/developer fields; inject context on first prompt and tool/mode changes.
+ * The request goes first: an agent that compacts a past prompt to its opening bytes keeps it.
+ */
 export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
   readonly state: T3AcpInstructionState;
@@ -145,7 +152,25 @@ export function t3AcpPromptWithInstructions(input: {
         ]
       : []),
   ];
-  return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  return `${T3_REQUEST_FIRST_OPEN}${input.prompt}${T3_REQUEST_FIRST_SEPARATOR}${instructions.join("\n\n")}${T3_REQUEST_FIRST_CLOSE}`;
+}
+
+/**
+ * The request inside a request-first envelope, or null. Only an envelope whose instructions open
+ * with T3's own mode text counts, so a user's example of the shape is kept as written.
+ */
+export function t3RequestBeforeInstructions(text: string): string | null {
+  if (!text.startsWith(T3_REQUEST_FIRST_OPEN)) return null;
+  const envelope = text.trimEnd();
+  if (!envelope.endsWith(T3_REQUEST_FIRST_CLOSE)) return null;
+  // T3's instructions never hold the separator, so the last one ends the request.
+  const end = envelope.lastIndexOf(T3_REQUEST_FIRST_SEPARATOR);
+  if (end < T3_REQUEST_FIRST_OPEN.length) return null;
+  const instructions = end + T3_REQUEST_FIRST_SEPARATOR.length;
+  return envelope.startsWith(T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS, instructions) ||
+    envelope.startsWith(T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS, instructions)
+    ? envelope.slice(T3_REQUEST_FIRST_OPEN.length, end)
+    : null;
 }
 
 const T3_PROMPT_START = /^<t3_code(?:_orchestration)?_instructions>/;
@@ -188,7 +213,11 @@ export function startsWithT3PromptInstructions(text: string): boolean {
 
 /** The display cut can split the envelope or a trailing runtime block. */
 export function mayContainT3PromptInstructions(text: string): boolean {
-  return T3_PROMPT_START.test(text) || text.includes(T3_RUNTIME_START);
+  return (
+    T3_PROMPT_START.test(text) ||
+    text.startsWith(T3_REQUEST_FIRST_OPEN) ||
+    text.includes(T3_RUNTIME_START)
+  );
 }
 
 /** Where the user's text ends before a trailing runtime block, or -1 when the text ends otherwise. */
@@ -204,9 +233,10 @@ export function stripT3PromptInstructions(text: string): string {
     const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
     return match?.[1] ?? match?.[2] ?? text;
   }
-  // ACP can append changed runtime instructions to a plain follow-up without a separator.
+  // ACP can append changed runtime instructions to a prompt without a separator.
   const end = t3RuntimeSuffixStart(text);
-  return end === -1 ? text : text.slice(0, end);
+  const prompt = end === -1 ? text : text.slice(0, end);
+  return t3RequestBeforeInstructions(prompt) ?? prompt;
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
