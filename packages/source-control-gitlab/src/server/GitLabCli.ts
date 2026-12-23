@@ -489,6 +489,11 @@ const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null =
     return "authentication";
   }
 
+  // An endpoint's own limit, such as search: glab prints GitLab's sentence without the status.
+  if (normalized.includes("too many times. try again later")) {
+    return "rate-limited";
+  }
+
   if (normalized.includes("not found") || normalized.includes("http 404")) {
     return "not-found";
   }

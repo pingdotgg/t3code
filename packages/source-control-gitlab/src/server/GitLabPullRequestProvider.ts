@@ -242,14 +242,22 @@ export const make = Effect.gen(function* () {
       return invalidate.pipe(Effect.andThen(write(input)), Effect.ensuring(invalidate));
     };
 
-  const fail = (operation: string) => (error: GitLabPullRequestCli.GitLabPullRequestCliError) =>
-    new PullRequestProviderError({
-      provider: SourceControlProviderKind.make("gitlab"),
-      operation,
-      ...gitLabProviderFailure(error),
-      detail: error.detail,
-      cause: error,
-    });
+  const fail =
+    (operation: string, search?: string) =>
+    (error: GitLabPullRequestCli.GitLabPullRequestCliError) => {
+      const failure = gitLabProviderFailure(error);
+      return new PullRequestProviderError({
+        provider: SourceControlProviderKind.make("gitlab"),
+        operation,
+        ...failure,
+        // GitLab limits searches on their own, so a refused one must not pause the host's other reads.
+        ...(failure.reason === "rate-limited" && search?.trim()
+          ? { rateLimitResource: "search" }
+          : {}),
+        detail: error.detail,
+        cause: error,
+      });
+    };
 
   // Optional endpoints may lose part of the activity, but an unusable CLI or account must
   // reach the caller so it can report authentication failures and pause a throttled host.
@@ -408,7 +416,7 @@ export const make = Effect.gen(function* () {
             })),
           ),
         ),
-        Effect.mapError(fail("listChangeRequests")),
+        Effect.mapError(fail("listChangeRequests", input.query)),
       ),
 
     getFileStats: (input) =>
@@ -696,7 +704,7 @@ export const make = Effect.gen(function* () {
           search: input.query,
           sigil: input.sigil,
         })
-        .pipe(Effect.mapError(fail("searchRepositoryReferences"))),
+        .pipe(Effect.mapError(fail("searchRepositoryReferences", input.query))),
 
     setReviewerRequest: writing((input) =>
       cli

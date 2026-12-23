@@ -56,3 +56,52 @@ it.effect("reports activity as rate limited when only the reactions endpoint is"
     });
   }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
+
+it.effect("keeps a refused search from counting against the host's other requests", () =>
+  Effect.gen(function* () {
+    const provider = yield* GitLabPullRequestProvider.make.pipe(
+      Effect.provide(
+        GitLabPullRequestCli.layer.pipe(
+          Layer.provide(GitLabCli.layer),
+          Layer.provide(
+            TestSourceControlHost.layer({
+              process: {
+                run: (input) =>
+                  Effect.fail(
+                    new VcsProcessExitError({
+                      operation: input.operation,
+                      command: input.command,
+                      cwd: input.cwd,
+                      exitCode: 1,
+                      detail: "API rate limit exceeded.",
+                      failureKind: "rate-limited",
+                    }),
+                  ),
+              },
+            }),
+          ),
+          Layer.provide(FileSystem.layerNoop({})),
+        ),
+      ),
+    );
+    const list = (query?: string) =>
+      Effect.flip(
+        provider.listChangeRequests({
+          cwd: "/repo",
+          repository: "acme/web",
+          host: "gitlab.example.test",
+          state: "open",
+          involvement: "all",
+          viewer: "someone",
+          limit: 20,
+          query,
+        }),
+      );
+
+    expect(yield* list("timetable")).toMatchObject({
+      reason: "rate-limited",
+      rateLimitResource: "search",
+    });
+    expect((yield* list()).rateLimitResource).toBeUndefined();
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);

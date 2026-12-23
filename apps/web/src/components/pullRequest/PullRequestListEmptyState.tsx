@@ -1,6 +1,6 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { T, useGT, Var } from "gt-react";
+import { part, plural, T, useGT, Var } from "gt-react";
 import { PlusIcon, SearchIcon } from "lucide-react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
@@ -55,6 +55,7 @@ export function PullRequestListEmptyState({
   query,
   filtered,
   searching,
+  searchErrors,
   hasProjects,
   canLoadMore,
   loadingMore,
@@ -66,6 +67,7 @@ export function PullRequestListEmptyState({
   query: string;
   filtered: boolean;
   searching: boolean;
+  searchErrors: ReadonlyArray<{ readonly message: string }>;
   hasProjects: boolean;
   canLoadMore: boolean;
   loadingMore: boolean;
@@ -108,20 +110,39 @@ export function PullRequestListEmptyState({
   }
 
   if (query.length > 0) {
+    const [searchError, ...otherErrors] = searchErrors;
     return (
       <Empty>
         <BranchMark joined={false} />
         <EmptyHeader>
           <EmptyTitle>
-            <T>
-              Nothing matches “<Var>{shownQuery}</Var>”
-            </T>
+            {searchError ? (
+              <T>
+                Could not finish searching for “<Var>{shownQuery}</Var>”
+              </T>
+            ) : (
+              <T>
+                Nothing matches “<Var>{shownQuery}</Var>”
+              </T>
+            )}
           </EmptyTitle>
           <EmptyDescription>
-            <T>
-              The hosts were searched for it. Try fewer words, or search by number, author or
-              branch.
-            </T>
+            {searchError === undefined ? (
+              <T>
+                The hosts were searched for it. Try fewer words, or search by number, author or
+                branch.
+              </T>
+            ) : otherErrors.length === 0 ? (
+              searchError.message
+            ) : (
+              gt`${{ error: searchError.message }} ${plural(
+                { count: otherErrors.length },
+                {
+                  one: part`${{ count: otherErrors.length }} more project could not be searched.`,
+                  other: part`${{ count: otherErrors.length }} more projects could not be searched.`,
+                },
+              )}`
+            )}
           </EmptyDescription>
         </EmptyHeader>
         <div className="flex flex-wrap justify-center gap-2">

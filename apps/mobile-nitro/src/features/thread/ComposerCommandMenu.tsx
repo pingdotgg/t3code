@@ -89,7 +89,7 @@ import {
   setFreshSessionPending,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { pullRequests } from "../../state/forge.ts";
+import { formatQueryError, pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
@@ -529,6 +529,7 @@ function usePullRequestSearch(input: {
   readonly links: ReadonlyArray<ThreadPullRequestLink>;
   readonly query: string | null;
 }) {
+  const m = useMessages();
   const [settled, setSettled] = useState(input.query);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(input.query), PULL_REQUEST_SEARCH_DEBOUNCE_MS);
@@ -554,11 +555,16 @@ function usePullRequestSearch(input: {
       : NO_PULL_REQUESTS,
   );
   if (input.query === null || input.projectId === null || input.repository === null) {
-    return { entries: [], pending: false };
+    return { entries: [], pending: false, error: null };
   }
   const repository = input.repository.toLowerCase();
   const linked = composerPullRequestsFromLinks(input.links, input.projectId);
-  const listed = ready ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
+  const list = ready ? AsyncResult.getOrElse(result, () => null) : null;
+  const listed = list?.entries ?? [];
+  const error =
+    ready && AsyncResult.isFailure(result)
+      ? formatQueryError(result.cause, m)
+      : (list?.errors[0]?.message ?? null);
   const pending = !ready || AsyncResult.isInitial(result) || result.waiting;
   if (/^\d*$/.test(input.query)) {
     return {
@@ -572,6 +578,7 @@ function usePullRequestSearch(input: {
         limit: 20,
       }),
       pending,
+      error,
     };
   }
   const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
@@ -601,6 +608,7 @@ function usePullRequestSearch(input: {
       limit: 20,
     }),
     pending,
+    error,
   };
 }
 
@@ -884,7 +892,7 @@ function MenuPopover(props: {
         ? m(msg("Pull requests are unavailable for this project."))
         : pullRequestSearch.pending
           ? m(msg("Loading…"))
-          : m(msg("No matching pull requests."));
+          : (pullRequestSearch.error ?? m(msg("No matching pull requests.")));
   if (items.length === 0 && pullRequestNotice === null) return null;
   const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.
