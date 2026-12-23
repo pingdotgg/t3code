@@ -133,6 +133,17 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
     }).message,
     unanswered.message,
   );
+  const revoked = {
+    _tag: "CodexAppServerNetworkPermissionRevokedError",
+    message:
+      "Codex revoked this shared server's network permission after credentials changed. The old Codex server was recycled. Retry or resume to launch a fresh Codex server with the updated authentication.",
+  };
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: revoked }),
+    }).message,
+    revoked.message,
+  );
 });
 
 it("explains ACP sign-in and MCP startup failures without exposing agent details", () => {

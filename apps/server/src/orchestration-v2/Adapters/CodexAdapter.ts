@@ -635,6 +635,47 @@ class CodexAppServerRetiredError extends Schema.TaggedError<CodexAppServerRetire
   }
 }
 
+const CODEX_NETWORK_PERMISSION_REVOKED_PATTERN = /\bapplication network permission was revoked\b/i;
+
+const CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE =
+  "Codex revoked this shared server's network permission after credentials changed. The old Codex server was recycled. Retry or resume to launch a fresh Codex server with the updated authentication.";
+
+class CodexAppServerNetworkPermissionRevokedError extends Schema.TaggedError<CodexAppServerNetworkPermissionRevokedError>()(
+  "CodexAppServerNetworkPermissionRevokedError",
+  {},
+) {
+  override get message() {
+    return CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE;
+  }
+}
+
+function isCodexNetworkPermissionRevoked(
+  message: string | undefined,
+  code: string | null | undefined,
+): boolean {
+  return (
+    typeof message === "string" &&
+    (code === null || code === undefined || code === "other") &&
+    CODEX_NETWORK_PERMISSION_REVOKED_PATTERN.test(message)
+  );
+}
+
+// Completion reporting and retirement share this check. A completion without its own
+// message falls back to an earlier non-retrying revocation failure on the same turn.
+function isCodexTerminalNetworkPermissionRevoked(input: {
+  readonly failureMessage?: string | undefined;
+  readonly failureErrorInfo?: CodexErrorInfo | undefined;
+  readonly latestProviderFailure?: ActiveCodexTurnContext["latestProviderFailure"];
+}): boolean {
+  if (input.failureMessage !== undefined) {
+    return isCodexNetworkPermissionRevoked(
+      input.failureMessage,
+      input.failureErrorInfo === undefined ? undefined : codexErrorInfoCode(input.failureErrorInfo),
+    );
+  }
+  return input.latestProviderFailure?.failure.message === CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE;
+}
+
 function codexMcpAppResourceUri(item: CodexDynamicToolItem): string | undefined {
   if (item.type !== "mcpToolCall") return undefined;
   const uri = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri ?? item.appContext?.resourceUri;
@@ -2695,9 +2736,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
         let retired = false;
+        let streamRetired = false;
+        let pendingRetirementCause: unknown = undefined;
         const retireAppServer = (cause: unknown) =>
           Effect.suspend(() => {
             retired = true;
+            pendingRetirementCause = undefined;
+            if (streamRetired) return Effect.void;
+            streamRetired = true;
             return Queue.fail(
               events,
               new ProviderAdapter.ProviderAdapterEventStreamError({
@@ -2710,6 +2756,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const rejectIfRetired = Effect.suspend(() =>
           retired ? Effect.fail(new CodexAppServerRetiredError()) : Effect.void,
         );
+        let inFlightTurnStarts = 0;
+        const retireAppServerIfDrained = Effect.gen(function* () {
+          if (pendingRetirementCause === undefined) return;
+          if (inFlightTurnStarts > 0 || (yield* Ref.get(activeTurns)).size > 0) return;
+          yield* retireAppServer(pendingRetirementCause);
+        });
+        const scheduleRevocationRetirement = Effect.suspend(() => {
+          retired = true;
+          pendingRetirementCause ??= new CodexAppServerNetworkPermissionRevokedError();
+          return retireAppServerIfDrained;
+        });
         yield* client.awaitTermination.pipe(Effect.catch(retireAppServer), Effect.forkScoped);
         // The outcome of an unanswered request is unknown, so it fails rather than retries.
         const withAppServerDeadline =
@@ -6529,29 +6586,43 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("error", (payload) =>
           Effect.gen(function* () {
+            const notificationCode = codexErrorInfoCode(payload.error.codexErrorInfo);
+            const networkPermissionRevoked =
+              !payload.willRetry &&
+              isCodexNetworkPermissionRevoked(payload.error.message, notificationCode);
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
+              if (networkPermissionRevoked) {
+                yield* scheduleRevocationRetirement;
+              }
               return;
             }
-            const notificationCode = codexErrorInfoCode(payload.error.codexErrorInfo);
             if (!payload.willRetry) {
+              // Refuses new work now; the stream retires once active turns drain.
+              if (networkPermissionRevoked) yield* scheduleRevocationRetirement;
               context.latestProviderFailure = {
                 nativeMessage: payload.error.message,
                 nativeCode: notificationCode,
                 ...(payload.error.codexErrorInfo === undefined
                   ? {}
                   : { errorInfo: payload.error.codexErrorInfo }),
-                failure: withCodexManagedFailure(
-                  makeProviderFailure({
-                    message: payload.error.additionalDetails?.trim() || payload.error.message,
-                    code: notificationCode,
-                    class: codexTerminalFailureClass(
-                      payload.error.codexErrorInfo,
-                      notificationCode,
+                failure: networkPermissionRevoked
+                  ? makeProviderFailure({
+                      message: CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE,
+                      code: notificationCode,
+                      class: "provider_error",
+                    })
+                  : withCodexManagedFailure(
+                      makeProviderFailure({
+                        message: payload.error.additionalDetails?.trim() || payload.error.message,
+                        code: notificationCode,
+                        class: codexTerminalFailureClass(
+                          payload.error.codexErrorInfo,
+                          notificationCode,
+                        ),
+                      }),
+                      payload.error,
                     ),
-                  }),
-                  payload.error,
-                ),
               };
               return;
             }
@@ -7889,12 +7960,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const completionHasClass =
                 failureCode != null &&
                 !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
-              let failure =
-                previousFailure !== undefined &&
-                (input.failureMessage === undefined ||
-                  input.failureMessage === previousFailure.nativeMessage) &&
-                (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
-                (!completionHasClass || previousFailure.failure.class === failureClass)
+              // Evaluate completion reporting with the exact same evidence as retirement so a
+              // retryable-only timeout never claims recycling and message/code stay paired.
+              const networkPermissionRevoked = isCodexTerminalNetworkPermissionRevoked({
+                failureMessage: input.failureMessage,
+                failureErrorInfo: input.failureErrorInfo,
+                latestProviderFailure: input.context.latestProviderFailure,
+              });
+              let failure = networkPermissionRevoked
+                ? makeProviderFailure({
+                    message: CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE,
+                    code: failureCode ?? previousFailure?.nativeCode,
+                    class: "provider_error",
+                  })
+                : previousFailure !== undefined &&
+                    (input.failureMessage === undefined ||
+                      input.failureMessage === previousFailure.nativeMessage) &&
+                    (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
+                    (!completionHasClass || previousFailure.failure.class === failureClass)
                   ? previousFailure.failure
                   : withCodexManagedFailure(
                       makeProviderFailure({
@@ -8695,6 +8778,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* Deferred.succeed(input.context.turnRetryPending, undefined);
               }
               yield* flushReadyRootTerminals();
+              if (!input.continueRun) {
+                yield* retireAppServerIfDrained;
+              }
               if (!retainSettledContext && !interruptInProgress) {
                 yield* Ref.update(runningCommandItemsByTurn, (current) => {
                   if (!current.has(input.nativeTurnId)) {
@@ -8781,6 +8867,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ? context.latestProviderFailure?.nativeCode
               : codexErrorInfoCode(terminal.failureErrorInfo);
           if (
+            retired ||
             terminal.status !== "failed" ||
             context.subagent !== null ||
             (context.input.message.attachments.length === 0 &&
@@ -8862,14 +8949,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       never,
                       ProviderAdapter.ProviderAdapterProtocolError
                     >();
-                    const claimed = yield* turnTerminalizationPermit.withPermits(1)(
+                    const outcome = yield* turnTerminalizationPermit.withPermits(1)(
                       Effect.gen(function* () {
                         if (
                           (yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context ||
                           goalStops.has(nativeThreadId) ||
                           (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
                         )
-                          return false;
+                          return "skip" as const;
+                        if (retired) return "finalize" as const;
                         turnContinuations.set(nativeThreadId, {
                           context,
                           retry: state,
@@ -8877,10 +8965,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           unloaded: Deferred.makeUnsafe(),
                         });
                         yield* finalizeCodexTurn({ ...terminal, continueRun: true });
-                        return true;
+                        return "continue" as const;
                       }),
                     );
-                    if (!claimed) return;
+                    if (outcome === "finalize") {
+                      yield* finalizeCodexTurn(terminal);
+                      return;
+                    }
+                    if (outcome !== "continue") return;
                     // Notifications before the RPC response also take the terminalization permit.
                     yield* startNativeTurn(
                       {
@@ -8965,6 +9057,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
             if (context === undefined) {
+              if (
+                mapCodexTurnStatus(payload.turn.status) === "failed" &&
+                isCodexNetworkPermissionRevoked(
+                  payload.turn.error?.message,
+                  codexErrorInfoCode(payload.turn.error?.codexErrorInfo),
+                )
+              ) {
+                yield* scheduleRevocationRetirement;
+              } else {
+                yield* retireAppServerIfDrained;
+              }
               return;
             }
             const nativeStatus = mapCodexTurnStatus(payload.turn.status);
@@ -8998,7 +9101,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),
                   }),
             };
-            if (!(yield* retryTerminalFailure(terminal))) yield* finalizeCodexTurn(terminal);
+            const networkPermissionRevoked =
+              terminal.status === "failed" &&
+              isCodexTerminalNetworkPermissionRevoked({
+                failureMessage: terminal.failureMessage,
+                failureErrorInfo: terminal.failureErrorInfo,
+                latestProviderFailure: context.latestProviderFailure,
+              });
+            // Refuse new work before finalization yields; retire once no turn is left.
+            if (networkPermissionRevoked) yield* scheduleRevocationRetirement;
+            if (networkPermissionRevoked || !(yield* retryTerminalFailure(terminal))) {
+              yield* finalizeCodexTurn(terminal);
+            }
+            yield* retireAppServerIfDrained;
           }).pipe(
             // The retry watchdog can register an orphan while completion waits for the permit.
             Effect.ensuring(endOrphanTurn(payload.threadId, payload.turn.id)),
@@ -9438,45 +9553,56 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       turnInput.modelSelection.model,
                     );
             }
-            pendingTurn.hasPrompt = input.length > 0;
-            pendingTurn.startSent = true;
-            const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
-            const started = yield* client
-              .request("turn/start", {
-                ...turnStartParams,
-                input,
-                ...(turnTrigger === undefined ? {} : { turnTrigger }),
-                // Retries and continuations resend no prompt, so they carry no steers to confirm.
-                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
-                  ? {}
-                  : { clientUserMessageId: turnInput.message.messageId }),
-              })
-              .pipe(withAppServerDeadline("turn/start"), (request) =>
-                continuation === undefined
-                  ? request
-                  : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
-              );
-            const previousTurn =
-              previousTurns.get(started.turn.id) ??
-              (yield* Ref.get(activeTurns)).get(started.turn.id);
-            if (
-              previousTurn !== undefined &&
-              previousTurn.input.attemptId !== turnInput.attemptId
-            ) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CODEX_PROVIDER,
-                detail:
-                  "Codex returned a turn belonging to an earlier run. Stop the existing turn before retrying this message.",
+            yield* rejectIfRetired;
+            inFlightTurnStarts += 1;
+            yield* Effect.gen(function* () {
+              pendingTurn.hasPrompt = input.length > 0;
+              pendingTurn.startSent = true;
+              const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
+              const started = yield* client
+                .request("turn/start", {
+                  ...turnStartParams,
+                  input,
+                  ...(turnTrigger === undefined ? {} : { turnTrigger }),
+                  // Retries and continuations resend no prompt, so they carry no steers to confirm.
+                  ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
+                    ? {}
+                    : { clientUserMessageId: turnInput.message.messageId }),
+                })
+                .pipe(withAppServerDeadline("turn/start"), (request) =>
+                  continuation === undefined
+                    ? request
+                    : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
+                );
+              const previousTurn =
+                previousTurns.get(started.turn.id) ??
+                (yield* Ref.get(activeTurns)).get(started.turn.id);
+              if (
+                previousTurn !== undefined &&
+                previousTurn.input.attemptId !== turnInput.attemptId
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail:
+                    "Codex returned a turn belonging to an earlier run. Stop the existing turn before retrying this message.",
+                });
+              }
+              // A turn/started notification may have registered and completed this turn already.
+              if ((yield* Ref.get(pendingRootTurns)).get(threadId) !== pendingTurn) return;
+              yield* registerRootTurn({
+                ...pendingTurn,
+                nativeTurnId: started.turn.id,
+                startedAt: codexTimestamp(started.turn.startedAt),
+                waitForNativeStart: started.turn.startedAt === null,
               });
-            }
-            // A turn/started notification may have registered and completed this turn already.
-            if ((yield* Ref.get(pendingRootTurns)).get(threadId) !== pendingTurn) return;
-            yield* registerRootTurn({
-              ...pendingTurn,
-              nativeTurnId: started.turn.id,
-              startedAt: codexTimestamp(started.turn.startedAt),
-              waitForNativeStart: started.turn.startedAt === null,
-            });
+            }).pipe(
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  inFlightTurnStarts -= 1;
+                  return retireAppServerIfDrained;
+                }),
+              ),
+            );
           },
           (effect, turnInput) =>
             effect.pipe(
