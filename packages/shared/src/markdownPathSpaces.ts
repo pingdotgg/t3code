@@ -1,6 +1,5 @@
 import type { Processor } from "unified";
-import { hasWindowsRoot, mayHoldSpacedPath, spacedLinkPaths } from "./markdownLinks.ts";
-import { splitMarkdownBlocks } from "./markdownStreamBlocks.ts";
+import { hasWindowsRoot, spacedLinkPaths } from "./markdownLinks.ts";
 
 // Parsers get these characters instead, which a destination can hold, so source offsets stay the
 // same. The parentheses are for Windows paths, whose `\(` a parser reads as an escape.
@@ -26,21 +25,15 @@ const mask = (path: string) =>
   );
 
 function replaceSpacedPaths(markdown: string, replace: (path: string) => string): string {
-  if (!mayHoldSpacedPath(markdown) || HAS_STAND_IN.test(markdown)) return markdown;
+  const paths = spacedLinkPaths(markdown);
+  if (paths.length === 0 || HAS_STAND_IN.test(markdown)) return markdown;
   let result = "";
   let cursor = 0;
-  let from = 0;
-  // By block, which is how a client then lists the links, so it finds each scan done.
-  const blocks = markdown.includes("\n\n") ? splitMarkdownBlocks(markdown) : null;
-  for (const block of blocks ?? [markdown]) {
-    for (const { hrefStart, hrefEnd } of spacedLinkPaths(block)) {
-      const start = from + hrefStart;
-      result += markdown.slice(cursor, start) + replace(block.slice(hrefStart, hrefEnd));
-      cursor = from + hrefEnd;
-    }
-    from += block.length;
+  for (const { hrefStart, hrefEnd } of paths) {
+    result += markdown.slice(cursor, hrefStart) + replace(markdown.slice(hrefStart, hrefEnd));
+    cursor = hrefEnd;
   }
-  return cursor === 0 ? markdown : result + markdown.slice(cursor);
+  return result + markdown.slice(cursor);
 }
 
 /**

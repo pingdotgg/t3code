@@ -958,8 +958,6 @@ export function visitMarkdownLines(
       }
       if (
         (first === "-" || first === "*" || first === "_") &&
-        // Its last character tells first, so a line of many list markers stays linear.
-        content.trimEnd().endsWith(first) &&
         THEMATIC_BREAK_PATTERN.test(content)
       ) {
         // A rule holds no inline text, so it is blanked like code and ends labels like a blank line.
@@ -1100,10 +1098,10 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
 /** Whether every `\` in `path` is a separator, so a `\(` in it is no escape. */
 export const hasWindowsRoot = (path: string) =>
   isWindowsAbsolutePath(path) || /^(?:~|\.{1,2})\\/.test(path);
-const LOCAL_ROOT = /^(?:file:\/\/\/|sandbox:\/|\/(?!\/)|\\\\|(?:~|\.{1,2}|[a-z]:)[\\/])/i;
+const LOCAL_ROOT = /^(?:file:\/\/\/|sandbox:\/|\/(?!\/)|(?:~|\.{1,2}|[a-z]:)[\\/])/i;
 // Under these, a last name with a space and no extension is still a folder (`E:/REPOS/My Game`).
 const FOLDER_ROOT =
-  /^(?:file:\/\/)?(?:\/?[a-z]:[\\/]|\\\\|~[\\/]|\/(?:(?:Users|home)\/[^/]+|mnt|Volumes)\/)/i;
+  /^(?:file:\/\/)?(?:\/?[a-z]:[\\/]|~[\\/]|\/(?:(?:Users|home)\/[^/]+|mnt|Volumes)\/)/i;
 const EXTENSION = /\.(?=[\w-]*[a-z])[\w-]+(?::\d+(?:[:-]\d+)?)?$/i;
 const FILE_THEN_WORD = /\.[a-z]\w*(?::[\d:-]*\d)?[,;:]* /i;
 const PROSE = /, |(?:^| )(?:and|or|then|for|to|in|with|vs|is|see)(?=[ .])/i;
@@ -1117,15 +1115,19 @@ const NOT_ONE_PATH = [
   /^[^#?]*[#?][^]*[\\/ ]/,
   // A system program and its arguments.
   /^\/(?:(?:usr|opt|snap)\/(?:[^/ ]+\/)*)?s?bin\/[^/ ]+ /,
-  // An unclosed title or code. A lone `%` ends up encoded wrong. A last `\` escapes the `)`.
-  /["`]|%(?![\da-f]{2})|[^\\]\\$/i,
+  // An unclosed title or code. A lone `%` ends up encoded wrong. A last `\` escapes the `)`, and
+  // Words drops one of a network path's two.
+  /["`]|%(?![\da-f]{2})|[^\\]\\$|^\\\\/i,
 ];
 
+// `/app/Dockerfile, see b.md` links its file today.
+const KNOWN_FILE_THEN_TEXT = new RegExp(`[\\\\/](?:${EXTENSIONLESS_FILE_NAME_PATTERN})[,;:]* `);
 // What the rules below accept for most paths: plain words, and one dot, before the extension.
-const PLAIN_PATH = /^(?:[a-z]:)?(?:\/(?!bin\/)\w+(?: (?!www\.)\w+)*)+\.[a-z]\w*(?::\d+)?$/i;
+const PLAIN_PATH = /^(?:[a-z]:)?(?:\/(?!s?bin\/)\w+(?: (?!www\.)\w+)*)+\.[a-z]\w*(?::\d+)?$/i;
 
 /** Whether text with spaces is clearly one local path, not prose, two paths or a command. */
 function isSpacedPath(path: string): boolean {
+  if (KNOWN_FILE_THEN_TEXT.test(path)) return false;
   if (path.length < 256 && PLAIN_PATH.test(path)) return path.includes(" ");
   // No file system takes a longer path.
   if (
@@ -1148,7 +1150,6 @@ function isSpacedPath(path: string): boolean {
     return false;
   }
   return (
-    path.startsWith("\\\\") ||
     // The parser takes any such file, and this rule runs for every path of a streaming reply.
     (local && hasExtension && !/^(?:file|sandbox):|\.{3}|\u2026/i.test(path)) ||
     parseMarkdownFileLink(path) !== null
@@ -1158,7 +1159,7 @@ function isSpacedPath(path: string): boolean {
 // Text before a destination that Words would hide, as it reads `<a title=[x](/a.b)>` as a tag and,
 // after `$$` math, `[r]: [x](/a.b)` as a definition.
 const HIDDEN =
-  /(?:<[a-z](?:[^<>]*=|[\w+.-]*:)\s*[^\s<>]*|(?:^|[\r\n])(?:[ \t>]|[-+*] |\d+[.)] |\[\^[^[\]]*\]:)*\[[^^[\]](?:[^[\]\\]|\\.)*\]:[\s>]*\S*)\]\([ \t]*$/i;
+  /(?:<[a-z](?:[^<>]*=|[\w+.-]*:)\s*[^\s<>]*|(?:^|[\r\n])\uFEFF?(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t]|\[\^[^[\]]*\]:)*\[[^^[\]](?:[^[\]\\]|\\.)*\]:[\s>]*\S*)\]\([ \t]*$/i;
 function isHidden(markdown: string, hrefStart: number): boolean {
   const before = markdown.slice(Math.max(0, hrefStart - 200), hrefStart);
   if (!before.includes("]:") && !before.includes("<")) return false;
@@ -1276,6 +1277,7 @@ function visitLinkTails(
   // Only punctuation forms an escape pair. A newline still starts a paragraph break.
   const bracket = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/g;
   const openers: Array<{ start: number; generation: number | undefined }> = [];
+  let defined: Set<string> | undefined;
   let generation = 0;
   let boundaryIndex = 0;
   for (let match = bracket.exec(markdown); match; match = bracket.exec(markdown)) {
@@ -1308,6 +1310,13 @@ function visitLinkTails(
       if (!image && opener.generation !== generation) continue;
       const destination = scanDestination(match.index + 1, image || openers.length === 0);
       if (!destination || destination.end > nextBoundary) continue;
+      if ("spaced" in destination && markdown.includes("]:")) {
+        // `[a](/b c.md)` where `[a]:` is defined is a reference today.
+        defined ??= new Set(
+          Array.from(markdown.matchAll(/^ {0,3}\[([^[\]]+)\]:/gm), ([, label]) => label!),
+        );
+        if (defined.has(markdown.slice(opener.start + (image ? 2 : 1), match.index))) continue;
+      }
       // Deactivate older links without dropping enclosing image labels.
       if (!image) generation++;
       bracket.lastIndex = destination.end;
@@ -1337,27 +1346,24 @@ interface ScannedLink {
   readonly image: boolean;
   readonly destination: NonNullable<ReturnType<ReturnType<typeof markdownLinkDestinationScanner>>>;
 }
-// Clients read the links and then the code spans of the same text, so both share one scan.
-const recentScans: Array<{ readonly text: string; readonly links: readonly ScannedLink[] }> = [];
-let scans = 0;
+// Clients list the links and code spans of a text and then render it, so all share one scan.
+let lastScan: { readonly text: string; readonly links: readonly ScannedLink[] } | undefined;
 function scanLinks(text: string): readonly ScannedLink[] {
-  for (const recent of recentScans) if (recent.text === text) return recent.links;
+  if (lastScan?.text === text) return lastScan.links;
   const links: ScannedLink[] = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, destination, start, image) => {
     links.push({ href, destination, start, image });
   });
-  recentScans[scans++ % 16] = { text, links };
+  lastScan = { text, links };
   return links;
 }
 
 // Most messages have no space in a destination, except before a title, and need no scan.
 const MAY_HOLD_SPACED_PATH = /\]\([ \t]*(?!<)(?:[^\s()\\]|\\[()]?)*(?: (?!")|\()/;
 
-export const mayHoldSpacedPath = (text: string) => MAY_HOLD_SPACED_PATH.test(text);
-
 /** Where `text` has a link or image whose bare local path has spaces, which parsers read as text. */
 export function spacedLinkPaths(text: string) {
-  if (!mayHoldSpacedPath(text)) return [];
+  if (!MAY_HOLD_SPACED_PATH.test(text)) return [];
   return scanLinks(text).flatMap(({ destination }) => ("spaced" in destination ? destination : []));
 }
 

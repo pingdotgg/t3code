@@ -1029,8 +1029,10 @@ export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean)
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const prepared = (block: string) =>
-    multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
+  const prepared = (block: string) => {
+    const angled = markdownWithAngledPaths(block);
+    return multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(angled) : angled, fileLink);
+  };
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {
@@ -1056,7 +1058,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
       return markdownWithMultilineFileLinks(
-        markdownWithoutFileLinks(text, nativeAutolinks),
+        markdownWithoutFileLinks(withAngledPaths(text), nativeAutolinks),
         windowsDrivePaths,
       );
     }
@@ -1083,5 +1085,5 @@ export function preparedMarkdown(
     prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
     preparedByOptions.set(key, prepare);
   }
-  return prepare(withAngledPaths(text));
+  return prepare(text);
 }
