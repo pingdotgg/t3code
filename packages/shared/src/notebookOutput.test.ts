@@ -95,8 +95,31 @@ it("strips ESC-opened control strings that span lines", () => {
   // Output cut off inside the payload hides the rest of it.
   expect(notebookStreamText("a\u001bPfirst\nsecond")).toBe("a");
   expect(notebookPlainText("a\u001bPfirst\nsecond")).toBe("a");
+  // An unfinished 8-bit CSI before an ESC-opened control string is dropped as in plain text.
+  const canceled = "a\u009b12;34\u001bPpay\nload\u001b\\PASS\n";
+  expect(notebookStreamText(canceled)).toBe("aPASS\n");
+  expect(notebookPlainText(canceled)).toBe("aPASS\n");
+  expect(notebookStreamText("a\u009b12;34\u001bPfirst\nsecond")).toBe("a");
   // A CSI that interrupts the string and is itself canceled still goes through replay.
   expect(notebookStreamText("a\u001bPpay\nload\u001b[12;3\u001b[32mDone")).toBe("aDone");
+});
+
+it("drops unfinished CSI sequences canceled by a later escape", () => {
+  expect(notebookStreamText("a\u001b[12;34\u001bEb\n")).toBe("a\nb\n");
+  expect(notebookStreamText("a\u009b12;34\u001b\0Eb\n")).toBe("a\nb\n");
+  expect(notebookStreamText("a\u001b[12;34\u001bEb\u001b[K\n")).toBe("a\nb\n");
+  // A finished control string before ESC E is left for replay to hide, terminator included.
+  expect(notebookStreamText("a\u001bPpay\u001b\\\u001bEb\n")).toBe("a\nb\n");
+  expect(notebookStreamText("a\u001b_Ga=T;foo\nbar\u001b\\\u001bEb\n")).toBe("a\nb\n");
+  expect(notebookStreamText("status: \u001b[12;34\u001b[32mOK\u001b[0m\n")).toBe("status: OK\n");
+  expect(notebookStreamText("status: \u009b12;34\u001b[32mOK\u001b[K\n")).toBe("status: OK\n");
+  // A carriage return inside the canceled CSI still runs, so the redraw replaces the row.
+  expect(notebookStreamText("50%\u001b[1\r\u001b[K100%\n")).toBe("100%\n");
+  expect(notebookPlainText("status: \u001b[12;34\u001b[32mOK\u001b[0m\n")).toBe("status: OK\n");
+  expect(notebookPlainText("a\u001b[12;34\n\u001b[32mOK\u001b[0m\n")).toBe("a\nOK\n");
+  expect(notebookPlainText("a\u001b]0;broken\n\u001b[12;34\u001b[32mOK\u001b[0m\n")).toBe(
+    "a\u001b]0;broken\nOK\n",
+  );
 });
 
 it("keeps rows between 8-bit control string bytes, which are letters in latin-1 text", () => {
