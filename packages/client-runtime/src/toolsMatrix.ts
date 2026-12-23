@@ -29,6 +29,7 @@ import {
   type EnvironmentWriteOutcome,
   type MatrixEnvironment,
   type MatrixRow,
+  matrixSignInNote,
   type MatrixState,
   matrixState,
   type RefusedWrite,
@@ -564,17 +565,8 @@ export function toolRowNote(
               : msg`Failed to start on ${{ count: failed.length }} environments`,
     };
   }
-  const signIn = where("sign-in");
-  if (signIn.length > 0) {
-    return {
-      tone: "warning",
-      text: single
-        ? msg({ context: "state on one environment" })`Needs sign-in`
-        : signIn.length === 1
-          ? msg`Needs sign-in on ${{ environment: signIn[0]!.label }}`
-          : msg`Needs sign-in on ${{ count: signIn.length }} environments`,
-    };
-  }
+  const signIn = matrixSignInNote(row, online);
+  if (signIn !== null) return { tone: "warning", text: signIn };
   const unread = online.filter((environment) => {
     const state = matrixState(row, environment);
     return state.kind === "unknown" && state.failed;

@@ -60,6 +60,7 @@
     "./provider-secret-forms": "./src/providerSecretForms.ts",
     "./provider-settings-form": "./src/providerSettingsForm.ts",
     "./provider-status": "./src/providerStatus.ts",
+    "./providers-matrix": "./src/providersMatrix.ts",
     "./secret-request": "./src/secretRequest.ts",
     "./feedback-request": "./src/feedbackRequest.ts",
     "./handoff-request": "./src/handoffRequest.ts",

@@ -1,0 +1,116 @@
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type ProviderInstanceConfig,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { buildProviderRows, type ProvidersEnvironment } from "./providersMatrix.ts";
+
+type Auth = Partial<ServerProvider["auth"]>;
+interface Claude {
+  readonly auth: Auth;
+  /** A custom instance; the default one without it. */
+  readonly name?: string;
+}
+
+const environment = (
+  id: string,
+  claudes: ReadonlyArray<Claude>,
+  loaded = true,
+): ProvidersEnvironment => {
+  const instances = claudes.map(({ auth, name }) => ({
+    instanceId: name === undefined ? "claudeAgent" : `claude_${name}`,
+    name,
+    auth,
+  }));
+  return {
+    environmentId: EnvironmentId.make(id),
+    label: id,
+    machine: "server",
+    online: true,
+    canManage: true,
+    config: loaded
+      ? ({
+          environment: { label: id, capabilities: {} },
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: Object.fromEntries([
+              ["codex", { driver: "codex", enabled: false }],
+              ...instances.map(({ instanceId, name }) => [
+                instanceId,
+                { driver: "claudeAgent", enabled: true, displayName: name },
+              ]),
+            ]) as unknown as Record<string, ProviderInstanceConfig>,
+          },
+        } as unknown as ProvidersEnvironment["config"])
+      : null,
+    providers: instances.map(
+      ({ instanceId, auth }) =>
+        ({
+          instanceId,
+          driver: "claudeAgent",
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated", ...auth },
+        }) as unknown as ServerProvider,
+    ),
+  };
+};
+const maya = { email: "maya@example.com", workspaceId: "personal" };
+const work = { email: "maya@example.com", workspaceId: "work" };
+const signedOut: Auth = { status: "unauthenticated" };
+
+/** Each Claude row's name, its cells' states, and the place that tells it from a namesake. */
+const claudeRows = (environments: ReadonlyArray<ProvidersEnvironment>) =>
+  buildProviderRows(environments, [], null)
+    .filter(({ driver }) => driver === "claudeAgent")
+    .map((row) =>
+      [
+        row.detail === undefined ? row.name : `${row.name} (${row.detail})`,
+        ...environments.map(
+          ({ environmentId }) => row.states.get(environmentId)?.kind ?? "missing",
+        ),
+      ].join(" | "),
+    );
+
+describe("provider accounts across environments", () => {
+  it("shares a row only when nothing says the accounts differ", () => {
+    expect(
+      claudeRows([
+        environment("mac", [{ auth: maya }]),
+        environment("mini", [{ auth: { email: "Maya@example.com" } }]),
+        environment("box", [{ auth: signedOut }]),
+      ]),
+    ).toEqual(["Claude | on | on | sign-in"]);
+    // One email in two workspaces is two accounts, and a signed-out one could be either.
+    expect(
+      claudeRows([
+        environment("mac", [{ auth: maya }]),
+        environment("mini", [{ auth: work }]),
+        environment("box", [{ auth: signedOut }]),
+      ]),
+    ).toEqual([
+      "Claude (box) | none | none | sign-in",
+      "Claude (mac) | on | none | none",
+      "Claude (mini) | none | on | none",
+    ]);
+  });
+
+  it("matches added accounts by name and account", () => {
+    expect(
+      claudeRows([
+        environment("mac", [{ auth: maya }, { auth: work, name: "Work" }]),
+        environment("mini", [{ auth: maya }, { auth: work, name: "work" }]),
+        environment("box", [{ auth: maya }, { auth: maya, name: "Work" }]),
+        environment("slow", [], false),
+      ]),
+    ).toEqual([
+      "Claude | on | on | on | unknown",
+      "Claude · Work (mac, mini) | on | on | none | unknown",
+      "Claude · Work (box) | none | none | on | unknown",
+    ]);
+  });
+});

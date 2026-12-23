@@ -16,7 +16,9 @@ export interface MatrixEnvironment {
 }
 
 export type MatrixState =
-  | { readonly kind: "on" | "off" | "none" | "offline" | "sign-in" }
+  /** `text` replaces the usual word for it. */
+  | { readonly kind: "on" | "off" | "none"; readonly text?: string | Msg }
+  | { readonly kind: "offline" | "sign-in" }
   /** Not read yet, or the read failed. Never shown as "Not added". */
   | { readonly kind: "unknown"; readonly failed: boolean }
   /** `text` says what failed, when more is known than that it failed to start. */
@@ -73,11 +75,11 @@ export function sortMatrixEnvironments<Environment extends MatrixEnvironment>(
 export function matrixStateLabel(state: MatrixState): string | Msg {
   switch (state.kind) {
     case "on":
-      return msg({ context: "state on one environment" })`On`;
+      return state.text ?? msg({ context: "state on one environment" })`On`;
     case "off":
-      return msg({ context: "state on one environment" })`Off`;
+      return state.text ?? msg({ context: "state on one environment" })`Off`;
     case "none":
-      return msg("Not added");
+      return state.text ?? msg("Not added");
     case "offline":
       return msg({ context: "state of an environment" })`Offline`;
     case "sign-in":
@@ -154,7 +156,7 @@ export function matrixCount(
     if (unknown !== undefined) return matrixStateLabel(unknown);
     return states.length > 0 && states.every((state) => state.kind === "off")
       ? matrixStateLabel({ kind: "off" })
-      : msg("Not added");
+      : matrixStateLabel(states.find((state) => state.kind === "none") ?? NONE);
   }
   if (online.length === 1) {
     const state = states[0]!;
@@ -163,6 +165,20 @@ export function matrixCount(
   return added.length === 1
     ? added[0]!.label
     : msg`${{ count: added.length }} of ${{ total: online.length }}`;
+}
+
+/** Where a row waits for a sign-in, or null when nowhere does. */
+export function matrixSignInNote(
+  row: Pick<MatrixRow, "states">,
+  online: ReadonlyArray<MatrixEnvironment>,
+): string | Msg | null {
+  const waiting = online.filter((environment) => matrixState(row, environment).kind === "sign-in");
+  if (waiting.length === 0) return null;
+  return online.length === 1
+    ? matrixStateLabel({ kind: "sign-in" })
+    : waiting.length === 1
+      ? msg`Needs sign-in on ${{ environment: waiting[0]!.label }}`
+      : msg`Needs sign-in on ${{ count: waiting.length }} environments`;
 }
 
 /** What a write to several environments left behind. */
