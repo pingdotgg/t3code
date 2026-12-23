@@ -241,3 +241,5 @@ function main() {
 module.exports = { readWorkspace, decide };
 
 if (require.main === module) main();
+
+// temporary cache-hit verification
