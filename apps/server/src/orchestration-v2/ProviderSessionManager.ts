@@ -4006,6 +4006,11 @@ export const layerWithOptions = (
               if (existing !== undefined) {
                 yield* checkDriver(target, existing.runtime.driver);
                 if (existing.releaseAfterTurn) {
+                  // The turn may have ended with its forked release still pending.
+                  yield* releaseIfMarkedAndIdle(input.providerSessionId);
+                  existing = (yield* Ref.get(sessions)).get(key);
+                }
+                if (existing?.releaseAfterTurn) {
                   return yield* new ProviderSessionOpenError({
                     instanceId: existing.runtime.instanceId,
                     providerSessionId: input.providerSessionId,
