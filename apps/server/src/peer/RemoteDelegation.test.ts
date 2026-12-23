@@ -1,33 +1,34 @@
 import * as DocumentText from "../provider/DocumentText.ts";
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import {
-  type AuthMcpClientAccess,
   CommandId,
   EventId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-  type OrchestratorMcpThreadReadInput,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RuntimeRequestId,
   ProviderThreadId,
   ProviderTurnId,
-  type Project,
-  type RepositoryIdentity,
   RunAttemptId,
   RunId,
-  type ServerProvider,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpThreadReadInput } from "@t3tools/contracts/orchestratorMcp";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -35,7 +36,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -46,7 +48,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -2222,6 +2225,55 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
         Stream.runHead,
       );
       expect(Option.isSome(offered)).toBe(true);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a follow-up is still a task when an old run of its parent cannot be read", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, database, a } = yield* setupDelegation({ startRemote: true });
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* taskResult(a, delegated.taskId);
+
+      const now = yield* DateTime.now;
+      const { runs } = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      const run = runs.find((candidate) => candidate.id === parentRunId)!;
+      const oldRunId = RunId.make("run:laptop-parent:old");
+      yield* a.sink.write({
+        commandId: CommandId.make("command:seed:laptop-parent-old-run"),
+        events: [
+          {
+            id: EventId.make("event:seed-old-run:laptop-parent"),
+            type: "run.updated",
+            threadId: parentThreadId,
+            runId: oldRunId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...run,
+              id: oldRunId,
+              ordinal: run.ordinal + 1,
+              rootNodeId: null,
+              status: "completed",
+              completedAt: now,
+            },
+          },
+        ],
+      });
+      const sql = Context.get(database, SqlClient.SqlClient);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{}'
+        WHERE run_id = ${oldRunId}`;
+
+      const sent = yield* a.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "Now run the slow suite too.",
+      });
+      expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+      expect(sent.structuredContent).toHaveProperty("taskId");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

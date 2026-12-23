@@ -6,13 +6,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  AuthFilesystemReadScope,
-  type OrchestrationMessageContext,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { truncate } from "@t3tools/shared/String";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -632,13 +630,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             paddingBottom: 8,
           }}
         >
-          <ProjectCloneBanner
-            clone={clone}
-            project={project}
-            onRemoved={() =>
-              updateNewChat({ projectId: null, baseBranch: null, repositories: null })
-            }
-          />
+          <ProjectCloneBanner clone={clone} project={project} />
         </View>
       ) : null}
       {threadRef === null || project === null ? null : (

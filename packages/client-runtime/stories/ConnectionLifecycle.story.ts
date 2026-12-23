@@ -1,4 +1,4 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
@@ -840,6 +840,66 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.pushDiscovery(relayLanBox, { directEndpoints: [] }),
         Story.settle(2),
         Connection.expectEntry(relayLanBox, { hasLearnedBearerRoute: false }),
+      );
+    },
+  );
+
+  it.effect(
+    "keeps the relay session until a better LAN has connected, and reconnects over the last route",
+    () => {
+      const lan = "http://192.168.1.62:3773";
+      const relay = "https://relay-upgrade.example.test";
+      const box = Story.Host.define("env-relay-upgrade", {
+        label: "Relay Upgrade",
+        httpBaseUrl: relay,
+        aliasOrigins: [lan],
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "relay-keeps-session-until-lan-connects",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        // The LAN answers its check, but its socket never opens.
+        Connection.setEndpoint(box, { origin: lan, failSocketOpen: true }),
+        Connection.watchPhases(box),
+        Connection.pushDiscovery(box, { directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }] }),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 20, preparedUrl: lan }),
+        Connection.expectEntry(box, { hasLearnedBearerRoute: true }),
+        Connection.expectState(box, { generation: 1, prepared: { httpBaseUrl: relay } }),
+
+        // Once it opens, the session moves without passing through a reconnect.
+        Connection.setEndpoint(box, { origin: lan, failSocketOpen: false }),
+        Connection.stepUntil(box, { step: "30 seconds", maxSteps: 20, preparedUrlIncludes: lan }),
+        Connection.expectState(box, { generation: 2, prepared: { httpBaseUrlContains: lan } }),
+        Connection.expectWatchedPhases(box, { all: "connected" }),
+
+        // Away from home, only the first reconnect waits for the LAN to answer.
+        Connection.setEndpoint(box, { origin: lan, httpSilent: true, socketSilent: true }),
+        Story.Host.dropSockets(box),
+        Story.Client.awaitPhase(box, "backoff"),
+        Connection.stepUntil(box, {
+          step: "100 millis",
+          maxSteps: 20,
+          preparedUrl: relay,
+          connected: true,
+        }),
+        Connection.expectState(box, { generation: 3, prepared: { httpBaseUrl: relay } }),
+        Story.advance("31 seconds"),
+        Story.Host.dropSockets(box),
+        Story.Client.awaitPhase(box, "backoff"),
+        Connection.stepUntil(box, {
+          step: "100 millis",
+          maxSteps: 3,
+          preparedUrl: relay,
+          connected: true,
+        }),
+        Connection.expectState(box, { generation: 4, prepared: { httpBaseUrl: relay } }),
       );
     },
   );

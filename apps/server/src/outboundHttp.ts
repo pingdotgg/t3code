@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect Crypto has no X.509 parser.
+import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
@@ -84,7 +86,15 @@ export function trustSystemCertificates(tls: CaStore = NodeTls): void {
   // With --use-openssl-ca only NODE_EXTRA_CA_CERTS is enumerable. Replacing it drops OpenSSL roots.
   if (current.length <= tls.getCACertificates("extra").length) return;
   const known = new Set(current);
-  const added = tls.getCACertificates("system").filter((cert) => !known.has(cert));
+  // oxlint-disable-next-line effecttsgo/global-date -- TLS is configured before the CLI runtime starts.
+  const now = Date.now();
+  // An expired issuer in the trust store can shadow a valid chain sent by the server.
+  const added = tls
+    .getCACertificates("system")
+    .filter(
+      (cert) =>
+        !known.has(cert) && new NodeCrypto.X509Certificate(cert).validToDate.getTime() > now,
+    );
   if (added.length === 0) return;
   const ca = [...current, ...added];
   if (tls.setDefaultCACertificates) {

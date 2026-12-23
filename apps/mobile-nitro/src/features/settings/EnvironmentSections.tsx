@@ -13,6 +13,7 @@ import {
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -24,9 +25,9 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
-  type EnvironmentId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -80,6 +81,10 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   if (entry === undefined) return null;
   const routes = connectionRoutes(entry);
   const ids = routes.map((route) => connectionRouteId(route.target));
+  const armedRoute = routes.find((route) => connectionRouteId(route.target) === armed);
+  if (armed !== null && (armedRoute === undefined || !canRemoveRoute(routes, armedRoute))) {
+    setArmed(null);
+  }
   const connected = presentation?.connection.phase === "connected";
   const activeId =
     connected && Option.isSome(prepared) ? connectionRouteId(prepared.value.target) : null;
@@ -449,7 +454,9 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
           const name = provider.displayName ?? provider.driver;
           const installed = provider.installed
             ? (provider.version ?? m(msg("Version unknown")))
-            : m(msg("Not installed"));
+            : provider.driver !== "acpRegistry" && isProviderCheckPending(provider)
+              ? m(msg("Checking…"))
+              : m(msg("Not installed"));
           const latest = provider.versionAdvisory?.latestVersion;
           const update = provider.updateState;
           const providerUpdating = updatingProviders.has(provider.instanceId);

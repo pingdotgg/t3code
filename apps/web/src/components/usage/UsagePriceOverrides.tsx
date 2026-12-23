@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthSettingsWriteScope, type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 
@@ -374,7 +376,9 @@ export function UsagePriceOverrides({
                       }}
                     >
                       <span className="flex min-w-0 items-center gap-3">
-                        <span className="min-w-0 flex-1 truncate">{environment.label}</span>
+                        <span dir="auto" className="min-w-0 flex-1 truncate">
+                          {environment.label}
+                        </span>
                         {environment.unavailable ? (
                           <span className="text-xs text-muted-foreground">
                             {environment.unavailable}
@@ -647,7 +651,9 @@ export function UsagePriceOverrides({
                 const result = attempt.results.get(destination.environmentId);
                 return (
                   <div key={destination.environmentId} className="flex justify-between gap-3">
-                    <span className="truncate text-muted-foreground">{destination.label}</span>
+                    <span dir="auto" className="truncate text-muted-foreground">
+                      {destination.label}
+                    </span>
                     <span
                       className={
                         result?.status === "failed"

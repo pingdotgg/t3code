@@ -15,16 +15,18 @@ import {
   type ReviewSectionItem,
 } from "./reviewModel";
 
-import type {
-  EnvironmentId,
-  OrchestrationMessageContext,
-  ReviewDiffFileStat,
-  ReviewDiffPreviewSource,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import {
+  REVIEW_FILE_GROUP_LIMIT,
+  type ReviewDiffFileStat,
+  type ReviewDiffPreviewSource,
+} from "@t3tools/contracts/review";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
+import { reviewFileGroupSize, reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { reviewEnvironment } from "../../state/review";
 import type { MessageResolver } from "../../i18n/messages";
 import {
@@ -191,6 +193,9 @@ export function useReviewDiffData(input: {
   const registry = useContext(RegistryContext);
   const { environmentId, cwd } = input;
   const scope = JSON.stringify([environmentId, cwd, lazySource?.kind, source?.baseRef]);
+  const readsGroups =
+    useEnvironmentServerConfig(environmentId ?? null)?.environment.capabilities.reviewFileGroups ===
+    true;
   const hideTestFilesPreference = useHideTestFilesPreference();
   const { hideTestFiles } = hideTestFilesPreference;
   const lazyFiles = lazySource?.files;
@@ -261,14 +266,35 @@ export function useReviewDiffData(input: {
       if (index < 0) return;
       setRequested((current) => {
         const previous = current.scope === scope ? current.indices : [];
-        const nearby = shownPatchIndices(lazyFiles ?? [], hideTestFiles, index);
-        const added = nearby.filter((next) => !previous.includes(next));
+        const files = lazyFiles ?? [];
+        const nearby = shownPatchIndices(files, hideTestFiles, index);
+        const missing = nearby.find(
+          (next) => !seedIndices.includes(next) && !previous.includes(next),
+        );
+        // One read of many files takes about the time of one, so the reader does not wait at each.
+        const upcoming =
+          readsGroups && missing !== undefined
+            ? shownPatchIndices(files, hideTestFiles, missing, REVIEW_FILE_GROUP_LIMIT)
+            : [];
+        const size = reviewFileGroupSize(upcoming.map((next) => files[next]!));
+        const wanted = new Set([...nearby, ...upcoming.slice(0, size)]);
+        const added = [...wanted].filter((next) => !previous.includes(next));
         return added.length === 0 ? current : { scope, indices: [...previous, ...added] };
       });
       if (retry && patches[index]?._tag === "Failure" && queries[index])
         registry.refresh(queries[index]);
     },
-    [lazySource, lazyFiles, scope, patches, queries, registry, seedIndices, hideTestFiles],
+    [
+      lazySource,
+      lazyFiles,
+      scope,
+      patches,
+      queries,
+      registry,
+      seedIndices,
+      hideTestFiles,
+      readsGroups,
+    ],
   );
   const parsedDiff = useMemo<ReviewParsedDiff>(() => {
     if (!lazySource?.files) return applyReviewDiffMetadata(previewDiff, selectedSection, messages);
