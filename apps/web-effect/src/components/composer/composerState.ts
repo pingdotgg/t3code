@@ -32,6 +32,7 @@ import {
   UploadedAttachment,
 } from "../../model.ts";
 import { HeldSendFailure } from "./heldSends.ts";
+import { ReturnedQuestion } from "./questionDrafts.ts";
 import { AddedSecret } from "./AddSecretDialog.ts";
 import { PendingKey } from "./pendingKeys.ts";
 import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
@@ -1125,6 +1126,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   /** Files dropped on this thread's sidebar row arrived for the draft. */
   ReceivedPendingFileDrops: {},
+  ReceivedReturnedQuestions: {},
   /** The draft moved to another machine while it held uploads on the one it left. */
   MovedUploadsMachine: { environmentId: EnvironmentId },
   /** Those uploads, with the files the page's queue still holds for them. */
@@ -1309,6 +1311,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     heldFailures: Schema.optional(Schema.Array(HeldSendFailure)),
     /** Files dropped on the thread's sidebar row while its composer was away. */
     drops: Schema.optional(Schema.Array(Schema.instanceOf(File))),
+    /** Questions that closed unsent while the composer was away. */
+    returned: Schema.optional(Schema.Array(ReturnedQuestion)),
     /** The draft's files the page's queue still holds, which come back as live tiles. */
     held: Schema.optional(
       Schema.Array(Schema.Struct({ id: Schema.String, file: Schema.instanceOf(File) })),

@@ -486,6 +486,22 @@ export const install = (
             },
           ]);
         }
+        case "thread.user-input.dismiss": {
+          // apps/server dispatchThreadUserInputDismiss: the question resolves as cancelled, with
+          // no answers.
+          const request = threads
+            .projection(command.threadId)
+            ?.runtimeRequests.find((candidate) => candidate.id === command.requestId);
+          if (request?.status !== "pending") break;
+          return threads.emit(command.threadId, [
+            {
+              type: "runtime-request.updated",
+              threadId: command.threadId,
+              occurredAt: now,
+              payload: { ...request, status: "resolved", resolvedAt: now, decision: "cancel" },
+            },
+          ]);
+        }
         case "run.interrupt":
         case "thread.stop": {
           // The server records the Stop on the run; the provider confirms it or the server marks
