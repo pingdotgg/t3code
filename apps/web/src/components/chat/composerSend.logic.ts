@@ -1,7 +1,6 @@
 import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
-import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 
 /** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
@@ -25,16 +24,6 @@ export function composerDraftContentChanged(
     before.environmentContexts !== after.environmentContexts ||
     before.replyTo !== after.replyTo
   );
-}
-
-/** Attached threads the prompt still links to; replacing linked text leaves stale records. */
-export function referencedThreadContexts(draft: {
-  readonly prompt: string;
-  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-}): ReadonlyArray<ThreadContextRecord> {
-  if (draft.threadContexts.length === 0) return [];
-  const referenced = new Set(collectInlineContextIds(draft.prompt));
-  return draft.threadContexts.filter((record) => referenced.has(record.contextId));
 }
 
 interface ThreadReaders {
@@ -63,37 +52,6 @@ export function environmentsReadingEveryThread(input: ThreadReaders): Environmen
           input.linkedEnvironments.has(record.environmentId),
       ),
   );
-}
-
-/** Why a send waits for the user to pick a machine when no machine was chosen automatically. */
-export function loadBalancingSendWarning(
-  input: ThreadReaders & { readonly pending: boolean },
-  resolve: MessageResolver = mSource,
-) {
-  if (input.pending) {
-    return {
-      title: resolve(msg("Checking machine resources")),
-      description: resolve(
-        msg("Resource checks are still running. You can choose a machine in the composer."),
-      ),
-    };
-  }
-  const noMachineReadsEveryThread =
-    input.threadContexts.length > 0 && environmentsReadingEveryThread(input).length === 0;
-  return {
-    title: resolve(msg("Choose a machine to continue")),
-    description: noMachineReadsEveryThread
-      ? resolve(
-          msg(
-            "No machine can read every attached thread. Choose a machine in the composer or remove the threads.",
-          ),
-        )
-      : resolve(
-          msg(
-            "No eligible machine has available resources. Choose a machine in the composer to override.",
-          ),
-        ),
-  };
 }
 
 /**

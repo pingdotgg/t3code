@@ -21,11 +21,12 @@ function agentThreadSlots(resources: HostLoad): number {
 export const taskNeedsMac = (task: string) =>
   /\b(?:xcode|xcodebuild|xcrun|simctl|simulators?|ios|ipados|macos)\b/i.test(task);
 
+const HAS_ROOM = 3;
+
 /**
- * Weighted least-connections. Agent threads mostly wait on their model, so a CPU sample says
- * little about how busy a machine is; the threads it already runs do. Work spreads in proportion
- * to each machine's slots and preference, discounted by the CPU and memory in use now.
- * Callers supply only connected machines hosting the project and selected provider.
+ * Weighted least-connections: agent threads mostly wait on their model, so the threads a machine
+ * runs say more than its CPU. Every candidate must be connected and able to run the work. Only
+ * null when Auto may use none: with no room anywhere, the least crowded one takes it.
  */
 export function chooseLoadBalancedEnvironment(
   candidates: ReadonlyArray<{
@@ -38,46 +39,43 @@ export function chooseLoadBalancedEnvironment(
     alwaysOn?: boolean | undefined;
     /** Threads at work on the machine now, delegated children included. */
     workingThreads?: number | undefined;
+    /** The project is cloned there first, which only a machine with room is worth. */
+    needsClone?: boolean;
   }>,
   now: number,
 ): string | null {
-  let selected: string | null = null;
-  let bestScore = 0;
-  // A machine that is often offline can leave in the middle of the work it is given.
-  let selectedStays = false;
-  for (const {
-    environmentId,
-    resources,
-    receivedAt,
-    weight,
-    alwaysOn,
-    workingThreads,
-  } of candidates) {
-    const sampledAt = receivedAt ?? resources?.sampledAt ?? 0;
-    if (
-      !resources ||
-      !Number.isFinite(weight) ||
-      weight <= 0 ||
-      now - sampledAt > 15_000 ||
-      sampledAt > now + 5_000 ||
-      resources.cpuUtilization === null ||
-      resources.cpuUtilization >= 0.95 ||
-      resources.totalMemoryBytes <= 0 ||
-      resources.cpuCount <= 0
-    ) {
-      continue;
-    }
-    const memoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
-    if (memoryAvailable <= 0.05) continue;
-    const score =
-      (weight * agentThreadSlots(resources) * (1 - resources.cpuUtilization) * memoryAvailable) /
-      (Math.max(0, workingThreads ?? 0) + 1);
-    const stays = alwaysOn !== false;
-    if (stays === selectedStays ? score > bestScore : stays) {
-      selected = environmentId;
-      bestScore = score;
-      selectedStays = stays;
-    }
-  }
-  return selected;
+  const ranked = candidates
+    .filter(({ weight }) => Number.isFinite(weight) && weight > 0)
+    .map((candidate) => {
+      const { environmentId, resources, receivedAt, weight, alwaysOn, workingThreads } = candidate;
+      const needsClone = candidate.needsClone === true;
+      const share = weight / (Math.max(0, workingThreads ?? 0) + 1);
+      // A machine that is often offline can leave in the middle of the work it is given.
+      const stays = alwaysOn === false ? 0 : 1;
+      const sampledAt = receivedAt ?? resources?.sampledAt ?? 0;
+      if (
+        !resources ||
+        now - sampledAt > 15_000 ||
+        sampledAt > now + 5_000 ||
+        resources.cpuUtilization === null ||
+        resources.totalMemoryBytes <= 0 ||
+        resources.cpuCount <= 0
+      ) {
+        return { environmentId, needsClone, rank: [0, stays, share] as const };
+      }
+      const memoryFree = resources.availableMemoryBytes / resources.totalMemoryBytes;
+      // A full CPU slows work down, full memory gets it killed.
+      const room = memoryFree <= 0.05 ? 1 : resources.cpuUtilization >= 0.95 ? 2 : HAS_ROOM;
+      // The floors keep a full machine's slots, preference and threads in its score.
+      const score =
+        share *
+        agentThreadSlots(resources) *
+        Math.max(1 - resources.cpuUtilization, 0.05) *
+        Math.max(memoryFree, 0.05);
+      return { environmentId, needsClone, rank: [room, stays, score] as const };
+    })
+    .filter(({ needsClone, rank }) => !needsClone || rank[0] === HAS_ROOM);
+  // A stable sort, so the first of equals wins.
+  ranked.sort(({ rank: a }, { rank: b }) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+  return ranked[0]?.environmentId ?? null;
 }
