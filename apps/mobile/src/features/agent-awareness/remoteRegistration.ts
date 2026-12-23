@@ -233,6 +233,9 @@ export function setAgentAwarenessRelayTokenProvider(
     if (relayTokenProviderIdentity && identity !== relayTokenProviderIdentity) {
       clearAndroidAgentNotifications();
     }
+    if (provider) {
+      publishWidget({ kind: "loading" });
+    }
     androidDeviceReplayedAt = null;
     deviceRegistrationGeneration++;
     deviceRegistrationActive = false;
@@ -259,10 +262,6 @@ export function setAgentAwarenessRelayTokenProvider(
       logRegistrationError("clear registration record on sign-out failed", error);
     });
     return;
-  }
-  if (!isExistingIdentity) {
-    setRegistrationStatus("pending", false);
-    publishWidget({ kind: "loading" });
   }
   ensurePushTokenListener();
   ensureAppStateListener();

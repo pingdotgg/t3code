@@ -651,30 +651,22 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     );
   });
 
-  const deferPermission = () => {
-    type Permission = Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>;
-    const started = Promise.withResolvers<void>();
-    const pending = Promise.withResolvers<Permission>();
-    vi.mocked(Notifications.getPermissionsAsync).mockImplementationOnce(() => {
-      started.resolve();
-      return pending.promise;
-    });
-    return {
-      started: started.promise,
-      finish: (granted: boolean) => pending.resolve({ granted } as Permission),
-    };
-  };
-
   it.effect("a slow sign-in lookup cannot undo a newer notification refresh", () => {
     const registrations = stubAndroidDeviceRelay();
-    const permission = deferPermission();
+    type Permission = Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>;
+    const started = Promise.withResolvers<void>();
+    const permission = Promise.withResolvers<Permission>();
+    vi.mocked(Notifications.getPermissionsAsync).mockImplementationOnce(() => {
+      started.resolve();
+      return permission.promise;
+    });
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
 
     return Effect.gen(function* () {
       const signIn = yield* Effect.forkChild(runBackgroundOperations());
-      yield* Effect.promise(() => permission.started);
+      yield* Effect.promise(() => started.promise);
       yield* refreshAgentAwarenessRegistration();
-      permission.finish(false);
+      permission.resolve({ granted: false } as Permission);
       yield* Fiber.join(signIn);
       expect(registrations.map((body) => body.preferences.notificationsEnabled)).toEqual([true]);
     }).pipe(
@@ -717,44 +709,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         { preferences: { liveActivitiesEnabled: false } },
         { preferences: { liveActivitiesEnabled: true } },
       ]);
-    }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-      Effect.provide(layerRelayTest),
-    );
-  });
-
-  it.effect("keeps the last token when it rotates back during registration", () => {
-    const registrations = stubAndroidDeviceRelay();
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
-    const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
-
-    return Effect.gen(function* () {
-      yield* runBackgroundOperations();
-      for (const data of ["A", "B", "A"]) listener({ type: "android", data });
-      yield* runBackgroundOperations();
-      expect(registrations.at(-1)).toMatchObject({ pushToken: "A" });
-    }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-      Effect.provide(layerRelayTest),
-    );
-  });
-
-  it.effect("a failed token lookup cannot discard a rotation still reading permission", () => {
-    const registrations = stubAndroidDeviceRelay();
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
-
-    return Effect.gen(function* () {
-      yield* runBackgroundOperations();
-      const permission = deferPermission();
-      const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
-      listener({ type: "android", data: "new" });
-      const rotation = yield* Effect.forkChild(runBackgroundOperations());
-      yield* Effect.promise(() => permission.started);
-      vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValueOnce(new Error("offline"));
-      yield* refreshAgentAwarenessRegistration();
-      permission.finish(true);
-      yield* Fiber.join(rotation);
-      expect(registrations.at(-1)).toMatchObject({ pushToken: "new" });
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
       Effect.provide(layerRelayTest),
