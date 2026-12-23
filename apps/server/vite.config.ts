@@ -83,6 +83,34 @@ const packExecutableTargets = packExecutableTarget
     ]
   : undefined;
 
+const contractsDir = NodePath.join(import.meta.dirname, "../../packages/contracts/src");
+const CONTRACTS_MODULE = /[\\/]packages[\\/]contracts[\\/]src[\\/]/;
+let contractsCoreModules: Set<string> | undefined;
+
+/**
+ * The contracts a CLI command needs to open a session on the server, with all they import. They
+ * get one chunk and the rest another: a command skips most schemas, and a server start reads two
+ * files instead of one per shared schema module.
+ */
+function contractsCore(importsOf: (id: string) => ReadonlyArray<string>): ReadonlySet<string> {
+  if (contractsCoreModules !== undefined) return contractsCoreModules;
+  const core = new Set<string>();
+  const pending = [
+    "desktopBootstrap.ts",
+    "managedPolicy.ts",
+    "orchestratorMcpFailure.ts",
+    "settings.ts",
+    "workflow.ts",
+  ].map((file) => NodePath.join(contractsDir, file));
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    if (core.has(id) || !CONTRACTS_MODULE.test(id)) continue;
+    core.add(id);
+    pending.push(...importsOf(id));
+  }
+  contractsCoreModules = core;
+  return core;
+}
+
 // The root config's `projects` route repo-root runs to package configs,
 // including this one. Inheriting them would make this config a container.
 const { projects: _rootTestProjects, ...baseTestConfig } = baseConfig.test ?? {};
@@ -151,22 +179,30 @@ export default mergeConfig(
       // The contracts barrel only re-exports schemas. Without this, a CLI command that uses one
       // evaluates them all.
       treeshake: {
-        moduleSideEffects: [
-          { test: /[\\/]packages[\\/]contracts[\\/]src[\\/]/, sideEffects: false },
-        ],
+        moduleSideEffects: [{ test: CONTRACTS_MODULE, sideEffects: false }],
       },
       outputOptions: {
         // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
         charset: "ascii",
         keepNames: true,
-        // Packaging finds the server by its `server-*` chunk; contracts has a server.ts too.
-        chunkFileNames: ({ moduleIds }) =>
-          moduleIds.length > 0 &&
-          moduleIds.every((id) => /[\\/]packages[\\/]contracts[\\/]src[\\/]/.test(id))
-            ? "contracts-[name]-[hash].mjs"
-            : "[name]-[hash].mjs",
         // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
-        ...(packBootstrap ? { codeSplitting: false } : {}),
+        codeSplitting: packBootstrap
+          ? false
+          : {
+              // The core imports nothing outside itself, so the two chunks cannot form a cycle.
+              includeDependenciesRecursively: false,
+              groups: [
+                {
+                  test: CONTRACTS_MODULE,
+                  name: (id, context) =>
+                    contractsCore((module) => context.getModuleInfo(module)?.importedIds ?? []).has(
+                      id,
+                    )
+                      ? "contracts-core"
+                      : "contracts",
+                },
+              ],
+            },
       },
       ...(packBootstrap
         ? {
