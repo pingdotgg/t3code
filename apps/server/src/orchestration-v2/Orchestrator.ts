@@ -17724,7 +17724,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     pendingRuntimeRequests?: ReadonlyArray<OrchestrationV2RuntimeRequest>,
   ) {
     if (taskCancelled || resultRun.status !== "cancelled") return false;
-    if (yield* projectionStore.hasRunInterruptRequest(childThreadId, resultRun.id)) return false;
     const runtimeRequests =
       pendingRuntimeRequests ??
       (yield* projectionStore.getThreadRecords(childThreadId, ["runtimeRequests"], {
@@ -17738,6 +17737,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : [],
     );
     if (questionNodeIds.length === 0) return false;
+    if (yield* projectionStore.hasRunInterruptRequest(childThreadId, resultRun.id)) return false;
     const { nodes } = yield* projectionStore.getThreadRecords(childThreadId, ["nodes"], {
       nodeIds: questionNodeIds,
     });
