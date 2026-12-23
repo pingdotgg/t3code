@@ -2,7 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { PreviewAutomationEvaluateInput } from "./previewAutomation.ts";
+import { PreviewNavStatus } from "./preview.ts";
+import {
+  PreviewAutomationEvaluateInput,
+  PreviewAutomationNavigateInput,
+  PreviewAutomationOpenInput,
+} from "./previewAutomation.ts";
+
+const decodeOpenInput = Schema.decodeSync(PreviewAutomationOpenInput);
+const decodeNavigateInput = Schema.decodeSync(PreviewAutomationNavigateInput);
+const decodeNavStatus = Schema.decodeSync(PreviewNavStatus);
 
 describe("PreviewAutomationEvaluateInput", () => {
   const decode = Schema.decodeUnknownExit(PreviewAutomationEvaluateInput);
@@ -14,5 +23,26 @@ describe("PreviewAutomationEvaluateInput", () => {
 
   it("rejects a blank expression", () => {
     expect(Exit.isFailure(decode({ expression: " \n " }))).toBe(true);
+  });
+});
+
+describe("preview URLs over 2,048 characters", () => {
+  const url = `https://github.com/pingdotgg/t3code/issues/new?title=${"a".repeat(3000)}`;
+
+  it("open in a tab", () => {
+    expect(decodeOpenInput({ url }).url).toBe(url);
+  });
+
+  it("navigate a tab", () => {
+    expect(decodeNavigateInput({ url }).url).toBe(url);
+    expect(decodeNavigateInput({ target: { kind: "url", url } }).target).toEqual({
+      kind: "url",
+      url,
+    });
+  });
+
+  it("are reported once loaded", () => {
+    const status = { _tag: "Success", url, title: "New issue" } as const;
+    expect(decodeNavStatus(status)).toEqual(status);
   });
 });
