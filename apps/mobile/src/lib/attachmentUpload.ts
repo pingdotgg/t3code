@@ -37,7 +37,6 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { uuidv4 } from "./uuid";
 import {
   attachmentUploadAdvice,
-  attachmentUploadStatusAdvice,
   attachmentUploadError,
   type AttachmentUploadError,
 } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -266,39 +265,35 @@ async function uploadFileBytes(
         },
       });
     } catch (cause) {
-      if (signal.aborted) throw cause;
-      const unavailable = msg("The local file is unavailable. Attach it again.");
-      if (!file.exists) throw attachmentUploadError(translatableError(unavailable), unavailable);
+      if (signal.aborted || !file.exists) throw cause;
       // A file that exists but cannot be read fails the same way on every attempt.
       try {
         file.open(FileMode.ReadOnly).close();
       } catch {
-        throw attachmentUploadError(translatableError(unavailable), unavailable);
+        throw cause;
       }
       onTransportFailure?.();
       // Expo reports network failures in localized text. Keep the send at the head of the outbox.
-      const advice = msg("Check the connection and try again.");
-      throw attachmentUploadError(
-        new ConnectionTransientError({ reason: "transport", ...translatableDetail(advice) }),
-        advice,
-      );
+      throw new ConnectionTransientError({
+        reason: "transport",
+        detail: cause instanceof Error ? cause.message : String(cause),
+        i18nMessage: [msg("Check the connection and try again.")],
+      });
     } finally {
       clearTimeout(stallTimer);
     }
     if (result.status < 200 || result.status >= 300) {
-      const detail = msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`;
-      const advice = attachmentUploadStatusAdvice(result.status);
-      const error = RETRYABLE_UPLOAD_STATUSES.has(result.status)
-        ? new ConnectionTransientError({
-            reason: "remote-unavailable",
-            httpStatus: result.status,
-            ...translatableDetail(detail),
-          })
-        : translatableError(
-            detail,
-            attachmentUploadAdvice[result.status] ?? msg("Retry or remove the failed attachment"),
-          );
-      throw attachmentUploadError(error, advice);
+      const detail =
+        attachmentUploadAdvice(result.status) ??
+        msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`;
+      if (RETRYABLE_UPLOAD_STATUSES.has(result.status)) {
+        throw new ConnectionTransientError({
+          reason: "remote-unavailable",
+          httpStatus: result.status,
+          ...translatableDetail(detail),
+        });
+      }
+      throw translatableError(detail);
     }
   } finally {
     if (fileUri === undefined && file.exists) file.delete();

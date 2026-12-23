@@ -134,6 +134,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
+  refreshExpiredAttachmentUploads,
   readAttachmentUpload,
   releaseDraftAttachments,
   retryAttachmentUpload,
@@ -159,7 +160,6 @@ import {
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
-  isAttachmentSendError,
   draftFanoutSelectionsAtom,
   draftSendState,
   type MultipleModelTarget,
@@ -797,11 +797,7 @@ export function useComposerSend(input: ComposerSendInput) {
         const error = squashAtomCommandFailure(started);
         setThreadError(
           activeThread.id,
-          isAttachmentSendError(error)
-            ? error
-            : error instanceof Error
-              ? error.message
-              : m(msg("Could not start a side chat.")),
+          error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
         );
       }
       if (sendsDraft) {
@@ -1334,27 +1330,17 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
-    const attachmentInput = {
-      environmentId,
-      attachments: composerAttachmentsSnapshot,
-      usesAttachmentUploads: turnUsesAttachmentUploads,
-      draftTarget: composerDraftTarget,
-    };
-    // Declining is irreversible. Verify the redirect once, before declining.
-    const redirectAttachments =
+    // Declining is irreversible, so a redirect waits for its uploads instead of failing after.
+    if (
       turnUsesAttachmentUploads &&
       composerAttachmentsSnapshot.length > 0 &&
       (sendCtx?.shownPendingApprovalIds.length ?? 0) > 0
-        ? prepareTurnAttachments(attachmentInput)
-        : null;
-    if (redirectAttachments) {
-      const uploadError = await redirectAttachments.then(
-        () => null,
-        (error: unknown) =>
-          isAttachmentSendError(error)
-            ? error
-            : m(msg("Retry or remove failed uploads before sending.")),
-      );
+    ) {
+      await refreshExpiredAttachmentUploads({
+        environmentId,
+        images: composerAttachmentsSnapshot,
+        draftTarget: composerDraftTarget,
+      });
       if (draftChangedDuringPreparation()) {
         sendInFlightRef.current = false;
         setThreadError(
@@ -1368,7 +1354,6 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const uploadBlockReason =
         readLiveAttachmentCapabilities().fileBlockReason ??
-        uploadError ??
         (getUploadedAttachments({ environmentId, images: composerAttachmentsSnapshot }) === null
           ? m(msg("Retry or remove failed uploads before sending."))
           : null);
@@ -1534,7 +1519,12 @@ export function useComposerSend(input: ComposerSendInput) {
       );
     }
 
-    const turnAttachmentsPromise = redirectAttachments ?? prepareTurnAttachments(attachmentInput);
+    const turnAttachmentsPromise = prepareTurnAttachments({
+      environmentId,
+      attachments: composerAttachmentsSnapshot,
+      usesAttachmentUploads: turnUsesAttachmentUploads,
+      draftTarget: composerDraftTarget,
+    });
     if (multipleModelSelections !== null) {
       await sendToMultipleModels({
         threadId: threadIdForSend,
@@ -1847,12 +1837,12 @@ export function useComposerSend(input: ComposerSendInput) {
     // A message can wait while its server is removed, which cleared the drafts of its threads.
     const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
     if (failure !== null && !serverRemoved) {
-      const error = squashAtomCommandFailure(failure);
       if (isLocalDraftThread && draftId && draftThread) {
+        const failureError = squashAtomCommandFailure(failure);
         restoreFailedDraftThread(
           draftId,
           draftThread,
-          wasBootstrapThreadDeleted(error) || wasLaunchThreadIdTaken(error)
+          wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)
             ? newThreadId()
             : threadIdForSend,
         );
@@ -1921,21 +1911,19 @@ export function useComposerSend(input: ComposerSendInput) {
                 source: { environmentId, threadId: threadIdForSend },
                 records: failedRecords,
               });
-        const recovery = hasText
-          ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
-          : m(msg("Your new draft was kept."));
+        // An image-only message has nothing to copy, but its failure still needs a notice.
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: isAtomCommandInterrupted(failure)
               ? m(msg("Message may not have been sent"))
               : m(msg("Message not sent")),
-            description: isAttachmentSendError(error)
-              ? [error.message, recovery].join(" ")
-              : recovery,
+            description: hasText
+              ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
+              : m(msg("Your new draft was kept.")),
             // The toast holds the only trace of the failed message, so it stays until dismissed.
             timeout: 0,
-            data: { hideCopyButton: true, fullDescription: true },
+            data: { hideCopyButton: true },
             ...(hasText
               ? {
                   actionProps: {
@@ -1988,11 +1976,10 @@ export function useComposerSend(input: ComposerSendInput) {
         }
       }
       if (!isAtomCommandInterrupted(failure)) {
+        const error = squashAtomCommandFailure(failure);
         setThreadError(
           threadIdForSend,
-          isAttachmentSendError(error)
-            ? error
-            : (thrownErrorMessage(error, m) ?? m(msg("Failed to send message."))),
+          thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
         );
         if (
           draftId &&

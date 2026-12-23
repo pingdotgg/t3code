@@ -1,4 +1,3 @@
-import type { Marked } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { LocalThreadMessage } from "@t3tools/client-runtime/work-log/thread-feed";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -15,7 +14,7 @@ import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 export type PendingThreadCreationOutcome =
   | { readonly kind: "delivered"; readonly message: QueuedThreadMessage }
-  | { readonly kind: "failed"; readonly message: QueuedThreadMessage; readonly reason: Marked };
+  | { readonly kind: "failed"; readonly message: QueuedThreadMessage; readonly reason: string };
 
 export type PendingThreadCreation = {
   readonly message: QueuedThreadMessage;

@@ -98,7 +98,6 @@ import {
   addPastedTextAttachment,
   addVoiceRecording,
   attachmentSendBlockReason,
-  offlineUploadFailuresAtom,
   type DraftAttachment,
   draftImportsPending,
   pickDraftAttachments,
@@ -163,7 +162,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText, showAlert } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
@@ -1134,10 +1133,6 @@ export const Composer = memo(function Composer(props: {
     uploadStatuses,
     m,
   );
-  const offlineFailures = useAtomValue(offlineUploadFailuresAtom);
-  const attachmentNotice =
-    attachmentBlock ??
-    (connected ? null : attachmentSendBlockReason(environmentId, attachments, offlineFailures, m));
   const reviewCommentCount = useAtomValue(pendingReviewCommentsAtom(props.threadRef), (comments) =>
     props.run === undefined ? 0 : comments.length,
   );
@@ -1295,7 +1290,7 @@ export const Composer = memo(function Composer(props: {
     if (queuedEdit !== null) {
       if (!isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
       const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
-      if (failure !== null && !attachmentSendBlockReason(environmentId, sending)) setError(failure);
+      if (failure !== null) setError(failure);
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
@@ -1304,7 +1299,7 @@ export const Composer = memo(function Composer(props: {
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
       if (uploaded._tag === "Failed") {
-        if (!attachmentSendBlockReason(environmentId, sending)) setError(uploaded.message);
+        setError(uploaded.message);
         return;
       }
       references = uploaded.references;
@@ -1539,6 +1534,7 @@ export const Composer = memo(function Composer(props: {
       ? m(msg("Send feedback to decline this request"))
       : m(msg("Send a message to decline and redirect the agent"))
     : (props.placeholder ?? m(msg("Ask anything")));
+  const message = error ?? attachmentBlock;
   const compatibility = local.provider?.compatibilityAdvisory;
   const advisory =
     compatibility?.message &&
@@ -1982,21 +1978,14 @@ export const Composer = memo(function Composer(props: {
             onDismiss={dictation.cancel}
           />
         )
-      ) : attachmentNotice !== null ? (
-        <Pressable
-          onPress={() => copyText(attachmentNotice)}
-          layout={{ minHeight: 36, justifyContent: "center" }}
-        >
-          <ComposerNotice icon="doc.on.doc" text={attachmentNotice} tone="danger" />
-        </Pressable>
-      ) : error === null ? null : (
+      ) : message === null ? null : (
         <Text
           fontSize={13}
           color={theme.danger}
           numberOfLines={3}
           layout={{ paddingLeft: 16, paddingRight: 16 }}
         >
-          {error}
+          {message}
         </Text>
       )}
       <ComposerSurface radius={pillRadius}>

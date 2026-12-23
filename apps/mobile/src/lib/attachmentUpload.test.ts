@@ -552,22 +552,24 @@ describe("prepareTurnAttachments", () => {
   );
 
   it.effect.each([
-    { status: 429, retry: true },
-    { status: 503, retry: true },
-    { status: 413, retry: false },
-  ])("cleans up the pending upload after HTTP $status (retry: $retry)", ({ status, retry }) =>
-    Effect.gen(function* () {
-      mocks.upload.mockResolvedValueOnce({ status, body: "failed", headers: {} });
-      const failure = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
-      expect(failure.message).toContain(`Upload failed for 'report.pdf' (${status}).`);
-      expect(shouldRetryThreadOutboxDelivery(failure)).toBe(retry);
-      expect(removeCallsFor(MINTED_ID)).toBe(1);
-      expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
-        expect.anything(),
-        mocks.checkHttpOrigin,
-        expect.anything(),
-        expect.anything(),
-      );
-    }),
+    { status: 429, retry: true, reason: "Upload failed for 'report.pdf' (429)." },
+    { status: 503, retry: true, reason: "Upload failed for 'report.pdf' (503)." },
+    { status: 413, retry: false, reason: "File too large. Try a smaller file." },
+  ])(
+    "cleans up the pending upload after HTTP $status (retry: $retry)",
+    ({ status, retry, reason }) =>
+      Effect.gen(function* () {
+        mocks.upload.mockResolvedValueOnce({ status, body: "failed", headers: {} });
+        const failure = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+        expect(failure.message).toBe(reason);
+        expect(shouldRetryThreadOutboxDelivery(failure)).toBe(retry);
+        expect(removeCallsFor(MINTED_ID)).toBe(1);
+        expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
+          expect.anything(),
+          mocks.checkHttpOrigin,
+          expect.anything(),
+          expect.anything(),
+        );
+      }),
   );
 });

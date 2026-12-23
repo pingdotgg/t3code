@@ -1,9 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  resolveMarkedText,
+  translatableDetail,
+  translatableError,
+} from "@t3tools/client-runtime/errors";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
-  attachmentUploadStatusAdvice,
+  attachmentUploadAdvice,
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
@@ -124,9 +129,6 @@ export function draftImportsPending(key: string): boolean {
 const uploadStatusesAtom = Atom.make<Readonly<Record<string, AttachmentUploadStatus>>>({}).pipe(
   Atom.keepAlive,
 );
-export const offlineUploadFailuresAtom = Atom.make<
-  Readonly<Record<string, AttachmentUploadStatus>>
->({}).pipe(Atom.keepAlive);
 const uploadStatusAtom = Atom.family((key: string) =>
   Atom.map(uploadStatusesAtom, (statuses) => statuses[key]),
 );
@@ -194,12 +196,6 @@ const UPLOAD_STALL_CHECK_MS = 10_000;
 const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
-class UploadRejected extends Schema.TaggedError<UploadRejected>()("UploadRejected", {
-  message: Schema.String,
-  status: Schema.Number,
-}) {}
-const isUploadRejected = Schema.is(UploadRejected);
-
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
   url: string,
@@ -235,35 +231,29 @@ async function transfer(
     );
   } catch (cause) {
     if (signal.aborted) throw cause;
-    // A native rejection can also mean the OS evicted the cached recording.
-    let size: number | undefined;
-    try {
-      size = await t3Platform().cacheFilesSize(attachment.path);
-    } catch {
-      // A failed stat cannot establish that the file is missing.
-    }
-    if (size === 0 && attachment.sizeBytes > 0) {
-      const advice = msg("The local file is unavailable. Attach it again.");
-      throw attachmentUploadError(new Error(mNow(advice)), advice);
-    }
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
-    const error = new Error(
-      mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
+    throw Object.assign(
+      translatableError(
+        msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`,
+      ),
       { cause },
     );
-    throw attachmentUploadError(error, msg("Check the connection and try again."));
   } finally {
     clearTimeout(stallTimer);
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
-    const advice = attachmentUploadStatusAdvice(status);
-    const detail = mNow(advice);
-    const error = RETRYABLE_UPLOAD_STATUSES.has(status)
-      ? new ConnectionTransientError({ reason: "remote-unavailable", httpStatus: status, detail })
-      : new UploadRejected({ message: detail, status });
-    throw attachmentUploadError(error, advice);
+    const detail =
+      attachmentUploadAdvice(status) ??
+      msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(status) }}).`;
+    throw RETRYABLE_UPLOAD_STATUSES.has(status)
+      ? new ConnectionTransientError({
+          reason: "remote-unavailable",
+          httpStatus: status,
+          ...translatableDetail(detail),
+        })
+      : translatableError(detail);
   }
 }
 
@@ -364,18 +354,7 @@ function createRegistry() {
   });
   appAtomRegistry.subscribe(
     uploadRequestsAtom,
-    ({ requests, disconnected }) => {
-      const previous = appAtomRegistry.get(offlineUploadFailuresAtom);
-      const offline: Record<string, AttachmentUploadStatus> = {};
-      for (const { environmentId, attachment } of requests) {
-        if (!disconnected.has(environmentId)) continue;
-        const key = uploadKey(environmentId, attachment.id);
-        const status = uploads.status(key) ?? previous[key];
-        if (status?.status === "failed" && status.advice) offline[key] = status;
-      }
-      appAtomRegistry.set(offlineUploadFailuresAtom, offline);
-      uploads.sync(requests, disconnected);
-    },
+    ({ requests, disconnected }) => uploads.sync(requests, disconnected),
     { immediate: true },
   );
   return uploads;
@@ -386,14 +365,7 @@ function uploads() {
 }
 
 export function retryAttachmentUpload(environmentId: EnvironmentId, attachmentId: string): void {
-  if (
-    appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected"
-  ) {
-    uploads().retry(uploadKey(environmentId, attachmentId));
-  } else {
-    // A transfer held across disconnect can fail after the offline snapshot. Release it for reconnect.
-    appAtomRegistry.refresh(uploadRequestsAtom);
-  }
+  uploads().retry(uploadKey(environmentId, attachmentId));
 }
 
 function setLiveDraft(
@@ -479,9 +451,7 @@ export function takeDraftAttachments(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
 ): () => void {
-  const releases = attachments
-    .filter(({ id }) => uploads().status(uploadKey(environmentId, id)))
-    .map((attachment) => uploads().hold({ environmentId, attachment }));
+  const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
   // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
   setLiveDraft(
@@ -500,9 +470,7 @@ export function takeDraftAttachments(
 export function attachmentSendBlockReason(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<{ readonly id: string }>,
-  statuses: Readonly<Record<string, AttachmentUploadStatus>> = appAtomRegistry.get(
-    uploadStatusesAtom,
-  ),
+  statuses: Readonly<Record<string, AttachmentUploadStatus>>,
   resolve: MessageResolver = mNow,
 ): string | null {
   if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
@@ -513,7 +481,10 @@ export function attachmentSendBlockReason(
   for (const attachment of attachments) {
     const status = statuses[uploadKey(environmentId, attachment.id)];
     if (status?.status === "failed") {
-      return resolve(status.advice ?? msg("Retry or remove the failed attachment"));
+      return resolveMarkedText(
+        status.i18nMessage ?? [msg("Retry or remove the failed attachment")],
+        resolve,
+      );
     }
   }
   return null;
@@ -555,12 +526,7 @@ export async function uploadAttachmentsForSend(
       readonly _tag: "Ready";
       readonly references: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
     }
-  | {
-      readonly _tag: "Failed";
-      readonly message: string;
-      readonly temporary: boolean;
-      readonly advice?: number | string | undefined;
-    }
+  | { readonly _tag: "Failed"; readonly message: string; readonly temporary: boolean }
 > {
   if (attachments.length === 0) return { _tag: "Ready", references: [] };
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
@@ -590,13 +556,6 @@ export async function uploadAttachmentsForSend(
         onFailure: (error) => ({
           _tag: "Failed" as const,
           message: errorDisplayMessage(error, mNow) ?? error.message,
-          advice: isUploadRejected(error.cause)
-            ? error.cause.status
-            : typeof error.advice === "string"
-              ? error.advice
-              : isConnectionTransientError(error.cause)
-                ? error.cause.httpStatus
-                : undefined,
           // Only a typed transient failure: native file errors carry the filename in their text.
           temporary: isConnectionTransientError(error.cause),
         }),

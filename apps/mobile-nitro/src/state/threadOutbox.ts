@@ -1,5 +1,4 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { attachmentUploadAdvice } from "@t3tools/client-runtime/state/attachment-uploads";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -87,7 +86,6 @@ const QueuedNewChat = Schema.Struct({
   createdAt: Schema.String,
   /** Why the server refused it; it then waits for Retry or Delete. */
   failure: Schema.optional(Schema.String),
-  uploadAdvice: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
 });
 export type QueuedNewChat = typeof QueuedNewChat.Type;
 
@@ -110,7 +108,7 @@ const heldAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 
 function toggle(atom: typeof retryingAtom, messageId: MessageId, on: boolean) {
   const { [messageId]: _current, ...rest } = appAtomRegistry.get(atom);
-  appAtomRegistry.set(atom, on === false ? rest : { ...rest, [messageId]: on });
+  appAtomRegistry.set(atom, on ? { ...rest, [messageId]: true } : rest);
 }
 
 const environmentReadyAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -155,21 +153,14 @@ export const launchingChatsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
-export type PendingTask = QueuedNewChat & {
-  readonly key: string;
-  readonly retryAdvice: QueuedNewChat["uploadAdvice"];
-};
+export type PendingTask = QueuedNewChat & { readonly key: string };
 
 /** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
 export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
   const sending = new Set(get(launchingChatsAtom).map((chat) => chat.messageId));
   return get(threadOutboxAtom)
     .filter((chat) => !sending.has(chat.messageId))
-    .map((chat) => ({
-      ...chat,
-      key: `pending-task:${chat.messageId}`,
-      retryAdvice: attempts.get(chat.messageId)?.advice,
-    }))
+    .map((chat) => ({ ...chat, key: `pending-task:${chat.messageId}` }))
     .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
 }).pipe(Atom.withLabel("nitro:thread-outbox:pending-tasks"));
 
@@ -251,18 +242,14 @@ const readOutbox = () => appAtomRegistry.get(threadOutboxAtom);
 
 // Delivery and machine removal are final even if saving fails. The next successful
 // write persists the whole list, so only then can we discard the old file's attachments.
-function settleChats(
-  matches: (chat: QueuedNewChat) => boolean,
-  failure?: string,
-  uploadAdvice?: QueuedNewChat["uploadAdvice"],
-) {
+function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string) {
   return runSerialized(async () => {
     const current = readOutbox();
     if (!pendingDiskCleanup && !current.some(matches)) return;
     const chats = current.flatMap((chat) => {
       if (!matches(chat)) return [chat];
       attempts.delete(chat.messageId);
-      if (failure !== undefined) return [{ ...chat, failure, uploadAdvice }];
+      if (failure !== undefined) return [{ ...chat, failure }];
       (pendingDiskCleanup ??= []).push(...chat.attachments);
       return [];
     });
@@ -271,7 +258,7 @@ function settleChats(
   });
 }
 
-const attempts = new Map<MessageId, { count: number; advice: QueuedNewChat["uploadAdvice"] }>();
+const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
 
 /**
@@ -340,34 +327,17 @@ function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] =
   return settleChats((current) => current.messageId === chat.messageId);
 }
 
-function scheduleRetry(chat: QueuedNewChat, advice?: QueuedNewChat["uploadAdvice"]) {
-  const attempt = (attempts.get(chat.messageId)?.count ?? 0) + 1;
-  attempts.set(chat.messageId, { count: attempt, advice });
+function scheduleRetry(chat: QueuedNewChat) {
+  const attempt = (attempts.get(chat.messageId) ?? 0) + 1;
+  attempts.set(chat.messageId, attempt);
   toggle(retryingAtom, chat.messageId, true);
   setTimeout(() => toggle(retryingAtom, chat.messageId, false), threadOutboxRetryDelayMs(attempt));
 }
 
-export function queuedUploadAdvice(advice: string | number, resolve = mNow, automatic = false) {
-  // Unsent chats can only be retried or deleted as a whole.
-  if (advice === msg("The local file is unavailable. Attach it again."))
-    return resolve(msg("The local file is unavailable."));
-  if (typeof advice === "string") return resolve(advice);
-  if (advice === 413)
-    return resolve(msg`${{ description: resolve(msg("Attachment")) }} is too large.`);
-  const reason = attachmentUploadAdvice[advice];
-  return reason
-    ? resolve(reason)
-    : [
-        resolve(automatic ? msg("Attachment") : msg("Upload failed. Tap to retry.")),
-        `(HTTP ${advice})`,
-      ].join(" ");
-}
-
 /** A refused chat stays listed as Unsent for Retry or Delete; the alert says why it stopped. */
-function fail(chat: QueuedNewChat, message: string, advice?: QueuedNewChat["uploadAdvice"]) {
-  if (advice !== undefined) message = queuedUploadAdvice(advice);
+function fail(chat: QueuedNewChat, message: string) {
   alert(mNow(msg("Could not start thread")), message);
-  return settleChats((current) => current.messageId === chat.messageId, message, advice);
+  return settleChats((current) => current.messageId === chat.messageId, message);
 }
 
 /**
@@ -388,9 +358,8 @@ async function deliver(chat: QueuedNewChat) {
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
-      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId))
-        scheduleRetry(chat, uploaded.advice);
-      else await fail(chat, uploaded.message, uploaded.advice);
+      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
+      else await fail(chat, uploaded.message);
       return;
     }
     const workspace = await pullRequestWorkspace(chat, signal);
@@ -616,7 +585,7 @@ export function retryQueuedChat(messageId: MessageId): Promise<boolean> {
   return runSerialized(async () => {
     const chats = readOutbox().map((chat) => {
       if (chat.messageId !== messageId) return chat;
-      const { failure: _failure, uploadAdvice: _advice, ...retry } = chat;
+      const { failure: _failure, ...retry } = chat;
       return retry;
     });
     try {

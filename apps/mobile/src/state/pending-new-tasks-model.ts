@@ -11,7 +11,6 @@ import {
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
 import { isNewTaskDraftKey } from "./new-task-draft-key";
-import type { QueuedMessageRetry } from "./use-thread-outbox";
 import type { ComposerDraft } from "./use-composer-drafts";
 import { resolveNewTaskDraftWorkspace } from "../features/threads/new-task-context-presentation";
 
@@ -90,7 +89,7 @@ export interface ThreadOutboxSendGate {
   readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly shellStatuses: ReadonlyMap<EnvironmentId, EnvironmentShellStatus>;
-  readonly retryingMessageIds: Readonly<Partial<Record<MessageId, QueuedMessageRetry>>>;
+  readonly retryingMessageIds: Readonly<Partial<Record<MessageId, true>>>;
   readonly heldMessageIds: Readonly<Partial<Record<MessageId, true>>>;
 }
 
@@ -102,7 +101,7 @@ export function isQueuedCreationSending(
   const environmentId = message.environmentId;
   return (
     isQueuedThreadCreationSendable(message) &&
-    gate.retryingMessageIds[message.messageId] === undefined &&
+    gate.retryingMessageIds[message.messageId] !== true &&
     gate.heldMessageIds[message.messageId] !== true &&
     gate.operableEnvironmentIds.has(environmentId) &&
     resolveThreadOutboxDeliveryAction({

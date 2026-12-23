@@ -18,10 +18,8 @@ import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { IndirectUploadRoute } from "../connection/routes.ts";
-import { translatableDetail, translatableMessage } from "../errors/translatable.ts";
-import { isAuthorizationFailure, isLostTransportCause } from "../rpc/client.ts";
-import { AttachmentUploadError } from "./attachmentUploads.ts";
-import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
+import { translatableDetail } from "../errors/translatable.ts";
+import { isLostTransportCause } from "../rpc/client.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
@@ -169,17 +167,11 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
         }),
       );
       if (Exit.isFailure(minted)) {
-        const cause = requestError(minted.cause);
-        const advice = shouldRetryThreadOutboxDelivery(cause)
-          ? msg("Check the connection and try again.")
-          : isAuthorizationFailure(minted.cause)
-            ? msg("This connection cannot upload attachments.")
-            : msg("The server couldn't prepare the upload. Try again later.");
         return {
           status: "failed",
           step: "mint",
           attachmentId: null,
-          error: new AttachmentUploadError({ ...translatableMessage(advice), advice, cause }),
+          error: requestError(minted.cause),
         } as const;
       }
       const attachmentId = minted.value.attachmentId;

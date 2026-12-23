@@ -1,4 +1,5 @@
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import { mSource, msg } from "gt-react-native";
@@ -92,7 +93,10 @@ export function composerAttachmentUploadBlockReason(
     if (!canUploadComposerAttachment(attachment, input.serverConfig)) continue;
     const state = input.states[composerAttachmentUploadKey(input.environmentId, attachment.id)];
     if (state?.status === "failed") {
-      return resolve(state.advice ?? msg("Retry or remove the failed attachment"));
+      return resolveMarkedText(
+        state.i18nMessage ?? [msg("Retry or remove the failed attachment")],
+        resolve,
+      );
     }
   }
   return null;

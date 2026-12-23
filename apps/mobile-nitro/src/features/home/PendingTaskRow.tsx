@@ -5,19 +5,14 @@ import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { clearDraftAttachments } from "../../state/composerAttachments.ts";
 import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDrafts.ts";
 import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
-import {
-  queuedUploadAdvice,
-  holdQueuedChat,
-  removeQueuedChat,
-  retryQueuedChat,
-} from "../../state/threadOutbox.ts";
+import { holdQueuedChat, removeQueuedChat, retryQueuedChat } from "../../state/threadOutbox.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -75,13 +70,6 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
   }
 }
 
-function pendingRetryMessage(task: PendingTask, m: MessageResolver): string | null {
-  if ("draft" in task || task.retryAdvice === undefined) return null;
-  return m(
-    msg`The app will keep retrying automatically. ${{ error: queuedUploadAdvice(task.retryAdvice, m, true) }}`,
-  );
-}
-
 export async function openPendingTask(task: PendingTask, environmentLabel: string | null) {
   if ("draft" in task) {
     appAtomRegistry.set(newChatDraftAtom, task.draft);
@@ -103,10 +91,9 @@ export async function openPendingTask(task: PendingTask, environmentLabel: strin
   }
   const index = await showAlert(
     task.title,
-    pendingRetryMessage(task, mNow) ??
-      (environmentLabel === null
-        ? mNow(msg("Sends when its environment reconnects."))
-        : mNow(msg`Sends when ${{ environment: environmentLabel }} reconnects.`)),
+    environmentLabel === null
+      ? mNow(msg("Sends when its environment reconnects."))
+      : mNow(msg`Sends when ${{ environment: environmentLabel }} reconnects.`),
     [
       { title: mNow(msg("OK")), style: "cancel" },
       {
@@ -167,10 +154,7 @@ export function PendingTaskRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const task =
-    "uploadAdvice" in props.task && props.task.uploadAdvice !== undefined
-      ? { ...props.task, failure: queuedUploadAdvice(props.task.uploadAdvice, m) }
-      : props.task;
+  const { task } = props;
   const sidebarPane = props.sidebarPane === true;
   const rowStyles = themeRowStyles(theme);
   const tone = sidebarPane ? rowStyles.sidebarTone : rowStyles.screenTone;
@@ -181,7 +165,6 @@ export function PendingTaskRow(props: {
     }),
   );
   const isDraft = "draft" in task;
-  const retryMessage = pendingRetryMessage(task, m);
   const failed = !isDraft && task.failure !== undefined;
   const deleteLabel = isDraft
     ? m(msg({ context: "verb, thread action" })`Discard`)
@@ -257,12 +240,10 @@ export function PendingTaskRow(props: {
         <Text
           fontSize={13}
           color={failed ? theme.danger : tone.tertiary}
-          numberOfLines={failed || retryMessage ? 2 : 1}
+          numberOfLines={failed ? 2 : 1}
           layout={{ marginTop: 4, marginLeft: titleInset }}
         >
-          {isDraft
-            ? m(msg("Draft"))
-            : (task.failure ?? retryMessage ?? m(msg("Sends on reconnect")))}
+          {isDraft ? m(msg("Draft")) : (task.failure ?? m(msg("Sends on reconnect")))}
         </Text>
         {task.branch !== null || props.environmentLabel !== null ? (
           <View

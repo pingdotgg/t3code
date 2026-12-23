@@ -1,8 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
-import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
-import { errorDisplayMessage, type Marked, MarkedText } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import {
   type EnvironmentProject,
@@ -101,7 +100,6 @@ import {
   dispatchingQueuedMessageIdsAtom,
   editingQueuedMessageIdsAtom,
   retryingQueuedMessageIdsAtom,
-  type QueuedMessageRetry,
   threadOutboxShellStatusesAtom,
 } from "./use-thread-outbox";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
@@ -164,17 +162,14 @@ function logThreadOutboxUploadFailure(queuedMessage: QueuedThreadMessage, error:
   }
 }
 
-function setQueuedMessageRetrying(
-  queuedMessageId: MessageId,
-  retrying: QueuedMessageRetry | false,
-): void {
+function setQueuedMessageRetrying(queuedMessageId: MessageId, retrying: boolean): void {
   const { [queuedMessageId]: current, ...others } = appAtomRegistry.get(
     retryingQueuedMessageIdsAtom,
   );
-  if ((current ?? false) === retrying) return;
+  if ((current === true) === retrying) return;
   appAtomRegistry.set(
     retryingQueuedMessageIdsAtom,
-    retrying ? { ...others, [queuedMessageId]: retrying } : others,
+    retrying ? { ...others, [queuedMessageId]: true } : others,
   );
 }
 
@@ -256,12 +251,9 @@ const storage = <A>(
   });
 
 /** The head was not handled; back off and try it again. */
-export class DeliveryRetry extends Schema.TaggedError<DeliveryRetry>()("DeliveryRetry", {
-  uploadDetail: Schema.optionalKey(MarkedText),
-}) {}
+export class DeliveryRetry extends Schema.TaggedError<DeliveryRetry>()("DeliveryRetry", {}) {}
 
 const retryDelivery = Effect.fail(new DeliveryRetry());
-const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 
 const isEditingQueuedMessage = (messageId: MessageId): boolean =>
   appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId] === true;
@@ -479,7 +471,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
  * cannot take it yet (attachment cap); "deferred" means an editor or newer write owns it.
  */
 export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejectedMessage")(
-  function* (queuedMessage: QueuedThreadMessage, message: string, uploadAdvice?: Marked) {
+  function* (queuedMessage: QueuedThreadMessage, message: string) {
     const draftKey = recoveryDraftKey(queuedMessage);
     const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
     const editing = () => isEditingQueuedMessage(queuedMessage.messageId);
@@ -530,9 +522,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
           Effect.as("deferred" as const),
         );
       if (!queuedMessage.creation) {
-        // The restored attachment already shows live advice through retry and removal.
-        if (uploadAdvice) clearThreadComposerError(threadKey, queuedMessage.messageId);
-        else setThreadComposerError(threadKey, message, queuedMessage.messageId);
+        setThreadComposerError(threadKey, message, queuedMessage.messageId);
       }
       stampRecoveryDraftProject(queuedMessage, draftKey);
       // The merge publishes even when persisting it fails, so the rollback is captured either way.
@@ -591,7 +581,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         recordPendingThreadCreationOutcome({
           kind: "failed",
           message: queuedMessage,
-          reason: uploadAdvice ?? message,
+          reason: message,
         });
       }
       return "restored" as const;
@@ -830,14 +820,14 @@ export function createThreadOutboxDelivery(): {
 
   const retryNotBefore = (messageId: MessageId): number => retries.get(messageId)?.notBefore ?? 0;
 
-  const scheduleRetry = (messageId: MessageId, retry: QueuedMessageRetry = true): void => {
+  const scheduleRetry = (messageId: MessageId): void => {
     if (disposed) return;
     const attempt = (retries.get(messageId)?.attempt ?? 0) + 1;
     retries.set(messageId, {
       attempt,
       notBefore: Date.now() + threadOutboxRetryDelayMs(attempt),
     });
-    setQueuedMessageRetrying(messageId, retry);
+    setQueuedMessageRetrying(messageId, true);
   };
 
   const clearRetry = (messageId: MessageId): void => {
@@ -850,9 +840,8 @@ export function createThreadOutboxDelivery(): {
   const restoreQueuedMessage = Effect.fn("ThreadOutbox.restoreQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     message: string,
-    uploadAdvice?: Marked,
   ) {
-    const result = yield* restoreRejectedQueuedMessage(queuedMessage, message, uploadAdvice);
+    const result = yield* restoreRejectedQueuedMessage(queuedMessage, message);
     if (result === "retry") return yield* retryDelivery;
     if (result !== "blocked" || disposed || blockedRecoveries.has(queuedMessage.messageId)) {
       return;
@@ -975,12 +964,9 @@ export function createThreadOutboxDelivery(): {
         return yield* restoreQueuedMessage(
           queuedMessage,
           errorDisplayMessage(error, m) ?? m(msg("An attachment could not upload.")),
-          isAttachmentUploadError(error) ? error.advice : undefined,
         );
       }
-      return yield* isAttachmentUploadError(error) && error.advice && error.i18nMessage
-        ? new DeliveryRetry({ uploadDetail: error.i18nMessage })
-        : retryDelivery;
+      return yield* retryDelivery;
     }
     if (preparedExit.value.status === "abandoned") return;
     const { prepared, persistedMessage, deliveryRevision } = preparedExit.value;
@@ -1155,12 +1141,9 @@ export function createThreadOutboxDelivery(): {
         return yield* restoreQueuedMessage(
           queuedMessage,
           errorDisplayMessage(error, m) ?? m(msg("An attachment could not upload.")),
-          isAttachmentUploadError(error) ? error.advice : undefined,
         );
       }
-      return yield* isAttachmentUploadError(error) && error.advice && error.i18nMessage
-        ? new DeliveryRetry({ uploadDetail: error.i18nMessage })
-        : retryDelivery;
+      return yield* retryDelivery;
     }
     if (preparedExit.value.status === "abandoned") return;
     const { prepared, persistedMessage, deliveryRevision } = preparedExit.value;
@@ -1557,27 +1540,21 @@ export function createThreadOutboxDelivery(): {
         // A send that started finishes, even when its thread leaves the queue meanwhile; only
         // its wait on a shared upload stops early.
         beginDispatchingQueuedMessage(step.messageId);
-        const retry = yield* step.run.pipe(
-          Effect.as(null),
-          Effect.catchTags({ DeliveryRetry: (error) => Effect.succeed(error) }),
+        const sent = yield* step.run.pipe(
+          Effect.as(true),
+          Effect.catchTags({ DeliveryRetry: () => Effect.succeed(false) }),
           // A send that throws backs off like any failure, not straight back into the send.
           Effect.catchDefect((error) =>
             Effect.logWarning("[thread-outbox] queued message delivery threw", {
               messageId: step.messageId,
               error,
-            }).pipe(Effect.as(new DeliveryRetry())),
+            }).pipe(Effect.as(false)),
           ),
           Effect.ensuring(Effect.sync(() => finishDispatchingQueuedMessage(step.messageId))),
           Effect.uninterruptible,
         );
-        if (!retry) clearRetry(step.messageId);
-        else {
-          const message = inputs.queuedMessagesByThreadKey[threadKey]?.[0];
-          scheduleRetry(
-            step.messageId,
-            message && retry.uploadDetail ? { message, detail: retry.uploadDetail } : true,
-          );
-        }
+        if (sent) clearRetry(step.messageId);
+        else scheduleRetry(step.messageId);
       }),
     );
 
@@ -1610,9 +1587,6 @@ export function createThreadOutboxDelivery(): {
     readyEnvironmentIds = ready;
 
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
-    for (const messageId of retries.keys()) {
-      if (!queuedMessageIds.has(messageId)) clearRetry(messageId);
-    }
     for (const messageId of acknowledgedExistingThreadMessageIds) {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
     }

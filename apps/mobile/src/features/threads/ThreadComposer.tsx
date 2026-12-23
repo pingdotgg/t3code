@@ -49,7 +49,6 @@ import {
   composerAttachmentUploadBlockReason,
   composerAttachmentsStillUploading,
   composerAttachmentUploadsAtom,
-  offlineAttachmentAdviceAtom,
 } from "../../state/composer-attachment-uploads";
 import Animated, {
   type AnimatedRef,
@@ -707,16 +706,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     messages,
   );
-  const offlineAdvice = useAtomValue(offlineAttachmentAdviceAtom(composerDraftKey));
-  // A transfer that outlives the connection can still fail after the snapshot.
-  const failedAdvice = draftAttachments
-    .map(({ id }) => uploadStates[composerAttachmentUploadKey(props.environmentId, id)])
-    .find((state) => state?.status === "failed")?.advice;
-  const noticeAdvice = failedAdvice ?? offlineAdvice;
-  const attachmentNotice =
-    props.connectionState !== "connected" && noticeAdvice
-      ? messages(noticeAdvice)
-      : attachmentBlockReason;
   const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
     (queuedEdit?.saving === true ? gt`Saving…` : null) ??
@@ -1109,7 +1098,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         >
           {showsCommandMenu ? dictationError : null}
           {showAttachmentStrip ? editingAttachments : null}
-          {attachmentNotice !== null ? (
+          {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
               <SymbolView
                 name="exclamationmark.triangle"
@@ -1118,11 +1107,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 type="monochrome"
               />
               <Text
-                selectable
                 accessibilityRole="alert"
                 className="min-w-0 flex-1 text-xs text-warning-foreground"
               >
-                {attachmentNotice}
+                {attachmentBlockReason}
               </Text>
             </View>
           ) : null}

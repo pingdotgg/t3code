@@ -48,6 +48,8 @@ import {
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   awaitAttachmentUploads,
+  getUploadedAttachments,
+  refreshExpiredAttachmentUploads,
   releaseDraftAttachments,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
@@ -71,11 +73,6 @@ import {
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import {
-  type AttachmentSendError,
-  isAttachmentSendError,
-  prepareTurnAttachments,
-} from "./chatViewSend";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
   environmentFileUploadLimit,
@@ -135,7 +132,7 @@ async function submitQueuedRunEdit(input: {
   readonly modelSelection?: ModelSelection;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
-}): Promise<string | AttachmentSendError | null> {
+}): Promise<string | null> {
   const m = await getMessages();
   const { environmentId, draftTarget, editing, content } = input;
   const editText = trimMessageText(content.prompt);
@@ -159,13 +156,11 @@ async function submitQueuedRunEdit(input: {
     validateFiles();
     for (const file of files) startAttachmentUpload({ environmentId, image: file, draftTarget });
     await awaitAttachmentUploads(files.map((file) => file.id));
-    const uploaded = await prepareTurnAttachments({
-      environmentId,
-      attachments: files,
-      usesAttachmentUploads: true,
-      draftTarget,
-    });
+    await refreshExpiredAttachmentUploads({ environmentId, images: files, draftTarget });
     validateFiles();
+    const uploaded = getUploadedAttachments({ environmentId, images: files });
+    if (uploaded === null)
+      throw new Error((await getMessages())(msg("Retry or remove failed uploads before saving.")));
     return uploaded;
   };
   try {
@@ -225,7 +220,6 @@ async function submitQueuedRunEdit(input: {
     });
     return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
   } catch (error) {
-    if (isAttachmentSendError(error)) return error;
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }
 }
@@ -611,7 +605,7 @@ export function useQueuedRunEdit(input: {
 
   const saveEdit = async (
     content: QueuedRunEditContent,
-    setThreadError: (threadId: ThreadId, error: string | AttachmentSendError | null) => void,
+    setThreadError: (threadId: ThreadId, error: string | null) => void,
     submission?: {
       readonly dispatchMode: ComposerDispatchMode;
       readonly submissionIntent: ComposerSubmissionIntent;

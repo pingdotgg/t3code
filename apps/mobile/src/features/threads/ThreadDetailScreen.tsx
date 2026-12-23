@@ -1,5 +1,3 @@
-import { useQueuedUploadRetry } from "../../state/composer-attachment-uploads";
-import { Notice } from "../../components/ui/Notice";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -649,7 +647,6 @@ function ThreadDetailBody(
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
   });
-  const uploadRetry = useQueuedUploadRetry(props.queuedMessages[0]);
   const composerError = messages(
     useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null,
   );
@@ -2121,11 +2118,6 @@ function ThreadDetailBody(
                         }
                         policy={props.serverConfig?.managedPolicy}
                       />
-                    ) : null}
-                    {uploadRetry ? (
-                      <View className="px-4 pb-3">
-                        <Notice floating message={uploadRetry} />
-                      </View>
                     ) : null}
                     {composerError !== null ? (
                       <Animated.View

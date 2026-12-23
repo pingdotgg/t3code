@@ -1,4 +1,4 @@
-import { mSource, msg, type Msg } from "gt-react";
+import { mSource, getMessages, msg, type Msg } from "gt-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -7,10 +7,10 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import { translatableError, errorI18nMessage } from "@t3tools/client-runtime/errors";
+import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
-  attachmentUploadStatusAdvice,
+  attachmentUploadAdvice,
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -170,7 +170,11 @@ function uploadBytes(input: {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
       } else {
-        reject(translatableError(attachmentUploadStatusAdvice(xhr.status)));
+        reject(
+          translatableError(
+            attachmentUploadAdvice(xhr.status) ?? msg`Upload rejected (${{ status: xhr.status }})`,
+          ),
+        );
       }
     });
     xhr.addEventListener("error", () => {
@@ -333,13 +337,18 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     }
     return result.attachmentId;
   }
+  const m = yield* Effect.promise(() => getMessages());
   return yield* failUpload(
     job,
-    result.step === "resolve-url"
-      ? canOperate(job.environmentId)
-        ? msg("Check the connection and try again.")
-        : msg("This connection cannot upload attachments.")
-      : (errorI18nMessage(result.error)?.[0] ?? msg("Upload failed")),
+    result.step === "mint"
+      ? msg("Upload could not start")
+      : result.step === "resolve-url"
+        ? canOperate(job.environmentId)
+          ? msg("Not connected")
+          : msg("This connection cannot upload attachments.")
+        : result.error instanceof Error
+          ? msg`${{ reason: errorDisplayMessage(result.error, m) ?? result.error.message }}`
+          : msg("Upload failed"),
     result.attachmentId ?? undefined,
   ).pipe(
     Effect.tapError(() =>
@@ -401,15 +410,10 @@ export function startAttachmentUpload(input: {
     stampDraftFileUpload(input, existing.attachmentId);
     return;
   }
-  if (
-    !input.force &&
-    existing?.status === "failed" &&
-    existing.environmentId === input.environmentId
-  ) {
+  if (existing?.status === "failed" && existing.environmentId === input.environmentId) {
     return;
   }
   if (
-    !input.force &&
     existing &&
     "previous" in existing &&
     existing.previous?.environmentId === input.environmentId
@@ -428,21 +432,17 @@ export function startAttachmentUpload(input: {
     cancelAttachmentUpload(input.image.id);
   }
   const previous = existing?.status === "ready" ? existing : existing?.previous;
-  const persistedAttachmentId =
-    previous?.environmentId === input.environmentId &&
-    readEnvironmentScope(input.environmentId, AuthOrchestrationReadScope)
-      ? previous.attachmentId
-      : !input.force &&
-          input.image.type === "file" &&
-          input.image.uploadEnvironmentId === input.environmentId
-        ? input.image.uploadedAttachmentId
-        : undefined;
   const job: UploadJob = {
     image: input.image,
     environmentId: input.environmentId,
     ...(input.draftTarget !== undefined ? { draftTarget: input.draftTarget } : {}),
     ...(previous ? { previous } : {}),
-    ...(persistedAttachmentId ? { persistedAttachmentId } : {}),
+    ...(!input.force &&
+    input.image.type === "file" &&
+    input.image.uploadEnvironmentId === input.environmentId &&
+    input.image.uploadedAttachmentId
+      ? { persistedAttachmentId: input.image.uploadedAttachmentId }
+      : {}),
   };
 
   setUploadState(input.image.id, {
@@ -562,10 +562,6 @@ export function retryAttachmentUpload(input: {
     deletePendingUpload(previous.environmentId, previous.attachmentId);
   }
   if (previous && "previous" in previous && previous.previous) {
-    if (previous.previous.environmentId === input.environmentId) {
-      startAttachmentUpload({ ...input, force: true });
-      return;
-    }
     setUploadState(input.image.id, previous.previous);
   } else {
     clearUploadState(input.image.id);

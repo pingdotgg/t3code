@@ -1,10 +1,5 @@
 import { msg } from "gt-i18n";
-import {
-  Marked,
-  MarkedText,
-  messageFromError,
-  translatableMessage,
-} from "../errors/translatable.ts";
+import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -18,37 +13,26 @@ import * as Semaphore from "effect/Semaphore";
 
 import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
 
-export const attachmentUploadAdvice: Readonly<Partial<Record<number, string>>> = {
-  413: msg("File too large. Try a smaller file."),
-  507: msg("Not enough disk space. Free up space on the server and retry."),
-};
-
-export function attachmentUploadStatusAdvice(status: number) {
-  return (
-    attachmentUploadAdvice[status] ??
-    msg`Upload failed (${{ status }}). Retry or remove the attachment.`
-  );
+/** What fixes a refused upload, or null when the status does not say. */
+export function attachmentUploadAdvice(status: number): string | null {
+  if (status === 413) return msg("File too large. Try a smaller file.");
+  if (status === 507) return msg("Not enough disk space. Free up space on the server and retry.");
+  return null;
 }
 
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
-  {
-    message: Schema.String,
-    i18nMessage: Schema.optionalKey(MarkedText),
-    advice: Schema.optionalKey(Marked),
-    cause: Schema.Defect(),
-  },
+  { message: Schema.String, i18nMessage: Schema.optionalKey(MarkedText), cause: Schema.Defect() },
 ) {}
 
 const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 
-export function attachmentUploadError(cause: unknown, advice?: Marked): AttachmentUploadError {
+export function attachmentUploadError(cause: unknown): AttachmentUploadError {
   if (isAttachmentUploadError(cause)) return cause;
   return new AttachmentUploadError({
     ...(cause instanceof Error
       ? messageFromError(cause)
       : translatableMessage(msg("Upload failed. Tap to retry."))),
-    ...(advice ? { advice } : {}),
     cause,
   });
 }
@@ -57,12 +41,7 @@ export type AttachmentUploadStatus =
   /** `retrying` marks an upload started again after it failed. */
   | { readonly status: "uploading"; readonly progress: number; readonly retrying?: true }
   | { readonly status: "ready" }
-  | {
-      readonly status: "failed";
-      readonly reason: string;
-      readonly i18nMessage?: MarkedText;
-      readonly advice?: Marked;
-    };
+  | { readonly status: "failed"; readonly reason: string; readonly i18nMessage?: MarkedText };
 
 const uploading = (progress: number, retry: boolean): AttachmentUploadStatus =>
   retry ? { status: "uploading", progress, retrying: true } : { status: "uploading", progress };
@@ -187,7 +166,6 @@ export function createAttachmentUploadRegistry<Request>(options: {
           setOwnStatus(owner, key.id, {
             status: "failed",
             reason: error.message,
-            ...(error.advice ? { advice: error.advice } : {}),
             ...(error.i18nMessage ? { i18nMessage: error.i18nMessage } : {}),
           });
         }),
