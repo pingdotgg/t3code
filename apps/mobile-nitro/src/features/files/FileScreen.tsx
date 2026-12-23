@@ -1,6 +1,8 @@
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
-import { ProjectReadFileError, type AssetResource, type ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import {
@@ -17,7 +19,8 @@ import {
 } from "@t3tools/shared/reviewCommentFormat";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -72,7 +75,7 @@ import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 import { ZipArchiveView } from "./ZipArchiveView.tsx";
-import { isZipFile } from "./zipTree.ts";
+import { isZipFile } from "./zipFile.ts";
 
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
 
