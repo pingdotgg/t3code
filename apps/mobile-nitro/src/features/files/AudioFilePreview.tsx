@@ -58,6 +58,8 @@ function AudioFilePreviewSession(props: {
   const foreground = useAppForeground();
   const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
   const [status, setStatus] = useState<AudioPlayerStatus>(INITIAL_STATUS);
+  // Native status can lag behind taps or report a fallback. Cycle from the last request.
+  const requestedRate = useRef(1);
   const handleStatus = useEffectEvent((next: AudioPlayerStatus) => {
     setStatus(next);
     props.onLoaded(next.isLoaded && !next.error);
@@ -156,9 +158,10 @@ function AudioFilePreviewSession(props: {
             label={m(msg("Playback speed")) + " · " + status.playbackRate + "×"}
             tone="secondary"
             disabled={!status.isLoaded}
-            onPress={() =>
-              playerRef.current?.setPlaybackRate(nextVoicePlaybackRate(status.playbackRate))
-            }
+            onPress={() => {
+              requestedRate.current = nextVoicePlaybackRate(requestedRate.current);
+              playerRef.current?.setPlaybackRate(requestedRate.current);
+            }}
           />
         </View>
       ) : null}
