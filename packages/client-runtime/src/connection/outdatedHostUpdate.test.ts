@@ -161,7 +161,6 @@ describe("updateOutdatedHost", () => {
       const calls: Array<string> = [];
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
-        retryNow: () => Effect.sync(() => calls.push("retry")),
         setCompatibility: (_environmentId: EnvironmentId, error: unknown) =>
           Effect.sync(() => calls.push(`compatibility:${error === null ? "clear" : "block"}`)),
         setEnabled: (_environmentId: EnvironmentId, enabled: boolean) =>
@@ -272,7 +271,6 @@ describe("updateOutdatedHost", () => {
       const calls: Array<string> = [];
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
-        retryNow: () => Effect.sync(() => calls.push("retry")),
         setCompatibility: (_environmentId: EnvironmentId, error: unknown) =>
           Effect.sync(() => calls.push(`compatibility:${error === null ? "clear" : "block"}`)),
         setEnabled: (_environmentId: EnvironmentId, enabled: boolean) =>
@@ -343,7 +341,7 @@ describe("updateOutdatedHost", () => {
       ]);
       expect(stages).toEqual(["downloading", "resuming"]);
       expect(result.targetVersion).toBe("0.0.46");
-      expect(calls).toEqual(["retry", "compatibility:clear"]);
+      expect(calls).toEqual(["compatibility:clear"]);
     }),
   );
 });
