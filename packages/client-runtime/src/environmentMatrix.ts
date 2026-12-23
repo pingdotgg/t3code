@@ -36,6 +36,8 @@ export interface MatrixRow {
   readonly name: string;
   /** A second line that tells it from a row with the same name, such as its project. */
   readonly detail?: string | undefined;
+  /** The name and second line for the grid, whose first column is narrow, when they differ. */
+  readonly grid?: { readonly name: string; readonly detail: string } | undefined;
   readonly states: ReadonlyMap<EnvironmentId, MatrixState>;
   /** The environments that have it, on or off. */
   readonly added: ReadonlySet<EnvironmentId>;

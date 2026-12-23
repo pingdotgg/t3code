@@ -265,19 +265,29 @@ const instanceName = ({ instanceId, driver, explicitInstance }: ProviderInstance
     displayName: explicitInstance?.displayName,
   });
 
-/** "Claude" for a provider's only account, else "Claude · Work". */
-function accountName(match: Match, alone: boolean): string {
+/**
+ * "Claude" for a provider's only account, else "Claude · Work". The grid's column is narrow, so it
+ * leads with the part that tells the accounts apart: `account`, with `provider` under it.
+ */
+function accountName(
+  match: Match,
+  alone: boolean,
+): { readonly name: string; readonly account?: string; readonly provider?: string } {
   const { driver } = match.cells[0]!.instance;
   const names = match.cells.map(({ name }) => name);
-  if (driver === "acpRegistry") return names[0]!;
+  if (driver === "acpRegistry") return { name: names[0]! };
   const provider = resolveProviderInstanceDisplayName({
     instanceId: defaultInstanceIdForDriver(driver),
     driver,
     displayName: undefined,
   });
   const own = alone ? undefined : names.find((name) => name !== provider);
-  if (own === undefined) return provider;
-  return own.toLowerCase().startsWith(provider.toLowerCase()) ? own : `${provider} · ${own}`;
+  if (own === undefined) return { name: provider };
+  if (!own.toLowerCase().startsWith(provider.toLowerCase())) {
+    return { name: `${provider} · ${own}`, account: own, provider };
+  }
+  const rest = /^[\s·:–—-]+(\S.*)$/u.exec(own.slice(provider.length))?.[1];
+  return rest === undefined ? { name: own } : { name: own, account: rest, provider };
 }
 
 /** Every account on the environments in scope: what needs you first, then the providers' order. */
@@ -343,7 +353,12 @@ function accountRows(
   const names = matches.map((match) => accountName(match, matches.length === 1));
   return matches.map((match, index) => {
     const first = match.cells[0]!;
-    const name = names[index]!;
+    const { name, account, provider } = names[index]!;
+    // Two accounts with one name, such as each machine's own Claude, are told apart by place.
+    const detail =
+      environments.length > 1 && names.filter((other) => other.name === name).length > 1
+        ? match.cells.map(({ environment }) => environment.label).join(", ")
+        : undefined;
     const states = new Map<EnvironmentId, MatrixState>();
     for (const { environmentId, online, config } of environments) {
       if (!online) continue;
@@ -358,11 +373,11 @@ function accountRows(
     return {
       key: cellKey(first.environment.environmentId, first.instance.instanceId),
       name,
-      // Two accounts with one name, such as each machine's own Claude, are told apart by place.
-      detail:
-        environments.length > 1 && names.filter((other) => other === name).length > 1
-          ? match.cells.map(({ environment }) => environment.label).join(", ")
-          : undefined,
+      detail,
+      grid:
+        account === undefined
+          ? undefined
+          : { name: account, detail: [provider, detail].filter(Boolean).join(" · ") },
       states,
       added: new Set(match.cells.map(({ environment }) => environment.environmentId)),
       driver: first.instance.driver,
