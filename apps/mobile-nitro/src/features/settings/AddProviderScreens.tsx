@@ -8,7 +8,7 @@ import {
   chooseNewProvider,
   hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
-  type NewProviderDefinition,
+  type NewProviderOption,
   newProviderEnvironmentNote,
   type NewProviderForm,
   newProviderOptions,
@@ -33,7 +33,7 @@ import { View } from "nitro-ui-renderer";
 import { type ComponentProps, type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { openUrl } from "../../platform/native.ts";
+import { openUrl, randomUUID } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -112,15 +112,16 @@ function ProviderChoices({ id, environments, change }: Editor) {
   const navigation = useSettingsNavigation();
   useEffect(() => () => closeAddProvider(id), [id]);
   const { featured, more } = newProviderOptions(environments);
-  const row = (definition: NewProviderDefinition) => (
+  const row = (option: NewProviderOption) => (
     <MatrixListRow
-      key={definition.driverKind}
-      leading={<ProviderIcon driver={definition.driverKind} size={22} />}
-      title={definition.label}
-      {...(definition.badgeLabel ? { value: definition.badgeLabel } : {})}
+      key={option.key}
+      leading={<ProviderIcon driver={option.driverKind} size={22} />}
+      title={option.label}
+      note={option.note === undefined ? null : { tone: "muted", text: m(option.note) }}
+      {...(option.badgeLabel ? { value: option.badgeLabel } : {})}
       chevron
       onPress={() => {
-        change((form) => chooseNewProvider(form, definition));
+        change((form) => chooseNewProvider(form, option, randomUUID, m));
         navigation.push(environments.length > 1 ? "AddProviderEnvironments" : "AddProviderDetails");
       }}
     />
@@ -199,7 +200,7 @@ export function AddProviderDetailsScreen() {
   const { view } = editor;
   if (view.description === undefined) {
     return (
-      <SheetPage title={view.definition.label}>
+      <SheetPage title={view.option.label}>
         <Note key="gone">
           {view.several
             ? m(msg("None of these environments is connected. What you entered is kept."))
@@ -217,7 +218,7 @@ function ProviderDetails(
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const { id, view, form, saving, change, description } = props;
-  const { definition, draft, targets, texts, several, sent } = view;
+  const { option, chatGpt, provider, draft, targets, texts, several, sent } = view;
   const { fixed } = targets;
   const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
   // The inputs keep their own text, so one is mounted again when something else changes its value.
@@ -249,7 +250,14 @@ function ProviderDetails(
     }
     if (sent === null || targets.chosen.length === 0) {
       change((current) => ({ ...current, attempted: true }));
-      setScrollTo({ key: view.problems[0] ?? (several ? "environments" : "accentColor") });
+      const [problem] = view.problems;
+      setScrollTo({
+        // The name shares its section with the color.
+        key:
+          problem === "name"
+            ? "accentColor"
+            : (problem ?? (several ? "environments" : "accentColor")),
+      });
       return;
     }
     if (await saveAddProvider(id, sent, targets)) signIn();
@@ -264,17 +272,20 @@ function ProviderDetails(
       key="accentColor"
       separated
       problem={
-        problems.has("accentColor")
-          ? m(msg`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`)
-          : several
-            ? undefined
-            : environmentProblem
+        problems.has("name")
+          ? m(msg("Enter a name for this account."))
+          : problems.has("accentColor")
+            ? m(msg`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`)
+            : several
+              ? undefined
+              : environmentProblem
       }
       {...footerOf(
         fixed || view.programNote === null ? undefined : m(view.programNote),
         draft.driver === "claudeAgent" && !fixed
           ? m(msg("To use an account that is already signed in, enter its config folder below."))
           : undefined,
+        chatGpt ? m(msg("T3 Code downloads and manages Codex for you.")) : undefined,
       )}
     >
       <FieldRow
@@ -285,30 +296,35 @@ function ProviderDetails(
         disabled={fixed}
         onChange={(label) => change((current) => updateNewProvider(current, { label }))}
       />
-      <AccentSwatches
-        value={normalizeProviderAccentColor(draft.accentColor)}
-        disabled={fixed}
-        onPick={(accentColor) => {
-          change((current) => updateNewProvider(current, { accentColor }));
-          setPicks((count) => count + 1);
-        }}
-      />
-      <FieldRow
-        key={`color:${picks}`}
-        label={m(msg("Hex color"))}
-        placeholder="#2563eb"
-        defaultValue={draft.accentColor}
-        verbatim
-        disabled={fixed}
-        onChange={(accentColor) => change((current) => updateNewProvider(current, { accentColor }))}
-      />
+      {chatGpt
+        ? null
+        : [
+            <AccentSwatches
+              key="swatches"
+              value={normalizeProviderAccentColor(draft.accentColor)}
+              disabled={fixed}
+              onPick={(accentColor) => {
+                change((current) => updateNewProvider(current, { accentColor }));
+                setPicks((count) => count + 1);
+              }}
+            />,
+            <FieldRow
+              key={`color:${picks}`}
+              label={m(msg("Hex color"))}
+              placeholder="#2563eb"
+              defaultValue={draft.accentColor}
+              verbatim
+              disabled={fixed}
+              onChange={(accentColor) =>
+                change((current) => updateNewProvider(current, { accentColor }))
+              }
+            />,
+          ]}
     </GroupedSection>,
     hasSignedInAccount(view.picked, draft.driver) ? (
       <GroupedSection
         key="accounts"
-        footer={m(
-          msg`We do not recommend managing multiple ${{ provider: definition.label }} accounts in T3 Code.`,
-        )}
+        footer={m(msg`We do not recommend managing multiple ${{ provider }} accounts in T3 Code.`)}
       >
         <ActionRow
           icon="globe"
@@ -317,38 +333,47 @@ function ProviderDetails(
         />
       </GroupedSection>
     ) : null,
-    <GroupedSection
-      key="id"
-      problem={problems.has("id") ? (view.idProblem ?? undefined) : undefined}
-      footer={m(msg("Letters, digits, '-', or '_'."))}
-    >
-      <FieldRow
-        key={`id:${followed}`}
-        label={m(msg("Instance ID"))}
-        defaultValue={view.instanceId}
-        verbatim
-        disabled={fixed}
-        onChange={(instanceIdOverride) =>
-          change((current) => updateNewProvider(current, { instanceIdOverride }))
-        }
-      />
-    </GroupedSection>,
-    ...providerConfigSections(m, {
-      description,
-      locked: fixed,
-      disabled: fixed,
-      draft: texts,
-      problems: new Set([...problems].filter((problem) => problem !== "id")),
-      onOpenSecret: (setting) => navigation.push("AddProviderSecret", { settingId: setting.id }),
-      onChangeText: (field, text) =>
-        change((current) => updateNewProviderText(current, description.instance, field, text)),
-      onChangeArguments: () => {},
-      onApply: (next) => change((current) => applyNewProviderInstance(current, next)),
-    }),
+    ...(chatGpt
+      ? []
+      : [
+          <GroupedSection
+            key="id"
+            problem={problems.has("id") ? (view.idProblem ?? undefined) : undefined}
+            footer={m(msg("Letters, digits, '-', or '_'."))}
+          >
+            <FieldRow
+              key={`id:${followed}`}
+              label={m(msg("Instance ID"))}
+              defaultValue={view.instanceId}
+              verbatim
+              disabled={fixed}
+              onChange={(instanceIdOverride) =>
+                change((current) => updateNewProvider(current, { instanceIdOverride }))
+              }
+            />
+          </GroupedSection>,
+          ...providerConfigSections(m, {
+            description,
+            locked: fixed,
+            disabled: fixed,
+            draft: texts,
+            problems: new Set(
+              [...problems].filter((problem) => problem !== "id" && problem !== "name"),
+            ),
+            onOpenSecret: (setting) =>
+              navigation.push("AddProviderSecret", { settingId: setting.id }),
+            onChangeText: (field, text) =>
+              change((current) =>
+                updateNewProviderText(current, description.instance, field, text),
+              ),
+            onChangeArguments: () => {},
+            onApply: (next) => change((current) => applyNewProviderInstance(current, next)),
+          }),
+        ]),
   ];
   return (
     <SheetPage
-      title={definition.label}
+      title={option.label}
       scrollTo={scrollTo}
       confirm={{
         label: targets.complete

@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedDriverAllowed, isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
-  type ProviderDriverKind,
+  ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   ProviderInstanceId,
@@ -34,6 +34,7 @@ import { deriveAvailableInstanceId, deriveInstanceId } from "./providerInstanceI
 import {
   canManageProviderAccount,
   describeProviderInstance,
+  managedInstanceLocks,
   managedProviderEnableDenial,
 } from "./providerInstanceSettings.ts";
 import { providerSecretSettings } from "./providerSecretForms.ts";
@@ -47,8 +48,26 @@ import {
 } from "./state/providerInstanceDisplay.ts";
 
 const ACP_REGISTRY_DRIVER = "acpRegistry";
+const CODEX_DRIVER = ProviderDriverKind.make("codex");
 
-export type NewProviderDefinition = ProviderClientDefinition;
+/** What Add provider lists on mobile. */
+export interface NewProviderOption extends Pick<
+  ProviderClientDefinition,
+  "driverKind" | "label" | "badgeLabel"
+> {
+  readonly key: string;
+  readonly note?: Msg | string;
+}
+
+const CHATGPT_KEY = "chatgpt";
+
+/** Codex on a ChatGPT account, with a runtime T3 Code installs and signs in itself. */
+const CHATGPT_OPTION: NewProviderOption = {
+  key: CHATGPT_KEY,
+  driverKind: CODEX_DRIVER,
+  label: "ChatGPT",
+  note: msg("Codex with your ChatGPT subscription"),
+};
 
 /** The providers Add provider offers by name; ACP Registry agents are found by searching. */
 export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
@@ -56,6 +75,8 @@ export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
 
 /** What the user chose for a provider that isn't added yet. */
 export interface NewProviderDraft {
+  /** The ID of a new ChatGPT account, which has a name and no other details. */
+  readonly chatGptId?: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly label: string;
   readonly accentColor: string;
@@ -67,10 +88,16 @@ export interface NewProviderDraft {
 }
 
 const newProviderDraft = (
-  definition: Pick<ProviderClientDefinition, "driverKind" | "label">,
+  option: NewProviderOption,
+  uuid: () => string,
+  resolve: M,
 ): NewProviderDraft => ({
-  driver: definition.driverKind,
-  label: definition.label,
+  ...(option.key === CHATGPT_KEY ? { chatGptId: newChatGptAccountId(uuid()) } : {}),
+  driver: option.driverKind,
+  label:
+    option.key === CHATGPT_KEY
+      ? resolve(msg({ context: "default name for a ChatGPT account" })`Personal`)
+      : option.label,
   accentColor: "",
   instanceIdOverride: null,
   config: undefined,
@@ -126,8 +153,18 @@ export function newProviderInstanceIdProblem(
   return taken.has(id) ? resolve(msg`An instance named '${{ id }}' already exists.`) : null;
 }
 
+export const newChatGptAccountId = (uuid: string) => ProviderInstanceId.make(`codex_${uuid}`);
+
+export const newChatGptAccount = (name: string): ProviderInstanceConfig => ({
+  driver: CODEX_DRIVER,
+  displayName: `ChatGPT - ${name.trim()}`,
+  enabled: true,
+  config: { enabled: true, setupMode: "managed" },
+});
+
 /** The instance a draft adds. Codex added by name uses its own CLI, not ChatGPT's runtime. */
 export function newProviderInstance(draft: NewProviderDraft): ProviderInstanceConfig {
+  if (draft.chatGptId !== undefined) return newChatGptAccount(draft.label);
   const { driver, environment = [] } = draft;
   const label = draft.label.trim();
   const accentColor = normalizeProviderAccentColor(draft.accentColor);
@@ -161,23 +198,43 @@ export const newProviderEnvironments = (
 
 /** The providers at least one of the environments allows, web's featured ones apart. */
 export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironment>) {
-  const allowed = NEW_PROVIDER_DEFINITIONS.filter(({ driverKind }) =>
+  const allowed = (option: NewProviderOption) =>
     environments.some(
-      ({ config }) => config !== null && isManagedDriverAllowed(config.managedPolicy, driverKind),
-    ),
-  );
-  return {
-    featured: allowed.filter(({ featured }) => featured !== false),
-    more: allowed.filter(({ featured }) => featured === false),
-  };
+      ({ config }) => config !== null && newProviderDenial(config.managedPolicy, option) === null,
+    );
+  const options = (featured: boolean) =>
+    NEW_PROVIDER_DEFINITIONS.filter((definition) => (definition.featured !== false) === featured)
+      .flatMap(({ driverKind, label, badgeLabel }): NewProviderOption[] => [
+        { key: driverKind, driverKind, label, ...(badgeLabel === undefined ? {} : { badgeLabel }) },
+        ...(driverKind === CODEX_DRIVER ? [CHATGPT_OPTION] : []),
+      ])
+      .filter(allowed);
+  return { featured: options(true), more: options(false) };
+}
+
+/** Why the policy rules a provider out. Owning Codex's launch settings rules out ChatGPT's. */
+function newProviderDenial(
+  policy: ManagedPolicySummary | undefined,
+  { key, driverKind }: Pick<NewProviderOption, "key" | "driverKind">,
+): Msg | string | null {
+  const denial = managedProviderEnableDenial(policy, driverKind);
+  if (denial !== undefined) return denial;
+  return policy !== undefined &&
+    key === CHATGPT_KEY &&
+    managedInstanceLocks(policy, driverKind)?.configKeys.has("setupMode")
+    ? msg`Managed by ${{ organization: policy.organization }}.`
+    : null;
 }
 
 /** Why a provider can't be added on a connected environment, or null when it can. */
-function newProviderLock(environment: ProvidersEnvironment, driver: ProviderDriverKind) {
+function newProviderLock(
+  environment: ProvidersEnvironment,
+  option: Pick<NewProviderOption, "key" | "driverKind">,
+) {
   if (!environment.canManage) {
     return msg("This session can view providers but can't change their settings.");
   }
-  return managedProviderEnableDenial(environment.config?.managedPolicy, driver) ?? null;
+  return newProviderDenial(environment.config?.managedPolicy, option);
 }
 
 /**
@@ -187,7 +244,7 @@ function newProviderLock(environment: ProvidersEnvironment, driver: ProviderDriv
 function providerProgramFound(
   { providers, config }: Pick<ProvidersEnvironment, "providers" | "config">,
   driver: ProviderDriverKind,
-): boolean | null {
+): "found" | "installable" | "missing" | null {
   const checked = providers.filter(
     (provider: ServerProvider) =>
       provider.driver === driver &&
@@ -197,7 +254,9 @@ function providerProgramFound(
       !isProviderCheckPending(provider) &&
       !hasOwnProgram(config?.settings.providerInstances[provider.instanceId]?.config),
   );
-  return checked.length === 0 ? null : checked.some(({ installed }) => installed);
+  if (checked.length === 0) return null;
+  if (checked.some(({ installed }) => installed)) return "found";
+  return checked.some(({ setup }) => setup?.canInstall === true) ? "installable" : "missing";
 }
 
 const hasOwnProgram = (config: unknown): boolean =>
@@ -225,7 +284,7 @@ export const sameSentProvider = (left: SentProvider, right: SentProvider) =>
  */
 function newProviderTargets(
   environments: ReadonlyArray<ProvidersEnvironment>,
-  driver: ProviderDriverKind,
+  option: Pick<NewProviderOption, "key" | "driverKind">,
   choice: NewProviderChoice,
 ) {
   const { attempt } = choice;
@@ -241,7 +300,7 @@ function newProviderTargets(
         : [];
     }),
     ready: isReady,
-    lock: (environment) => newProviderLock(environment, driver),
+    lock: (environment) => newProviderLock(environment, option),
     lists: () => true,
   });
 }
@@ -271,35 +330,47 @@ export function addProviderTo(
   });
 }
 
+const providerName = (driver: ProviderDriverKind) =>
+  providerClients.get(driver)?.label ?? String(driver);
+
 /** Where the provider is known to be missing, and where nothing has looked yet. */
 function missingProviderPrograms(
   environments: ReadonlyArray<ProvidersEnvironment>,
-  draft: Pick<NewProviderDraft, "driver" | "config">,
+  draft: Pick<NewProviderDraft, "driver" | "config" | "chatGptId">,
 ) {
-  if (hasOwnProgram(draft.config)) return { missing: [], unchecked: false };
-  const found = environments.map((environment) => ({
+  if (draft.chatGptId !== undefined || hasOwnProgram(draft.config)) {
+    return { missing: [], installable: false, unchecked: false };
+  }
+  const programs = environments.map((environment) => ({
     environment,
-    found: providerProgramFound(environment, draft.driver),
+    state: providerProgramFound(environment, draft.driver),
   }));
+  const missing = programs.filter(({ state }) => state === "missing" || state === "installable");
   return {
-    missing: found.flatMap((entry) => (entry.found === false ? [entry.environment] : [])),
-    unchecked: found.some((entry) => entry.found === null),
+    missing: missing.map(({ environment }) => environment),
+    /** Whether signing in can install every one that is missing. */
+    installable: missing.every(({ state }) => state === "installable"),
+    unchecked: programs.some(({ state }) => state === null),
   };
 }
 
 /** Says a chosen environment lacks the provider's program before it is added there. */
 function missingProviderProgramsNote(
   environments: ReadonlyArray<ProvidersEnvironment>,
-  draft: Pick<NewProviderDraft, "driver" | "config">,
+  draft: Pick<NewProviderDraft, "driver" | "config" | "chatGptId">,
 ): string | Msg | null {
-  const provider = providerClients.get(draft.driver)?.label ?? String(draft.driver);
-  const { missing, unchecked } = missingProviderPrograms(environments, draft);
+  const provider = providerName(draft.driver);
+  const { missing, installable, unchecked } = missingProviderPrograms(environments, draft);
   if (missing.length > 0) {
-    return environments.length === 1
-      ? msg`${{ provider }} isn't installed. You can add it now, and it works once it is.`
-      : msg`${{ provider }} isn't installed on ${{
-          environments: missing.map(({ label }) => label).join(", "),
-        }}. You can add it now, and it works there once it is.`;
+    const labels = missing.map(({ label }) => label).join(", ");
+    if (environments.length === 1) {
+      return installable
+        ? msg`${{ provider }} isn't installed. You can install it when you sign in.`
+        : msg`${{ provider }} isn't installed. You can add it now, and it works once it is.`;
+    }
+    return installable
+      ? msg`${{ provider }} isn't installed on ${{ environments: labels }}. You can install it there when you sign in.`
+      : msg`${{ provider }} isn't installed on ${{ environments: labels }}. You can add it now, and it works there once it is.`;
   }
   return unchecked
     ? msg`T3 Code checks whether ${{ provider }} is installed once you add it.`
@@ -362,7 +433,7 @@ export const hasSignedInAccount = (
 
 /** The Add provider form. Each provider keeps what was entered for it, so Back loses nothing. */
 export interface NewProviderForm {
-  readonly driver: ProviderDriverKind | null;
+  readonly option: NewProviderOption | null;
   readonly drafts: Readonly<Record<string, NewProviderEntry>>;
   readonly choice: NewProviderChoice;
   /** Whether a save was tried, after which problems show. */
@@ -379,7 +450,7 @@ interface NewProviderEntry {
 export const newProviderForm = (
   environments: ReadonlyArray<ProvidersEnvironment>,
 ): NewProviderForm => ({
-  driver: null,
+  option: null,
   drafts: {},
   choice: environmentFormChoice(
     environments.length === 1 ? environments.map(({ environmentId }) => environmentId) : [],
@@ -390,16 +461,18 @@ export const newProviderForm = (
 /** Picks a provider. One that was already saved somewhere doesn't carry over to the next. */
 export function chooseNewProvider(
   form: NewProviderForm,
-  definition: Pick<ProviderClientDefinition, "driverKind" | "label">,
+  option: NewProviderOption,
+  uuid: () => string,
+  resolve: M = mSource,
 ): NewProviderForm {
-  const driver = definition.driverKind;
-  if (form.driver === driver) return form;
+  const { key } = option;
+  if (form.option?.key === key) return form;
   return {
-    driver,
+    option,
     drafts: {
       ...form.drafts,
-      [driver]: form.drafts[driver] ?? {
-        draft: newProviderDraft(definition),
+      [key]: form.drafts[key] ?? {
+        draft: newProviderDraft(option, uuid, resolve),
         texts: EMPTY_PROVIDER_DRAFT,
       },
     },
@@ -427,7 +500,7 @@ export const toggleNewProviderEnvironment = (
 ): NewProviderForm => ({
   ...form,
   drafts: Object.fromEntries(
-    Object.entries(form.drafts).map(([driver, entry]) => [driver, withoutReferences(entry)]),
+    Object.entries(form.drafts).map(([key, entry]) => [key, withoutReferences(entry)]),
   ),
   choice: toggleFormEnvironment(form.choice, environmentId),
 });
@@ -436,10 +509,11 @@ function updateEntry(
   form: NewProviderForm,
   update: (entry: NewProviderEntry) => Partial<NewProviderEntry>,
 ): NewProviderForm {
-  const entry = form.driver === null ? undefined : form.drafts[form.driver];
-  return entry === undefined
+  const key = form.option?.key;
+  const entry = key === undefined ? undefined : form.drafts[key];
+  return key === undefined || entry === undefined
     ? form
-    : { ...form, drafts: { ...form.drafts, [entry.draft.driver]: { ...entry, ...update(entry) } } };
+    : { ...form, drafts: { ...form.drafts, [key]: { ...entry, ...update(entry) } } };
 }
 
 export const updateNewProvider = (
@@ -486,7 +560,7 @@ export function newProviderSecret(
   };
 }
 
-export type NewProviderProblem = "id" | ProviderTextId;
+export type NewProviderProblem = "name" | "id" | ProviderTextId;
 
 /** What the form's pages show, from the environments as they are now. */
 export function newProviderView(
@@ -494,10 +568,12 @@ export function newProviderView(
   environments: ReadonlyArray<ProvidersEnvironment>,
   resolve: M = mSource,
 ) {
-  const entry = form.driver === null ? undefined : form.drafts[form.driver];
-  if (entry === undefined) return null;
+  const { option } = form;
+  const entry = option === null ? undefined : form.drafts[option.key];
+  if (option === null || entry === undefined) return null;
   const { draft, texts } = entry;
-  const targets = newProviderTargets(environments, draft.driver, form.choice);
+  const chatGpt = draft.chatGptId !== undefined;
+  const targets = newProviderTargets(environments, option, form.choice);
   const { attempt } = form.choice;
   const picked = targets.listed.flatMap((item) => (item.picked ? [item.environment] : []));
   const ready = picked.filter(isReady);
@@ -510,7 +586,8 @@ export function newProviderView(
   // Once an environment has it, or may, the others get the very same one.
   const sentBefore = targets.fixed && attempt !== null ? attempt.draft : null;
   const taken = takenProviderInstanceIds(...ready.map(({ config }) => config.settings));
-  const instanceId = sentBefore?.instanceId ?? newProviderInstanceId(draft, taken);
+  const instanceId =
+    sentBefore?.instanceId ?? draft.chatGptId ?? newProviderInstanceId(draft, taken);
   const idProblem =
     sentBefore === null ? newProviderInstanceIdProblem(instanceId, taken, resolve) : null;
   const badColor =
@@ -520,6 +597,7 @@ export function newProviderView(
     sentBefore !== null || description === undefined
       ? []
       : [
+          ...(chatGpt && draft.label.trim() === "" ? (["name"] as const) : []),
           ...(badColor ? (["accentColor"] as const) : []),
           ...(idProblem === null ? [] : (["id"] as const)),
           ...providerDraftProblems(texts, description),
@@ -533,7 +611,11 @@ export function newProviderView(
           instance: applyProviderDraft(texts, description),
         });
   return {
-    definition: providerClients.get(draft.driver)!,
+    option,
+    /** Such as "Codex", which a ChatGPT account runs on. */
+    provider: providerName(draft.driver),
+    /** Takes a name and nothing else. */
+    chatGpt,
     draft,
     texts,
     targets,
@@ -555,19 +637,18 @@ export type NewProviderView = NonNullable<ReturnType<typeof newProviderView>>;
 
 /** An environment's row while choosing: why it can't be picked, or that the program is missing. */
 export function newProviderEnvironmentNote(
-  { definition, draft }: Pick<NewProviderView, "definition" | "draft">,
+  { provider, draft }: Pick<NewProviderView, "provider" | "draft">,
   { environment, saved, blocked }: FormEnvironment<ProvidersEnvironment>,
 ): string | Msg | null {
   if (saved) return msg({ context: "an environment a form was saved on" })`Saved`;
   if (blocked !== null) return blocked;
   return missingProviderPrograms([environment], draft).missing.length > 0
-    ? msg`${{ provider: definition.label }} isn't installed`
+    ? msg`${{ provider }} isn't installed`
     : null;
 }
 
 /**
- * What the sign-in step shows for an environment the provider was just added to: its account, once
- * the environment has looked at it, or how it is doing when T3 Code can't sign it in.
+ * What the sign-in step shows for an environment the provider was just added to: its account, or how it is doing when T3 Code can't sign it in.
  */
 export function newProviderSignIn(
   { providers }: Pick<ProvidersEnvironment, "providers">,
@@ -577,11 +658,7 @@ export function newProviderSignIn(
   | { readonly kind: "account"; readonly provider: ServerProvider }
   | { readonly kind: "status"; readonly title: string; readonly detail: string | null } {
   const provider = providers.find((entry) => entry.instanceId === instanceId);
-  if (
-    provider !== undefined &&
-    !isProviderCheckPending(provider) &&
-    canManageProviderAccount(provider)
-  ) {
+  if (provider !== undefined && canManageProviderAccount(provider)) {
     return { kind: "account", provider };
   }
   const { headline, detail } = getProviderSummary(provider, resolve);

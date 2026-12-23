@@ -182,6 +182,7 @@
   "b6bcd5a674924f68": "PR",
   "b1b6544a2908aef6": "问题",
   "883cb1fd1467ce6f": "用量",
+  "a08fa7fae2c83e8c": "使用你的 ChatGPT 订阅运行 Codex",
   "a4656c0da1840e7b": ["使用 ", ["names"], " 需要 ", ["providerName"], " ", ["version"], " 或更高版本，但 Homebrew 的 claude-code cask 只有 ", ["latestVersion"], "。请切换到 claude-code@latest cask：", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -3322,6 +3323,7 @@
   "408c27891222a45e": [["organization"], " 已关闭产品使用数据。"],
   "004b2b37fbbf025e": ["由 ", ["organization"], " 管理。"],
   "7e8b2685127adcda": [["provider"], " 未安装。你可以现在添加，安装后即可使用。"],
+  "d413fdd7f41e0e04": [["environments"], " 上未安装 ", ["provider"], "。你可以在登录时安装。"],
   "3be8ce79df0ae6b8": [["environments"], " 上未安装 ", ["provider"], "。你可以现在添加，在那里安装后即可使用。"],
   "aa30d8b44a042e51": ["添加后，T3 Code 会检查是否已安装 ", ["provider"], "。"],
   "d6e51caf0bf1df54": "已保存",
@@ -6933,6 +6935,7 @@
   "26be4b5c77d7d068": "实例 ID 必须以字母开头，只能包含字母、数字、“-”或“_”。",
   "1353c99d1abbf66b": ["已存在名为 '", ["id"], "' 的实例。"],
   "169e08ba80f5ac2b": "此连接可以查看提供方，但无法更改其设置。",
+  "f2d17df44c89ca5c": [["provider"], " 未安装。你可以在登录时安装。"],
   "b32fc56bbecf4451": [["provider"], " 工作区"],
   "a9985abc10c7d5b5": "请输入可执行文件。",
   "6d514bae93eaa6c6": "选择一个 ACP，或手动配置。",
@@ -8699,6 +8702,8 @@
   "4a5322248e3eb6a1": "需要更新",
   "fb86ececef091faa": ["请更新此环境以管理 ", ["name"], "。"],
   "4737b0dad5c901c7": ["正在检查 ", ["name"], "。"],
+  "7248ef5cf79edcd9": [["environment"], " 上未安装 ", ["name"], "。安装时会将其下载到该机器。"],
+  "9c26d39bf4b19a1c": [["environment"], " 上未安装 ", ["name"], "。安装时会将 ", ["size"], " MB 下载到该机器。"],
   "194825587b4774fd": ["正在下载 ", ["downloaded"], " MB，共 ", ["total"], " MB。"],
   "db6a463e0ab588d4": ["正在解压 ", ["name"], "。"],
   "0d638292306b307d": "已安装。",

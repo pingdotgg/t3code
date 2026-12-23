@@ -189,6 +189,7 @@
   "b6bcd5a674924f68": "Pull requests",
   "b1b6544a2908aef6": "Incidencias",
   "883cb1fd1467ce6f": "Uso",
+  "a08fa7fae2c83e8c": "Codex con tu suscripción de ChatGPT",
   "a4656c0da1840e7b": ["Usar ", ["names"], " requiere ", ["providerName"], " ", ["version"], " o posterior, pero el cask de Homebrew claude-code solo tiene ", ["latestVersion"], ". Cambia al cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -4213,6 +4214,7 @@
   "408c27891222a45e": [["organization"], " desactivó los datos de uso del producto."],
   "004b2b37fbbf025e": ["Gestionado por ", ["organization"], "."],
   "7e8b2685127adcda": [["provider"], " no está instalado. Puedes añadirlo ahora y funcionará cuando lo esté."],
+  "d413fdd7f41e0e04": [["provider"], " no está instalado en ", ["environments"], ". Puedes instalarlo allí al iniciar sesión."],
   "3be8ce79df0ae6b8": [["provider"], " no está instalado en ", ["environments"], ". Puedes añadirlo ahora y allí funcionará cuando lo esté."],
   "aa30d8b44a042e51": ["T3 Code comprueba si ", ["provider"], " está instalado cuando lo añades."],
   "d6e51caf0bf1df54": "Guardado",
@@ -7893,6 +7895,7 @@
   "26be4b5c77d7d068": "El ID de instancia debe empezar por una letra y usar solo letras, dígitos, '-' o '_'.",
   "1353c99d1abbf66b": ["Ya existe una instancia llamada '", ["id"], "'."],
   "169e08ba80f5ac2b": "Esta sesión puede ver los proveedores, pero no cambiar sus ajustes.",
+  "f2d17df44c89ca5c": [["provider"], " no está instalado. Puedes instalarlo al iniciar sesión."],
   "b32fc56bbecf4451": ["Espacio de trabajo de ", ["provider"]],
   "a9985abc10c7d5b5": "El ejecutable es obligatorio.",
   "6d514bae93eaa6c6": "Selecciona un ACP o configura uno manualmente.",
@@ -9659,6 +9662,8 @@
   "4a5322248e3eb6a1": "Actualización necesaria",
   "fb86ececef091faa": ["Actualiza este entorno para gestionar ", ["name"], "."],
   "4737b0dad5c901c7": ["Comprobando ", ["name"], "."],
+  "7248ef5cf79edcd9": [["name"], " no está instalado en ", ["environment"], ". Al instalarlo, se descarga en esa máquina."],
+  "9c26d39bf4b19a1c": [["name"], " no está instalado en ", ["environment"], ". Al instalarlo, se descargan ", ["size"], " MB en esa máquina."],
   "194825587b4774fd": ["Descargando ", ["downloaded"], " MB de ", ["total"], " MB."],
   "db6a463e0ab588d4": ["Extrayendo ", ["name"], "."],
   "0d638292306b307d": "Instalado.",

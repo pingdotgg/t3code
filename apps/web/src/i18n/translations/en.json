@@ -183,6 +183,7 @@
   "b6bcd5a674924f68": "Pull requests",
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Usage",
+  "a08fa7fae2c83e8c": "Codex with your ChatGPT subscription",
   "a4656c0da1840e7b": ["Using ", ["names"], " requires ", ["providerName"], " ", ["version"], " or newer, but the claude-code Homebrew cask only has ", ["latestVersion"], ". Switch to the claude-code@latest cask: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -3719,6 +3720,7 @@
   "408c27891222a45e": [["organization"], " turned off product usage data."],
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
   "7e8b2685127adcda": [["provider"], " isn't installed. You can add it now, and it works once it is."],
+  "d413fdd7f41e0e04": [["provider"], " isn't installed on ", ["environments"], ". You can install it there when you sign in."],
   "3be8ce79df0ae6b8": [["provider"], " isn't installed on ", ["environments"], ". You can add it now, and it works there once it is."],
   "aa30d8b44a042e51": ["T3 Code checks whether ", ["provider"], " is installed once you add it."],
   "d6e51caf0bf1df54": "Saved",
@@ -7362,6 +7364,7 @@
   "26be4b5c77d7d068": "Instance ID must start with a letter and use only letters, digits, '-', or '_'.",
   "1353c99d1abbf66b": ["An instance named '", ["id"], "' already exists."],
   "169e08ba80f5ac2b": "This session can view providers but can't change their settings.",
+  "f2d17df44c89ca5c": [["provider"], " isn't installed. You can install it when you sign in."],
   "b32fc56bbecf4451": [["provider"], " Workspace"],
   "a9985abc10c7d5b5": "Executable is required.",
   "6d514bae93eaa6c6": "Select an ACP or configure one manually.",
@@ -9128,6 +9131,8 @@
   "4a5322248e3eb6a1": "Update required",
   "fb86ececef091faa": ["Update this environment to manage ", ["name"], "."],
   "4737b0dad5c901c7": ["Checking ", ["name"], "."],
+  "7248ef5cf79edcd9": [["name"], " isn't installed on ", ["environment"], ". Installing downloads it onto that machine."],
+  "9c26d39bf4b19a1c": [["name"], " isn't installed on ", ["environment"], ". Installing downloads ", ["size"], " MB onto that machine."],
   "194825587b4774fd": ["Downloading ", ["downloaded"], " MB of ", ["total"], " MB."],
   "db6a463e0ab588d4": ["Extracting ", ["name"], "."],
   "0d638292306b307d": "Installed.",

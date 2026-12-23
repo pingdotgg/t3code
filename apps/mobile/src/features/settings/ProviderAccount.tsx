@@ -7,6 +7,10 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  providerInstallStep,
+  providerNeedsInstall,
+} from "@t3tools/client-runtime/provider-install";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -21,6 +25,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { Menu } from "../../components/ui/Menu";
+import { Progress } from "../../components/ui/Progress";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -44,11 +50,21 @@ export function ProviderAccount({
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
   const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
+  const installation = useEnvironmentQuery(
+    providerNeedsInstall(provider) ? serverEnvironment.providerInstallState(target) : null,
+  );
+  const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  const install = providerInstallStep(provider, installation.data, environment.label, megabytes, m);
   const options = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, options);
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
+  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
+  const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
   const canRemoveMethod = useAtomValue(
@@ -155,13 +171,15 @@ export function ProviderAccount({
             ? gt`Discovering sign-in methods…`
             : needsExternalSetup
               ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-              : isProviderCheckPending(provider)
-                ? gt`Checking…`
-                : !provider.installed
-                  ? gt`Not installed`
-                  : usesCredentials
-                    ? gt`Connect to load models`
-                    : gt`Not signed in`;
+              : install !== null && install.kind !== "offer"
+                ? install.status
+                : isProviderCheckPending(provider)
+                  ? gt`Checking…`
+                  : !provider.installed
+                    ? gt`Not installed`
+                    : usesCredentials
+                      ? gt`Connect to load models`
+                      : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -248,6 +266,28 @@ export function ProviderAccount({
     <View className="h-11 w-11 items-center justify-center">
       <AppActivityIndicator colorClassName="accent-icon" />
     </View>
+  ) : install?.kind === "offer" && !active ? (
+    <ControlPill
+      variant="primary"
+      label={
+        install.retry
+          ? gt({ context: "verb, installs again after it failed" })`Retry`
+          : gt({ context: "verb, installs a provider's program" })`Install`
+      }
+      accessibilityLabel={gt`Install ${{ provider: providerName }} on ${{ environment: environment.label }}`}
+      disabled={installation.error !== null}
+      onPress={() => void run(() => startInstall(target))}
+    />
+  ) : install?.kind === "running" && install.operationId !== null ? (
+    <ControlPill
+      variant="pill"
+      label={gt`Cancel`}
+      accessibilityLabel={gt`Cancel installing ${{ provider: providerName }}`}
+      onPress={() => {
+        const operationId = install.operationId!;
+        void run(() => cancelInstall({ environmentId, input: { instanceId, operationId } }));
+      }}
+    />
   ) : needsExternalSetup && provider.setup?.documentationUrl ? (
     <ControlPill
       variant="pill"
@@ -311,11 +351,19 @@ export function ProviderAccount({
     <SettingsSection
       title={title ?? gt`Account`}
       separated
-      problem={error ?? auth.error ?? undefined}
+      problem={
+        error ??
+        auth.error ??
+        installation.error ??
+        (install?.kind === "offer" ? install.problem : null) ??
+        undefined
+      }
       footer={
         showCallback && !callbackIsCode
           ? gt`After signing in, paste the address of the page your browser ends on.`
-          : undefined
+          : install?.kind === "offer"
+            ? install.note
+            : undefined
       }
     >
       <View
@@ -340,6 +388,13 @@ export function ProviderAccount({
         </View>
         {trailing}
       </View>
+      {install?.kind === "running" ? (
+        <Progress
+          className="px-4 py-3"
+          percent={install.percent ?? undefined}
+          label={gt`Installing ${{ provider: providerName }}`}
+        />
+      ) : null}
       {url ? (
         <SettingsActionRow
           icon="globe"

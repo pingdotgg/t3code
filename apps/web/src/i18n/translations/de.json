@@ -189,6 +189,7 @@
   "b6bcd5a674924f68": "Pull Requests",
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Nutzung",
+  "a08fa7fae2c83e8c": "Codex mit deinem ChatGPT-Abo",
   "a4656c0da1840e7b": [["names"], " erfordert ", ["providerName"], " ", ["version"], " oder neuer, aber der Homebrew-Cask claude-code hat nur ", ["latestVersion"], ". Wechsle zum Cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -4378,6 +4379,7 @@
   "408c27891222a45e": [["organization"], " hat Produktnutzungsdaten deaktiviert."],
   "004b2b37fbbf025e": ["Verwaltet von ", ["organization"], "."],
   "7e8b2685127adcda": [["provider"], " ist nicht installiert. Du kannst es jetzt hinzufügen; es funktioniert, sobald es installiert ist."],
+  "d413fdd7f41e0e04": [["provider"], " ist auf ", ["environments"], " nicht installiert. Du kannst es dort beim Anmelden installieren."],
   "3be8ce79df0ae6b8": [["provider"], " ist auf ", ["environments"], " nicht installiert. Du kannst es jetzt hinzufügen; es funktioniert dort, sobald es installiert ist."],
   "aa30d8b44a042e51": ["T3 Code prüft nach dem Hinzufügen, ob ", ["provider"], " installiert ist."],
   "d6e51caf0bf1df54": "Gespeichert",
@@ -8134,6 +8136,7 @@
   "26be4b5c77d7d068": "Die Instanz-ID muss mit einem Buchstaben beginnen und darf nur Buchstaben, Ziffern, '-' oder '_' enthalten.",
   "1353c99d1abbf66b": ["Eine Instanz namens '", ["id"], "' existiert bereits."],
   "169e08ba80f5ac2b": "Diese Sitzung kann Anbieter anzeigen, aber ihre Einstellungen nicht ändern.",
+  "f2d17df44c89ca5c": [["provider"], " ist nicht installiert. Du kannst es beim Anmelden installieren."],
   "b32fc56bbecf4451": [["provider"], "-Workspace"],
   "a9985abc10c7d5b5": "Programmdatei ist erforderlich.",
   "6d514bae93eaa6c6": "Wähle einen ACP oder konfiguriere einen manuell.",
@@ -9906,6 +9909,8 @@
   "4a5322248e3eb6a1": "Update erforderlich",
   "fb86ececef091faa": ["Aktualisiere diese Umgebung, um ", ["name"], " zu verwalten."],
   "4737b0dad5c901c7": [["name"], " wird geprüft."],
+  "7248ef5cf79edcd9": [["name"], " ist auf ", ["environment"], " nicht installiert. Beim Installieren wird es auf dieses Gerät heruntergeladen."],
+  "9c26d39bf4b19a1c": [["name"], " ist auf ", ["environment"], " nicht installiert. Beim Installieren werden ", ["size"], " MB auf dieses Gerät heruntergeladen."],
   "194825587b4774fd": [["downloaded"], " MB von ", ["total"], " MB werden heruntergeladen."],
   "db6a463e0ab588d4": [["name"], " wird entpackt."],
   "0d638292306b307d": "Installiert.",
