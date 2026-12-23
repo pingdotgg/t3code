@@ -131,6 +131,23 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
   return match[1]?.toLowerCase() ?? null;
 }
 
+/** Covers the text extracted beside an attachment, whose name also starts with the attachment id. */
+export function isThreadAttachmentPath(input: {
+  readonly attachmentsDir: string;
+  readonly threadId: string;
+  readonly path: string;
+}): boolean {
+  // Ids are cut to this length, so a longer one can share its segment with another thread.
+  if (input.threadId.length > ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS) return false;
+  if (!NodePath.isAbsolute(input.path)) return false;
+  const file = NodePath.parse(NodePath.resolve(input.path));
+  if (file.dir !== NodePath.resolve(input.attachmentsDir)) return false;
+  const segment = toSafeThreadAttachmentSegment(input.threadId);
+  return (
+    segment !== null && parseThreadSegmentFromAttachmentId(file.base.split(".")[0]!) === segment
+  );
+}
+
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(
   threadId: string,

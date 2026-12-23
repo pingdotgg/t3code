@@ -3340,6 +3340,44 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps asking for attachments after a session grant for a parent folder", () =>
+    Effect.gen(function* () {
+      const attachmentsDir = "/state/attachments";
+      const ask = {
+        id: "per_parent",
+        sessionID: SESSION,
+        action: "external_directory",
+        resources: ["/state/*"],
+        save: ["/state/*"],
+      };
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ev("permission.asked", ask),
+          ...req("session.update", {
+            sessionID: SESSION,
+            permissions: [
+              ...supervisedRules.slice(0, 3),
+              rule("external_directory", "/state/*", "allow"),
+              rule("external_directory", `${attachmentsDir}/*`, "ask"),
+              ...supervisedRules.slice(3),
+            ],
+          }),
+          ...permReply(ask.id),
+          execOk(),
+        ],
+        { supervised: true, attachmentsDir },
+      );
+      const turn = yield* thread.startTurn("Read it", {
+        runtimePolicy: policy("approval-required"),
+      });
+      const request = yield* turn.awaitRequest();
+      yield* turn.respond({ requestId: request.id, decision: "acceptForSession" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
   it.effect.each([false, true])(
     "formats turn and steer attachment paths and local file URLs (external=%s)",
     (external) =>

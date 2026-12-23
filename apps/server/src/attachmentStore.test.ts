@@ -10,6 +10,7 @@ import {
   chatAttachmentStableKey,
   createAttachmentId,
   createDeterministicAttachmentId,
+  isThreadAttachmentPath,
   planAttachmentClaim,
   parseThreadSegmentFromAttachmentId,
   sweepStalePendingAttachments,
@@ -62,6 +63,22 @@ describe("attachmentStore", () => {
     } finally {
       NodeFS.rmSync(attachmentsDir, { recursive: true, force: true });
     }
+  });
+
+  it.each([
+    ["/state/attachments/thread-a-00000000-0000-4000-8000-000000000001-csv.csv", true],
+    ["/state/attachments/thread-a-00000000-0000-4000-8000-000000000001-docx.docx-v37.txt", true],
+    ["/state/attachments/thread-b-00000000-0000-4000-8000-000000000001-csv.csv", false],
+    [
+      "/state/attachments/thread-a-00000000-0000-4000-8000-000000000001-csv.csv/../thread-b-00000000-0000-4000-8000-000000000001-csv.csv",
+      false,
+    ],
+    ["/elsewhere/thread-a-00000000-0000-4000-8000-000000000001-csv.csv", false],
+    ["/state/attachments", false],
+  ])("matches only the thread's own stored files: %s", (path, owned) => {
+    expect(
+      isThreadAttachmentPath({ attachmentsDir: "/state/attachments", threadId: "thread:a", path }),
+    ).toBe(owned);
   });
 
   it("removes expired pending and partial files without touching thread attachments", () => {

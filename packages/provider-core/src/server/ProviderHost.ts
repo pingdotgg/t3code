@@ -1,5 +1,6 @@
 import type { BackgroundScope } from "@t3tools/contracts/background";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -48,6 +49,11 @@ export class ProviderHost extends Context.Service<
     readonly isBaseDirShared?: Effect.Effect<boolean>;
     /** Absolute attachment path, or null if the ID does not resolve inside attachmentsDir. */
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
+    /** Whether an absolute path is a file stored for this thread, or the text extracted from one. */
+    readonly isThreadAttachmentPath: (input: {
+      readonly threadId: ThreadId;
+      readonly path: string;
+    }) => boolean;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     /**
      * Counts a running agent for local server discovery, so listeners carrying its

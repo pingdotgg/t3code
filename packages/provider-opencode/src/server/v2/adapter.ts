@@ -449,6 +449,7 @@ const sessionRules = (
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userTools: UserToolRules,
+  attachmentFiles: string,
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
     ? [rule("*", "allow")]
@@ -467,6 +468,10 @@ const sessionRules = (
           })),
       ]),
   ...grants,
+  // A grant for a parent folder must not open the files attached to every thread.
+  ...(grants.some((grant) => grant.action === "external_directory")
+    ? [{ action: "external_directory", resource: attachmentFiles, effect: "ask" as const }]
+    : []),
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
@@ -1033,6 +1038,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.forkIn(sessionScope, { startImmediately: true }),
         );
     });
+    // OpenCode writes resources with forward slashes on Windows too.
+    const attachmentFiles = `${host.paths.attachmentsDir.replaceAll("\\", "/")}/*`;
     const ownerOf = (sessionId: string) => childOwners.get(sessionId) ?? threads.get(sessionId);
     const markUnsettled = (state: ThreadState) => {
       state.unsettled = true;
@@ -3009,9 +3016,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
       const turn = threads.get(data.sessionID)?.active;
-      const toolName =
-        data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
-      const save = data.save ?? [];
+      const tool = data.source === undefined ? undefined : turn?.tools.get(data.source.id);
+      const toolName = tool?.name;
+      const asksForAttachments =
+        data.action === "external_directory" && data.resources.includes(attachmentFiles);
+      // OpenCode asks for the folder all threads share, so only the read's own path tells whose file it is.
+      if (asksForAttachments && toolName === "read") {
+        const path = stringField(tool?.input, "path");
+        const threadId = requestTurn(data.sessionID)?.turn.input.threadId;
+        if (
+          path !== undefined &&
+          threadId !== undefined &&
+          host.isThreadAttachmentPath({ threadId, path }) &&
+          (yield* deliver(
+            client.permission
+              .reply({
+                sessionID: Session.ID.make(data.sessionID),
+                requestID: Permission.ID.make(data.id),
+                decision: "once",
+              })
+              .pipe(Effect.catchTags(permissionGone)),
+          ))
+        ) {
+          return;
+        }
+      }
+      const save = asksForAttachments ? [] : (data.save ?? []);
       yield* showRequest(
         data.sessionID,
         { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
@@ -4553,6 +4583,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .filter((name) => !mcpServers.includes(name)),
           disabledSkills: tools?.disabledSkills ?? [],
         },
+        attachmentFiles,
       );
     });
 
