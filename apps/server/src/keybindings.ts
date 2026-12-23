@@ -578,13 +578,14 @@ const make = Effect.gen(function* () {
       const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
         customConfig.some((entry) => isSameKeybindingRule(entry, match)),
       );
-      for (const { add } of matchedDefaults) {
+      for (const { add, replaceWith } of matchedDefaults) {
         if (
           add &&
           !customConfig.some(
             (entry) =>
               hasSameShortcutContext(entry, add) ||
-              isSameKeybindingRule(entry, { ...add, when: entry.when }),
+              // A skipped add also skips its replacement, so those only yield to a disabled rule.
+              isSameKeybindingRule(entry, { ...add, when: replaceWith ? "false" : entry.when }),
           )
         ) {
           missingDefaults.push(add);
