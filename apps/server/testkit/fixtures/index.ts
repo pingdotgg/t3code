@@ -12,6 +12,8 @@ import { assertClaudeBackgroundWakeBeforeQueuedPromptOutput } from "./claude_bac
 import { claudeBackgroundWakeBeforeQueuedPromptNoEchoInput } from "./claude_background_wake_before_queued_prompt_no_echo/input.ts";
 import { assertClaudeBackgroundWakeBeforeQueuedPromptNoEchoOutput } from "./claude_background_wake_before_queued_prompt_no_echo/output.ts";
 import { assertClaudeBackgroundTaskInterruptOutput } from "./claude_background_task_interrupt/output.ts";
+import { claudeBackgroundMcpTaskInput } from "./claude_background_mcp_task/input.ts";
+import { assertClaudeBackgroundMcpTaskOutput } from "./claude_background_mcp_task/output.ts";
 import { claudeBackgroundMonitorWakeInput } from "./claude_background_monitor_wake/input.ts";
 import { assertClaudeBackgroundMonitorWakeOutput } from "./claude_background_monitor_wake/output.ts";
 import { claudeBackgroundTaskWakeInput } from "./claude_background_task_wake/input.ts";
@@ -38,6 +40,8 @@ import { claudeNestedSubagentModelInput } from "./claude_nested_subagent_model/i
 import { assertClaudeNestedSubagentModelOutput } from "./claude_nested_subagent_model/output.ts";
 import { claudeMcpToolPresentationInput } from "./claude_mcp_tool_presentation/input.ts";
 import { assertClaudeMcpToolPresentationOutput } from "./claude_mcp_tool_presentation/output.ts";
+import { claudeSendUserMessageInput } from "./claude_send_user_message/input.ts";
+import { assertClaudeSendUserMessageOutput } from "./claude_send_user_message/output.ts";
 import { claudeResultIsErrorInput } from "./claude_result_is_error/input.ts";
 import { assertClaudeResultIsErrorOutput } from "./claude_result_is_error/output.ts";
 import { assertClaudeUsageLimitOutput } from "./usage_limit/claude_output.ts";
@@ -392,6 +396,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
     ],
   },
   {
+    name: "claude_background_mcp_task",
+    buildInput: claudeBackgroundMcpTaskInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_background_mcp_task/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeBackgroundMcpTaskOutput,
+      },
+    ],
+  },
+  {
     name: "claude_background_monitor_wake",
     buildInput: claudeBackgroundMonitorWakeInput,
     providers: [
@@ -505,6 +524,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
         assertOutput: assertClaudeMcpToolPresentationOutput,
+      },
+    ],
+  },
+  {
+    name: "claude_send_user_message",
+    buildInput: claudeSendUserMessageInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_send_user_message/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeSendUserMessageOutput,
       },
     ],
   },

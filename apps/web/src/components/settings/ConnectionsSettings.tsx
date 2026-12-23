@@ -38,7 +38,7 @@ import {
   applyWslEnableSelection,
   connectDeviceName,
   isWslSettingsRowVisible,
-  missingTailscaleEndpointDescription,
+  isTailscaleDetectionSkipped,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
@@ -419,8 +419,10 @@ function ConnectionsSettingsContent({
     | { readonly kind: "wsl-only"; readonly nextValue: boolean };
   const [pendingWslChange, setPendingWslChange] = useState<PendingWslChange | null>(null);
   const isWslConfirmDialogOpen = pendingWslChange !== null;
-  const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] =
-    useState<AdvertisedEndpoint | null>(null);
+  // A null endpoint means Tailscale is not detected yet; enabling Serve starts detection.
+  const [pendingTailscaleServeSetup, setPendingTailscaleServeSetup] = useState<{
+    readonly endpoint: AdvertisedEndpoint | null;
+  } | null>(null);
   const [disableTailscaleServeDialogOpen, setDisableTailscaleServeDialogOpen] = useState(false);
   const [tailscaleServePortInput, setTailscaleServePortInput] = useState(
     String(DEFAULT_TAILSCALE_SERVE_PORT),
@@ -522,7 +524,7 @@ function ConnectionsSettingsContent({
     parsedTailscaleServePort <= 65_535;
 
   const pendingTailscaleServeBaseUrl = resolveTailscaleServeBaseUrl(
-    pendingTailscaleServeEndpoint,
+    pendingTailscaleServeSetup?.endpoint ?? null,
     parsedTailscaleServePort,
     isTailscaleServePortValid,
   );
@@ -581,7 +583,7 @@ function ConnectionsSettingsContent({
         port: parsedTailscaleServePort,
       });
       refreshDesktopNetworkAccessState();
-      setPendingTailscaleServeEndpoint(null);
+      setPendingTailscaleServeSetup(null);
     });
     if (settled._tag === "Failure") {
       const error = Cause.squash(settled.cause);
@@ -601,11 +603,11 @@ function ConnectionsSettingsContent({
     setIsUpdatingTailscaleServe(false);
   };
 
-  const handleStartTailscaleServeSetup = (endpoint: AdvertisedEndpoint) => {
+  const handleStartTailscaleServeSetup = (endpoint: AdvertisedEndpoint | null) => {
     setTailscaleServePortInput(
       String(desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT),
     );
-    setPendingTailscaleServeEndpoint(endpoint);
+    setPendingTailscaleServeSetup({ endpoint });
   };
 
   const handleConfirmTailscaleServeDisable = async () => {
@@ -1157,6 +1159,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   };
 
   const tailscaleEnabled = desktopServerExposureState?.tailscaleServeEnabled === true;
+  const canSetUpTailscaleServe =
+    tailscaleHttpsEndpoint !== null || isTailscaleDetectionSkipped(desktopServerExposureState);
   const renderTailscaleRow = () => (
     <SettingsRow
       title={searchableSetting("tailscale-https").title}
@@ -1165,17 +1169,17 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           ? tailscaleHttpsEndpoint.httpBaseUrl
           : tailscaleEnabled
             ? gt`Not connected`
-            : tailscaleHttpsEndpoint
+            : canSetUpTailscaleServe
               ? gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
-              : missingTailscaleEndpointDescription(desktopServerExposureState, m)
+              : gt`Start Tailscale to set up HTTPS access through MagicDNS.`
       }
       control={
         <Switch
           checked={tailscaleEnabled}
-          disabled={isUpdatingTailscaleServe || (!tailscaleEnabled && !tailscaleHttpsEndpoint)}
+          disabled={isUpdatingTailscaleServe || (!tailscaleEnabled && !canSetUpTailscaleServe)}
           onCheckedChange={(checked) => {
-            if (!checked) handleStartTailscaleServeDisable();
-            else if (tailscaleHttpsEndpoint) handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+            if (checked) handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+            else handleStartTailscaleServeDisable();
           }}
           aria-label={gt`Enable Tailscale HTTPS`}
         />
@@ -1757,10 +1761,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             </AlertDialogPopup>
           </AlertDialog>
           <Dialog
-            open={pendingTailscaleServeEndpoint !== null}
+            open={pendingTailscaleServeSetup !== null}
             onOpenChange={(open) => {
               if (isUpdatingTailscaleServe) return;
-              if (!open) setPendingTailscaleServeEndpoint(null);
+              if (!open) setPendingTailscaleServeSetup(null);
             }}
           >
             <DialogPopup className="max-w-md">

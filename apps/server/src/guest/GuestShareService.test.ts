@@ -523,7 +523,7 @@ const writeItem = (
   fields:
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
-        "type" | "status" | "input" | "output"
+        "type" | "status" | "input" | "output" | "savedOutputPath"
       >
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
@@ -578,10 +578,15 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
       status: "completed",
       input: "ls /work/src",
       output: "/work/src/auth.ts\n",
+      savedOutputPath: "/home/private/tool-results/log.txt",
     });
 
     const detail = (yield* guestShares.item(session, command)).item;
-    assert.deepInclude(detail, { input: "ls /work/src", output: "/work/src/auth.ts\n" });
+    assert.deepInclude(detail, {
+      input: "ls /work/src",
+      output: "/work/src/auth.ts\n",
+      savedOutputPath: null,
+    });
     const edit = yield* writeItem("item:edit", {
       type: "file_change",
       status: "completed",
@@ -607,7 +612,13 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
       yield* Stream.runCollect(yield* guestShares.commandOutput(session, command)),
     );
     assert.deepEqual(frames, [
-      { kind: "replace", text: "/work/src/auth.ts\n", truncated: false, running: false },
+      {
+        kind: "replace",
+        text: "/work/src/auth.ts\n",
+        savedOutputPath: null,
+        truncated: false,
+        running: false,
+      },
     ]);
     // Only with a session, and only for an item of this thread.
     const refused: ReadonlyArray<Effect.Effect<unknown, GuestShareService.GuestShareAccessError>> =
