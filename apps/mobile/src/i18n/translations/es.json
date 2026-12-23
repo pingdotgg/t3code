@@ -1074,7 +1074,9 @@
   "81e88eb7eb09297d": [["repository"], " · Sin conexión"],
   "5cd79b8d0ea64179": ["Acciones de la ", ["term", "select", { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }]],
   "f5241e2cbb0a4c18": "Editar",
+  "208d81634c27618c": "aprobó anteriormente",
   "6e3e39ec5d8319cb": "aprobó",
+  "bfaa7f90c32d95c8": "retiró su aprobación",
   "19457e00ddb1a4bb": "solicitó cambios",
   "c6ddd60e25c3224f": "comentó",
   "4d4125862abfa642": "inició una conversación",
@@ -2564,6 +2566,8 @@
   "98766e54ad2d4470": "Sin salida.",
   "e49f3905197ce71b": "No se pudo cargar la salida.",
   "cebc83d08a9ca1ac": "La salida ya no está disponible.",
+  "40adb5cd08074f76": "Salida truncada",
+  "08f051faff6541de": "Copiar ruta del registro",
   "2a114c4f5385d50d": "Cargando la salida…",
   "6c7a46304d5a10a9": ["Se alcanzó el límite de uso. Vuelve a intentarlo después de ", ["resetTime"], "."],
   "1879b8ed43369156": "Se alcanzó el límite de uso.",
@@ -4168,6 +4172,7 @@
   "1d14864a4e15c953": "No se pudo terminar la grabación de voz.",
   "30ddc1e7b6b674a5": "El borrador cambió mientras la entrada de voz estaba activa. No se añadió la transcripción.",
   "b41988d3bac56d0c": "No se detectó voz.",
+  "4250f1bc9600c13a": "Ningún archivo de esa ruta coincide con una variante de modelo compatible que aún no esté instalada.",
   "7f312331e19e4fea": "La transcripción en directo dejó de responder.",
   "2dbbedc82a1e6f3b": "Se canceló la transcripción de voz.",
   "3fe7f357b504912f": "Se revocó el consentimiento de voz.",
@@ -6212,9 +6217,17 @@
   "9a6397f82ad26163": ["Abrir la conversación resuelta en ", ["path"]],
   "2ea75752b27ee653": ["Abrir la conversación sin resolver en ", ["path"]],
   "61f42539358d6835": ["Ver el commit ", ["sha"], ", ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " aprobó anteriormente" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " aprobó" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " retiró su aprobación" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },

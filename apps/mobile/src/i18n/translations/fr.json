@@ -1074,7 +1074,9 @@
   "81e88eb7eb09297d": [["repository"], " · Hors ligne"],
   "5cd79b8d0ea64179": ["Actions de la ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }]],
   "f5241e2cbb0a4c18": "Modifier",
+  "208d81634c27618c": "avait approuvé",
   "6e3e39ec5d8319cb": "a approuvé",
+  "bfaa7f90c32d95c8": "a retiré son approbation",
   "19457e00ddb1a4bb": "a demandé des modifications",
   "c6ddd60e25c3224f": "a commenté",
   "4d4125862abfa642": "a lancé une discussion",
@@ -2564,6 +2566,8 @@
   "98766e54ad2d4470": "Aucune sortie.",
   "e49f3905197ce71b": "Impossible de charger la sortie.",
   "cebc83d08a9ca1ac": "La sortie n’est plus disponible.",
+  "40adb5cd08074f76": "Sortie tronquée",
+  "08f051faff6541de": "Copier le chemin du journal",
   "2a114c4f5385d50d": "Chargement de la sortie…",
   "6c7a46304d5a10a9": ["Limite d’utilisation atteinte. Réessayez après ", ["resetTime"], "."],
   "1879b8ed43369156": "Limite d’utilisation atteinte.",
@@ -4171,6 +4175,7 @@
   "1d14864a4e15c953": "Impossible de terminer l’enregistrement vocal.",
   "30ddc1e7b6b674a5": "Le brouillon a changé pendant la saisie vocale. La transcription n’a pas été ajoutée.",
   "b41988d3bac56d0c": "Aucune parole détectée.",
+  "4250f1bc9600c13a": "Aucun fichier à cet emplacement ne correspond à une variante de modèle prise en charge qui n’est pas encore installée.",
   "7f312331e19e4fea": "La transcription en direct ne répond plus.",
   "2dbbedc82a1e6f3b": "La transcription vocale a été annulée.",
   "3fe7f357b504912f": "Le consentement vocal a été révoqué.",
@@ -6240,9 +6245,17 @@
   "9a6397f82ad26163": ["Ouvrir la discussion résolue dans ", ["path"]],
   "2ea75752b27ee653": ["Ouvrir la discussion non résolue dans ", ["path"]],
   "61f42539358d6835": ["Voir le commit ", ["sha"], ", ", ["headline"]],
+  "51086378047a279e": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " avait approuvé" }
+  ],
   "928d3424675dfce4": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
     { "t": "Text", "i": 3, "c": " a approuvé" }
+  ],
+  "c74217b40d06cd8f": [
+    { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
+    { "t": "Text", "i": 3, "c": " a retiré son approbation" }
   ],
   "e22ef57cbb035e7f": [
     { "t": "Text", "i": 1, "c": { "i": 2, "v": "v" } },
