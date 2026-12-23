@@ -1,3 +1,4 @@
+import { setBoundedMapEntry } from "~/lib/lruCache";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -902,9 +903,25 @@ function ReviewVerdictEvent({
 }
 
 // Session-only: switching threads unmounts the panel, and the Timeline comes back where it was left.
-const timelineScrollTopByScopeKey = new Map<string, number>();
-// Opened and closed conversations, by row key: their height decides where a scroll position lands.
-const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
+// Scroll offsets and row disclosure state live together so both evict atomically per PR scope.
+const MAX_PR_TIMELINE_SCOPES = 128;
+interface TimelineScopeState {
+  readonly scrollTopByOrder: Map<string, number>;
+  readonly disclosure: Map<string, boolean>;
+}
+const timelineScopeStateByKey = new Map<string, TimelineScopeState>();
+function touchTimelineScopeState(
+  scopeKey: string,
+  fallback?: TimelineScopeState,
+): TimelineScopeState {
+  const state: TimelineScopeState = timelineScopeStateByKey.get(scopeKey) ??
+    fallback ?? {
+      scrollTopByOrder: new Map<string, number>(),
+      disclosure: new Map<string, boolean>(),
+    };
+  setBoundedMapEntry(timelineScopeStateByKey, scopeKey, state, MAX_PR_TIMELINE_SCOPES);
+  return state;
+}
 
 export function PullRequestTimelineTab({
   revealUrl,
@@ -974,7 +991,24 @@ export function PullRequestTimelineTab({
       .map((comment) => [comment.id, comment] as const),
   );
   // Each order has its own position: the same offset would land on other events.
-  const viewKey = `${environmentId}:${detail.url}:${order}`;
+  const disclosureKey = `${environmentId}:${detail.url}`;
+  const mountedScopeRef = useRef<{ key: string; state: TimelineScopeState } | null>(null);
+  if (mountedScopeRef.current?.key !== disclosureKey) {
+    mountedScopeRef.current = {
+      key: disclosureKey,
+      state: timelineScopeStateByKey.get(disclosureKey) ?? {
+        scrollTopByOrder: new Map<string, number>(),
+        disclosure: new Map<string, boolean>(),
+      },
+    };
+  }
+  const activeScopeState = () => {
+    const fallback =
+      mountedScopeRef.current?.key === disclosureKey ? mountedScopeRef.current.state : undefined;
+    const state = touchTimelineScopeState(disclosureKey, fallback);
+    mountedScopeRef.current = { key: disclosureKey, state };
+    return state;
+  };
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
   const targetIndex = rows.findIndex((row) =>
@@ -1002,7 +1036,7 @@ export function PullRequestTimelineTab({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
   useLayoutEffect(() => {
     const scroller = listRef.current?.getScrollableNode();
-    const scrollTop = timelineScrollTopByScopeKey.get(viewKey) ?? 0;
+    const scrollTop = timelineScopeStateByKey.get(disclosureKey)?.scrollTopByOrder.get(order) ?? 0;
     if (!scroller || scrollTop === 0 || revealUrl !== undefined) return;
     restoringScroll.current = true;
     stopHolding.current = holdScrollTop(scroller, scrollTop, () => {
@@ -1029,14 +1063,15 @@ export function PullRequestTimelineTab({
       ? `${event.id}:${matches(event) ? (linked?.count ?? "") : ""}`
       : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
   };
-  const disclosureKey = `${environmentId}:${detail.url}`;
   const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
     const key = rowKey(row);
     return {
-      saved: timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
+      saved: (
+        timelineScopeStateByKey.get(disclosureKey) ??
+        (mountedScopeRef.current?.key === disclosureKey ? mountedScopeRef.current.state : undefined)
+      )?.disclosure.get(key),
       onChange: (open) => {
-        const saved = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
-        timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+        activeScopeState().disclosure.set(key, open);
       },
     };
   };
@@ -1120,7 +1155,7 @@ export function PullRequestTimelineTab({
       estimatedItemSize={140}
       onScroll={(event) => {
         if (!restoringScroll.current) {
-          timelineScrollTopByScopeKey.set(viewKey, event.nativeEvent.contentOffset.y);
+          activeScopeState().scrollTopByOrder.set(order, event.nativeEvent.contentOffset.y);
         }
       }}
       tabIndex={-1}

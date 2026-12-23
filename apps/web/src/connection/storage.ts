@@ -56,7 +56,7 @@ import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
-const DATABASE_VERSION = 5;
+const DATABASE_VERSION = 6;
 const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
 const THREAD_STORE_NAME = "thread";
@@ -73,6 +73,12 @@ const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 // lives in the database, so tabs sharing it share one count.
 const QUERY_PRUNE_BATCH_ROWS = 32;
 const QUERY_PRUNE_BATCH_BYTES = 1024 * 1024;
+const THREAD_UPDATED_INDEX_NAME = "environment-updated";
+export const THREAD_CACHE_MAX_ROWS = 128;
+export const THREAD_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+export const THREAD_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
+const THREAD_PRUNE_BATCH_ROWS = 16;
+const THREAD_PRUNE_BATCH_BYTES = 1024 * 1024;
 const CATALOG_KEY = "document";
 const StoredServerConfig = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -206,8 +212,48 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
         if (!request.result.objectStoreNames.contains(SHELL_STORE_NAME)) {
           request.result.createObjectStore(SHELL_STORE_NAME);
         }
-        if (!request.result.objectStoreNames.contains(THREAD_STORE_NAME)) {
-          request.result.createObjectStore(THREAD_STORE_NAME);
+        const hadThreadStore = request.result.objectStoreNames.contains(THREAD_STORE_NAME);
+        const threadStore = !hadThreadStore
+          ? request.result.createObjectStore(THREAD_STORE_NAME)
+          : request.transaction!.objectStore(THREAD_STORE_NAME);
+        if (!threadStore.indexNames.contains(THREAD_UPDATED_INDEX_NAME)) {
+          threadStore.createIndex(THREAD_UPDATED_INDEX_NAME, [
+            "environmentId",
+            "updatedAt",
+            "bytes",
+          ]);
+          if (hadThreadStore && typeof threadStore.openCursor === "function") {
+            const migratedAt = Date.now();
+            const cursorReq = threadStore.openCursor();
+            cursorReq.addEventListener("success", () => {
+              const cursor = cursorReq.result;
+              if (cursor === null) return;
+              const key = cursor.primaryKey;
+              const value: unknown = cursor.value;
+              if (typeof key === "string" && !key.endsWith(":\u0000batch")) {
+                const sep = key.indexOf(":");
+                if (sep > 0 && isPackedThread(value)) {
+                  const rec = value as Record<string, unknown>;
+                  if (
+                    typeof rec.environmentId !== "string" ||
+                    typeof rec.updatedAt !== "number" ||
+                    typeof rec.bytes !== "number"
+                  ) {
+                    cursor.update({
+                      ...value,
+                      environmentId: key.slice(0, sep),
+                      updatedAt: migratedAt,
+                      bytes: value.gzip.byteLength + value.head.length,
+                    });
+                  }
+                } else if (typeof value === "string") {
+                  // Drop pre-v5 raw string cache entries so they cannot escape bounds indefinitely.
+                  cursor.delete();
+                }
+              }
+              cursor.continue();
+            });
+          }
         }
         if (!request.result.objectStoreNames.contains(SERVER_CONFIG_STORE_NAME)) {
           request.result.createObjectStore(SERVER_CONFIG_STORE_NAME);
@@ -341,35 +387,6 @@ function writeDatabaseValueOnConnection(
 }
 
 // The read and the write share a transaction, so another tab cannot write between them.
-function replaceDatabaseValueOnConnection(
-  database: IDBDatabase,
-  storeName: string,
-  key: IDBValidKey,
-  value: unknown,
-  replaces: (stored: unknown) => boolean,
-) {
-  return Effect.callback<boolean, ConnectionTransientError>((resume) => {
-    try {
-      const transaction = database.transaction(storeName, "readwrite");
-      const store = transaction.objectStore(storeName);
-      let wrote = false;
-      transaction.addEventListener("abort", () => {
-        resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
-      });
-      transaction.addEventListener("complete", () => {
-        resume(Effect.succeed(wrote));
-      });
-      const read = store.get(key);
-      read.addEventListener("success", () => {
-        if (!replaces(read.result)) return;
-        store.put(value, key);
-        wrote = true;
-      });
-    } catch (cause) {
-      resume(Effect.fail(catalogError("write", cause)));
-    }
-  }).pipe(Effect.withSpan("web.connectionStorage.replaceDatabaseValue"));
-}
 
 function removeDatabaseValueOnConnection(
   database: IDBDatabase,
@@ -495,6 +512,115 @@ function saveQueryOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.saveQuery"));
 }
 
+type PackedThreadPayload = {
+  readonly head: string;
+  readonly gzip: Uint8Array<ArrayBuffer>;
+};
+
+function pruneThreadsInTransaction(
+  store: IDBObjectStore,
+  environmentId: EnvironmentId,
+  bytes: number,
+  updatedAt: number,
+): void {
+  if (!store.indexNames.contains(THREAD_UPDATED_INDEX_NAME)) return;
+  const batchKey = threadBatchKey(environmentId);
+  const batchRequest = store.get(batchKey);
+  batchRequest.addEventListener("success", () => {
+    const batch: unknown = batchRequest.result;
+    const rows = (isQueryBatch(batch) ? batch.rows : 0) + 1;
+    const written = (isQueryBatch(batch) ? batch.bytes : 0) + bytes;
+    if (
+      isQueryBatch(batch) &&
+      rows < THREAD_PRUNE_BATCH_ROWS &&
+      written < THREAD_PRUNE_BATCH_BYTES
+    ) {
+      store.put({ rows, bytes: written }, batchKey);
+      return;
+    }
+    store.put({ rows: 0, bytes: 0 }, batchKey);
+    const request = store
+      .index(THREAD_UPDATED_INDEX_NAME)
+      .openKeyCursor(IDBKeyRange.bound([environmentId], [environmentId, []]), "prev");
+    let kept = 0;
+    let totalBytes = 0;
+    request.addEventListener("success", () => {
+      const cursor = request.result;
+      if (cursor === null) return;
+      const [, rowUpdatedAt, rowBytes] = cursor.key as [string, number, number];
+      kept += 1;
+      totalBytes += rowBytes;
+      if (
+        kept > THREAD_CACHE_MAX_ROWS - THREAD_PRUNE_BATCH_ROWS ||
+        totalBytes > THREAD_CACHE_MAX_BYTES - THREAD_PRUNE_BATCH_BYTES ||
+        rowUpdatedAt < updatedAt - THREAD_CACHE_MAX_AGE_MS
+      ) {
+        store.delete(cursor.primaryKey);
+      }
+      cursor.continue();
+    });
+  });
+}
+
+export function saveThreadOnConnection(
+  database: IDBDatabase,
+  environmentId: EnvironmentId,
+  key: IDBValidKey,
+  payload: PackedThreadPayload,
+  updatedAt: number,
+) {
+  return Effect.callback<void, ConnectionTransientError>((resume) => {
+    try {
+      const bytes = payload.gzip.byteLength + payload.head.length;
+      const transaction = database.transaction(THREAD_STORE_NAME, "readwrite");
+      transaction.addEventListener("abort", () => {
+        resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.void);
+      });
+      const store = transaction.objectStore(THREAD_STORE_NAME);
+      store.put({ environmentId, ...payload, updatedAt, bytes }, key);
+      pruneThreadsInTransaction(store, environmentId, bytes, updatedAt);
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.saveThread"));
+}
+
+function replaceThreadOnConnection(
+  database: IDBDatabase,
+  environmentId: EnvironmentId,
+  key: IDBValidKey,
+  payload: PackedThreadPayload,
+  updatedAt: number,
+  replaces: (stored: unknown) => boolean,
+) {
+  return Effect.callback<boolean, ConnectionTransientError>((resume) => {
+    try {
+      const bytes = payload.gzip.byteLength + payload.head.length;
+      const transaction = database.transaction(THREAD_STORE_NAME, "readwrite");
+      const store = transaction.objectStore(THREAD_STORE_NAME);
+      let wrote = false;
+      transaction.addEventListener("abort", () => {
+        resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.succeed(wrote));
+      });
+      const read = store.get(key);
+      read.addEventListener("success", () => {
+        if (!replaces(read.result)) return;
+        store.put({ environmentId, ...payload, updatedAt, bytes }, key);
+        wrote = true;
+        pruneThreadsInTransaction(store, environmentId, bytes, updatedAt);
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.replaceThread"));
+}
+
 function readDatabaseValue(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
   return withDatabase(database, (opened) => readDatabaseValueOnConnection(opened, storeName, key));
 }
@@ -552,6 +678,10 @@ const packThread = Effect.fn("web.connectionStorage.packThread")(function* (text
 
 function threadCacheKey(environmentId: EnvironmentId, threadId: ThreadId) {
   return `${environmentId}:${threadId}`;
+}
+
+function threadBatchKey(environmentId: EnvironmentId) {
+  return `${environmentId}:\u0000batch`;
 }
 
 function queryCacheKey(environmentId: EnvironmentId, key: string) {
@@ -1079,27 +1209,39 @@ export const layer = Layer.effectContext(
             THREAD_STORE_NAME,
             threadCacheKey(environmentId, threadId),
           ).pipe(
-            Effect.flatMap((raw) => {
-              if (typeof raw !== "string" && !isPackedThread(raw)) {
-                return Effect.succeedNone;
-              }
-              return decodeOrDiscardOrchestrationCache(
-                (typeof raw === "string" ? Effect.succeed(raw) : unpackThread(raw.gzip)).pipe(
-                  Effect.flatMap(decodeStoredThreadSnapshot),
-                  Effect.mapError((cause) => persistenceError("load-thread", cause)),
-                  Effect.map((stored) =>
-                    stored.environmentId === environmentId && stored.threadId === threadId
-                      ? Option.some(stored.snapshot)
-                      : Option.none(),
-                  ),
-                ),
-                removeDatabaseValue(
-                  database,
-                  THREAD_STORE_NAME,
-                  threadCacheKey(environmentId, threadId),
-                ),
-              );
-            }),
+            Effect.flatMap((raw) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) => {
+                  if (typeof raw !== "string" && !isPackedThread(raw)) {
+                    return Effect.succeedNone;
+                  }
+                  if (
+                    isPackedThread(raw) &&
+                    "updatedAt" in raw &&
+                    typeof raw.updatedAt === "number" &&
+                    raw.updatedAt < now - THREAD_CACHE_MAX_AGE_MS
+                  ) {
+                    return Effect.succeedNone;
+                  }
+                  return decodeOrDiscardOrchestrationCache(
+                    (typeof raw === "string" ? Effect.succeed(raw) : unpackThread(raw.gzip)).pipe(
+                      Effect.flatMap(decodeStoredThreadSnapshot),
+                      Effect.mapError((cause) => persistenceError("load-thread", cause)),
+                      Effect.map((stored) =>
+                        stored.environmentId === environmentId && stored.threadId === threadId
+                          ? Option.some(stored.snapshot)
+                          : Option.none(),
+                      ),
+                    ),
+                    removeDatabaseValue(
+                      database,
+                      THREAD_STORE_NAME,
+                      threadCacheKey(environmentId, threadId),
+                    ),
+                  );
+                }),
+              ),
+            ),
             Effect.mapError((cause) => persistenceError("load-thread", cause)),
           );
         },
@@ -1119,7 +1261,14 @@ export const layer = Layer.effectContext(
               // An older copy of a thread now too large to keep would paint stale on reopen.
               yield* Option.match(encoded, {
                 onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-                onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+                onSome: (payload) =>
+                  withDatabase(database, (opened) =>
+                    Clock.currentTimeMillis.pipe(
+                      Effect.flatMap((now) =>
+                        saveThreadOnConnection(opened, environmentId, key, payload, now),
+                      ),
+                    ),
+                  ),
               });
             }),
           );
@@ -1141,17 +1290,22 @@ export const layer = Layer.effectContext(
           }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
           if (Option.isNone(encoded)) return false;
           return yield* withDatabase(database, (opened) =>
-            replaceDatabaseValueOnConnection(
-              opened,
-              THREAD_STORE_NAME,
-              threadCacheKey(environmentId, threadId),
-              encoded.value,
-              (stored) =>
-                wanted() &&
-                storedThreadIsOlderThan(
-                  isPackedThread(stored) ? stored.head : stored,
-                  snapshot.snapshotSequence,
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) =>
+                replaceThreadOnConnection(
+                  opened,
+                  environmentId,
+                  threadCacheKey(environmentId, threadId),
+                  encoded.value,
+                  now,
+                  (stored) =>
+                    wanted() &&
+                    storedThreadIsOlderThan(
+                      isPackedThread(stored) ? stored.head : stored,
+                      snapshot.snapshotSequence,
+                    ),
                 ),
+              ),
             ),
           );
         },

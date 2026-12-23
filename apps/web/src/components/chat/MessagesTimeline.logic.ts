@@ -10,6 +10,7 @@ import {
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import { getProjectionArrayReplacementIndex } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
@@ -3143,6 +3144,31 @@ function sameCheckpointSummaries(
   return true;
 }
 
+const replacedTimelineRowIndices = new WeakMap<
+  ReadonlyArray<MessagesTimelineRow>,
+  WeakMap<ReadonlyArray<MessagesTimelineRow>, ReadonlyArray<number>>
+>();
+
+function recordTimelineRowReplacements(
+  previous: ReadonlyArray<MessagesTimelineRow>,
+  next: ReadonlyArray<MessagesTimelineRow>,
+  indices: ReadonlyArray<number>,
+): void {
+  let byNext = replacedTimelineRowIndices.get(previous);
+  if (byNext === undefined) {
+    byNext = new WeakMap();
+    replacedTimelineRowIndices.set(previous, byNext);
+  }
+  byNext.set(next, indices);
+}
+
+function getTimelineRowReplacements(
+  previous: ReadonlyArray<MessagesTimelineRow>,
+  next: ReadonlyArray<MessagesTimelineRow>,
+): ReadonlyArray<number> | undefined {
+  return replacedTimelineRowIndices.get(previous)?.get(next);
+}
+
 function replaceStreamingMessageRows(
   input: MessagesTimelineRowsInput,
   previous: MessagesTimelineRowsProjection,
@@ -3182,6 +3208,86 @@ function replaceStreamingMessageRows(
     !sameCheckpointSummaries(previousCheckpoints, turnDiffSummaries)
   ) {
     return null;
+  }
+  const replacedEntryIndex = getProjectionArrayReplacementIndex(previousEntries, timelineEntries);
+  if (replacedEntryIndex !== undefined) {
+    const entry = timelineEntries[replacedEntryIndex]!;
+    const previousEntry = previousEntries[replacedEntryIndex]!;
+    if (entry === previousEntry) return previous.rows;
+    if (
+      entry.kind !== previousEntry.kind ||
+      entry.id !== previousEntry.id ||
+      entry.createdAt !== previousEntry.createdAt ||
+      entry.attempt !== previousEntry.attempt
+    ) {
+      return null;
+    }
+    if (entry.kind === "message" && previousEntry.kind === "message") {
+      if (
+        entry.projectedItem !== previousEntry.projectedItem &&
+        (entry.projectedItem === undefined ||
+          previousEntry.projectedItem === undefined ||
+          !isStreamingTurnItemTextUpdate(previousEntry.projectedItem, entry.projectedItem))
+      ) {
+        return null;
+      }
+      if (
+        entry.message === previousEntry.message &&
+        entry.projectedItem === previousEntry.projectedItem
+      ) {
+        return previous.rows;
+      }
+      if (!isStreamingMessageTextUpdate(previousEntry.message, entry.message)) return null;
+      const changedIndices: number[] = [];
+      for (let rowIndex = previous.rows.length - 1; rowIndex >= 0; rowIndex -= 1) {
+        const row = previous.rows[rowIndex]!;
+        if (
+          (row.kind === "message" || row.kind === "assistant-meta") &&
+          row.message === previousEntry.message
+        ) {
+          changedIndices.push(rowIndex);
+          // assistant-meta rows always follow their message row, so stop once we pass the message row.
+          if (row.kind === "message") break;
+        }
+      }
+      if (changedIndices.length === 0) return previous.rows;
+      const rows = previous.rows.slice();
+      for (const rowIndex of changedIndices) {
+        const row = rows[rowIndex] as Extract<
+          MessagesTimelineRow,
+          { kind: "message" | "assistant-meta" }
+        >;
+        rows[rowIndex] = {
+          ...row,
+          message: entry.message,
+          ...(entry.projectedItem === undefined ? {} : { projectedItem: entry.projectedItem }),
+        };
+      }
+      recordTimelineRowReplacements(previous.rows, rows, changedIndices);
+      return rows;
+    }
+    if (entry.kind === "proposed-plan" && previousEntry.kind === "proposed-plan") {
+      const { planMarkdown: _before, updatedAt: _beforeAt, ...before } = previousEntry.proposedPlan;
+      const { planMarkdown: _after, updatedAt: _afterAt, ...after } = entry.proposedPlan;
+      if (!shallow(before, after)) return null;
+      const changedIndices: number[] = [];
+      for (let rowIndex = previous.rows.length - 1; rowIndex >= 0; rowIndex -= 1) {
+        const row = previous.rows[rowIndex]!;
+        if (row.kind === "proposed-plan" && row.id === entry.id) {
+          changedIndices.push(rowIndex);
+          break;
+        }
+      }
+      if (changedIndices.length === 0) return previous.rows;
+      const rows = previous.rows.slice();
+      const rowIndex = changedIndices[0]!;
+      rows[rowIndex] = {
+        ...(rows[rowIndex] as Extract<MessagesTimelineRow, { kind: "proposed-plan" }>),
+        proposedPlan: entry.proposedPlan,
+      };
+      recordTimelineRowReplacements(previous.rows, rows, changedIndices);
+      return rows;
+    }
   }
   const replacements = new Map<ChatMessage, Extract<TimelineEntry, { kind: "message" }>>();
   const thoughts = new Map<string, WorkLogEntry>();
@@ -3333,10 +3439,53 @@ export function deriveMessagesTimelineRowsWithState(
   };
 }
 
+const stableTimelineSourceRows = new WeakMap<
+  StableMessagesTimelineRowsState,
+  ReadonlyArray<MessagesTimelineRow>
+>();
+
 export function computeStableMessagesTimelineRows(
   rows: MessagesTimelineRow[],
   previous: StableMessagesTimelineRowsState,
 ): StableMessagesTimelineRowsState {
+  const previousSource = stableTimelineSourceRows.get(previous);
+  if (rows === previous.result || rows === previousSource) return previous;
+  const changedIndices = getTimelineRowReplacements(previousSource ?? previous.result, rows);
+  if (
+    changedIndices !== undefined &&
+    changedIndices.length > 0 &&
+    rows.length === previous.result.length &&
+    rows.length === previous.byId.size
+  ) {
+    let valid = true;
+    let anyChanged = false;
+    let nextResult: MessagesTimelineRow[] | null = null;
+    for (const index of changedIndices) {
+      const prior = previous.result[index];
+      const next = rows[index];
+      if (prior === undefined || next === undefined || prior.id !== next.id) {
+        valid = false;
+        break;
+      }
+      if (prior !== next && !isRowUnchanged(prior, next)) {
+        if (nextResult === null) nextResult = previous.result.slice();
+        nextResult[index] = next;
+        anyChanged = true;
+      }
+    }
+    if (valid) {
+      if (!anyChanged) {
+        stableTimelineSourceRows.set(previous, rows);
+        return previous;
+      }
+      const nextState: StableMessagesTimelineRowsState = {
+        byId: previous.byId,
+        result: nextResult!,
+      };
+      stableTimelineSourceRows.set(nextState, rows);
+      return nextState;
+    }
+  }
   const sameOrder =
     rows.length === previous.byId.size &&
     rows.every((row, index) => row.id === previous.result[index]?.id);
@@ -3350,7 +3499,16 @@ export function computeStableMessagesTimelineRows(
     anyChanged ||= previous.result[index] !== stable;
     return stable;
   });
-  return anyChanged ? { byId: rebuiltIndex ?? previous.byId, result } : previous;
+  if (!anyChanged) {
+    stableTimelineSourceRows.set(previous, rows);
+    return previous;
+  }
+  const nextState: StableMessagesTimelineRowsState = {
+    byId: rebuiltIndex ?? previous.byId,
+    result,
+  };
+  stableTimelineSourceRows.set(nextState, rows);
+  return nextState;
 }
 
 // Reused entries keep their references; only redecoded or rebuilt entries need deep equality.

@@ -1,6 +1,10 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+import {
+  getProjectionArrayReplacementIndex,
+  recordProjectionArrayReplacement,
+} from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -1033,6 +1037,56 @@ function reuseTimelineEntries(
       )
   )
     return null;
+  const replacedIndex = appended
+    ? undefined
+    : getProjectionArrayReplacementIndex(before.visibleTurnItems, input.visibleTurnItems);
+  if (replacedIndex !== undefined) {
+    const previousItem = before.visibleTurnItems[replacedIndex]!;
+    const item = input.visibleTurnItems[replacedIndex]!;
+    if (item === previousItem) return previous.entries;
+    if (
+      item.item.type === "assistant_message" &&
+      isStreamingTurnItemTextUpdate(previousItem, item)
+    ) {
+      for (let index = previous.entries.length - 1; index >= 0; index -= 1) {
+        const entry = previous.entries[index]!;
+        if (entry.kind === "message" && entry.projectedItem === previousItem) {
+          const entries = previous.entries.slice();
+          entries[index] = {
+            ...entry,
+            projectedItem: item,
+            message: {
+              ...entry.message,
+              text: item.item.text,
+              updatedAt: DateTime.formatIso(item.item.updatedAt),
+            },
+          };
+          recordProjectionArrayReplacement(previous.entries, entries, index);
+          return entries;
+        }
+      }
+      return previous.entries;
+    }
+    if (!canRederiveInPlace(input, previousItem, item)) return null;
+    const rederivedSingle = deriveTimelineEntriesFromVisibleTurnItems({
+      ...input,
+      visibleTurnItems: [item],
+      optimisticMessages: [],
+      anchoredMessages: [],
+    });
+    if (rederivedSingle.length !== 1 || rederivedSingle[0]!.id !== item.item.id) {
+      return null;
+    }
+    for (let index = previous.entries.length - 1; index >= 0; index -= 1) {
+      if (previous.entries[index]!.id === item.item.id) {
+        const entries = previous.entries.slice();
+        entries[index] = rederivedSingle[0]!;
+        recordProjectionArrayReplacement(previous.entries, entries, index);
+        return entries;
+      }
+    }
+    return null;
+  }
   const replacements = new Map<
     OrchestrationV2ProjectedTurnItem,
     OrchestrationV2ProjectedTurnItem
@@ -1074,10 +1128,14 @@ function reuseTimelineEntries(
     return previous.entries;
   }
   let rederivedCount = 0;
-  const entries = previous.entries.map((entry): TimelineEntry => {
+  let changedEntryIndex = -1;
+  let changedEntryCount = 0;
+  const entries = previous.entries.map((entry, index): TimelineEntry => {
     const rederivedEntry = rederivedEntries.get(entry.id);
     if (rederivedEntry !== undefined) {
       rederivedCount += 1;
+      changedEntryIndex = index;
+      changedEntryCount += 1;
       return rederivedEntry;
     }
     const row =
@@ -1085,6 +1143,8 @@ function reuseTimelineEntries(
         ? replacements.get(entry.projectedItem)
         : undefined;
     if (entry.kind !== "message" || row?.item.type !== "assistant_message") return entry;
+    changedEntryIndex = index;
+    changedEntryCount += 1;
     return {
       ...entry,
       projectedItem: row,
@@ -1103,6 +1163,8 @@ function reuseTimelineEntries(
         visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
       }),
     );
+  } else if (changedEntryCount === 1) {
+    recordProjectionArrayReplacement(previous.entries, entries, changedEntryIndex);
   }
   return entries;
 }

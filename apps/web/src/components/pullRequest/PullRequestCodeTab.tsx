@@ -1,3 +1,4 @@
+import { setBoundedMapEntry } from "~/lib/lruCache";
 import {
   EMPTY_PULL_REQUEST_DIFF_FOLDS,
   foldAllPullRequestDiffs,
@@ -481,6 +482,7 @@ function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
 }
 
 // Session-only: switching threads unmounts the panel, and the Code tab comes back as it was left.
+const MAX_PR_FOLD_SCOPES = 64;
 const foldsByScopeKey = new Map<string, PullRequestDiffFolds>();
 
 function PullRequestCodeTab({
@@ -579,7 +581,7 @@ function PullRequestCodeTab({
   const setFolds = (update: (current: PullRequestDiffFolds) => PullRequestDiffFolds) =>
     setFoldsState((current) => {
       const next = update(current);
-      foldsByScopeKey.set(scopeKey, next);
+      setBoundedMapEntry(foldsByScopeKey, scopeKey, next, MAX_PR_FOLD_SCOPES);
       return next;
     });
   const foldGroup = (path: string) => {

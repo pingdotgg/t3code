@@ -42,7 +42,7 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
-import { LRUCache } from "~/lib/lruCache";
+import { LRUCache, setBoundedMapEntry } from "~/lib/lruCache";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -518,6 +518,7 @@ interface SummaryView {
   readonly scrollTop: number;
 }
 // Session-only: switching right-panel tabs unmounts the Summary, which comes back as it was left.
+const MAX_PR_SUMMARY_SCOPES = 128;
 const summaryViewByScopeKey = new Map<string, SummaryView>();
 
 const COMMENT_FILTER_STORAGE_KEY = "t3code:pull-request-comment-filter:v1";
@@ -574,13 +575,30 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     requestedFixCheckLabel ?? gt({ context: "verb, fix a review finding" })`Fix`;
   const terminology = sourceControlClients.get(detail.provider).changeRequest;
   const viewKey = `${environmentId}:${detail.url}`;
-  const rememberView = (patch: Partial<SummaryView>) => {
-    const view = summaryViewByScopeKey.get(viewKey) ?? {
-      order: "newest",
-      shown: COMMENT_PAGE,
-      scrollTop: 0,
+  const mountedViewRef = useRef<{ key: string; view: SummaryView } | null>(null);
+  if (mountedViewRef.current?.key !== viewKey) {
+    mountedViewRef.current = {
+      key: viewKey,
+      view: summaryViewByScopeKey.get(viewKey) ?? {
+        order: "newest",
+        shown: COMMENT_PAGE,
+        scrollTop: 0,
+      },
     };
-    summaryViewByScopeKey.set(viewKey, { ...view, ...patch });
+  }
+  const rememberView = (patch: Partial<SummaryView>) => {
+    const base =
+      summaryViewByScopeKey.get(viewKey) ??
+      (mountedViewRef.current?.key === viewKey
+        ? mountedViewRef.current.view
+        : {
+            order: "newest",
+            shown: COMMENT_PAGE,
+            scrollTop: 0,
+          });
+    const nextView = { ...base, ...patch };
+    mountedViewRef.current = { key: viewKey, view: nextView };
+    setBoundedMapEntry(summaryViewByScopeKey, viewKey, nextView, MAX_PR_SUMMARY_SCOPES);
   };
   const [shown, setShownState] = useState(() => ({
     url: detail.url,
