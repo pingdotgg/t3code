@@ -1305,15 +1305,15 @@ export function ExistingThreadSettingsRouteScreen({
     selectedEnvironmentRuntime?.serverConfig ?? null,
     selectedThreadCwd,
   );
+  const ownSelection =
+    (queuedRunEdit?.followsThreadSelection ? undefined : queuedRunEdit?.modelSelection) ??
+    selectedThread.modelSelection;
   const lockedProviderInstanceId = threadSupportsProviderHandoff(structure?.projection)
     ? undefined
-    : ((queuedRunEdit?.followsThreadSelection
-        ? undefined
-        : queuedRunEdit?.modelSelection?.instanceId) ?? selectedThread.modelSelection.instanceId);
+    : ownSelection.instanceId;
   const modelSelection =
-    (draftKey === threadKey
-      ? resolveDraftModelPick(serverConfig, draftSettings.modelSelection, lockedProviderInstanceId)
-      : draftSettings.modelSelection) ?? selectedThread.modelSelection;
+    resolveDraftModelPick(serverConfig, draftSettings.modelSelection, lockedProviderInstanceId) ??
+    ownSelection;
   const modelOptions = buildModelOptions(
     serverConfig,
     modelSelection,
