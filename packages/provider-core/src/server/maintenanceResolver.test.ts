@@ -179,10 +179,7 @@ function miseSpawner(
       // A registry short name also lists installs configured under a backend, like `npm:<pkg>`.
       const tool = args.slice(1).find((arg) => !arg.startsWith("-"));
       const configured = tool
-        ? Object.keys(answers.installed).find((name) => {
-            const stripped = name.replace(/^[^:]+:/, "");
-            return stripped === tool || stripped.split("/").at(-1) === tool;
-          })
+        ? Object.keys(answers.installed).find((name) => name.replace(/^[^:]+:/, "") === tool)
         : undefined;
       stdout = JSON.stringify(
         tool
@@ -1226,102 +1223,6 @@ it.layer(
         expect(withoutMise.commandPath).toBe(capabilities.commandPath);
         // Resolution proves ownership but never asks mise for releases.
         expect(spawned.some((args) => args[1] === "latest")).toBe(false);
-      }),
-    { skip: !symlinksSupported || windowsHost },
-  );
-
-  it.effect.each([
-    { name: "the latest symlink", via: "latest", command: "agy" },
-    { name: "a shim", via: "shim", command: "agy" },
-    {
-      name: "a shim to a backend-configured install",
-      via: "shim",
-      command: "agy",
-      backend: "aqua:google-antigravity/antigravity-cli",
-    },
-  ] as const)(
-    "upgrades a mise tool whose binary name differs from its tool name through $name",
-    (fixture) =>
-      Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-mise-aliased-command");
-        const miseBinDir = NodePath.join(tempDir, "mise-bin");
-        const misePath = NodePath.join(miseBinDir, "mise");
-        writeExecutable(misePath);
-        const toolDir = NodePath.join(tempDir, "mise", "installs", "antigravity-cli");
-        const installPath = NodePath.join(toolDir, "1.5.31");
-        const realBinaryPath = NodePath.join(installPath, "antigravity");
-        writeExecutable(realBinaryPath);
-        const agyLink = NodePath.join(installPath, "agy");
-        NodeFS.symlinkSync("antigravity", agyLink);
-        const latestDir = NodePath.join(toolDir, "latest");
-        NodeFS.symlinkSync(installPath, latestDir);
-
-        const configuredTool = "backend" in fixture ? fixture.backend : "antigravity-cli";
-        const binaryPath =
-          fixture.via === "latest"
-            ? NodePath.join(latestDir, fixture.command)
-            : linkShim(tempDir, misePath, fixture.command);
-        const aliasedMiseUpdate = makePackageManagedProviderMaintenanceResolver({
-          provider: driver("packageTool"),
-          npmPackageName: "@example/package-tool",
-          mise: { tool: "antigravity-cli", commands: ["agy", "antigravity"] },
-          nativeUpdate: null,
-        });
-        const spawned: Array<ReadonlyArray<string>> = [];
-        const installed = {
-          [configuredTool]: [
-            { install_path: installPath, requested_version: "latest", active: true },
-          ],
-        };
-
-        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-          aliasedMiseUpdate,
-          {
-            binaryPath,
-            env: { PATH: miseBinDir },
-          },
-        ).pipe(
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            miseSpawner(
-              {
-                which: NodePath.join(latestDir, fixture.command),
-                installed,
-                latest: "1.6.1",
-              },
-              spawned,
-            ),
-          ),
-        );
-
-        expect(capabilities.update).toMatchObject({
-          command: `mise upgrade ${configuredTool}`,
-          executable: misePath,
-          args: ["upgrade", configuredTool],
-          lockKey: "mise",
-        });
-        expect(spawned).toContainEqual([misePath, "which", fixture.command]);
-        expect(spawned).toContainEqual([
-          misePath,
-          "ls",
-          "--json",
-          "--installed",
-          "antigravity-cli",
-        ]);
-        expect(yield* capabilities.lookupLatestVersion ?? Effect.succeed(null)).toBe("1.6.1");
-
-        // An unrelated shim name must still stay manual-only.
-        const unrelatedShim = linkShim(tempDir, misePath, "other-cli");
-        const unrelated = yield* resolveProviderMaintenanceCapabilitiesEffect(aliasedMiseUpdate, {
-          binaryPath: unrelatedShim,
-          env: { PATH: miseBinDir },
-        }).pipe(
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            miseSpawner({ which: realBinaryPath, installed }, []),
-          ),
-        );
-        expect(unrelated.update).toBeNull();
       }),
     { skip: !symlinksSupported || windowsHost },
   );

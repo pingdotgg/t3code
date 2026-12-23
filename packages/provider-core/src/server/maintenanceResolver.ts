@@ -109,11 +109,8 @@ export interface PackageManagedProviderMaintenanceDefinition {
 
 export interface MiseProviderTool {
   readonly tool: string;
-  /**
-   * Executable names the tool provides when they differ from `tool`
-   * (for example, `antigravity-cli` installs `agy` and `antigravity`).
-   */
-  readonly commands?: ReadonlyArray<string>;
+  /** Executable to look up when its name differs from the mise tool. */
+  readonly command?: string;
   /** False still claims the tool's installs, but keeps them manual-only. */
   readonly upgrade?: boolean;
 }
@@ -758,11 +755,9 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       ?.replace(/\.(?:exe|cmd|bat|ps1)$/, "");
     if (!mise) return notOwned(context.realCommandPath);
     const miseTool = mise.tool;
-    const miseCommands = mise.commands && mise.commands.length > 0 ? mise.commands : [miseTool];
-    // A shim runs whatever mise resolves for its own name, which must be one of the mapped tool's.
-    if (isShim && (!commandName || !miseCommands.includes(commandName))) {
-      return manual(context.realCommandPath);
-    }
+    const miseCommand = mise.command ?? miseTool;
+    // A shim runs whatever mise resolves for its own name.
+    if (isShim && commandName !== miseCommand) return manual(context.realCommandPath);
 
     const fileSystem = yield* FileSystem.FileSystem;
     const realPath = (target: string) =>
@@ -771,12 +766,10 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       (yield* resolveCommandPath("mise", { env: context.env })) ??
       (isShim ? context.realCommandPath : null);
     if (!misePath) return notOwned(context.realCommandPath);
-    const whichCommand =
-      commandName && miseCommands.includes(commandName) ? commandName : miseCommands[0]!;
     // Asked even off mise's usual paths, since `MISE_DATA_DIR` can put installs anywhere.
     const [whichOutput, listing] = yield* Effect.all(
       [
-        runProbe(misePath, ["which", whichCommand], context.env),
+        runProbe(misePath, ["which", miseCommand], context.env),
         runProbe(misePath, ["ls", "--json", "--installed", miseTool], context.env),
       ],
       { concurrency: "unbounded" },
