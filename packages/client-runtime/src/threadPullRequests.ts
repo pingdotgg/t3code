@@ -240,6 +240,9 @@ function letterStart(value: string, end: number): number {
   for (;;) {
     if (end > 0 && /^\p{M}/u.test(value.slice(end, end + 2))) {
       end = value.slice(0, end).search(/\P{M}?\p{M}*$/u);
+    } else if (end > 0 && value[end] === "\u200d") {
+      // A joiner belongs to the character before it (UAX #29 GB9).
+      end -= splitsSurrogatePair(value, end - 1) ? 2 : 1;
     } else if (joinsPrecedingLetter(value, end)) {
       // Sinhala: back over both joiners to the first consonant. Sara am: back to its nikhahit.
       end -= value[end]! < "\u0E00" ? 3 : 1;

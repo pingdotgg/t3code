@@ -508,6 +508,17 @@ describe("linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, and truncateEnd
       `Open · ${"a".repeat(33)}…`,
     );
     expect(truncateMiddle(`aaaaaa${conjunct}-branch-name-x`, 18)).toBe("aaaaaa…h-name-x");
+    // The cut lands directly before the joiner, in either spelling and inside three consonants.
+    expect(truncateEnd(`Open · ${"a".repeat(34)}${conjunct} long title`, 44)).toBe(
+      `Open · ${"a".repeat(34)}…`,
+    );
+    expect(truncateMiddle(`aaaaaaa${conjunct}-branch-name-x`, 18)).toBe("aaaaaaa…h-name-x");
+    expect(truncateMiddle("aaaaaaaa\u0D9A\u200D\u0DCA\u0DC2-branch-name-x", 18)).toBe(
+      "aaaaaaaa…h-name-x",
+    );
+    expect(truncateMiddle("aaaa\u0DB1\u0DCA\u200D\u0DAF\u0DCA\u200D\u0DBB-branch-name-x", 18)).toBe(
+      "aaaa…h-name-x",
+    );
     expect(truncateMiddle(`branch-name-xx-${conjunct}aaaaaa`, 18)).toBe("branch-na…aaaaaa");
     expect(truncateMiddle(`branch-name-xx-${saraAm}aaaaaaa`, 18)).toBe("branch-na…aaaaaaa");
     expect(truncateMiddle("feature/short", 18)).toBe("feature/short");

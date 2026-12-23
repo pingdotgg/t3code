@@ -46,15 +46,20 @@ function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[]
   const segments = graphemes.segment(value);
   const whole: number[] = [];
   for (const [start, end] of groupMatchRanges(indices)) {
+    const covered = whole.at(-1) ?? -1;
+    // An earlier match widened over this one: skip it without walking its cluster again.
+    if (end - 1 <= covered) continue;
     let last = segments.containing(end - 1)!;
     let to = last.index + last.segment.length;
     while (joinsPrecedingLetter(value, to)) {
       last = segments.containing(to)!;
       to = last.index + last.segment.length;
     }
-    let first = segments.containing(start)!.index;
-    while (joinsPrecedingLetter(value, first)) first = segments.containing(first - 1)!.index;
-    for (let i = Math.max(first, (whole.at(-1) ?? -1) + 1); i < to; i += 1) whole.push(i);
+    let first = Math.max(segments.containing(start)!.index, covered + 1);
+    while (first > covered + 1 && joinsPrecedingLetter(value, first)) {
+      first = segments.containing(first - 1)!.index;
+    }
+    for (let i = first; i < to; i += 1) whole.push(i);
   }
   return whole;
 }
