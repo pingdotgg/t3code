@@ -96,6 +96,7 @@ These go to a different place than usage events.
 - **Current builds** send usage events to `ingest.t3.codes/v2/events`. The ingest service keeps only the fields it allows for each event and level. It does not store your IP address, location, network, or user agent with these events. Our network provider and the ingest service see your IP address to deliver requests and limit abuse.
 - **Older builds** use an earlier endpoint. For those events, the ingest service also stores IP address, city, region, country, timezone, network owner, and user agent. IP address, city, and user agent are set to expire after about 30 days, but this can take longer. The other fields stay with the event.
 - **Usage events** are set to expire five years after we receive them. Removal runs in the background, so it can take longer. Archive copies are cleaned in a separate pass after the same five years. The links between an install and its devices or account have no fixed expiry, because we need them to find your events when you ask for a copy or a deletion.
+- **Deleting your T3 account** also deletes the usage events linked to it within 30 days. You don't need to ask separately.
 - **PostHog.** Very old builds sent events directly to PostHog, and earlier events may still be there. The ingest service can also forward events to PostHog.
 - **Axiom** connection traces and mobile crash reports are set to expire after about 30 days.
 

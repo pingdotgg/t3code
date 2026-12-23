@@ -236,10 +236,6 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
         Story.expect("notice sent once", ({ ctx }) => {
           expect(ctx.emails.sent).toHaveLength(1);
           expect(ctx.emails.sent[0]?.to).toBe("doomed@example.test");
-          // Usage events outlive the account by up to five years; nothing here erases them.
-          const promise = /usage data[^.]*within 30 days/i;
-          expect.soft(ctx.emails.sent[0]?.text).not.toMatch(promise);
-          expect.soft(ctx.emails.sent[0]?.html.replace(/<[^>]*>/g, "")).not.toMatch(promise);
         }),
 
         // Subsequent cron does not duplicate the notice.

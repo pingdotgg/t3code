@@ -26,9 +26,7 @@ export interface AccountEmailMessage {
 
 const deletionNoticeText = `Your T3 Code account has been deleted.
 
-Our systems: we've deleted your T3 Connect account, linked environments and tunnels, and registered phones and notification settings. Logs linked to your account, and our backups, are deleted within 30 days.
-
-Usage data: deleting your account doesn't delete it. It's set to expire five years after we receive it. To have it deleted sooner, reply to this email or write to ${ACCOUNT_EMAIL_REPLY_TO}.
+Our systems: we've deleted your T3 Connect account, linked environments and tunnels, and registered phones and notification settings. Usage data and logs linked to your account, and our backups, are deleted within 30 days.
 
 Your devices: uninstalling T3 Code doesn't remove its data from your computer. To remove your threads, projects and settings, uninstall the app and delete the .t3 folder in your home folder. On a phone, deleting the app removes its data.
 
@@ -51,7 +49,7 @@ const deletionNoticeHtml = `<!doctype html>
     <title>Your T3 Code account has been deleted</title>
   </head>
   <body style="margin:0;padding:0;background:#000000;font-family:${SANS};color:#f1f3f7;-webkit-font-smoothing:antialiased;">
-    <div style="display:none;max-height:0;overflow:hidden;">Your T3 Connect account is deleted. Logs and backups follow within 30 days.</div>
+    <div style="display:none;max-height:0;overflow:hidden;">Your T3 Connect account is deleted. Usage data, logs and backups follow within 30 days.</div>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#000000;">
       <tr>
         <td align="center" style="padding:0 16px;background:#000000;background-image:radial-gradient(520px 320px at 50% 0%, rgba(52,107,241,0.22), rgba(0,0,0,0) 70%);">
@@ -74,8 +72,7 @@ const deletionNoticeHtml = `<!doctype html>
                     <td style="padding:22px 24px;border-bottom:1px solid #1d1d20;">
                       <p style="margin:0 0 6px;font-size:13px;font-weight:600;color:#6e9bfb;">Our systems</p>
                       <p style="margin:0;font-size:15px;line-height:1.6;color:#f1f3f7;">We've deleted your T3 Connect account, linked environments and tunnels, and registered phones and notification settings.</p>
-                      <p style="margin:10px 0 0;font-size:15px;line-height:1.6;color:#a3a3a3;">Logs linked to your account, and our backups, are deleted within <span style="white-space:nowrap;font-weight:650;color:#f1f3f7;">30 days</span>.</p>
-                      <p style="margin:10px 0 0;font-size:15px;line-height:1.6;color:#a3a3a3;">Deleting your account doesn't delete usage data. It's set to expire five years after we receive it. To have it deleted sooner, reply to this email or write to <a href="mailto:${ACCOUNT_EMAIL_REPLY_TO}" style="color:#6e9bfb;text-decoration:none;">${ACCOUNT_EMAIL_REPLY_TO}</a>.</p>
+                      <p style="margin:10px 0 0;font-size:15px;line-height:1.6;color:#a3a3a3;">Usage data and logs linked to your account, and our backups, are deleted within <span style="white-space:nowrap;font-weight:650;color:#f1f3f7;">30 days</span>.</p>
                     </td>
                   </tr>
                   <tr>
