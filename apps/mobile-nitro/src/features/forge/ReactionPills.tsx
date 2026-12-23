@@ -1,11 +1,11 @@
 import {
   applyPendingPullRequestReactions,
-  type PendingPullRequestReaction,
+  EMPTY_PENDING_REACTIONS,
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,
   pullRequestReactionName,
-  pullRequestReactionsSignature,
   retainPendingPullRequestReactions,
+  togglePullRequestReaction,
 } from "@t3tools/client-runtime/pull-request-reactions";
 import type { PullRequestReaction, PullRequestReactionContent } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -19,8 +19,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
-const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
-  new Map();
 const PILL = {
   flexDirection: "row",
   alignItems: "center",
@@ -42,27 +40,13 @@ export function ReactionPills(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
-  // Keyed by what the host last reported, so a refresh that lands the change drops the overlay.
-  const [pending, setPending] = useState({ signature: "", values: EMPTY_PENDING });
-  const signature = pullRequestReactionsSignature(props.reactions);
-  let values = pending.values;
-  if (pending.signature !== signature && values.size > 0) {
-    values = retainPendingPullRequestReactions(props.reactions, values);
-    setPending({ signature, values });
-  }
+  const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
+  const values = retainPendingPullRequestReactions(props.reactions, pending);
+  if (values.size !== pending.size) setPending(values);
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   if (shown.length === 0 && !props.canReact) return null;
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    const entry: PendingPullRequestReaction = { reacted };
-    setPending({ signature, values: new Map([...values, [content, entry]]) });
-    const saved = await props.onReact(content, reacted);
-    setPending((current) => {
-      if (current.values.get(content) !== entry) return current;
-      const next = new Map(current.values);
-      if (saved) next.set(content, { ...entry, saved });
-      else next.delete(content);
-      return { signature: current.signature, values: next };
-    });
+    const saved = await togglePullRequestReaction(content, reacted, props.onReact, setPending);
     if (!saved) {
       showAlert(mNow(msg("Couldn't save the reaction")), mNow(msg("Try again in a moment.")));
     }
