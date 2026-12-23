@@ -11,7 +11,7 @@ import {
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -166,39 +166,42 @@ export async function refreshAssetUrl(
   environmentId: EnvironmentId,
   resource: AssetResource,
 ): Promise<string | null> {
-  return (await refreshAssetUrlState(environmentId, resource))?.url ?? null;
-}
-
-/**
- * {@link refreshAssetUrl} with what the server knows of the file. With `timeoutMs`, null once
- * that has passed; the mint still reaches every reader of the URL when it answers.
- */
-export async function refreshAssetUrlState(
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-  timeoutMs?: number,
-) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
-  const query = executeAtomQuery(appAtomRegistry, atom, {
+  const result = await executeAtomQuery(appAtomRegistry, atom, {
     label: atom.label?.[0] ?? "asset url",
     refresh: true,
     reportFailure: false,
   });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const result = await (timeoutMs === undefined
-    ? query
-    : Promise.race([
-        query,
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), timeoutMs);
-        }),
-      ]));
-  clearTimeout(timer);
-  if (result === null || result._tag === "Failure") return null;
+  if (result._tag === "Failure") return null;
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state : null;
+  return state._tag === "Success" ? state.url : null;
+}
+
+/**
+ * What the host knows of `resource` now, or null when it does not say within `timeoutMs`. Unlike
+ * {@link refreshAssetUrl} this leaves the URL that readers show as it is, whatever the answer.
+ */
+export async function inspectAsset(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  timeoutMs: number,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const result = await Promise.race([
+    runAtomCommand(
+      appAtomRegistry,
+      assetEnvironment.inspect,
+      { environmentId, input: { resource } },
+      { reportFailure: false },
+    ),
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  return result === null || result._tag === "Failure" ? null : result.value;
 }

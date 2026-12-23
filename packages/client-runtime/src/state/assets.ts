@@ -27,7 +27,11 @@ import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFavico
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
-import { createEnvironmentQueryAtomFamily, createRuntimeCommand } from "./runtime.ts";
+import {
+  createEnvironmentCommand,
+  createEnvironmentQueryAtomFamily,
+  createRuntimeCommand,
+} from "./runtime.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
@@ -339,8 +343,17 @@ export function createAssetEnvironmentAtoms<R, E>(
     );
   });
 
+  // Asks the host about a file and leaves `createUrl` as it is: a mint that fails, or signs a
+  // new URL, would otherwise replace a URL that its readers have on screen and that still loads.
+  const inspect = createEnvironmentCommand(runtime, {
+    label: "environment-data:assets:inspect",
+    execute: (input: AssetCreateUrlInput) =>
+      Effect.flatMap(AssetUrlMinter.AssetUrlMinter, (minter) => minter.mint(input)),
+  });
+
   return {
     createUrl,
+    inspect,
     createUrls: (target: {
       readonly environmentId: EnvironmentId;
       readonly resources: ReadonlyArray<AssetResource>;

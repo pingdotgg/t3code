@@ -285,6 +285,7 @@ describe("desktop-local media fallback", () => {
   // The remote is missing every file; the desktop has one at every absolute path.
   const makeFallback = Effect.fn("TestAssetUrl.makeFallback")(function* () {
     const calls: Array<EnvironmentId> = [];
+    const lost = new Set<EnvironmentId>();
     const supervisor = (environmentId: EnvironmentId) =>
       Effect.gen(function* () {
         const session = {
@@ -292,7 +293,7 @@ describe("desktop-local media fallback", () => {
             [WS_METHODS.assetsCreateUrl]: ({ resource }: { resource: AssetResource }) =>
               Effect.suspend(() => {
                 calls.push(environmentId);
-                return environmentId === remote
+                return environmentId === remote || lost.has(environmentId)
                   ? Effect.fail(new AssetWorkspaceAssetNotFoundError({ resource }))
                   : Effect.succeed({ relativeUrl: "/api/assets/t/local.png", expiresAt: 4e12 });
               }),
@@ -365,8 +366,32 @@ describe("desktop-local media fallback", () => {
         Effect.map((result) => ({ loaded: result._tag === "Success", calls: [...calls] })),
       );
     };
-    return { load };
+    return {
+      load,
+      registry,
+      atoms,
+      lose: (environmentId: EnvironmentId) => lost.add(environmentId),
+    };
   });
+
+  it.effect("asks the host about a file without replacing the URL its readers show", () =>
+    Effect.gen(function* () {
+      const { registry, atoms, lose } = yield* makeFallback();
+      const target = {
+        environmentId: local,
+        input: { resource: { _tag: "attachment", attachmentId: "image" } as AssetResource },
+      };
+      const url = atoms.createUrl(target);
+      registry.mount(url);
+      const shown = yield* AtomRegistry.getResult(registry, url);
+
+      // The path is gone for a new mint, while the URL signed earlier still loads.
+      lose(local);
+      const asked = yield* atoms.inspect.run(registry, target).pipe(Effect.result);
+      expect(asked._tag).toBe("Failure");
+      expect(AsyncResult.value(registry.get(url))).toEqual(Option.some(shown));
+    }),
+  );
 
   it.effect("keeps a relative Markdown image on the thread's environment", () =>
     Effect.gen(function* () {

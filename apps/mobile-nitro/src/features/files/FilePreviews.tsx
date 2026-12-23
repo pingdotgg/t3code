@@ -11,7 +11,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { readAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
+import { useImageAssetUrlState } from "../../state/assets.ts";
 import { confirmStoredAssetImage, storedAssetImage } from "../../ui/assetImages.ts";
 import type { StoredImage } from "../../ui/storedImage.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -497,14 +497,14 @@ interface ViewerSource {
   readonly environmentId: EnvironmentId;
   readonly resource: AssetResource;
   readonly stored: StoredImage | undefined;
-  /** Undefined while a new mint is awaited, null to load whatever URL is current. */
+  /** The stored file. Undefined while the host is asked, null to load whatever URL is current. */
   readonly fixed: string | null | undefined;
 }
 
 /**
  * An image for the Android viewer, null while it has no URL. A file that can change on the host
- * is loaded once a new mint reports the stored revision, and its source then stays as it is: the
- * view starts over when its source changes, which would undo the user's zoom and pan.
+ * is loaded once the host reports the stored revision. Otherwise the page loads the thread's
+ * URL and follows it, as it does without a stored file.
  */
 function useViewerImage(environmentId: EnvironmentId, resource: AssetResource): ViewerImage | null {
   const state = useImageAssetUrlState(environmentId, resource);
@@ -525,11 +525,7 @@ function useViewerImage(environmentId: EnvironmentId, resource: AssetResource): 
     if (chosen === null || stored === undefined) return;
     let current = true;
     void confirmStoredAssetImage(chosen.environmentId, chosen.resource, stored).then((file) => {
-      if (!current) return;
-      // The mint has reached the URL by now. The image that waited for it keeps that URL.
-      const latest = readAssetUrlState(chosen.environmentId, chosen.resource);
-      const url = stored.mutable && latest._tag === "Success" ? latest.url : null;
-      setChosen({ ...chosen, stored: undefined, fixed: file ?? url });
+      if (current) setChosen({ ...chosen, stored: undefined, fixed: file });
     });
     return () => {
       current = false;

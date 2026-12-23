@@ -10,7 +10,7 @@ import { isImage } from "../connection/imageStore.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
 import { environmentCatalog } from "../state/environmentCatalog.ts";
 import { appAtomRegistry } from "../state/registry.ts";
-import { refreshAssetUrlState } from "../state/assets.ts";
+import { inspectAsset } from "../state/assets.ts";
 import { downloadImage, imageLoaderFor } from "./RemoteImage.tsx";
 import { confirmStoredImage, type StoredImage } from "./storedImage.ts";
 
@@ -126,14 +126,17 @@ export function storedAssetImage(
   return { ...file, key, mutable: assetImageCacheKey(environmentId, resource) === undefined };
 }
 
-/** {@link confirmStoredImage} against the environment: one new mint for a file that can change. */
+/**
+ * {@link confirmStoredImage} against the environment: one question to the host for a file that
+ * can change. The thread's own URL stays as it is, for the viewer to load when this says null.
+ */
 export function confirmStoredAssetImage(
   environmentId: EnvironmentId,
   resource: AssetResource,
   stored: StoredImage,
 ): Promise<string | null> {
   return confirmStoredImage(stored, async () => {
-    const fresh = await refreshAssetUrlState(environmentId, resource, CONFIRM_TIMEOUT_MS);
+    const fresh = await inspectAsset(environmentId, resource, CONFIRM_TIMEOUT_MS);
     return fresh === null
       ? undefined
       : assetImageCacheKey(environmentId, resource, fresh.fileRevision);
