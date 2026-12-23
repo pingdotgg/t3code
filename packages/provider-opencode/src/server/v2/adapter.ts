@@ -301,6 +301,8 @@ interface ThreadState {
   policy: RulesPolicy;
   readonly grants: Array<Rule>;
   readonly calls: Map<string, SubagentCall>;
+  /** When a stored thread was loaded; T3 does not track children created before it. */
+  loadedAt?: DateTime.Utc;
   subagent:
     | {
         call: SubagentCall;
@@ -339,6 +341,10 @@ interface ThreadState {
   }>;
   instructions: string | undefined;
 }
+
+type AskedRequest =
+  | { readonly type: "permission"; readonly request: Permission.Request }
+  | { readonly type: "form"; readonly form: NativeForm };
 
 type TurnTerminal =
   | { readonly status: "completed" | "interrupted" }
@@ -838,6 +844,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const crypto = yield* Digest.Digest;
   const driver = OPENCODE_PROVIDER;
   let nativeGoalSupport: boolean | undefined;
+  /** Shared by this server's provider sessions: when each stored thread was last loaded. */
+  const latestLoads = new Map<string, DateTime.Utc>();
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
@@ -989,7 +997,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
-    const leftoverChildren = new Set<string>();
     const busy = new Set<string>();
     const commandStarts = new Map<string, Deferred.Deferred<void>>();
     const pending = new Map<RuntimeRequestId, PendingRequest>();
@@ -2908,47 +2915,69 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    const declineForChild = Effect.fnUntraced(function* (request: Permission.Request) {
-      yield* noteDecline(request.sessionID, request);
-      yield* stopStaleRequest(request.sessionID, { type: "permission", id: request.id }, true);
-    });
+    const isLeftoverChild = Effect.fnUntraced(function* (sessionId: string) {
+      let current = sessionId;
+      let created: DateTime.Utc | undefined;
+      while (ownerOf(current) === undefined) {
+        const info: Session.Info = yield* client.session.get({
+          sessionID: Session.ID.make(current),
+        });
+        if (info.parentID === undefined) return false;
+        current = info.parentID;
+        created = info.time.created;
+      }
+      const owner = ownerOf(current);
+      const loadedAt = owner?.loadedAt;
+      return (
+        created !== undefined &&
+        owner !== undefined &&
+        loadedAt !== undefined &&
+        // Another provider session that loaded the thread since may be showing the request.
+        latestLoads.get(owner.sessionId) === loadedAt &&
+        DateTime.isLessThan(created, loadedAt)
+      );
+    }, Effect.timeout(INVENTORY_TIMEOUT));
 
-    // T3 no longer tracks children still running from before the load, so nobody can answer them.
-    const releaseLeftoverChildren = Effect.fnUntraced(
-      function* (state: ThreadState) {
-        const isDescendant = Effect.fnUntraced(function* (id: string) {
-          let current: string | undefined = id;
-          while (current !== undefined && current !== state.sessionId) {
-            const info: { readonly parentID?: string | undefined } = yield* client.session.get({
-              sessionID: Session.ID.make(current),
-            });
-            current = info.parentID;
-          }
-          return current !== undefined;
-        });
-        const release = Effect.fnUntraced(function* (child: string) {
-          if (!(yield* isDescendant(child).pipe(Effect.timeout(INVENTORY_TIMEOUT)))) return;
-          // Marked before listing, so a request made in between is answered from its event.
-          leftoverChildren.add(child);
-          const sessionID = Session.ID.make(child);
-          const [permissions, forms] = yield* Effect.all([
-            client.permission.list({ sessionID }),
-            client.session.form.list({ sessionID }),
-          ]).pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
-          for (const request of permissions) yield* declineForChild(request);
-          for (const form of forms) {
-            yield* stopStaleRequest(child, { type: "form", id: form.id }, true);
-          }
-        });
-        const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
-        yield* Effect.forEach(
-          Object.keys(active).filter((id) => ownerOf(id) === undefined),
-          (id) => release(id).pipe(Effect.ignore({ log: true })),
-          { concurrency: 4, discard: true },
-        );
+    // Nobody can answer a child left from before its thread was loaded, unless the parent took it
+    // back meanwhile or another app shares the server.
+    const releaseRequest = Effect.fnUntraced(
+      function* (asked: AskedRequest) {
+        if (connection.external) return;
+        const request = asked.type === "permission" ? asked.request : asked.form;
+        const sessionId = request.sessionID;
+        if (!(yield* isLeftoverChild(sessionId)) || ownerOf(sessionId) !== undefined) return;
+        if (asked.type === "permission") {
+          yield* noteDecline(sessionId, asked.request);
+          if (ownerOf(sessionId) !== undefined) return;
+        }
+        yield* stopStaleRequest(sessionId, { type: asked.type, id: request.id }, true);
       },
       Effect.ignore({ log: true }),
     );
+
+    const releaseLeftoverChildren = Effect.gen(function* () {
+      if (connection.external) return;
+      const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
+      yield* Effect.forEach(
+        Object.keys(active).filter((id) => ownerOf(id) === undefined),
+        Effect.fnUntraced(function* (id) {
+          const sessionID = Session.ID.make(id);
+          const permissions = yield* client.permission
+            .list({ sessionID })
+            .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+          const forms = yield* client.session.form
+            .list({ sessionID })
+            .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+          for (const request of Option.getOrElse(permissions, () => [])) {
+            yield* releaseRequest({ type: "permission", request });
+          }
+          for (const form of Option.getOrElse(forms, () => [])) {
+            yield* releaseRequest({ type: "form", form });
+          }
+        }),
+        { concurrency: 4, discard: true },
+      );
+    }).pipe(Effect.ignore({ log: true }));
 
     const showRequest = Effect.fnUntraced(function* (
       sessionId: string,
@@ -3126,11 +3155,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
-    const onAsked = Effect.fnUntraced(function* (
-      asked:
-        | { readonly type: "permission"; readonly request: Permission.Request }
-        | { readonly type: "form"; readonly form: NativeForm },
-    ) {
+    const onAsked = Effect.fnUntraced(function* (asked: AskedRequest) {
       const asking = asked.type === "permission" ? asked.request.sessionID : asked.form.sessionID;
       if (strays.has(asking)) {
         return yield* stopStaleRequest(
@@ -3142,10 +3167,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const state = ownerOf(asking);
       if (state === undefined) {
-        if (!leftoverChildren.has(asking)) return;
-        return yield* asked.type === "permission"
-          ? declineForChild(asked.request)
-          : stopStaleRequest(asking, { type: "form", id: asked.form.id }, true);
+        // Off the event lock, so a slow answer cannot hold up other threads.
+        yield* Effect.forkIn(releaseRequest(asked), sessionScope);
+        return;
       }
       const target = requestTurn(asking);
       if (target !== undefined && !target.turn.awaitingStart) {
@@ -3836,7 +3860,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           strays.set(event.data.sessionID, strayCaller);
           return;
         }
-        if (leftoverChildren.has(event.data.parentID)) leftoverChildren.add(event.data.sessionID);
         const owner = ownerOf(event.data.parentID);
         if (owner !== undefined) {
           childOwners.set(event.data.sessionID, owner);
@@ -5678,8 +5701,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const loaded = threads.has(sessionId);
           const state = register(providerThread, native, cwd ?? native.location.directory);
           if (!loaded) {
+            state.loadedAt = providerThread.updatedAt;
+            latestLoads.set(sessionId, state.loadedAt);
             yield* stopLeftoverRequests(state);
-            yield* releaseLeftoverChildren(state);
+            // Bounds the load, not the work: a slow server finishes answering after it.
+            yield* releaseLeftoverChildren.pipe(
+              Effect.forkIn(sessionScope),
+              Effect.flatMap(Fiber.join),
+              Effect.timeout(INVENTORY_TIMEOUT),
+              Effect.ignore({ log: true }),
+            );
           }
           if (!loaded && supportsNativeGoals()) {
             yield* readGoal(state).pipe(

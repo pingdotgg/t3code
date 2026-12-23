@@ -518,7 +518,7 @@ const openResumed = Effect.fn("openResumed")(function* (
         sessionInfo({ permissions: opts?.external ? externalT3Rules : t3Rules }),
       ),
       ...openRequests(),
-      ...activeSeq(),
+      ...(opts?.external ? [] : activeSeq()),
       ...(opts?.version === "2.2.5" || opts?.version === "2.2.6"
         ? req("rpc.call", "<any>", { output: null })
         : []),
@@ -2420,7 +2420,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               : Effect.void,
         },
       );
-      yield* Queue.take(q);
+      if (!external) yield* Queue.take(q);
       const turn = yield* thread.startTurn("hi");
       for (let i = 1; i < tries; i += 1) {
         yield* Queue.take(q);
@@ -2563,7 +2563,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect("lets a child left from an expired session carry on without its requests", () =>
     Effect.gen(function* () {
       const form = { ...colorForm, sessionID: CHILD };
+      const lookup = reqData(
+        "session.get",
+        { sessionID: CHILD },
+        sessionInfo({ id: CHILD, parentID: SESSION, time: { created: -1, updated: -1 } }),
+      );
       const decline = (id: string) => [
+        ...lookup,
         ...req("session.synthetic", {
           sessionID: CHILD,
           text: "<string>",
@@ -2582,13 +2588,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
         ...openRequests(),
         ...activeSeq({ [CHILD]: { type: "running" } }),
-        ...reqData(
-          "session.get",
-          { sessionID: CHILD },
-          sessionInfo({ id: CHILD, parentID: SESSION }),
-        ),
         ...openRequests([{ ...shellAsk, sessionID: CHILD }], [form], CHILD),
         ...decline(shellAsk.id),
+        ...lookup,
         ...req("session.form.cancel", { sessionID: CHILD, formID: form.id, message: "<string>" }),
         ...withInstructions([
           ...promptSeq(),
@@ -3185,7 +3187,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             sessionInfo({ permissions: externalT3Rules }),
           ),
           ...openRequests(),
-          ...activeSeq(),
           ...rulesOut(["docs", "docs_wiki"], ["grill-me"]),
           ...addMcp("docs"),
           ...addMcp("docs_wiki"),
@@ -3266,7 +3267,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               sessionInfo({ permissions: externalT3Rules }),
             ),
             ...openRequests(),
-            ...activeSeq(),
             ...req("session.update", {
               sessionID: SESSION,
               permissions: [
