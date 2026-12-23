@@ -1049,6 +1049,21 @@ describe("UsageService", () => {
               .map((line) => encodeUnknownJsonString(line))
               .join("\n") + "\n",
           );
+          // The original is gone, so nothing shows that a real model wrote the copied summary.
+          await NodeFSP.writeFile(
+            NodePath.join(dir, "orphan-fork.jsonl"),
+            [
+              { type: "session", id: "orphan-fork", timestamp: "2026-08-01T10:30:00Z" },
+              fauxAssistant,
+              { ...summary("branch_summary", "real-copied"), fromId: "not-copied" },
+              {
+                ...summary("compaction", "faux-after-fork"),
+                timestamp: "2026-08-01T10:31:00Z",
+              },
+            ]
+              .map((line) => encodeUnknownJsonString(line))
+              .join("\n") + "\n",
+          );
         });
         yield* Effect.gen(function* () {
           const service = yield* UsageService.make;
@@ -1056,11 +1071,11 @@ describe("UsageService", () => {
           const pi = first.buckets.filter((bucket) => bucket.provider === "pi");
           assert.strictEqual(
             pi.reduce((total, bucket) => total + bucket.costUsd, 0),
-            50,
+            51,
           );
           assert.strictEqual(
             pi.reduce((total, bucket) => total + totalTokens(bucket.totals), 0),
-            456,
+            494,
           );
           assert.deepStrictEqual(pi.map((bucket) => bucket.model).sort(), [
             "Tools/summaries",
@@ -1115,7 +1130,7 @@ describe("UsageService", () => {
             grown.buckets
               .filter((bucket) => bucket.provider === "pi")
               .reduce((total, bucket) => total + bucket.costUsd, 0),
-            51,
+            52,
           );
           yield* service.awaitPersisted;
           const restarted = yield* UsageService.make;
