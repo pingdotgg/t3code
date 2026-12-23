@@ -637,4 +637,57 @@ describe("issue toolkit handlers", () => {
       ),
     );
   });
+
+  it.effect("accepts display keys with a leading hash for reads and unlinks", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const url = "https://linear.app/acme/issue/ENG-7/seven";
+        const requestedKeys = yield* Ref.make<ReadonlyArray<string>>([]);
+        const linear = makeLinearTracker({
+          parseIssueUrl: () => null,
+          getIssue: ({ key }) =>
+            Ref.update(requestedKeys, (keys) => [...keys, key]).pipe(
+              Effect.as({
+                ...detail,
+                reactions: [],
+                key,
+                url,
+                displayKey: key,
+              }),
+            ),
+        });
+        const harness = yield* makeHarness({
+          trackers: [linear],
+          binding: { tracker: LINEAR, scope: "ENG" },
+          issueOverrides: null,
+          issues: [
+            {
+              tracker: LINEAR,
+              host: "linear.app",
+              scope: "ENG",
+              key: "7",
+              projectId: PROJECT_ID,
+              url,
+              source: "manual",
+              linkedAt: "2026-08-10T00:00:00.000Z",
+              displayKey: "7",
+              title: "Seven",
+            },
+          ],
+        });
+
+        expect(
+          yield* harness.call("read_issue", { projectId: PROJECT_ID, key: "#7" }),
+        ).toMatchObject({ key: "7" });
+        expect(yield* harness.call("unlink_issue", { key: "#7" })).toMatchObject({
+          key: "7",
+          wasLinked: true,
+        });
+        expect(yield* harness.call("read_issue", { key: "eng-7" })).toMatchObject({
+          key: "ENG-7",
+        });
+        expect(yield* Ref.get(requestedKeys)).toEqual(["7", "ENG-7"]);
+      }),
+    ),
+  );
 });

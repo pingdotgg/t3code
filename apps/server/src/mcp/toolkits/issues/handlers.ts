@@ -119,11 +119,15 @@ const make = Effect.gen(function* () {
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
-    const scope = yield* requireProjectScope(input.projectId, { key: input.key });
+    const key = input.key
+      .trim()
+      .replace(/^#(?=\d+$)/, "")
+      .toUpperCase();
+    const scope = yield* requireProjectScope(input.projectId, { key });
     return {
       ...scope,
       // Every tracker's keys are numbers or case-insensitive like ENG-7; links store them canonical.
-      key: input.key.trim().toUpperCase(),
+      key,
       url: null,
       writable: true,
     } satisfies ResolvedTarget;
