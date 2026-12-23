@@ -2,12 +2,13 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import {
   checkProjectAccess,
   reportProjectFailure,
@@ -517,7 +518,7 @@ function ProjectDetail({
                 ) : null}
                 {!hasMultiple ? (
                   <SharedTooltipTrigger
-                    render={<span className="block truncate" />}
+                    render={<span dir="ltr" className="block truncate" />}
                     label={<TooltipPath>{firstMember.workspaceRoot}</TooltipPath>}
                   >
                     {firstMember.workspaceRoot}
@@ -536,7 +537,10 @@ function ProjectDetail({
                   >
                     <SharedTooltipTrigger
                       render={
-                        <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground/80" />
+                        <span
+                          dir="ltr"
+                          className="min-w-0 max-w-full truncate text-xs text-muted-foreground/80"
+                        />
                       }
                       label={<TooltipPath>{member.workspaceRoot}</TooltipPath>}
                     >
@@ -595,7 +599,6 @@ function ProjectDetail({
                 key={`${group.projectKey}:${group.displayName}`}
                 size="sm"
                 className="w-full sm:w-64"
-                dir="auto"
                 aria-label={gt`Project name`}
                 disabled={!canEditGroup}
                 defaultValue={group.displayName}

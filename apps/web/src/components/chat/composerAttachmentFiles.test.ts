@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
   classifyComposerAttachmentFile,
@@ -125,6 +125,7 @@ describe("composer attachment files", () => {
         attachmentUploadsCapabilityKnown: true,
         supportsAttachmentUploads: true,
         maxFileAttachmentBytes: 50,
+        indirectRoute: null,
       });
 
     expect(reason(stored)).toBeNull();

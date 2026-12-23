@@ -2,25 +2,27 @@
 import * as NodeFSP from "node:fs/promises";
 import {
   CheckpointScopeId,
-  GitCommandError,
+  trimAsciiWhitespace,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   StorageCleanupReportEntry,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+  type ServerSettings,
+  type ServerSettingsError,
+  type WorktreeCleanupRules,
+  type StorageCleanupReport,
+} from "@t3tools/contracts/settings";
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type {
-  OrchestrationV2ThreadShell,
-  ProjectId,
-  ServerSettings,
-  ServerSettingsError,
-  WorktreeCleanupRules,
-  StorageCleanupReport,
-  TaskFolder,
-  ThreadId,
-} from "@t3tools/contracts";
 import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -40,7 +42,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-import type { PlatformError } from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -126,7 +128,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
 const WORKTREE_BYTES_ENTRY_LIMIT = 2_000_000;
 const isGitCommandError = Schema.is(GitCommandError);
-const errorCode = (error: PlatformError) =>
+const errorCode = (error: PlatformError.PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
 
 function cleanupFailureReason(error: { readonly message: string }) {
@@ -1670,6 +1672,7 @@ const make = Effect.gen(function* () {
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
+            INDEXED BY orchestration_v2_projection_threads_deleted_worktree_idx
           JOIN projection_projects p ON p.project_id = t.project_id
           WHERE t.deleted_at IS NOT NULL
             AND CASE WHEN json_valid(t.payload_json)
@@ -2554,10 +2557,16 @@ const make = Effect.gen(function* () {
   const deletedThreadProviderLogs = Effect.fn("StorageCleanup.deletedThreadProviderLogs")(
     function* (logsRoot: string) {
       const rows = yield* sql<Owner & { deleted: number }>`
-        SELECT thread_id AS "threadId", deleted_at IS NOT NULL AS deleted,
-          CASE WHEN deleted_at IS NOT NULL AND json_valid(payload_json)
-            THEN json_extract(payload_json, '$.lineage.parentThreadId') END AS "parentThreadId"
+        SELECT thread_id AS "threadId", 0 AS deleted, NULL AS "parentThreadId"
         FROM orchestration_v2_projection_threads
+          INDEXED BY orchestration_v2_projection_threads_project_settled_idx
+        WHERE deleted_at IS NULL
+        UNION ALL
+        SELECT thread_id, 1, CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.lineage.parentThreadId') END
+        FROM orchestration_v2_projection_threads
+          INDEXED BY orchestration_v2_projection_threads_deleted_idx
+        WHERE deleted_at IS NOT NULL
       `.pipe(NodeSqliteClient.readOnly);
       const relative = (threadId: string) =>
         path.relative(logsRoot, providerThreadLogPath(config.providerEventLogPath, threadId));
@@ -2601,7 +2610,7 @@ const make = Effect.gen(function* () {
     });
     const visit = Effect.fn("StorageCleanup.visitFiles")(function* (
       directory: string,
-    ): Effect.fn.Return<void, PlatformError | ServerSettingsError> {
+    ): Effect.fn.Return<void, PlatformError.PlatformError | ServerSettingsError> {
       for (const { name, type } of yield* fs.readDirectoryEntries(directory)) {
         const target = path.join(directory, name);
         if (!inside(realRoot, target)) continue;

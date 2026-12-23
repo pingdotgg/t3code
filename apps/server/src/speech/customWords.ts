@@ -1,4 +1,4 @@
-import type { SpeechCustomWords } from "@t3tools/contracts";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 
 // These scripts are written without spaces, so a neighbor in one of them still ends a word.
 const UNSPACED_SCRIPTS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}";
@@ -248,8 +248,11 @@ export function makeSpeechTextCorrector(
         if (
           match &&
           (!best || match.score < best.score || (match.score === best.score && count < best.count))
-        )
+        ) {
           best = { count, ...match };
+          // The longest exact match wins; fuzzy ties go shorter so they do not swallow the next word.
+          if (best.score === 0) break;
+        }
       }
       if (!best) {
         index += 1;
