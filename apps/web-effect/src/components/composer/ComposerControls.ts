@@ -22,7 +22,12 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { markdownProseDirection } from "@t3tools/shared/textDirection";
+import { markdownProseDirection, type TextDirection } from "@t3tools/shared/textDirection";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
@@ -1857,6 +1862,38 @@ const PickerPermissionsMenu = (
  * apps/web's ComposerStashMenu placement: the stash opens over the prompt, where the command menu
  * does, from the badge in the banner dock.
  */
+const STASH_SNIPPET_MAX_CHARS = 90;
+
+/**
+ * apps/web's stashEntrySnippet: one line of plain text, where references read as their labels and
+ * only a model the composer draws as a chip reads as its slug.
+ */
+export function stashSnippet(
+  text: string,
+  models: ReadonlySet<string>,
+): { readonly text: string; readonly direction: TextDirection | undefined } | null {
+  const lines = assistantCitationsToPlainText(
+    composerModelMentionsToPlainText(
+      composerFileLinksToPlainText(
+        replaceComposerContextReferences(text, (reference) => reference.label),
+      ),
+      (source, { model }) => (models.has(source) ? model : undefined),
+    ),
+  )
+    .trim()
+    .replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? "\n" : " "));
+  if (lines.length === 0) return null;
+  const flat = lines.replaceAll("\n", " ");
+  if (flat.length <= STASH_SNIPPET_MAX_CHARS) {
+    return { text: flat, direction: markdownProseDirection(lines, { flatten: true }) };
+  }
+  const end = graphemePrefix(flat, STASH_SNIPPET_MAX_CHARS).length;
+  return {
+    text: `${flat.slice(0, end).trimEnd()}…`,
+    direction: markdownProseDirection(lines.slice(0, end), { flatten: true }),
+  };
+}
+
 /** A stash entry's restore button, which a moved highlight keeps in view. */
 export const StashEntryRef = Html.ref("ComposerStashEntry", "button");
 
@@ -1868,6 +1905,8 @@ export const StashDrawer = (
     readonly mod: string;
     /** apps/web's highlighted entry, which Enter restores and Mod+Backspace deletes. */
     readonly highlighted: string | null;
+    /** The environment's model mention sources, which read as their slugs. */
+    readonly models: ReadonlySet<string>;
   },
 ) =>
   h.div
@@ -1893,8 +1932,8 @@ export const StashDrawer = (
                   )}`,
                 )
             : options.entries.map((entry) => {
-                const snippet =
-                  entry.text.trim().split("\n")[0]?.slice(0, 80) || options.m(msg("(empty)"));
+                const stashed = stashSnippet(entry.text, options.models);
+                const snippet = stashed?.text ?? options.m(msg("(empty)"));
                 const highlighted = entry.id === options.highlighted;
                 return h.li
                   .key(entry.id)
@@ -1927,7 +1966,7 @@ export const StashDrawer = (
                       .children(
                         h.span
                           .class("truncate text-start")
-                          .attr("dir", markdownProseDirection(snippet))
+                          .attr("dir", stashed?.direction ?? markdownProseDirection(snippet))
                           .children(snippet),
                         entry.attachments.length > 0 &&
                           h.span

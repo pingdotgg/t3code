@@ -432,6 +432,37 @@ describe("Sidebar", () => {
     assert.strictEqual(s.model.undo?.action, "Unpinned");
   });
 
+  it("undoing a snooze puts an earlier wake time back, and wakes the thread once it passed, as apps/web (#63233)", () => {
+    const earlierWake = "2026-11-26T05:00:00.000Z";
+    const newWake = "2026-11-26T09:00:00.000Z";
+    const asleep = sidebarThreadOf({
+      ...thread("thread-2", "Port the sidebar", "2026-11-26T02:00:00.000Z"),
+      snoozedAt: "2026-11-26T03:00:00.000Z",
+      snoozedUntil: earlierWake,
+    });
+    const snoozedAgain = { ...asleep, snoozedUntil: newWake };
+    const snooze = () =>
+      story({ ...props, threads: [first!, asleep] })
+        .send(SidebarMessage.PickedSnoozePreset({ thread: asleep.ref, presetId: "custom" }))
+        .send(SidebarMessage.PickedCustomSnooze({ snoozedUntil: newWake }))
+        .resolve(RunSidebarOperations, Component.noop)
+        .props((current) => ({ ...current, threads: [first!, snoozedAgain] }));
+
+    const s = snooze();
+    s.send(SidebarMessage.PressedUndo()).expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [SidebarOperation.SnoozeUntil({ thread: asleep.ref, snoozedUntil: earlierWake })],
+    });
+    s.resolve(RunSidebarOperations, Component.noop);
+
+    // The earlier time passed while the notice showed: the thread is due, so Undo wakes it.
+    snooze()
+      .shared(AppClock, "2026-11-26T06:00:00.000Z")
+      .send(SidebarMessage.PressedUndo())
+      .emitted(SidebarEvents.RequestedUnsnoozeThread({ thread: asleep.ref }))
+      .expectNone();
+  });
+
   it("dismisses a woken thread's Woke status as seen at its wake", () => {
     const wokeAt = "2026-11-26T03:30:00.000Z";
     const woken = sidebarThreadOf({
@@ -1074,6 +1105,32 @@ describe("Sidebar", () => {
       }),
     );
     assert.strictEqual(s.current.pending.length, 0);
+  });
+
+  it("a thread whose message names the searched project goes above the project's threads, as apps/web (#62632)", () => {
+    const mention = sidebarThreadOf({
+      ...thread("thread-3", "Tune the cache", "2026-11-26T01:00:00.000Z"),
+      projectId: ProjectId.make("proj-2"),
+    });
+    const start = { ...props, threads: [...threads, mention] };
+    const s = story(start).send(SidebarMessage.UpdatedSearch({ value: "codething" }));
+    s.loaded("messageSearch", searchArgs(s)[0]!, {
+      matches: [
+        { thread: mention.ref, snippet: "deploy codething today", source: "user", quality: 1 },
+      ],
+      threads: [],
+    });
+    const derived = ctxOf(start, s.model, {
+      reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+      queries: s.queries,
+    }).derived;
+    // Both of codething-mvp's threads match only by its name; the message says more.
+    assert.deepStrictEqual(
+      derived.searchResults.map((row) => row.ref),
+      [mention.ref, first!.ref, second!.ref],
+    );
+    assert.strictEqual(derived.leadMatch?.snippet, "deploy codething today");
+    assert.deepStrictEqual(derived.messageResults, []);
   });
 
   it("searches messages from two letters on, and keeps a failed search's error", () => {

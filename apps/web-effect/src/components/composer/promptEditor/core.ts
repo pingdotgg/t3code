@@ -1256,12 +1256,14 @@ export function createPromptEditor(
         }
         if (besideText.length > 0) emit({ _tag: "PastedFiles", files: besideText });
         const text = paste.text;
-        if (paste.context !== null && paste.context.records.length > 0) {
+        const pasteContext = (context: ComposerContextClipboardFragment) => {
           // The composer brings the records into the draft, so it places the text that names them.
           event.preventDefault();
-          emit({ _tag: "PastedContext", text, context: paste.context, selection });
+          emit({ _tag: "PastedContext", text, context, selection });
           return true;
-        }
+        };
+        // Copied chips stay chips; a long paste that only links threads still folds, as apps/web.
+        if (paste.hasCopiedContext && paste.context !== null) return pasteContext(paste.context);
         const decision = pasteDecision({
           text,
           asText,
@@ -1269,6 +1271,9 @@ export function createPromptEditor(
           selection,
           attachLimit: state.pasteAttachLimit,
         });
+        if (decision === "inline" && paste.context !== null && paste.context.records.length > 0) {
+          return pasteContext(paste.context);
+        }
         if (decision !== "inline") {
           event.preventDefault();
           emit(

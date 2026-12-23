@@ -59,3 +59,11 @@ export const focusedSelection = (): Selection | null =>
 export function isElementOfAnyWindow(target: EventTarget | null): target is Element {
   return target !== null && "nodeType" in target && target.nodeType === Node.ELEMENT_NODE;
 }
+
+/**
+ * `instanceof ShadowRoot` for a root in either window. Chromium can collect a root's JavaScript
+ * object in a thread pop-out and recreate it as an instance of the pop-out's class.
+ */
+export function isShadowRootOfAnyWindow(node: Node): node is ShadowRoot {
+  return node.nodeType === Node.DOCUMENT_FRAGMENT_NODE && "host" in node;
+}

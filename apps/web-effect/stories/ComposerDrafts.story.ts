@@ -27,6 +27,7 @@ import {
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { ComposerEvents } from "../src/components/Composer.ts";
 import { ComposerAsk } from "../src/components/composer/composerState.ts";
 
@@ -445,6 +446,27 @@ it.effect(
         .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: First idea" }))
         .toExist();
     }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a stashed prompt shows a listed model mention as its slug and leaves others raw", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(
+      MountPromptEditor,
+      edited(
+        `Compare ${formatComposerModelMention("codex", "gpt-5")} with ${formatComposerModelMention("codex", "gone")}`,
+      ),
+    );
+    yield* play.press("s", { meta: true });
+    yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }));
+    yield* play
+      .expect(
+        HtmlLocator.role("button", {
+          name: "Restore stashed prompt: Compare gpt-5 with model:codex/gone",
+        }),
+      )
+      .toExist();
+  }).pipe(Effect.provide(playComposerWithCodex({}))),
 );
 
 it.effect("a stashed Hebrew prompt opening with an English word reads right to left", () =>

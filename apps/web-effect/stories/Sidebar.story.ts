@@ -132,3 +132,24 @@ it.effect("a confirmed rename keeps the new title while the server saves it (#62
     ),
   ),
 );
+
+it.effect(
+  "an empty Settled shelf names itself without offering a toggle, as apps/web (#63148)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(row("Try Effect UI")).toExist();
+      yield* play.expect(Locator.text("Settled")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: /^Settled/ })).toBeAbsent();
+      // Settling a thread fills it, and then it opens and closes.
+      yield* play.click(
+        Locator.inside(
+          row("Wire keybindings"),
+          HtmlLocator.role("button", { name: "Settle thread" }),
+        ),
+      );
+      yield* play
+        .expect(HtmlLocator.role("button", { name: /^Settled/ }))
+        .toHaveAttribute("aria-expanded", "false");
+    }).pipe(Effect.provide(sidebarApp)),
+);

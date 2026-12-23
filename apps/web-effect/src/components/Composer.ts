@@ -12556,6 +12556,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 entries: model.stash,
                 mod: MOD_LABEL,
                 highlighted: highlightedStash(model)?.id ?? null,
+                models: modelMentionSources(model.catalog),
               }).key("stash"),
             menuOpen &&
               SuggestionDrawer(h, {
@@ -12657,3 +12658,20 @@ export const Composer = ComposerNoDeps.pipe(
     ),
   ),
 );
+
+const NO_MODEL_SOURCES: ReadonlySet<string> = new Set();
+const modelSourceSets = new WeakMap<ComposerCatalog, ReadonlySet<string>>();
+
+/** apps/web's modelMentionKeysAtom: each listed model as its mention source, `model:<instance>/<slug>`. */
+function modelMentionSources(catalog: ComposerCatalog | null): ReadonlySet<string> {
+  if (catalog === null) return NO_MODEL_SOURCES;
+  const held = modelSourceSets.get(catalog);
+  if (held !== undefined) return held;
+  const sources = new Set(
+    catalog.providers.flatMap((provider) =>
+      provider.models.map((option) => formatComposerModelMention(provider.instanceId, option.slug)),
+    ),
+  );
+  modelSourceSets.set(catalog, sources);
+  return sources;
+}

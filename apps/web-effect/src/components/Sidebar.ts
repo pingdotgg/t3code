@@ -2088,7 +2088,11 @@ export const SidebarNoDeps = SidebarDef.make({
                         : m(msg("No threads found")),
                   )
               : null,
-            ...derived.searchResults.map((thread) => searchRow(thread)),
+            ...derived.searchResults.map((thread) =>
+              derived.leadMatch !== null && derived.leadMatch.thread === thread
+                ? searchRow(thread, derived.leadMatch)
+                : searchRow(thread),
+            ),
             derived.messageResults.length > 0
               ? h.li
                   .key("in-messages")

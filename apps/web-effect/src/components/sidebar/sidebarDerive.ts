@@ -4,6 +4,9 @@ import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { folderExpanded, inProjectOrder } from "./appsWebSidebar.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { canLeadThreadList } from "@t3tools/client-runtime/state/thread-list";
+import { insertLead, leadFor } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { sameThreadRef } from "../../model.ts";
@@ -28,6 +31,14 @@ import {
 import { type MessageOrder, nextMessageOrder, rankMessageKeys } from "./messageOrder.ts";
 import type { SidebarModel, SidebarProps } from "./sidebarSchema.ts";
 
+interface MessageResult {
+  readonly thread: SidebarThread;
+  readonly snippet: string;
+  readonly source: "user" | "assistant" | undefined;
+  readonly messageId?: string | undefined;
+  readonly quality?: number | undefined;
+}
+
 export interface SidebarDerived {
   readonly now: string;
   /** By `projectKey`; `projectOf` reads it. */
@@ -46,13 +57,9 @@ export interface SidebarDerived {
   readonly searchResults: ReadonlyArray<SidebarThread>;
   /** The message results' order now, which the sidebar keeps to hold the rows in place. */
   readonly messageOrder: MessageOrder;
-  readonly messageResults: ReadonlyArray<{
-    readonly thread: SidebarThread;
-    readonly snippet: string;
-    readonly source: "user" | "assistant" | undefined;
-    readonly messageId?: string | undefined;
-    readonly quality?: number | undefined;
-  }>;
+  readonly messageResults: ReadonlyArray<MessageResult>;
+  /** apps/web's lead: the message match `searchResults` moved above name-only matches. */
+  readonly leadMatch: MessageResult | null;
   /** Each section's rows with its thread groups' headings; folders list `active` themselves. */
   readonly entries: {
     readonly pinned: ReadonlyArray<SectionEntry>;
@@ -302,7 +309,7 @@ export function deriveSidebar(
   }
   const labels = searchLabelsOf(model, props, scratchRoots);
   const nowMs = Date.parse(now);
-  const searchResults = searching
+  const titleResults = searching
     ? searchThreads({
         threads: searchedThreads,
         query: model.search,
@@ -342,28 +349,70 @@ export function deriveSidebar(
     // A list filter: a pick would move rows unexplained.
     { picks: false },
   );
+  const openThreadKey = selected === null ? null : scopedThreadKey(selected);
   const messageOrder = nextMessageOrder(
     model.messageOrder,
     model.search.trim(),
     rankedKeys,
     Number.POSITIVE_INFINITY,
+    (key) => {
+      const match = matchByKey.get(key);
+      const thread = threadByKey.get(key);
+      return canLeadThreadList({
+        match:
+          match === undefined
+            ? undefined
+            : {
+                environmentId: match.thread.environmentId,
+                threadId: match.thread.threadId,
+                ...(match.quality === undefined ? {} : { quality: match.quality }),
+              },
+        subject:
+          thread === undefined
+            ? undefined
+            : threadSearchSubjectOf(
+                thread,
+                labels.projectTitleOf(thread),
+                labels.environmentLabelOf(thread),
+              ),
+        openThreadKey,
+        query: model.search,
+        now: nowMs,
+      });
+    },
   );
+  const messageResultOf = (key: string) => {
+    const match = matchByKey.get(key);
+    const thread = threadByKey.get(key);
+    return match === undefined || thread === undefined
+      ? undefined
+      : {
+          thread,
+          snippet: match.snippet,
+          source: match.source,
+          messageId: match.messageId,
+          quality: match.quality,
+        };
+  };
+  // apps/web searchThreadList: the leading message match goes above threads matched only by
+  // project or machine name, and shows its message there.
+  const leadKey = answer === null ? null : leadFor(messageOrder, model.search);
+  const lead = leadKey === null ? undefined : messageResultOf(leadKey);
+  const titleThreads = titleResults.map((result) => result.thread);
+  const searchResults =
+    lead === undefined
+      ? titleThreads
+      : insertLead(titleThreads, lead.thread, (thread) =>
+          titleResults.some((result) => result.thread === thread && result.contextOnly),
+        );
+  const leadMatch = lead !== undefined && searchResults !== titleThreads ? lead : null;
   const listed = new Set(searchResults.map((thread) => threadKey(thread.ref)));
   const messageResults = answer
     ? messageOrder.keys.flatMap((key) => {
-        const match = matchByKey.get(key);
-        const thread = threadByKey.get(key);
-        if (!match || !thread || listed.has(key)) return [];
+        const result = messageResultOf(key);
+        if (result === undefined || listed.has(key)) return [];
         listed.add(key);
-        return [
-          {
-            thread,
-            snippet: match.snippet,
-            source: match.source,
-            messageId: match.messageId,
-            quality: match.quality,
-          },
-        ];
+        return [result];
       })
     : [];
   const refOf = (thread: SidebarThread) => thread.ref;
@@ -422,6 +471,7 @@ export function deriveSidebar(
     shownSettled,
     searching,
     searchResults,
+    leadMatch,
     messageResults,
     messageOrder,
     visibleThreads,

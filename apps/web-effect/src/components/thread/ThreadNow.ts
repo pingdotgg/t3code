@@ -111,7 +111,6 @@ function nowLine<Msg, R>(
 ) {
   return h.div
     .key(line.key)
-    .attr("role", line.announce === true ? "alert" : undefined)
     .attr("data-thread-now-line", "true")
     .class(LINE_CLASS, "items-baseline", line.expanded === true ? "pb-0.5" : "")
     .children(
@@ -119,7 +118,9 @@ function nowLine<Msg, R>(
         .attr("aria-hidden", "true")
         .class("flex size-3.5 shrink-0 self-center items-center justify-center")
         .children(line.icon),
+      // Actions stay outside the alert: their timer would be announced every second.
       (line.measureCutOff === true ? h.span.onMount(MarkTextCutOff({})) : h.span)
+        .attr("role", line.announce === true ? "alert" : undefined)
         .attr("dir", "auto")
         .class("min-w-0 truncate")
         .children(
@@ -1153,6 +1154,8 @@ export const BackgroundWorkLine = Html.component({
         .children(
           nowLine(h, {
             key: "line",
+            // apps/web's attention line: work only the user can finish is announced.
+            announce: forUser,
             icon: forUser
               ? LucideIcon(h, USER_EXCLAMATION).attr(
                   "class",

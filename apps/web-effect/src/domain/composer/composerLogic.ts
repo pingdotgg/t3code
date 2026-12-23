@@ -43,6 +43,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { foldSearchText } from "@t3tools/shared/path";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   insertRankedSearchResult,
@@ -257,13 +258,15 @@ function scoreSlashItem(item: ComposerMenuItem, query: string): number | null {
     if (score !== null) return score;
     return "skill".startsWith(query) ? Number.MAX_SAFE_INTEGER : null;
   }
-  const primary = item.label.replace(/^\//, "").normalize("NFC").toLowerCase();
-  const commandQuery = query.normalize("NFC");
+  const name = item.label.replace(/^\//, "");
+  const isExactName = name.normalize("NFC").toLowerCase() === query.normalize("NFC");
+  const commandQuery = foldSearchText(query);
   const scores = [
     scoreQueryMatch({
-      value: primary,
+      value: foldSearchText(name),
       query: commandQuery,
-      exactBase: 0,
+      // "/résumé" typed in full must rank above "/resume".
+      exactBase: isExactName ? 0 : 1,
       prefixBase: 2,
       boundaryBase: 4,
       includesBase: 6,
@@ -271,7 +274,7 @@ function scoreSlashItem(item: ComposerMenuItem, query: string): number | null {
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
-      value: item.description.normalize("NFC").toLowerCase(),
+      value: foldSearchText(item.description),
       query: commandQuery,
       exactBase: 20,
       prefixBase: 22,

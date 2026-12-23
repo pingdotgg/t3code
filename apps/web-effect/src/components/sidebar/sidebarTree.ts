@@ -128,7 +128,7 @@ export function sidebarTreeRows(input: {
       partition.snoozed.length > 0,
       derived.shownSnoozed,
     ),
-    ...shelf("settled", expanded.settledExpanded, true, derived.shownSettled),
+    ...shelf("settled", expanded.settledExpanded, derived.settledCount > 0, derived.shownSettled),
     ...(expanded.settledExpanded && (derived.hiddenSettledCount > 0 || derived.olderFailed)
       ? [{ id: "settled:more", parent: "shelf:settled", element: "button" as const }]
       : []),

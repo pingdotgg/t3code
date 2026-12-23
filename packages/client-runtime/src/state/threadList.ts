@@ -529,7 +529,9 @@ export function searchThreadList<
  * open thread, nor for a thread the list already shows for its title, links, project or environment.
  */
 export function canLeadThreadList(input: {
-  readonly match: EnvironmentThreadSearchMatch | undefined;
+  readonly match:
+    | Pick<EnvironmentThreadSearchMatch, "environmentId" | "threadId" | "quality">
+    | undefined;
   readonly subject: ThreadSearchSubject | undefined;
   readonly openThreadKey: string | null;
   readonly query: string;

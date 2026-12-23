@@ -1,3 +1,4 @@
+import { physicalShortcutLetter } from "@t3tools/shared/keybindings";
 import { textDirection } from "@t3tools/shared/textDirection";
 import type { Html, HtmlSubscription } from "effect/ui/html";
 import * as Schema from "effect/Schema";
@@ -167,11 +168,7 @@ export const surfaceActions = (
 /** apps/web's surfaceShortcutKey: non-Latin layouts fall back to the physical key. */
 const shortcutKey = (press: Html.KeyPayload): string => {
   const typed = press.key.toLowerCase();
-  const physical =
-    /^[\p{L}\p{M}]+$/u.test(typed) && !/\p{Script=Latin}/u.test(typed)
-      ? press.code.match(/^Key([A-Z])$/)?.[1]?.toLowerCase()
-      : undefined;
-  return physical ?? typed;
+  return physicalShortcutLetter(typed, press.code) ?? typed;
 };
 
 /**

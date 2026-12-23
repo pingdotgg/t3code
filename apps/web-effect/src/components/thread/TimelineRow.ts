@@ -3186,7 +3186,9 @@ function renderLiveWorkGroup(
   // apps/web's work-live `active`: false once the last step stopped or was declined.
   const active = row.idle !== true;
   const latest =
-    row.entries.findLast((entry) => isThreadActiveStatus(entry.status)) ?? row.entries.at(-1);
+    (row.runningId === undefined
+      ? undefined
+      : row.entries.find((entry) => entry.id === row.runningId)) ?? row.entries.at(-1);
   if (latest === undefined) return h.div;
   const thought = row.entries.findLast(
     (entry) => entry.itemType === "reasoning" && entry.output.trim() !== "",
