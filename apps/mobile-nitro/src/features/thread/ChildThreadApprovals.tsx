@@ -18,13 +18,7 @@ function ChildApproval(props: { readonly entry: ChildThreadApproval }) {
   const canOperate = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   return (
     <View layout={{ gap: 6 }}>
-      <Text
-        fontSize={13}
-        fontWeight="bold"
-        color={theme.foreground}
-        numberOfLines={2}
-        layout={{ paddingLeft: 4 }}
-      >
+      <Text fontSize={13} fontWeight="bold" color={theme.foreground} layout={{ paddingLeft: 4 }}>
         {m(msg`Approval from ${{ title: entry.title }}`)}
       </Text>
       <PendingApprovalCard
