@@ -3,7 +3,7 @@ import type { ReferenceAutolink } from "@t3tools/source-control-core/shared/defi
 // GitHub's autolinked references: `#12`, `GH-12`, `repo#12` and `owner/repo#12`; a SHA of 7
 // to 40 characters, optionally `repo@` or `owner/repo@` qualified; `@user` and `@org/team`.
 const REFERENCE =
-  /(?<![\w./\\-])(?:([\w.-]+\/[\w.-]+|[\w-]+)?#([1-9]\d*)|(?:([\w.-]+\/[\w.-]+|[\w-]+)@)?([a-f\d]{7,40})(?![\w/\\@-]|\.{1,3}\w)|@([a-z\d](?:[a-z\d-]*[a-z\d])?(?:\/[a-z\d][a-z\d-]*)?)|GH-([1-9]\d*))(?![\w])/giu;
+  /(?<![\w./\\-])(?:([\w.-]+\/[\w.-]+|[\w-]+)?#([1-9]\d*)|(?:([\w.-]+\/[\w.-]+|[\w-]+)@|(?<!#))([a-f\d]{7,40})(?![\w/\\@-]|\.{1,3}\w)|@([a-z\d](?:[a-z\d-]*[a-z\d])?(?:\/[a-z\d][a-z\d-]*)?)|GH-([1-9]\d*))(?![\w])/giu;
 gitHubReferenceAutolinks.candidate = /#\d|@|GH-\d|[a-f\d]{7}/iu;
 const SHORT_SHA_LENGTH = 7;
 
@@ -44,6 +44,8 @@ export function gitHubReferenceAutolinks(
         kind: "commit",
       });
     } else if (mention) {
+      if (!mention.includes("/") && text.startsWith("[bot]", match.index + matched.length))
+        continue;
       const [organization, team] = mention.split("/");
       links.push({
         index: match.index,

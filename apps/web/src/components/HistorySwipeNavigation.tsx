@@ -13,6 +13,7 @@ const SWIPE_AXIS_LOCK_DISTANCE = 8;
 const SWIPE_HORIZONTAL_DOMINANCE = 2;
 const SWIPE_DOMINANCE_DISTANCE = 30;
 const MOMENTUM_SAMPLE_SIZE = 5;
+const WHEEL_NOTCH_DELTA = 120;
 const WHEEL_IDLE_MS = 200;
 // Electron can lose scroll-end. Give a native gesture room to pause before snapping it home.
 const NATIVE_SWIPE_IDLE_MS = 1000;
@@ -31,6 +32,24 @@ function readMainContentBounds(): SwipeBounds {
   if (!main) return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
   const { left, top, width, height } = main.getBoundingClientRect();
   return { left, top, width, height };
+}
+
+// Electron cannot tell a wheel from a trackpad, but Chromium's legacy wheelDelta counts wheel
+// notches in multiples of 120, divided by page zoom and truncated (99 for one notch at 120%).
+// A trackpad's pixel deltas can land on a multiple too, but a whole swipe rarely stays on them.
+function isMouseWheelNotch(event: WheelEvent): boolean {
+  const { wheelDeltaX = 0, wheelDeltaY = 0 } = event as WheelEvent & {
+    wheelDeltaX?: number;
+    wheelDeltaY?: number;
+  };
+  const notchDelta = WHEEL_NOTCH_DELTA / (window.desktopBridge?.getWindowZoomFactor?.() ?? 1);
+  const notches = [wheelDeltaX, wheelDeltaY].map((delta) => Math.round(delta / notchDelta));
+  return (
+    notches.some((count) => count !== 0) &&
+    [wheelDeltaX, wheelDeltaY].every(
+      (delta, index) => Math.abs(delta - notches[index]! * notchDelta) < 1.5,
+    )
+  );
 }
 
 // The composed path reaches shadow scrollers. Preview documents may scroll outside this DOM.
@@ -71,7 +90,9 @@ export function HistorySwipeNavigation({ sidebarSwipe }: { sidebarSwipe?: Projec
     let native = false;
     let pressed = false;
     let idle: number | undefined;
-    let origin: { path: EventTarget[]; sidebar: boolean; y: number } | undefined;
+    let origin:
+      | { path: EventTarget[]; sidebar: boolean; y: number; notchesOnly: boolean }
+      | undefined;
     let ignored = false;
     let sign = 0;
     const distance = { x: 0, y: 0 };
@@ -124,7 +145,7 @@ export function HistorySwipeNavigation({ sidebarSwipe }: { sidebarSwipe?: Projec
         const sidebar = path.some(
           (el) => el instanceof Element && el.matches("[data-app-sidebar]"),
         );
-        origin = { path, sidebar, y: event.clientY };
+        origin = { path, sidebar, y: event.clientY, notchesOnly: true };
         ignored = event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL;
       }
       const { sidebar } = origin;
@@ -152,6 +173,10 @@ export function HistorySwipeNavigation({ sidebarSwipe }: { sidebarSwipe?: Projec
       }
       distance.x += dx;
       distance.y += dy;
+      if (origin.notchesOnly) {
+        if (isMouseWheelNotch(event)) return;
+        origin.notchesOnly = false;
+      }
       if (!sign) {
         if (total < SWIPE_AXIS_LOCK_DISTANCE) return;
         if (travel.x <= travel.y) return release(true);
