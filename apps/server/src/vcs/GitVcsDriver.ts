@@ -650,12 +650,11 @@ const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
 const STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS = 60 * 60_000;
 const CHECKPOINT_INDEX_PREFIX = "t3-checkpoint-index-t";
-const TURN_START_SUBJECT = "t3 checkpoint turn start ";
-const EARLIER_EDITS_START_SUBJECT = "t3 checkpoint earlier edits start ";
-// A file's times can trail the clock by its file system's resolution: two seconds on FAT.
-const FILE_TIME_RESOLUTION_MS = 2_000;
-// Each path costs an lstat per folder above it, so a turn that changed more keeps them all.
-const EARLIER_EDITS_MAX_PATHS = 2_000;
+// A file's times can trail the clock: by a timer tick, or by two seconds on FAT.
+const FILE_TIME_SLACK_MS = 20;
+const COARSE_FILE_TIME_SLACK_MS = 2_000;
+// Each path changed while idle costs an lstat, so a start with more is not taken.
+const TURN_START_MAX_PATHS = 2_000;
 const parseCheckpointIndexCreatedAt = (name: string): number | null => {
   if (!name.startsWith(CHECKPOINT_INDEX_PREFIX)) return null;
   const rest = name.slice(CHECKPOINT_INDEX_PREFIX.length);
@@ -1304,9 +1303,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.orElseSucceed(() => []),
     );
 
-  // A checkpoint's second parent is where its turn started, when that is not the checkpoint
-  // before it: that checkpoint with a branch switch applied, and on top of either, with the edits
-  // made before the turn began. Other ranges start at `from` itself.
+  // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
+  // the switch applied, which is where that turn started. Other ranges start at `from` itself.
   const resolveTurnStart = (input: VcsDriver.VcsListAuthoredPathsInput) =>
     execute({
       operation: "GitVcsDriver.checkpoints.resolveTurnStart",
@@ -1316,37 +1314,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "log.showSignature=false",
         "log",
         "--no-walk=unsorted",
-        "--format=%H %P%x09%s",
+        "--format=%H %P",
         `${input.fromCheckpointRef}^{commit}`,
         `${input.toCheckpointRef}^2`,
-        // What an earlier-edits start was built on. Git lists a commit named twice once.
-        `${input.toCheckpointRef}^2^2`,
       ],
       allowNonZeroExit: true,
     }).pipe(
       Effect.map((result): string => {
-        if (result.exitCode !== 0) return input.fromCheckpointRef;
-        const [from, ...starts] = result.stdout
-          .trimEnd()
-          .split("\n")
-          .map((line) => {
-            const [commits = "", subject = ""] = line.split("\t");
-            const [commit = "", , startedFrom] = commits.split(" ");
-            return { commit, startedFrom, subject };
-          });
-        const switched = starts.find(
-          (start) =>
-            start.subject.startsWith(TURN_START_SUBJECT) && start.startedFrom === from?.commit,
-        );
-        const earlierEdits = starts.find((start) =>
-          start.subject.startsWith(EARLIER_EDITS_START_SUBJECT),
-        );
-        return input.spansTurns !== true &&
-          earlierEdits !== undefined &&
-          (earlierEdits.startedFrom === from?.commit ||
-            (switched !== undefined && earlierEdits.startedFrom === switched.commit))
-          ? earlierEdits.commit
-          : (switched?.commit ?? input.fromCheckpointRef);
+        const [fromLine = "", startLine = ""] = result.stdout.trimEnd().split("\n");
+        const [start = "", , startedFrom] = startLine.split(" ");
+        return result.exitCode === 0 && startedFrom === fromLine.split(" ")[0]
+          ? start
+          : input.fromCheckpointRef;
       }),
     );
 
@@ -2748,7 +2727,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           startHead: turnStart?.landedOn ?? previous.head,
           endHead: parentHead,
           unchanged: treeOid === (turnStart?.tree ?? previous.tree),
-          ...(topLevel === undefined ? {} : { topLevel }),
         } satisfies VcsDriver.VcsCheckpointRange;
       }).pipe(
         Effect.ensuring(
@@ -2798,6 +2776,96 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       return range;
     }, Effect.scoped),
   };
+
+  // With `copy` false the ref is left alone: only whether the folder still matches is asked.
+  const copyIfUnchanged: (
+    input: Parameters<VcsDriver.VcsCheckpointOps["copyCheckpointRefIfUnchanged"]>[0],
+    copy: boolean,
+  ) => Effect.Effect<boolean, VcsError> = Effect.fn(
+    "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
+  )(function* (input, copy) {
+    const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+    const from = input.fromCheckpointRef;
+    // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
+    const resolved = yield* execute({
+      operation,
+      cwd: input.cwd,
+      args: [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        "--git-path",
+        "index",
+        "--show-toplevel",
+        "--show-prefix",
+        `${from}^{commit}`,
+        `${from}^{tree}`,
+        `${from}^1`,
+      ],
+      allowNonZeroExit: true,
+    });
+    // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
+    const lines = resolved.stdout.split("\n");
+    if (resolved.exitCode !== 0 || lines.length !== 8) return false;
+    const [
+      gitCommonDir = "",
+      userIndexPath = "",
+      topLevel = "",
+      prefix = "",
+      commit = "",
+      tree = "",
+      head = "",
+    ] = lines;
+    // A capture keeps no index for an ignored folder; one left from before must not be read.
+    if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
+    const unchanged = yield* captureIndexes.unchanged({
+      location: captureIndexes.locate({
+        gitCommonDir,
+        checkpointRef: input.toCheckpointRef,
+        cwd: input.cwd,
+      }),
+      fingerprint: Effect.gen(function* () {
+        const config = yield* readCaptureConfig(input.cwd);
+        return yield* captureIndexes.fingerprint({
+          cwd: input.cwd,
+          config: `${config.exitCode}\0${config.stdout}`,
+          gitCommonDir,
+          topLevel,
+          prefix,
+          hostEnv: yield* HostProcess.Environment,
+        });
+      }),
+      topLevel,
+      prefix,
+      excludePaths: input.excludePaths ?? [],
+      head,
+      tree,
+      userIndexPath,
+      indexConfig,
+    });
+    if (!unchanged) return false;
+    // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
+    const hasSubmodules = yield* fileSystem
+      .exists(path.join(topLevel, ".gitmodules"))
+      .pipe(Effect.orElseSucceed(() => true));
+    if (hasSubmodules) {
+      for (const cwd of yield* listSubmodules(input.cwd)) {
+        const copied = yield* copyIfUnchanged(
+          { cwd, fromCheckpointRef: from, toCheckpointRef: input.toCheckpointRef },
+          copy,
+        );
+        if (!copied) return false;
+      }
+    }
+    if (copy) {
+      yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+      });
+    }
+    return true;
+  });
 
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     prepareCheckpoint,
@@ -2879,148 +2947,189 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       },
     ),
 
-    leaveOutEarlierEdits: Effect.fn("GitVcsDriver.checkpoints.leaveOutEarlierEdits")(function* (
-      input,
-    ) {
+    captureTurnStart: Effect.fn("GitVcsDriver.checkpoints.captureTurnStart")(function* (input) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-      const { range } = input;
-      const root = range.topLevel;
-      if (
-        root === undefined ||
-        // A start names the HEAD it began on as its first parent.
-        range.startHead === "" ||
-        range.endHead === "" ||
-        input.paths.length === 0 ||
-        input.paths.length > EARLIER_EDITS_MAX_PATHS
-      ) {
-        return null;
-      }
-      // The later of a path's content and inode times, null where nothing is on disk. A tool
-      // can set the first back; only the second moves when a file is renamed into place.
-      const changeTimes = new Map<string, number | null>();
-      const lastChange = Effect.fnUntraced(function* (target: string) {
-        const known = changeTimes.get(target);
-        if (known !== undefined) return known;
-        const changedAt = yield* Effect.tryPromise({
-          try: () => NodeFSP.lstat(target),
-          catch: (cause) => {
-            const code: unknown = Reflect.get(Object(cause), "code");
-            return { missing: code === "ENOENT" || code === "ENOTDIR" };
-          },
-        }).pipe(
-          Effect.map((stat) => Math.max(stat.mtimeMs, stat.ctimeMs)),
-          // Unreadable is not gone: only a missing path is known to have no later change.
-          Effect.catch(({ missing }) => Effect.succeed(missing ? null : Number.POSITIVE_INFINITY)),
-        );
-        changeTimes.set(target, changedAt);
-        return changedAt;
-      });
-      // A path changes through its own inode, or by a folder above it being moved into place,
-      // which changes that folder. A path that is gone left the folder that held it. The root
-      // is only ever that folder: a new file in it says nothing about the files beside it.
-      const olderThan = Effect.fnUntraced(function* (relativePath: string, before: number) {
-        let target = root;
-        for (const part of relativePath.split("/")) {
-          const parent = target;
-          target = path.join(parent, part);
-          const changedAt = yield* lastChange(target);
-          if (changedAt === null) {
-            const parentChangedAt = yield* lastChange(parent);
-            return parentChangedAt !== null && parentChangedAt < before;
-          }
-          if (changedAt >= before) return false;
-        }
-        return true;
-      });
-      const earlierThan = (paths: ReadonlyArray<string>, before: number) =>
-        Effect.filter(paths, (relativePath) => olderThan(relativePath, before));
-
-      const before = input.turnStartedAt - FILE_TIME_RESOLUTION_MS;
-      const candidates = yield* earlierThan(input.paths, before);
-      if (candidates.length === 0 || !(yield* input.agentWasIdle)) return null;
-
-      const gitCommonDir = yield* resolveGitCommonDir(input.cwd);
-      const indexPath = path.join(
-        gitCommonDir,
-        `${CHECKPOINT_INDEX_PREFIX}${yield* Clock.currentTimeMillis}-${yield* random.uuidV4()}`,
-      );
-      const indexFiles = [indexPath, `${indexPath}.lock`];
-      yield* Effect.acquireRelease(
-        Effect.sync(() => indexFiles.forEach((file) => activeScratch.add(file))),
-        () =>
-          Effect.forEach(indexFiles, (file) => removeScratch(file, false), {
-            discard: true,
-          }).pipe(
-            Effect.ensuring(
-              Effect.sync(() => indexFiles.forEach((file) => activeScratch.delete(file))),
-            ),
-          ),
-      );
-      const env = { ...checkpointIdentity, GIT_INDEX_FILE: indexPath };
-      const index = [...indexConfig, "-c", "index.sparse=false"];
-      yield* execute({
-        operation,
+      const folder = {
         cwd: input.cwd,
-        args: [...index, "read-tree", `${range.from}^{tree}`],
-        env,
-      });
-      // The folder's clock, read off the file just written: a mounted folder's can run behind
-      // this process's, which would date the turn's first writes before its start.
-      const written = yield* lastChange(indexPath);
-      const clockLag = Math.max(0, (yield* Clock.currentTimeMillis) - (written ?? 0));
-      const earlier = new Set(yield* earlierThan(candidates, before - clockLag));
+        ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+      };
       if (
-        earlier.size === 0 ||
-        // The turn changed which files Git records or how, so an untouched file can differ.
-        input.paths.some(
-          (changed) => !earlier.has(changed) && /(?:^|\/)\.git(?:ignore|attributes)$/.test(changed),
+        yield* copyIfUnchanged(
+          {
+            ...folder,
+            fromCheckpointRef: input.previousCheckpointRef,
+            toCheckpointRef: input.scratchRef,
+          },
+          false,
         )
       ) {
         return null;
       }
+      const start = yield* Effect.gen(function* () {
+        const range = yield* checkpoints.captureCheckpoint({
+          ...folder,
+          checkpointRef: input.scratchRef,
+          previousCheckpointRef: input.previousCheckpointRef,
+        });
+        if (range === null || range.unchanged || range.endHead === "") return null;
+        const { gitCommonDir, topLevel } = yield* resolveCaptureRepository(input.cwd);
+        if (topLevel === undefined) return null;
+        const changes = yield* execute({
+          operation,
+          cwd: input.cwd,
+          // Renames are paired, so a start never holds a file under both of its names.
+          args: ["-c", "core.quotePath=true", "diff-tree", "-r", "-M", range.from, range.to],
+          maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
+          outputMode: "error",
+        });
+        const entries = changes.stdout.split("\n").flatMap((line) => {
+          const [, oldMode, newMode, oldOid, status, paths] =
+            /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) [0-9a-f]+ ([A-Z])\d*\t(.*)$/.exec(line) ?? [];
+          const [from, to = from] = paths?.split("\t") ?? [];
+          return oldMode === undefined ||
+            newMode === undefined ||
+            oldOid === undefined ||
+            status === undefined ||
+            from === undefined ||
+            to === undefined
+            ? []
+            : [{ oldMode, newMode, oldOid, status, from, to }];
+        });
+        if (entries.length === 0 || entries.length > TURN_START_MAX_PATHS) return null;
 
-      const changes = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [
-          "-c",
-          "core.quotePath=true",
-          "diff-tree",
-          "-r",
-          "--no-renames",
-          range.from,
-          range.to,
-        ],
-        maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
-        outputMode: "error",
-      });
-      // Each such path starts the turn as the checkpoint holds it. Mode 000000 drops the path.
-      const entries = changes.stdout.split("\n").flatMap((line) => {
-        const [, mode, oid, changedPath] =
-          /^:[0-7]{6} ([0-7]{6}) [0-9a-f]+ ([0-9a-f]+) [A-Z]\t(.*)$/.exec(line) ?? [];
-        return mode === undefined ||
-          oid === undefined ||
-          changedPath === undefined ||
-          // A submodule's checkout has checkpoints of its own.
-          mode === "160000" ||
-          !earlier.has(unquoteGitPatchPath(changedPath))
-          ? []
-          : [`${mode} ${oid}\t${changedPath}`];
-      });
-      if (entries.length === 0) return null;
-      yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [...index, "update-index", "--index-info"],
-        stdin: `${entries.join("\n")}\n`,
-        env,
-      });
-      const startTree = (yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [...index, ...durableWrite, "write-tree"],
-        env,
-      })).stdout.trim();
+        // The later of a path's content and inode times, null where nothing is on disk. A tool
+        // can set the first back; only the second moves when a file is renamed into place.
+        const lastChange = (target: string) =>
+          Effect.tryPromise({
+            try: () => NodeFSP.lstat(target),
+            catch: (cause) => {
+              const code: unknown = Reflect.get(Object(cause), "code");
+              return { missing: code === "ENOENT" || code === "ENOTDIR" };
+            },
+          }).pipe(
+            Effect.map((stat) => Math.max(stat.mtimeMs, stat.ctimeMs)),
+            // Unreadable is not gone: only a missing path is known to have no later change.
+            Effect.catch(({ missing }) =>
+              Effect.succeed(missing ? null : Number.POSITIVE_INFINITY),
+            ),
+          );
+        // The folder's clock, read off a file written now: a mounted folder's can run behind
+        // this process's, which would date the turn's first writes before the message.
+        const probe = path.join(
+          gitCommonDir,
+          `${CHECKPOINT_INDEX_PREFIX}${yield* Clock.currentTimeMillis}-${yield* random.uuidV4()}`,
+        );
+        yield* Effect.acquireRelease(
+          Effect.sync(() => activeScratch.add(probe)),
+          () =>
+            removeScratch(probe, false).pipe(
+              Effect.ensuring(Effect.sync(() => activeScratch.delete(probe))),
+            ),
+        );
+        yield* fileSystem.writeFileString(probe, "").pipe(Effect.orElseSucceed(() => undefined));
+        const written = yield* lastChange(probe);
+        if (written === null) return null;
+        const lag = Math.max(0, (yield* Clock.currentTimeMillis) - written);
+        const before =
+          input.sentAt -
+          (written % 1_000 === 0 ? COARSE_FILE_TIME_SLACK_MS : 2 * lag + FILE_TIME_SLACK_MS);
+        const unchangedSince = Effect.fnUntraced(function* (file: string, gone: boolean) {
+          const target = path.join(topLevel, unquoteGitPatchPath(file));
+          const changedAt = yield* lastChange(target);
+          if (!gone) return changedAt !== null && changedAt < before;
+          // A path that is gone left the folder that held it, which changed that folder.
+          const folderChangedAt = changedAt === null ? yield* lastChange(path.dirname(target)) : 0;
+          return changedAt === null && folderChangedAt !== null && folderChangedAt < before;
+        });
+        // What changed again once the message was sent may be the turn's own write, so those
+        // paths start the turn as the previous checkpoint holds them.
+        const later = yield* Effect.filter(
+          entries,
+          (entry) =>
+            // A submodule's checkout has checkpoints of its own.
+            entry.oldMode === "160000" || entry.newMode === "160000"
+              ? Effect.succeed(true)
+              : Effect.gen(function* () {
+                  const kept =
+                    (entry.status === "D" || (yield* unchangedSince(entry.to, false))) &&
+                    (entry.status === "D" || entry.status === "R"
+                      ? yield* unchangedSince(entry.from, true)
+                      : true);
+                  return !kept;
+                }),
+          { concurrency: 16 },
+        );
+        if (later.length === entries.length) return null;
+        let tree = `${range.to}^{tree}`;
+        if (later.length > 0) {
+          const env = { ...checkpointIdentity, GIT_INDEX_FILE: probe };
+          const index = [...indexConfig, "-c", "index.sparse=false"];
+          yield* execute({ operation, cwd: input.cwd, args: [...index, "read-tree", tree], env });
+          yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [...index, "update-index", "--index-info"],
+            // Mode 000000 drops the path.
+            stdin: later
+              .flatMap((entry) => [
+                ...(entry.status === "A" || entry.status === "R"
+                  ? [`000000 ${entry.oldOid}\t${entry.to}`]
+                  : []),
+                ...(entry.status === "A"
+                  ? []
+                  : [`${entry.oldMode} ${entry.oldOid}\t${entry.from}`]),
+              ])
+              .join("\n")
+              .concat("\n"),
+            env,
+          });
+        }
+        const startTree = (yield* execute({
+          operation,
+          cwd: input.cwd,
+          args:
+            later.length > 0
+              ? [...indexConfig, "-c", "index.sparse=false", ...durableWrite, "write-tree"]
+              : ["rev-parse", tree],
+          env: { ...checkpointIdentity, GIT_INDEX_FILE: probe },
+        })).stdout.trim();
+        const commit = (yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            ...durableWrite,
+            "commit-tree",
+            startTree,
+            "-p",
+            range.endHead,
+            "-p",
+            range.from,
+            "-m",
+            `t3 checkpoint turn start ref=${input.scratchRef}`,
+          ],
+          // listAuthoredPaths reads commits newer than the start as the turn's own.
+          env: { ...checkpointIdentity, GIT_COMMITTER_DATE: `@${range.fromCapturedAt} +0000` },
+        })).stdout.trim();
+        if (startTree === "" || commit === "") return null;
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [...durableWrite, "update-ref", input.scratchRef, commit],
+        });
+        return { commit, tree: startTree, head: range.endHead, from: range.from };
+      }).pipe(Effect.scoped, Effect.exit);
+      if (Exit.isSuccess(start) && start.value !== null) return start.value;
+      yield* checkpoints
+        .deleteCheckpointRefs({ cwd: input.cwd, checkpointRefs: [input.scratchRef] })
+        .pipe(Effect.ignore);
+      return yield* start;
+    }),
+
+    useTurnStart: Effect.fn("GitVcsDriver.checkpoints.useTurnStart")(function* (input) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const { range, start } = input;
+      // A branch switch on either side of the message gives the two different starts.
+      if (start.from !== range.from || range.endHead === "") return null;
       const checkpoint = yield* execute({
         operation,
         cwd: input.cwd,
@@ -3035,37 +3144,37 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       const [, tree, capturedAt, message] =
         /^([0-9a-f]+) (\d+)\n([\s\S]*)$/.exec(checkpoint.stdout) ?? [];
-      if (startTree === "" || tree === undefined || message === undefined) return null;
-      const commitTree = (
-        args: ReadonlyArray<string>,
-        commitMessage: string,
-        committedAt: string | undefined,
-      ) =>
-        execute({
-          operation,
-          cwd: input.cwd,
-          args: [...durableWrite, "commit-tree", ...args, "-m", commitMessage],
-          // listAuthoredPaths reads commits newer than the start as the turn's own.
-          env: { ...checkpointIdentity, GIT_COMMITTER_DATE: `@${committedAt} +0000` },
-        }).pipe(Effect.map((result) => result.stdout.trim()));
-      const start = yield* commitTree(
-        [startTree, "-p", range.startHead, "-p", range.from],
-        `${EARLIER_EDITS_START_SUBJECT}ref=${input.checkpointRef}`,
-        range.fromCapturedAt,
-      );
-      const to = yield* commitTree(
-        [tree, "-p", range.endHead, "-p", start],
-        message.trimEnd(),
-        capturedAt,
-      );
-      if (start === "" || to === "") return null;
+      if (tree === undefined || message === undefined) return null;
+      const to = (yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [
+          ...durableWrite,
+          "commit-tree",
+          tree,
+          "-p",
+          range.endHead,
+          "-p",
+          start.commit,
+          "-m",
+          message.trimEnd(),
+        ],
+        env: { ...checkpointIdentity, GIT_COMMITTER_DATE: `@${capturedAt} +0000` },
+      })).stdout.trim();
+      if (to === "") return null;
       yield* execute({
         operation,
         cwd: input.cwd,
         args: [...durableWrite, "update-ref", input.checkpointRef, to, range.to],
       });
-      return { ...range, from: start, to, unchanged: startTree === tree };
-    }, Effect.scoped),
+      return {
+        ...range,
+        from: start.commit,
+        to,
+        startHead: start.head,
+        unchanged: start.tree === tree,
+      };
+    }),
 
     hasCheckpointRef: (input) =>
       resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(
@@ -3090,90 +3199,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
     }),
 
-    copyCheckpointRefIfUnchanged: Effect.fn(
-      "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
-    )(function* (input) {
-      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-      const from = input.fromCheckpointRef;
-      // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
-      const resolved = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-common-dir",
-          "--git-path",
-          "index",
-          "--show-toplevel",
-          "--show-prefix",
-          `${from}^{commit}`,
-          `${from}^{tree}`,
-          `${from}^1`,
-        ],
-        allowNonZeroExit: true,
-      });
-      // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
-      const lines = resolved.stdout.split("\n");
-      if (resolved.exitCode !== 0 || lines.length !== 8) return false;
-      const [
-        gitCommonDir = "",
-        userIndexPath = "",
-        topLevel = "",
-        prefix = "",
-        commit = "",
-        tree = "",
-        head = "",
-      ] = lines;
-      // A capture keeps no index for an ignored folder; one left from before must not be read.
-      if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
-      const unchanged = yield* captureIndexes.unchanged({
-        location: captureIndexes.locate({
-          gitCommonDir,
-          checkpointRef: input.toCheckpointRef,
-          cwd: input.cwd,
-        }),
-        fingerprint: Effect.gen(function* () {
-          const config = yield* readCaptureConfig(input.cwd);
-          return yield* captureIndexes.fingerprint({
-            cwd: input.cwd,
-            config: `${config.exitCode}\0${config.stdout}`,
-            gitCommonDir,
-            topLevel,
-            prefix,
-            hostEnv: yield* HostProcess.Environment,
-          });
-        }),
-        topLevel,
-        prefix,
-        excludePaths: input.excludePaths ?? [],
-        head,
-        tree,
-        userIndexPath,
-        indexConfig,
-      });
-      if (!unchanged) return false;
-      // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
-      const hasSubmodules = yield* fileSystem
-        .exists(path.join(topLevel, ".gitmodules"))
-        .pipe(Effect.orElseSucceed(() => true));
-      if (hasSubmodules) {
-        for (const cwd of yield* listSubmodules(input.cwd)) {
-          const copied = yield* checkpoints.copyCheckpointRefIfUnchanged({
-            cwd,
-            fromCheckpointRef: from,
-            toCheckpointRef: input.toCheckpointRef,
-          });
-          if (!copied) return false;
-        }
-      }
-      yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
-      });
-      return true;
-    }),
+    copyCheckpointRefIfUnchanged: (input) => copyIfUnchanged(input, true),
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";

@@ -68,11 +68,12 @@ checkpoint as pending, and command decisions still see the run as `waiting`, so 
 turns, rollback and restore line up behind the capture.
 
 A turn's diff leaves out what a person or another thread changed in the folder before the turn
-began. No snapshot is taken when a message is sent, which must not wait for one: the turn-end
-capture reads the changed files' times instead, and records where the turn started only when one of
-them is older than the message. A range of several turns still shows those edits. Anything that
-cannot be placed before the turn stays the turn's, as does everything when the agent may not have
-been idle.
+began. That needs the folder as it was when the message was sent, so a snapshot starts then, in the
+background: the message must never wait for it. It keeps only the paths whose files have not changed
+since the send, which is what tells an earlier edit from the agent's first writes, and the turn-end
+capture records it as where the turn started. A range of several turns still shows those edits.
+Whatever cannot be placed before the send stays the turn's, as does everything when the agent may
+not have been idle or the reply ends long before the snapshot does.
 
 Checkpoints use hidden Git refs so workspace snapshots never add commits to the user's branch.
 Reverting a checkpoint must coordinate workspace state with the provider conversation: if the

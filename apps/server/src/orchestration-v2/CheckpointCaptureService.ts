@@ -140,7 +140,7 @@ export const layer: Layer.Layer<
         const excludePaths = nested?.get(target.id);
         return excludePaths === undefined ? {} : { excludePaths };
       };
-      // Read once, and only when a folder holds a change older than this turn. A run the provider
+      // Read only when the folder changed between the last checkpoint and this turn's message. A run the provider
       // started, or one continuing a run the server lost, has worked before it was recorded. One
       // that was stopped or failed can write past its end, and open work writes between turns.
       const agentWasIdle = yield* Effect.cached(
@@ -172,9 +172,7 @@ export const layer: Layer.Layer<
         }).pipe(Effect.orElseSucceed(() => false)),
       );
       const earlierEdits =
-        sideChat || run.ordinal < 2 || run.restartContinuationOfRunId !== undefined
-          ? {}
-          : { earlierEdits: { turnStartedAt: run.requestedAt, agentWasIdle } };
+        sideChat || run.restartContinuationOfRunId !== undefined ? {} : { agentWasIdle };
       // Each scope is checked on its own, so a retried capture fills only what is missing.
       const captureRoot = Effect.gen(function* () {
         // Materializing a baseline waits on the folder's lock before the capture does.
@@ -230,7 +228,6 @@ export const layer: Layer.Layer<
           baselineCapturedAt: run.requestedAt,
           baselineRecorded: context.repositoryScopesWithBaseline.includes(target.id),
           ...excluded(target),
-          ...earlierEdits,
         });
         // Only a repository with something to show is recorded, so the rest cost no events,
         // rows or bytes on the wire.

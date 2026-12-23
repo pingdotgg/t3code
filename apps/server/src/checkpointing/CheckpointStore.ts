@@ -11,7 +11,7 @@ import type {
   VcsCaptureCheckpointInput,
   VcsCheckpointOps,
   VcsCheckpointRange,
-  VcsLeaveOutEarlierEditsInput,
+  VcsTurnStart,
 } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -19,6 +19,8 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 export type CaptureCheckpointInput = VcsCaptureCheckpointInput;
 
 export type CheckpointRange = VcsCheckpointRange;
+
+export type TurnStart = VcsTurnStart;
 
 export interface CaptureHeadCheckpointInput {
   readonly cwd: string;
@@ -55,8 +57,6 @@ export interface DiffCheckpointsInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
-  /** Asked for as several turns: edits made before the last of them began stay in. */
-  readonly spansTurns?: boolean;
 }
 
 export interface ListAuthoredPathsInput {
@@ -65,8 +65,6 @@ export interface ListAuthoredPathsInput {
   readonly toCheckpointRef: CheckpointRef;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
-  /** Asked for as several turns: edits made before the last of them began stay in. */
-  readonly spansTurns?: boolean;
 }
 
 export interface DeleteCheckpointRefsInput {
@@ -126,10 +124,9 @@ export class CheckpointStore extends Context.Service<
       input: DeleteCheckpointRefsInput,
     ) => Effect.Effect<void, CheckpointStoreError>;
 
-    /** Null when every changed path stays the turn's, or the driver cannot tell. */
-    readonly leaveOutEarlierEdits: (
-      input: VcsLeaveOutEarlierEditsInput,
-    ) => Effect.Effect<VcsCheckpointRange | null, CheckpointStoreError>;
+    readonly captureTurnStart: NonNullable<VcsCheckpointOps["captureTurnStart"]>;
+
+    readonly useTurnStart: NonNullable<VcsCheckpointOps["useTurnStart"]>;
   }
 >()("t3/checkpointing/CheckpointStore") {}
 
@@ -250,11 +247,18 @@ export const make = Effect.gen(function* () {
     return yield* checkpoints.deleteCheckpointRefs(input);
   });
 
-  const leaveOutEarlierEdits: CheckpointStore["Service"]["leaveOutEarlierEdits"] = Effect.fn(
-    "CheckpointStore.leaveOutEarlierEdits",
+  const captureTurnStart: CheckpointStore["Service"]["captureTurnStart"] = Effect.fn(
+    "CheckpointStore.captureTurnStart",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
-    return yield* checkpoints.leaveOutEarlierEdits?.(input) ?? Effect.succeed(null);
+    return yield* checkpoints.captureTurnStart?.(input) ?? Effect.succeed(null);
+  });
+
+  const useTurnStart: CheckpointStore["Service"]["useTurnStart"] = Effect.fn(
+    "CheckpointStore.useTurnStart",
+  )(function* (input) {
+    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    return yield* checkpoints.useTurnStart?.(input) ?? Effect.succeed(null);
   });
 
   return CheckpointStore.of({
@@ -271,7 +275,8 @@ export const make = Effect.gen(function* () {
     diffCheckpoints,
     listAuthoredPaths,
     deleteCheckpointRefs,
-    leaveOutEarlierEdits,
+    captureTurnStart,
+    useTurnStart,
   });
 });
 

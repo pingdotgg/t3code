@@ -163,7 +163,8 @@ export function checkpointStoreTestLayer(
     diffCheckpoints: unused("CheckpointStore.diffCheckpoints"),
     listAuthoredPaths: () => Effect.succeed(null),
     deleteCheckpointRefs: () => Effect.void,
-    leaveOutEarlierEdits: () => Effect.succeed(null),
+    captureTurnStart: () => Effect.succeed(null),
+    useTurnStart: () => Effect.succeed(null),
     ...overrides,
   });
 }

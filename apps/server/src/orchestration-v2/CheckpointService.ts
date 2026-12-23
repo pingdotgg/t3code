@@ -19,6 +19,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as FiberMap from "effect/FiberMap";
@@ -44,6 +45,8 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
+// A reply that ends before its turn-start snapshot does is compared with the previous checkpoint.
+const TURN_START_WAIT = "2 seconds";
 
 export class CheckpointRootScopePrepareError extends Schema.TaggedError<CheckpointRootScopePrepareError>()(
   "CheckpointRootScopePrepareError",
@@ -174,17 +177,6 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   return nested as NestedScopePaths;
 });
 
-/**
- * Leaves what changed in the folder before a turn began out of that turn's files: another thread's
- * edits, or a person's. Omitted where the turn's start cannot be placed.
- */
-export interface EarlierEdits {
-  /** When the turn's message was sent: the agent has written nothing of the turn before it. */
-  readonly turnStartedAt: DateTime.Utc;
-  /** Whether nothing of the thread's own was still writing between its checkpoints. */
-  readonly agentWasIdle: Effect.Effect<boolean>;
-}
-
 export interface CheckpointServiceV2Shape {
   readonly prepareRootRunScope: (input: {
     readonly threadId: ThreadId;
@@ -245,8 +237,23 @@ export interface CheckpointServiceV2Shape {
     readonly excludePaths?: ReadonlyArray<string>;
     /** `capturesSoFar` from before an earlier wait on the folder's lock, when there was one. */
     readonly capturesBeforeLock?: number;
-    readonly earlierEdits?: EarlierEdits;
+    /**
+     * Whether nothing of the thread's own was still writing between its checkpoints, so that what
+     * `forkTurnStart` found is someone else's. Read only when it found something.
+     */
+    readonly agentWasIdle?: Effect.Effect<boolean>;
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
+  /**
+   * Snapshots, in the background, what a person or another thread changed in the thread's folder
+   * since its last checkpoint, so `capture` can leave that out of the turn. Call it before the
+   * provider has the message and never wait for it: the returned effect is for tests.
+   */
+  readonly forkTurnStart: (input: {
+    readonly scope: OrchestrationV2CheckpointScope;
+    /** The run's ordinal: the checkpoint the turn will end with. */
+    readonly ordinalWithinScope: number;
+    readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+  }) => Effect.Effect<Effect.Effect<void>>;
   /** How many captures have finished in a folder, for a caller that waits on it before `capture`. */
   readonly capturesSoFar: (cwd: string) => Effect.Effect<number>;
   /**
@@ -264,7 +271,6 @@ export interface CheckpointServiceV2Shape {
     readonly baselineCapturedAt: DateTime.Utc;
     readonly baselineRecorded: boolean;
     readonly excludePaths?: ReadonlyArray<string>;
-    readonly earlierEdits?: EarlierEdits;
   }) => Effect.Effect<
     Option.Option<{
       readonly baseline: OrchestrationV2Checkpoint | null;
@@ -410,6 +416,7 @@ export const layer: Layer.Layer<
     const checkpointRefFor = (input: Parameters<typeof checkpointRefForScopeOrdinal>[0]) =>
       checkpointRefForScopeOrdinal(input).pipe(Effect.provideService(Digest.Digest, crypto));
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const layerScope = yield* Effect.scope;
     const workspaceLocks = yield* KeyedLock.make<string>();
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       workspaceLocks.withLock(cwd, effect);
@@ -731,6 +738,7 @@ export const layer: Layer.Layer<
       input: Parameters<CheckpointServiceV2Shape["capture"]>[0] & {
         /** The commit a clean folder matches, which then needs no staging to snapshot. */
         readonly cleanHead?: string;
+        readonly turnStart?: CheckpointStore.TurnStart | null;
       },
     ) =>
       withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
@@ -773,7 +781,6 @@ export const layer: Layer.Layer<
                 capturedAt: input.capturedAt,
               }),
               summaryFailed: false,
-              leftOutEarlierEdits: false,
             };
           }
 
@@ -841,7 +848,6 @@ export const layer: Layer.Layer<
                 capturedAt: input.capturedAt,
               }),
               summaryFailed: false,
-              leftOutEarlierEdits: false,
             };
           }
 
@@ -863,60 +869,50 @@ export const layer: Layer.Layer<
                       }).pipe(Effect.as(false)),
                     ),
                   );
+          const { turnStart, agentWasIdle } = input;
+          // From here the turn's own range starts after what was already there when it was sent.
+          const ownRange =
+            turnStart == null ||
+            agentWasIdle === undefined ||
+            range === undefined ||
+            range === null ||
+            range.unchanged ||
+            !(yield* agentWasIdle)
+              ? null
+              : yield* checkpointStore
+                  .useTurnStart({ cwd: input.scope.cwd, checkpointRef, range, start: turnStart })
+                  .pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("orchestration V2 checkpoint turn start unused", {
+                        scopeId: input.scope.id,
+                        checkpointRef,
+                        cause: String(cause),
+                      }).pipe(Effect.as(null)),
+                    ),
+                  );
+          const turnRange = ownRange ?? range;
           const refs = {
             cwd: input.scope.cwd,
             fromCheckpointRef: previousCheckpointRef,
             toCheckpointRef: checkpointRef,
-            ...(range === undefined || range === null ? {} : { range }),
+            ...(turnRange === undefined || turnRange === null ? {} : { range: turnRange }),
           };
-          const numstat = (turn: typeof refs) =>
-            checkpointStore.diffCheckpoints({
-              ...turn,
-              fallbackFromToHead: false,
-              ignoreWhitespace: false,
-              format: "numstat",
-              // An earlier checkpoint can predate a nested folder getting its own scope.
-              ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-            });
-          let leftOutEarlierEdits = false;
           // A pull or rebase can change thousands of files the turn did not write.
           const files =
-            !previousExists || range?.unchanged === true
+            !previousExists || turnRange?.unchanged === true
               ? []
-              : yield* Effect.gen(function* () {
-                  let turn = refs;
-                  let diff = yield* numstat(turn);
-                  const earlierEdits = input.earlierEdits;
-                  const start =
-                    earlierEdits === undefined || range === undefined || range === null
-                      ? null
-                      : yield* checkpointStore
-                          .leaveOutEarlierEdits({
-                            cwd: input.scope.cwd,
-                            checkpointRef,
-                            range,
-                            paths: parseTurnDiffFilesFromNumstat(diff).flatMap((file) =>
-                              file.previousPath === undefined
-                                ? [file.path]
-                                : [file.previousPath, file.path],
-                            ),
-                            turnStartedAt: DateTime.toEpochMillis(earlierEdits.turnStartedAt),
-                            agentWasIdle: earlierEdits.agentWasIdle,
-                          })
-                          .pipe(
-                            Effect.catch((cause) =>
-                              Effect.logWarning(
-                                "orchestration V2 checkpoint earlier edits kept in the turn",
-                                { scopeId: input.scope.id, checkpointRef, cause: String(cause) },
-                              ).pipe(Effect.as(null)),
-                            ),
-                          );
-                  if (start !== null) {
-                    leftOutEarlierEdits = true;
-                    turn = { ...refs, range: start };
-                    diff = start.unchanged ? "" : yield* numstat(turn);
-                  }
-                  const authoredPaths = yield* checkpointStore.listAuthoredPaths(turn).pipe(
+              : yield* Effect.all([
+                  checkpointStore.diffCheckpoints({
+                    ...refs,
+                    fallbackFromToHead: false,
+                    ignoreWhitespace: false,
+                    format: "numstat",
+                    // An earlier checkpoint can predate a nested folder getting its own scope.
+                    ...(input.excludePaths === undefined
+                      ? {}
+                      : { excludePaths: input.excludePaths }),
+                  }),
+                  checkpointStore.listAuthoredPaths(refs).pipe(
                     Effect.catch((cause) =>
                       Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
                         scopeId: input.scope.id,
@@ -924,16 +920,18 @@ export const layer: Layer.Layer<
                         cause: String(cause),
                       }).pipe(Effect.as(null)),
                     ),
-                  );
-                  return parseTurnDiffFilesFromNumstat(diff)
-                    .filter((file) => !isGitImport(file, authoredPaths))
-                    .map((file) => ({
-                      path: file.path,
-                      kind: "modified",
-                      additions: file.additions,
-                      deletions: file.deletions,
-                    }));
-                }).pipe(
+                  ),
+                ]).pipe(
+                  Effect.map(([diff, authoredPaths]) =>
+                    parseTurnDiffFilesFromNumstat(diff)
+                      .filter((file) => !isGitImport(file, authoredPaths))
+                      .map((file) => ({
+                        path: file.path,
+                        kind: "modified",
+                        additions: file.additions,
+                        deletions: file.deletions,
+                      })),
+                  ),
                   Effect.catch((cause) =>
                     Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
                       scopeId: input.scope.id,
@@ -958,7 +956,6 @@ export const layer: Layer.Layer<
               capturedAt: input.capturedAt,
             }),
             summaryFailed: files === null,
-            leftOutEarlierEdits,
           };
         }),
       ).pipe(
@@ -971,8 +968,94 @@ export const layer: Layer.Layer<
         ),
       );
 
-    const capture = (input: Parameters<typeof captureSummarized>[0]) =>
-      captureSummarized(input).pipe(Effect.map((captured) => captured.checkpoint));
+    // One per thread folder while its turn runs. A run prompts the provider again after a
+    // steer or a recovery, and by then the folder holds the turn's own work.
+    const turnStarts = new Map<
+      CheckpointScopeId,
+      {
+        readonly ordinal: number;
+        readonly scratchRef: CheckpointRef;
+        readonly fiber: Fiber.Fiber<CheckpointStore.TurnStart | null>;
+      }
+    >();
+    const forkTurnStart: CheckpointServiceV2Shape["forkTurnStart"] = Effect.fn(
+      "CheckpointService.forkTurnStart",
+    )(function* (input) {
+      const { scope, ordinalWithinScope } = input;
+      const pending = turnStarts.get(scope.id);
+      if (pending?.ordinal === ordinalWithinScope) return Effect.asVoid(Fiber.await(pending.fiber));
+      if (pending !== undefined)
+        yield* Fiber.interrupt(pending.fiber).pipe(Effect.forkIn(layerScope));
+      const sentAt = yield* Clock.currentTimeMillis;
+      const scratchRef = yield* scopeRef(scope.id, "turn-start").pipe(
+        Effect.provideService(Digest.Digest, crypto),
+      );
+      const fiber = yield* Effect.gen(function* () {
+        if (
+          (yield* skipBaselineAfterRepeatedTimeouts({
+            scope,
+            ordinalWithinScope: ordinalWithinScope - 1,
+          })) ||
+          !(yield* checkpointStore.isGitRepository(scope.cwd))
+        ) {
+          return null;
+        }
+        const repositories = yield* repositoryScopes({ rootScope: scope, ...input.thread });
+        const excludePaths =
+          repositories.length === 0
+            ? undefined
+            : (yield* resolveNestedScopePaths([scope, ...repositories])).get(scope.id);
+        return yield* checkpointStore.captureTurnStart({
+          cwd: scope.cwd,
+          previousCheckpointRef: yield* checkpointRefFor({
+            scopeId: scope.id,
+            ordinalWithinScope: ordinalWithinScope - 1,
+          }),
+          scratchRef,
+          sentAt,
+          ...(excludePaths === undefined ? {} : { excludePaths }),
+        });
+      }).pipe(
+        Effect.timeout(BASELINE_CAPTURE_BUDGET),
+        // Leave slots for interactive Git, as object preparation does.
+        writers.withPermitsIfAvailable(1),
+        Effect.map(Option.getOrNull),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration V2 checkpoint turn start failed", {
+            scopeId: scope.id,
+            cause,
+          }).pipe(Effect.as(null)),
+        ),
+        Effect.forkIn(layerScope),
+      );
+      turnStarts.set(scope.id, { ordinal: ordinalWithinScope, scratchRef, fiber });
+      return Effect.asVoid(Fiber.await(fiber));
+    });
+
+    const capture: CheckpointServiceV2Shape["capture"] = Effect.fn("CheckpointService.capture")(
+      function* (input) {
+        const pending = turnStarts.get(input.scope.id);
+        if (pending?.ordinal !== input.ordinalWithinScope) {
+          return (yield* captureSummarized(input)).checkpoint;
+        }
+        turnStarts.delete(input.scope.id);
+        const settled = yield* Fiber.await(pending.fiber).pipe(
+          Effect.timeoutOption(TURN_START_WAIT),
+        );
+        if (Option.isNone(settled)) {
+          yield* Fiber.interrupt(pending.fiber).pipe(Effect.forkIn(layerScope));
+        }
+        const turnStart =
+          Option.isSome(settled) && Exit.isSuccess(settled.value) ? settled.value.value : null;
+        const { checkpoint } = yield* captureSummarized({ ...input, turnStart });
+        if (turnStart !== null) {
+          yield* checkpointStore
+            .deleteCheckpointRefs({ cwd: input.scope.cwd, checkpointRefs: [pending.scratchRef] })
+            .pipe(Effect.ignore);
+        }
+        return checkpoint;
+      },
+    );
 
     const resolveNestedScopePaths: CheckpointServiceV2Shape["nestedScopePaths"] = (scopes) =>
       nestedScopePaths(scopes).pipe(
@@ -1278,7 +1361,7 @@ export const layer: Layer.Layer<
             nodeId: input.nodeId,
             capturedAt: input.baselineCapturedAt,
           });
-      const { checkpoint, summaryFailed, leftOutEarlierEdits } = yield* captureSummarized({
+      const { checkpoint, summaryFailed } = yield* captureSummarized({
         scope: input.scope,
         runId: input.runId,
         nodeId: input.nodeId,
@@ -1288,17 +1371,14 @@ export const layer: Layer.Layer<
         capturesBeforeLock,
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
         ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
-        ...(input.earlierEdits === undefined ? {} : { earlierEdits: input.earlierEdits }),
       });
       if (checkpoint.status !== "ready") {
         repositoryStates.delete(id);
         return Option.some({ baseline, checkpoint });
       }
       yield* noteRepositoryState(id, settled);
-      // A pull or a commit of what was already there moves the snapshot and lists no file. Edits
-      // from before the turn list none either, but a range of several turns still shows them.
+      // A pull or a commit of what was already there moves the snapshot and lists no file.
       return !summaryFailed &&
-        !leftOutEarlierEdits &&
         checkpoint.files.length === 0 &&
         (baseline === null || baseline.status === "ready")
         ? Option.none()
@@ -1401,6 +1481,7 @@ export const layer: Layer.Layer<
       captureBaseline,
       materializeBaselineCheckpoint,
       capture,
+      forkTurnStart,
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       captureRepository,
       restore,

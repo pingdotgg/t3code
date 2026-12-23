@@ -44,24 +44,27 @@ export interface VcsCheckpointRange {
   readonly endHead: string;
   /** `to` holds the same files as `from`, so the turn changed nothing. */
   readonly unchanged: boolean;
-  /** The repository's root, which the range's paths are relative to, when Git named it. */
-  readonly topLevel?: string;
 }
 
-export interface VcsLeaveOutEarlierEditsInput {
+export interface VcsCaptureTurnStartInput {
   readonly cwd: string;
-  readonly checkpointRef: CheckpointRef;
-  /** The range the capture of `checkpointRef` returned. */
-  readonly range: VcsCheckpointRange;
-  /** The range's changed paths, relative to the repository's root. */
-  readonly paths: ReadonlyArray<string>;
-  /** When the turn's message was sent, in epoch milliseconds: nothing of the turn is older. */
-  readonly turnStartedAt: number;
-  /**
-   * Whether nothing of the thread's own was still writing between its checkpoints. Read only once
-   * a changed path predates the turn, so a turn without such a path costs no lookup.
-   */
-  readonly agentWasIdle: Effect.Effect<boolean>;
+  /** The checkpoint the turn follows. */
+  readonly previousCheckpointRef: CheckpointRef;
+  /** Keeps the start reachable until the turn's checkpoint names it; the caller deletes it. */
+  readonly scratchRef: CheckpointRef;
+  readonly excludePaths?: ReadonlyArray<string>;
+  /** Epoch milliseconds from before the provider had the message: the turn wrote nothing earlier. */
+  readonly sentAt: number;
+}
+
+/** The folder as it was when a turn's message was sent, where that is not its previous checkpoint. */
+export interface VcsTurnStart {
+  readonly commit: string;
+  readonly tree: string;
+  /** HEAD when the message was sent. */
+  readonly head: string;
+  /** The commit of the checkpoint the start was compared with. */
+  readonly from: string;
 }
 
 export interface VcsCaptureHeadCheckpointInput {
@@ -101,8 +104,6 @@ export interface VcsDiffCheckpointsInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
-  /** See `VcsListAuthoredPathsInput.spansTurns`. */
-  readonly spansTurns?: boolean;
 }
 
 export interface VcsListAuthoredPathsInput {
@@ -111,12 +112,6 @@ export interface VcsListAuthoredPathsInput {
   readonly toCheckpointRef: CheckpointRef;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
-  /**
-   * The range was asked for as several turns. A repository records only the turns that changed
-   * it, so such a range can name the same two refs as its last turn alone; edits made before
-   * that turn began are then part of the range.
-   */
-  readonly spansTurns?: boolean;
 }
 
 export interface VcsDeleteCheckpointRefsInput {
@@ -147,7 +142,7 @@ export interface VcsCheckpointOps {
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).
    */
   readonly copyCheckpointRef: (
-    input: Omit<VcsListAuthoredPathsInput, "range" | "spansTurns">,
+    input: Omit<VcsListAuthoredPathsInput, "range">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would
@@ -156,7 +151,7 @@ export interface VcsCheckpointOps {
    * without a capture.
    */
   readonly copyCheckpointRefIfUnchanged: (
-    input: Omit<VcsListAuthoredPathsInput, "range" | "spansTurns"> & {
+    input: Omit<VcsListAuthoredPathsInput, "range"> & {
       /** Folders below `cwd` left out, as in a capture. */
       readonly excludePaths?: ReadonlyArray<string>;
     },
@@ -177,14 +172,24 @@ export interface VcsCheckpointOps {
     input: VcsDeleteCheckpointRefsInput,
   ) => Effect.Effect<void, VcsError>;
   /**
-   * Starts the turn of `checkpointRef` after the changes that were on disk before it began: the
-   * paths whose file, and every folder above it, last changed before `turnStartedAt`. The start
-   * is the checkpoint's second parent, so a single-turn range reads it and a restore does not.
-   * Returns the turn's new range, or null when every changed path stays the turn's.
+   * Snapshots what changed in the folder since `previousCheckpointRef`, keeping only the paths
+   * that have not changed since `sentAt`: what a person or another thread did while the thread
+   * was idle. Null when nothing did, which costs one status.
    */
-  readonly leaveOutEarlierEdits?: (
-    input: VcsLeaveOutEarlierEditsInput,
-  ) => Effect.Effect<VcsCheckpointRange | null, VcsError>;
+  readonly captureTurnStart?: (
+    input: VcsCaptureTurnStartInput,
+  ) => Effect.Effect<VcsTurnStart | null, VcsError>;
+  /**
+   * Makes `start` the second parent of the checkpoint `range` ends at, so a diff of that one turn
+   * starts there while a restore and a range of several turns do not. Null when the start was
+   * taken against another checkpoint than the range's.
+   */
+  readonly useTurnStart?: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+    readonly range: VcsCheckpointRange;
+    readonly start: VcsTurnStart;
+  }) => Effect.Effect<VcsCheckpointRange | null, VcsError>;
 }
 
 export class VcsDriver extends Context.Service<

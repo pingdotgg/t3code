@@ -1290,7 +1290,19 @@ export const layer: Layer.Layer<
 
     return RunExecutionServiceV2.of({
       forkBaseline: (input) =>
-        captureRunBaseline(input).pipe(
+        // Not for a baseline copied across a steer: the folder then holds an uncaptured run's work.
+        (input.appThread.lineage.sideChat === true ||
+        input.run.ordinal < 2 ||
+        input.sourceOrdinalWithinScope !== undefined ||
+        input.run.restartContinuationOfRunId !== undefined
+          ? Effect.void
+          : checkpointService.forkTurnStart({
+              scope: input.checkpointScope,
+              ordinalWithinScope: input.run.ordinal,
+              thread: input.appThread,
+            })
+        ).pipe(
+          Effect.andThen(captureRunBaseline(input)),
           Effect.forkChild({ startImmediately: true }),
           Effect.map(Fiber.join),
         ),
