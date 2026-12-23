@@ -9,13 +9,11 @@ import {
   type CustomSnoozeInput,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { Button } from "./ui/button";
-import { CalendarIcon, Settings2Icon } from "lucide-react";
-import { Calendar } from "./ui/calendar";
-import { weekStartsOn } from "../timestampFormat";
+import { Settings2Icon } from "lucide-react";
+import { DateField } from "./ui/date-field";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
-import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
-import { Input } from "./ui/input";
+import { TimeField } from "./ui/time-field";
 import { Label } from "./ui/label";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
@@ -53,7 +51,6 @@ export function CustomSnoozeDialog() {
   const today = startOfLocalDay(Date.parse(`${nowMinute}Z`));
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(initial);
-  const [calendarOpen, setCalendarOpen] = useState(false);
   const [time, setTime] = useState(localSnoozeTime(initial));
   const [amount, setAmount] = useState("2");
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
@@ -124,52 +121,26 @@ export function CustomSnoozeDialog() {
                       <Label htmlFor={`${id}-date`}>
                         <T context="calendar date">Date</T>
                       </Label>
-                      <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-                        <PopoverTrigger
-                          render={
-                            <Button
-                              id={`${id}-date`}
-                              variant="outline"
-                              className="w-full justify-between"
-                            />
-                          }
-                        >
-                          {date.toLocaleDateString(locale, {
-                            calendar: "gregory",
-                            month: "short",
-                            day: "numeric",
-                            year: "numeric",
-                          })}
-                          <CalendarIcon className="size-4 text-muted-foreground" />
-                        </PopoverTrigger>
-                        <PopoverPopup align="start" aria-label={gt`Choose snooze date`}>
-                          <Calendar
-                            mode="single"
-                            required
-                            selected={date}
-                            defaultMonth={date}
-                            {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
-                            disabled={{ before: today }}
-                            onSelect={(selected) => {
-                              setDate(selected);
-                              setCalendarOpen(false);
-                              setError(null);
-                            }}
-                          />
-                        </PopoverPopup>
-                      </Popover>
+                      <DateField
+                        id={`${id}-date`}
+                        value={date}
+                        min={today}
+                        popupLabel={gt`Choose snooze date`}
+                        onValueChange={(selected) => {
+                          setDate(selected);
+                          setError(null);
+                        }}
+                      />
                     </div>
                     <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-time`}>
                       <T context="time of day">Time</T>
-                      <Input
-                        nativeInput
+                      <TimeField
                         id={`${id}-time`}
                         className="h-9 sm:h-8"
-                        type="time"
                         required
                         value={time}
-                        onChange={(event) => {
-                          setTime(event.target.value);
+                        onValueChange={(next) => {
+                          setTime(next);
                           setError(null);
                         }}
                       />

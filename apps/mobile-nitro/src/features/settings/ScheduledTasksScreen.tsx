@@ -12,6 +12,7 @@ import {
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { timePeriodLabels } from "@t3tools/client-runtime/time-field";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
@@ -94,10 +95,12 @@ import {
   formatNextScheduledTaskRun,
   formatRunAtDate,
   formatRunAtTime,
+  formatTime,
   parseIntervalMinutes,
   scheduleDraftForTask,
   scheduleFromDraft,
   type ScheduleDraft,
+  timeFromEntry,
   toggleWeekday,
 } from "./scheduledTaskForm.ts";
 import {
@@ -630,6 +633,7 @@ function ScheduledTaskEditor(props: {
   const [promptRevision, setPromptRevision] = useState(0);
   const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [timeLabels] = useState(() => timePeriodLabels(formatTime));
   const submissionPending = useRef(false);
 
   const disabled = !canOperate || saving || environmentUnavailable;
@@ -1198,7 +1202,7 @@ function ScheduledTaskEditor(props: {
               placeholder="09:00"
               defaultValue={draft.schedule.timeOfDay}
               disabled={disabled}
-              onChange={(timeOfDay) => updateSchedule({ timeOfDay: timeOfDay.trim() })}
+              onChange={(text) => updateSchedule({ timeOfDay: timeFromEntry(text, timeLabels) })}
             />
             <View
               key="days"

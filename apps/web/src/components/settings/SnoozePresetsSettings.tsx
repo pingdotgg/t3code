@@ -25,7 +25,6 @@ import {
 } from "./SnoozePresetsSettings.logic";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import {
   NumberField,
   NumberFieldDecrement,
@@ -34,6 +33,7 @@ import {
   NumberFieldInput,
 } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { TimeField } from "../ui/time-field";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -416,17 +416,14 @@ function SnoozePresetFields(props: {
           <span className="text-xs text-muted-foreground">
             {gt({ context: "before a time of day, as in: Monday at 09:00" })`at`}
           </span>
-          <Input
-            nativeInput
+          <TimeField
             size="sm"
-            type="time"
             className="w-32"
             aria-label={gt({ context: "time of day" })`Time`}
             value={preset.time}
-            onChange={(event) => {
-              if (/^\d{2}:\d{2}$/.test(event.target.value)) {
-                onChange({ ...preset, time: event.target.value });
-              }
+            onValueChange={(time) => {
+              // Text that is not a time changes nothing, and the field shows the saved time again.
+              if (time !== "") onChange({ ...preset, time });
             }}
           />
         </div>

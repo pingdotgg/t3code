@@ -170,6 +170,21 @@ export function toDateTimeLocalValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** The calendar day of a draft's `runAt`, which may still lack its date or its time. */
+export function runAtDate(runAt: string): Date | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T/.exec(runAt);
+  return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : undefined;
+}
+
+export function withRunAtDate(runAt: string, date: Date): string {
+  return `${toDateTimeLocalValue(date).slice(0, 11)}${runAt.slice(11)}`;
+}
+
+/** An empty `time` leaves a value that is not a date, which `scheduleDraftErrors` reports. */
+export function withRunAtTime(runAt: string, time: string): string {
+  return `${runAt.slice(0, 10)}T${time}`;
+}
+
 export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver = mSource) {
   const invalidRunTime = (description: string) => [
     { title: resolve(msg("Invalid run time")), description },

@@ -16,8 +16,11 @@ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope"
 import {
   changeDraftProject,
   matchesScheduledTaskScope,
+  runAtDate,
   scheduleFromDraft,
   taskToDraft,
+  withRunAtDate,
+  withRunAtTime,
 } from "./scheduledTasksSettings.logic";
 
 const laptopId = EnvironmentId.make("laptop");
@@ -144,7 +147,7 @@ describe("fixed-time scheduled tasks", () => {
       schedule: { type: "fixed_time", timeOfDay: "14:30" },
     });
     expect(scheduleFromDraft(draft)).toEqual({ type: "fixed_time", timeOfDay: "14:30" });
-    // A native time input reports "" when it is cleared or only partly filled.
+    // The time field reports "" when it is cleared or holds text that is not a time.
     expect(scheduleFromDraft({ ...draft, timeOfDay: "" })).toBeNull();
   });
 });
@@ -160,6 +163,22 @@ describe("one-time scheduled tasks", () => {
     const moved = scheduleFromDraft({ ...draft, runAt: "2026-11-04T09:30" });
     expect(moved).toEqual({ type: "once", runAt: new Date("2026-11-04T09:30").toISOString() });
     expect(scheduleFromDraft({ ...draft, runAt: "" })).toBeNull();
+  });
+
+  it("edits the run date and the run time apart, and rejects a run with no time", () => {
+    const draft = taskToDraft({
+      ...legacyTask,
+      schedule: { type: "once", runAt: new Date(2026, 10, 3, 17, 0).toISOString() },
+    });
+    const moved = withRunAtDate(draft.runAt, new Date(2026, 11, 5, 23, 59));
+    expect(moved).toBe("2026-12-05T17:00");
+    expect(runAtDate(moved)).toEqual(new Date(2026, 11, 5));
+    expect(withRunAtTime(moved, "08:45")).toBe("2026-12-05T08:45");
+
+    const noTime = withRunAtTime(moved, "");
+    expect(scheduleFromDraft({ ...draft, runAt: noTime })).toBeNull();
+    expect(withRunAtDate(noTime, new Date(2026, 11, 6))).toBe("2026-12-06T");
+    expect(runAtDate(noTime)).toEqual(new Date(2026, 11, 5));
   });
 
   it("rejects a time skipped by daylight saving", () => {

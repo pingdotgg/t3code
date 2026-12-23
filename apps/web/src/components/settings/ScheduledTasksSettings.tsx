@@ -143,7 +143,10 @@ import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
   scheduleDraftErrors,
+  runAtDate,
   toDateTimeLocalValue,
+  withRunAtDate,
+  withRunAtTime,
   webhookDeliveryLabel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
@@ -185,10 +188,12 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { DateField } from "../ui/date-field";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { TimeField } from "../ui/time-field";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -2491,14 +2496,28 @@ function ScheduledTaskEditorForm({
                 <Label htmlFor="scheduled-task-run-at">
                   <T context="a date and time">Run on</T>
                 </Label>
-                <Input
-                  type="datetime-local"
-                  id="scheduled-task-run-at"
-                  nativeInput
-                  className="w-56"
-                  value={draft.runAt}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, runAt: event.target.value }))
+                <div className="w-40">
+                  <DateField
+                    id="scheduled-task-run-at"
+                    value={runAtDate(draft.runAt)}
+                    popupLabel={gt`Choose run date`}
+                    onValueChange={(date) =>
+                      setDraft((current) => ({
+                        ...current,
+                        runAt: withRunAtDate(current.runAt, date),
+                      }))
+                    }
+                  />
+                </div>
+                <TimeField
+                  className="w-32"
+                  aria-label={gt({ context: "time of day" })`Time`}
+                  value={draft.runAt.slice(11)}
+                  onValueChange={(time) =>
+                    setDraft((current) => ({
+                      ...current,
+                      runAt: withRunAtTime(current.runAt, time),
+                    }))
                   }
                 />
               </div>
@@ -2508,17 +2527,15 @@ function ScheduledTaskEditorForm({
                   <Label htmlFor="scheduled-task-time">
                     <T>Run at</T>
                   </Label>
-                  <Input
-                    type="time"
+                  <TimeField
                     id="scheduled-task-time"
                     aria-describedby={
                       runAtZone === undefined ? undefined : "scheduled-task-time-zone"
                     }
-                    nativeInput
                     className="w-32"
                     value={draft.timeOfDay}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
+                    onValueChange={(timeOfDay) =>
+                      setDraft((current) => ({ ...current, timeOfDay }))
                     }
                   />
                   {runAtZone === undefined ? null : (

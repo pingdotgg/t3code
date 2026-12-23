@@ -10590,6 +10590,7 @@
   "d8506254b2ca66a2": "Sekret",
   "0f9749e966e8230f": "Bez zmian",
   "b0ffaf688e9721b9": "Współdzielony sekret",
+  "fd3519c428fec8ee": "Wybierz datę uruchomienia",
   "62d0df8d35434fb6": "Dni uruchamiania",
   "637537952d2b1f0a": [["count", "plural", { "few": "minuty", "many": "minut", "one": "minutę", "other": "minut" }]],
   "663236966ce34e4c": "Zapisz zadanie",

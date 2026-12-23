@@ -1,6 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft } from "./scheduledTaskForm.ts";
+import { timePeriodLabels } from "@t3tools/client-runtime/time-field";
+
+import {
+  DEFAULT_SCHEDULE,
+  formatTime,
+  scheduleDraftForTask,
+  scheduleFromDraft,
+  timeFromEntry,
+} from "./scheduledTaskForm.ts";
 
 describe("scheduleDraftForTask", () => {
   it("opens legacy sub-minute schedules at the writable minimum", () => {
@@ -96,6 +104,22 @@ describe("scheduleDraftForTask", () => {
 });
 
 describe("scheduleFromDraft", () => {
+  it("saves a time typed the way the task list shows it", () => {
+    const labels = timePeriodLabels(formatTime);
+    for (const timeOfDay of ["09:30", "21:05"]) {
+      expect(
+        scheduleFromDraft({
+          ...DEFAULT_SCHEDULE,
+          timeOfDay: timeFromEntry(formatTime(timeOfDay), labels),
+        }),
+      ).toEqual({ type: "fixed_time", timeOfDay, weekdays: DEFAULT_SCHEDULE.weekdays });
+    }
+    expect(timeFromEntry(" 21:05 ", labels)).toBe("21:05");
+    expect(
+      scheduleFromDraft({ ...DEFAULT_SCHEDULE, timeOfDay: timeFromEntry("soon", labels) }),
+    ).toBeNull();
+  });
+
   it("rejects an empty day selection rather than silently scheduling every day", () => {
     expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, weekdays: [] })).toBeNull();
   });

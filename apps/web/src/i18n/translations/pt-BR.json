@@ -9902,6 +9902,7 @@
   "d8506254b2ca66a2": "Segredo",
   "0f9749e966e8230f": "Inalterado",
   "b0ffaf688e9721b9": "Segredo compartilhado",
+  "fd3519c428fec8ee": "Escolher data de execução",
   "62d0df8d35434fb6": "Dias de execução",
   "637537952d2b1f0a": [["count", "plural", { "one": "minuto", "other": "minutos" }]],
   "663236966ce34e4c": "Salvar tarefa",
