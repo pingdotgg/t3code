@@ -427,6 +427,113 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
+  it.effect("discovers unregistered plugins inside the personal skills directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      const live = path.join(tempDir, "live");
+      const plugin = path.join(configDir, "skills", "demo-wrapper");
+      yield* writeSkill(live, "review", "---\ndescription: Review changes.\n---\n");
+      yield* fs.makeDirectory(path.join(plugin, ".claude-plugin"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(plugin, ".claude-plugin", "plugin.json"),
+        '{"name":"demo-tools"}',
+      );
+      yield* fs.makeDirectory(path.join(plugin, "skills"));
+      yield* fs.symlink(path.join(live, "review"), path.join(plugin, "skills", "review"));
+
+      const skills = yield* discoverClaudeSkills({ homePath: configDir });
+      assert.deepEqual(
+        skills.map(({ name, enabled, scope }) => ({ name, enabled, scope })),
+        [{ name: "demo-tools:review", enabled: true, scope: "user" }],
+      );
+    }),
+  );
+
+  it.effect("adopts only the skills-directory plugins Claude loads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      const writePlugin = Effect.fn(function* (root: string, skill: string, manifest: string) {
+        yield* writeSkill(path.join(root, "skills"), skill, "# Skill");
+        yield* fs.makeDirectory(path.join(root, ".claude-plugin"));
+        yield* fs.writeFileString(path.join(root, ".claude-plugin", "plugin.json"), manifest);
+      });
+      for (const [folder, manifest] of [
+        ["default-off", '{"name":"default-off","defaultEnabled":false}'],
+        ["invalid-default", '{"name":"invalid-default","defaultEnabled":"no"}'],
+        ["opted-in", '{"name":"opted-in","defaultEnabled":false}'],
+        ["root-skill", '{"name":"rooted","skills":["./"]}'],
+        ["taken", '{"name":"taken"}'],
+        ["turned-off", '{"name":"turned-off"}'],
+        ["unnamed", "{}"],
+      ] as const) {
+        yield* writePlugin(path.join(configDir, "skills", folder), "review", manifest);
+      }
+      yield* writeSkill(path.join(configDir, "skills"), "root-skill", "# Root");
+      const installPath = path.join(tempDir, "installed");
+      yield* writePlugin(installPath, "installed", '{"name":"taken"}');
+      yield* fs.makeDirectory(path.join(configDir, "plugins"));
+      yield* fs.writeFileString(
+        path.join(configDir, "plugins", "installed_plugins.json"),
+        JSON.stringify({ plugins: { "taken@shop": [{ scope: "user", installPath }] } }),
+      );
+      yield* fs.writeFileString(
+        path.join(configDir, "settings.json"),
+        JSON.stringify({
+          enabledPlugins: {
+            "opted-in@skills-dir": true,
+            "taken@shop": true,
+            "turned-off@skills-dir": false,
+          },
+        }),
+      );
+      const programFiles = path.join(tempDir, "program-files");
+      const managedDir = path.join(programFiles, "ClaudeCode");
+      yield* fs.makeDirectory(managedDir, { recursive: true });
+      const namesUnder = Effect.fn(function* (managed: unknown) {
+        yield* fs.writeFileString(
+          path.join(managedDir, "managed-settings.json"),
+          JSON.stringify(managed),
+        );
+        const skills = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+          ProgramFiles: programFiles,
+        });
+        return skills.map((skill) => skill.name);
+      });
+
+      const adopted = ["opted-in:review", "root-skill", "rooted:review", "taken:installed"];
+      for (const managed of [
+        {},
+        { strictPluginOnlyCustomization: [] },
+        { strictKnownMarketplaces: [{ source: "skills-dir" }] },
+      ]) {
+        assert.deepEqual(yield* namesUnder(managed), adopted, JSON.stringify(managed));
+      }
+      for (const managed of [
+        { strictPluginOnlyCustomization: ["hooks"] },
+        { strictPluginOnlyCustomization: true },
+        { strictKnownMarketplaces: [] },
+        { blockedMarketplaces: [{ source: "skills-dir" }] },
+      ]) {
+        assert.deepEqual(
+          yield* namesUnder(managed),
+          ["root-skill", "taken:installed"],
+          JSON.stringify(managed),
+        );
+      }
+      assert.deepEqual(yield* namesUnder({ enabledPlugins: { "rooted@shop": false } }), [
+        "opted-in:review",
+        "root-skill",
+        "taken:installed",
+      ]);
+    }),
+  );
+
   it.effect("discovers inline plugins from --plugin-dir launch args", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -623,9 +730,15 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
       const configDir = path.join(tempDir, "claude-home");
 
-      for (const [description, comment] of [
-        ["Browser automation + AI test authoring via kane-cli: run browser objectives, ...", ""],
-        ['Read C:\\skills\\guide#tag: continue with "quoted".', " # trailing: comment"],
+      for (const [description, comment, extraLine] of [
+        [
+          "Browser automation + AI test authoring via kane-cli: run browser objectives, ...",
+          "",
+          "",
+        ],
+        ['Read C:\\skills\\guide#tag: continue with "quoted".', " # trailing: comment", ""],
+        ["Run: now", "   ", "foo:bar: [baz]"],
+        ["Steps:", "   ", ""],
       ] as const) {
         yield* writeSkill(
           path.join(configDir, "skills"),
@@ -634,6 +747,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
             "---",
             "name: frontmatter-alias",
             `description: ${description}${comment}`,
+            ...(extraLine ? [extraLine] : []),
             "allowed-tools: [Read, Write]",
             "disable-model-invocation: yes",
             "user-invocable: no",

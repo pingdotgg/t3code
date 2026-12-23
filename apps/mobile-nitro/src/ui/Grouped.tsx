@@ -1,4 +1,12 @@
-import { Children, createContext, memo, type ReactNode, useContext } from "react";
+import {
+  Children,
+  createContext,
+  Fragment,
+  isValidElement,
+  memo,
+  type ReactNode,
+  useContext,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
 
@@ -35,7 +43,12 @@ export function SidebarList(props: { readonly children: ReactNode }) {
 /** An inset grouped card, like the RN app's ListSection: a footnote title over plain rows. */
 export function GroupedSection(props: {
   readonly title?: string;
+  /** Explains the section, or why its rows are locked. */
   readonly footer?: string;
+  /** What is wrong with the section's values, above the footer. */
+  readonly problem?: string | undefined;
+  /** Draws a hairline between rows, for forms. */
+  readonly separated?: boolean;
   readonly children: ReactNode;
 }) {
   const theme = useTheme();
@@ -88,8 +101,30 @@ export function GroupedSection(props: {
           cornerRadius: Platform.OS === "android" ? 28 : 24,
         }}
       >
-        {rows}
+        {props.separated === true
+          ? rows.map((row, index) => (
+              <Fragment key={isValidElement(row) ? row.key : index}>
+                {index > 0 ? (
+                  <View
+                    layout={{ height: 0.5, marginLeft: 18 }}
+                    style={{ background: theme.separator }}
+                  />
+                ) : null}
+                {row}
+              </Fragment>
+            ))
+          : rows}
       </View>
+      {props.problem === undefined ? null : (
+        <Text
+          fontSize={size("footnote")}
+          color={theme.danger}
+          numberOfLines={0}
+          layout={{ paddingLeft: rem(1), paddingRight: rem(1) }}
+        >
+          {props.problem}
+        </Text>
+      )}
       {props.footer === undefined ? null : (
         <Text
           fontSize={size("footnote")}
