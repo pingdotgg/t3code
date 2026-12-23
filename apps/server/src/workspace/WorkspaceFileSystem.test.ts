@@ -53,13 +53,13 @@ const layerTest = WorkspaceFileSystem.layer.pipe(
 const fsPromises: typeof NodeFSP = NodeModule.createRequire(import.meta.url)("node:fs/promises");
 
 /** Hands every file the service opens to `patch`. */
-const onFileHandle = (patch: (handle: NodeFSP.FileHandle) => void) => {
+const onFileHandle = (patch: (handle: NodeFSP.FileHandle, flags: unknown) => void) => {
   const { open } = fsPromises;
   return Effect.acquireRelease(
     Effect.sync(() => {
       fsPromises.open = async (...args: Parameters<typeof open>) => {
         const handle = await open(...args);
-        patch(handle);
+        patch(handle, args[1]);
         return handle;
       };
       NodeModule.syncBuiltinESMExports();
@@ -690,15 +690,45 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           }) as typeof handle.read;
         });
 
-        yield* workspaceFileSystem.writeFile({
+        const save = workspaceFileSystem.writeFile({
           cwd,
           relativePath: "notes.md",
           contents: "draft\n",
           ifRevisions: [fileContentRevision("original\n")],
         });
 
+        // The draft went to the file that is gone, so the editor must not take it as saved.
+        expect((yield* Effect.flip(save))._tag).toBe("WorkspaceFileChangedError");
         expect(replaced).toBe(true);
         expect(yield* fileSystem.readFileString(file)).toBe("agent edit\n");
+      }),
+    );
+
+    it.effect("saves where one handle cannot both read and write", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "notes.md", "one\n");
+        const save = (contents: string) =>
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath: "notes.md",
+            contents,
+            ifRevisions: [fileContentRevision("one\n")],
+          });
+
+        // An rclone mount without a cache opens such a handle and then fails every read from it.
+        yield* onFileHandle((handle, flags) => {
+          if (typeof flags !== "number" || (flags & fsPromises.constants.O_RDWR) === 0) return;
+          handle.read = (() =>
+            Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" }))) as typeof handle.read;
+        });
+
+        yield* save("two\n");
+        expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("two\n");
+        expect((yield* Effect.flip(save("three\n")))._tag).toBe("WorkspaceFileChangedError");
       }),
     );
 
