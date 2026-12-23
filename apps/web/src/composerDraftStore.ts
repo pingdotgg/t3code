@@ -140,7 +140,10 @@ const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
 const isResponseContextRecord = Schema.is(ResponseContextRecord);
 
 export const COMPOSER_DRAFT_STORAGE_KEY = "t3code:composer-drafts:v1";
-const COMPOSER_DRAFT_STORAGE_VERSION = 10;
+const COMPOSER_DRAFT_STORAGE_VERSION = 9;
+// Tabs on an older build ignore, then overwrite, drafts saved under another version. They keep
+// these and save without a revision, which marks what still has to be migrated.
+const COMPOSER_DRAFT_STORAGE_REVISION = 10;
 const DraftThreadEnvModeSchema = Schema.Literals(["local", "worktree"]);
 export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
 
@@ -171,13 +174,21 @@ let composerDraftPendingWrite: ComposerDraftWrite | null = null;
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
 const composerDraftClearedKeys = new Set<string>();
 
+/** Drafts without the current revision read as version 0, so they are migrated. */
+function parseStoredComposerDrafts(text: string): StorageValue<ComposerPersistState> {
+  const parsed = JSON.parse(text) as StorageValue<ComposerPersistState> & { revision?: number };
+  return parsed.revision === COMPOSER_DRAFT_STORAGE_REVISION ? parsed : { ...parsed, version: 0 };
+}
+
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
   if (typeof text !== "string") return null;
   if (text === composerDraftLastWrite?.text) return composerDraftLastWrite.merged;
   try {
-    const parsed = JSON.parse(text) as StorageValue<PersistedComposerDraftStoreState>;
-    return parsed.version === COMPOSER_DRAFT_STORAGE_VERSION ? parsed.state : null;
+    const parsed = parseStoredComposerDrafts(text);
+    return parsed.version === COMPOSER_DRAFT_STORAGE_VERSION
+      ? (parsed.state as PersistedComposerDraftStoreState)
+      : migratePersistedComposerDraftStoreState(parsed.state);
   } catch {
     return null;
   }
@@ -272,7 +283,11 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   );
   const merged =
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
-  const text = JSON.stringify({ state: merged, version: value.version });
+  const text = JSON.stringify({
+    state: merged,
+    version: value.version,
+    revision: COMPOSER_DRAFT_STORAGE_REVISION,
+  });
   composerDraftPendingWrite = { text, local, merged, cleared };
   return text;
 }
@@ -319,7 +334,7 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
     if (typeof raw !== "string") {
       return null;
     }
-    return JSON.parse(raw) as StorageValue<ComposerPersistState>;
+    return parseStoredComposerDrafts(raw);
   },
   setItem: (name, value) => composerDebouncedStorage.setItem(name, value),
   removeItem: (name) => composerDebouncedStorage.removeItem(name),

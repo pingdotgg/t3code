@@ -56,7 +56,9 @@ function mergeComposerDrafts(current: JsonObject, legacy: JsonObject): JsonObjec
     if (!isObject(currentRecord) || !isObject(legacyRecord)) return null;
     state[field] = { ...legacyRecord, ...currentRecord };
   }
-  return { ...current, state };
+  // Without a revision the merged drafts are migrated again, which either side may still need.
+  const revision = current.revision === legacy.revision ? current.revision : undefined;
+  return { ...current, state, revision };
 }
 
 const isMergedKey = (key: string) => key === PROMPT_STASH_KEY || key === COMPOSER_DRAFTS_KEY;
