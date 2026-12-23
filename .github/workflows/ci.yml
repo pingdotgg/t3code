@@ -537,7 +537,32 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            !/apps/web/*
+            /apps/web/package.json
+            /apps/web/deps/
+            !/apps/mobile/*
+            /apps/mobile/package.json
+            /apps/mobile/deps/
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/desktop/*
+            /apps/desktop/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/assets/dev/
+            !/assets/nightly/
+            !/docs/*
+            /docs/README.md
+            /docs/user/t3-connect-troubleshooting.md
+            !/evals/*
+            /evals/package.json
+            !/infra/relay/*
+            /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
       - name: Detect affected jobs
@@ -549,6 +574,8 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=!@t3tools/web
+          save-pnpm-store: ${{ matrix.shard == 1 }}
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
