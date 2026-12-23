@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -65,6 +66,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   }) => Effect.Effect<void>;
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
+  /** Counts the first interval from the end of the startup check instead of from creation. */
+  readonly delayFirstInterval?: boolean;
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
   /** A published check this accepts is retried after 30 seconds instead of the full interval. */
   readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
@@ -89,6 +92,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
+  const firstCheck = yield* Deferred.make<void>();
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const scope = yield* Effect.scope;
 
@@ -312,7 +316,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       }),
       Effect.ignoreCause({ log: true }),
     ),
-  ).pipe(Effect.forkScoped);
+  ).pipe(
+    (loop) => (input.delayFirstInterval ? Effect.andThen(Deferred.await(firstCheck), loop) : loop),
+    Effect.forkScoped,
+  );
 
   // Probes spawn provider CLIs; starting them during server startup slows the first client load.
   yield* (host.awaitServerReady ?? Effect.void).pipe(
@@ -325,6 +332,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ),
     ),
     Effect.ignoreCause({ log: true }),
+    Effect.ensuring(Deferred.succeed(firstCheck, undefined)),
     Effect.forkScoped,
   );
 
