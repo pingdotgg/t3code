@@ -1,4 +1,4 @@
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { providerSkillSearchText } from "@t3tools/client-runtime/providerSkills";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 

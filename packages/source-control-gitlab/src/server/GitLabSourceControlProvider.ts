@@ -1,8 +1,11 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  SourceControlProviderKind,
+  SourceControlProviderError,
+  type ChangeRequest,
+} from "@t3tools/contracts/sourceControl";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { SourceControlProviderError, type ChangeRequest } from "@t3tools/contracts";
 import {
   parseGitRemoteHost,
   unknownRemoteProvider as unknownHostProvider,
@@ -81,10 +84,14 @@ function parseGitLabAuth(input: SourceControlAuthProbeInput) {
   }
 
   if (input.exitCode !== 0) {
+    const detail = firstSafeAuthLine(output);
     return providerAuth({
       status: "unauthenticated",
       host,
-      detail: firstSafeAuthLine(output) ?? "Run `glab auth login` to authenticate GitLab CLI.",
+      detail:
+        detail && !HOST_LINE_PATTERN.test(detail)
+          ? detail
+          : "Run `glab auth login` to authenticate GitLab CLI.",
     });
   }
 

@@ -1,5 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -21,21 +21,20 @@ import type * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 import * as CodexErrors from "effect-codex-app-server/errors";
 
+import {
+  type CustomModelSetting,
+  type ModelCapabilities,
+  type ProviderOptionDescriptor,
+  PREFERRED_DEFAULT_CODEX_MODELS,
+} from "@t3tools/contracts/model";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type {
-  CodexSettings,
-  CustomModelSetting,
   ServerProvider,
   ServerProviderState,
-  ModelCapabilities,
-  ProviderOptionDescriptor,
   ServerProviderModel,
   ServerProviderSkill,
-} from "@t3tools/contracts";
-import {
-  PREFERRED_DEFAULT_CODEX_MODELS,
-  RuntimeMode,
-  ServerSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { type CodexSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 
 import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -1371,7 +1370,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       : CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
     checkedAt,
-    models: pipe(
+    models: Function.pipe(
       appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
       applyPreferredCodexDefaultModel,
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
