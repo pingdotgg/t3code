@@ -2769,9 +2769,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
+            // Nothing waits for this lookup. Until it ends, the program counts as not replaced.
             if (client.watchProgram !== undefined) {
-              const watch = yield* client.watchProgram.pipe(Effect.forkIn(scope));
-              programReplaced = Effect.flatten(Fiber.join(watch));
+              yield* client.watchProgram.pipe(
+                Effect.map((check) => {
+                  programReplaced = check;
+                }),
+                Effect.forkIn(scope),
+              );
             }
             yield* Ref.set(initialized, true);
           }),
