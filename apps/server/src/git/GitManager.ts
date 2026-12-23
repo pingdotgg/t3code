@@ -343,7 +343,25 @@ const PR_LOOKUP_GIT_STATE_TTL = Duration.minutes(5);
 const LOCAL_STATUS_GIT_READS_HANDOFF_TTL = Duration.seconds(5);
 const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
 const PR_THREAD_CONTEXT_BYTES = 16_000;
-const NO_THREAD_CONTEXT = { history: undefined, producedBy: undefined };
+interface ThreadContext {
+  readonly producedBy:
+    | ReadonlyArray<{ readonly model: string; readonly harness?: string | undefined }>
+    | undefined;
+  // Commit attribution only includes runs with completed file edits.
+  readonly commitProducedBy: ThreadContext["producedBy"];
+  // Co-authored-by values for started runs that edited files and whose agent has a git identity.
+  readonly coAuthors: ReadonlyArray<string>;
+  // Rendered on demand: only the PR description uses the digest.
+  readonly history: () => string | undefined;
+}
+const NO_THREAD_CONTEXT: ThreadContext = {
+  producedBy: undefined,
+  commitProducedBy: undefined,
+  coAuthors: [],
+  history: () => undefined,
+};
+// One action reads its thread once; the commit and the PR description share the result.
+type ThreadContextRead = Effect.Effect<ThreadContext>;
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 
 /**
@@ -785,6 +803,35 @@ function isCommitAction(
   return action === "commit" || action === "commit_push" || action === "commit_push_pr";
 }
 
+// The identities these agents credit themselves with; "Remove agent credits when merging" strips them.
+const AGENT_CO_AUTHORS: Partial<Record<ProviderDriverKind, string>> = {
+  [ProviderDriverKind.make("claudeAgent")]: "Claude <noreply@anthropic.com>",
+  [ProviderDriverKind.make("codex")]: "Codex <noreply@openai.com>",
+};
+
+function appendCoAuthors(body: string, coAuthors: ReadonlyArray<string>): string {
+  const trimmed = body.trim();
+  // Unfold continuation lines for matching only. Keep the original body intact.
+  const lines = (trimmed.split(/\r?\n\r?\n/).at(-1) ?? "")
+    .replace(/\r?\n[ \t]+/g, " ")
+    .split(/\r?\n/);
+  const endsWithTrailers = lines.every((line) => /^[A-Za-z][\w-]*: \S/.test(line));
+  const emails = new Set(
+    endsWithTrailers
+      ? lines.flatMap(
+          (line) => line.match(/^Co-authored-by: .*(<[^<>]+>)$/i)?.[1]?.toLowerCase() ?? [],
+        )
+      : [],
+  );
+  const missing = coAuthors.filter(
+    (author) => !emails.has(author.slice(author.indexOf("<")).toLowerCase()),
+  );
+  if (missing.length === 0) return trimmed;
+  const trailers = missing.map((author) => `Co-authored-by: ${author}`).join("\n");
+  if (!trimmed) return trailers;
+  return `${trimmed}${endsWithTrailers ? "\n" : "\n\n"}${trailers}`;
+}
+
 function formatCommitMessage(subject: string, body: string): string {
   const trimmedBody = body.trim();
   if (trimmedBody.length === 0) {
@@ -1008,12 +1055,6 @@ export const make = Effect.gen(function* () {
       if (threadId === undefined) return NO_THREAD_CONTEXT;
       const { thread, runs, visibleItems, history, unreadItems } =
         yield* threads.getPullRequestThreadContext(threadId);
-      const selected = selectHistory({
-        messages: history.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []),
-        coverage: "Digest of the thread that made this change, oldest first.",
-        omittedItems: unreadItems,
-        budget: PR_THREAD_CONTEXT_BYTES,
-      });
       // A thread can switch models mid-way, and a fork inherits its ancestors' history; credit
       // every model behind a turn still visible here. Ancestor runs are best-effort.
       const visibleRunIds = new Set(visibleItems.flatMap((item) => item.runId ?? []));
@@ -1027,32 +1068,88 @@ export const make = Effect.gen(function* () {
       );
       // Visibility already hides local rollbacks; an ancestor's later rollback leaves the fork's
       // inherited work in place. A queued run shows its message before it starts.
-      const runSelections = [...runs, ...ancestorRuns.flat()]
-        .filter((run) => visibleRunIds.has(run.id) && run.startedAt !== null)
-        .map((run) => run.modelSelection);
+      const startedRuns = [...runs, ...ancestorRuns.flat()].filter(
+        (run) => visibleRunIds.has(run.id) && run.startedAt !== null,
+      );
+      const runSelections = startedRuns.map((run) => run.modelSelection);
+      // A run that only answered questions took part in the thread but not in the change.
+      const editingRunIds = new Set(
+        history.flatMap((item) =>
+          item.type === "file_change" && item.status === "completed" && item.runId
+            ? [item.runId]
+            : [],
+        ),
+      );
+      // Shell commands can edit files without emitting a file_change. A command alone
+      // is insufficient evidence: require a nonempty filesystem checkpoint for that run.
+      const commandRuns = new Set(
+        history.flatMap((item) =>
+          item.type === "command_execution" && item.status === "completed" && item.runId
+            ? [item.runId]
+            : [],
+        ),
+      );
+      const candidates = startedRuns.filter(
+        (run) => commandRuns.has(run.id) && !editingRunIds.has(run.id) && run.checkpointId !== null,
+      );
+      for (const source of new Set(candidates.map((run) => run.threadId))) {
+        const checkpointIds = candidates.flatMap((run) =>
+          run.threadId === source && run.checkpointId ? [run.checkpointId] : [],
+        );
+        const checkpoints = yield* threads
+          .getThreadRecords(source, ["checkpoints"], { checkpointIds })
+          .pipe(
+            Effect.map((records) => records.checkpoints),
+            Effect.orElseSucceed(() => []),
+          );
+        for (const checkpoint of checkpoints) {
+          if (
+            checkpoint.runId &&
+            checkpoint.status === "ready" &&
+            !checkpoint.conversationOnly &&
+            checkpoint.files.length > 0
+          ) {
+            editingRunIds.add(checkpoint.runId);
+          }
+        }
+      }
       const providers = yield* providerRegistry.getProviders;
-      const producedBy = Arr.dedupeWith(
-        (runSelections.length > 0 ? runSelections : [thread.modelSelection]).map(
-          ({ instanceId, model }) => {
+      const driverOf = (instanceId: ModelSelection["instanceId"]) =>
+        providers.find((provider) => provider.instanceId === instanceId)?.driver ??
+        ProviderDriverKind.make(instanceId);
+      const editingRuns = startedRuns.filter((run) => editingRunIds.has(run.id));
+      const producers = (selections: ReadonlyArray<ModelSelection>) =>
+        Arr.dedupeWith(
+          selections.map(({ instanceId, model }) => {
             // The instance's displayName is a user label (often an account), not the harness.
             // Default instances are named after their driver; a removed custom one names nothing.
-            const harness =
-              PROVIDER_DISPLAY_NAMES[
-                providers.find((provider) => provider.instanceId === instanceId)?.driver ??
-                  ProviderDriverKind.make(instanceId)
-              ];
+            const harness = PROVIDER_DISPLAY_NAMES[driverOf(instanceId)];
             return harness === undefined ? { model } : { model, harness };
-          },
-        ),
-        (left, right) => left.model === right.model && left.harness === right.harness,
-      );
+          }),
+          (left, right) => left.model === right.model && left.harness === right.harness,
+        );
       return {
-        producedBy,
-        history:
-          selected.messages.length === 0
+        producedBy: producers(runSelections.length > 0 ? runSelections : [thread.modelSelection]),
+        commitProducedBy: editingRuns.length
+          ? producers(editingRuns.map((run) => run.modelSelection))
+          : undefined,
+        coAuthors: Arr.dedupe(
+          editingRuns.flatMap(
+            (run) => AGENT_CO_AUTHORS[driverOf(run.modelSelection.instanceId)] ?? [],
+          ),
+        ),
+        history: () => {
+          const selected = selectHistory({
+            messages: history.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []),
+            coverage: "Digest of the thread that made this change, oldest first.",
+            omittedItems: unreadItems,
+            budget: PR_THREAD_CONTEXT_BYTES,
+          });
+          return selected.messages.length === 0
             ? undefined
-            : renderHistory(selected.messages, selected.context),
-      };
+            : renderHistory(selected.messages, selected.context);
+        },
+      } satisfies ThreadContext;
     },
     (effect, threadId) =>
       effect.pipe(
@@ -1230,6 +1327,20 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => []),
       );
 
+  const readClaudeInstructions = Effect.fn("GitManager.readClaudeInstructions")(function* (
+    cwd: string,
+    settings: SourceControlTextGenerationSettings,
+  ) {
+    const isClaudeWriter =
+      settings.modelSelection.instanceId === "claudeAgent" ||
+      (yield* providerRegistry.getProviders).some(
+        (provider) =>
+          provider.instanceId === settings.modelSelection.instanceId &&
+          provider.driver === "claudeAgent",
+      );
+    return isClaudeWriter ? yield* readRepositoryInstructions(cwd, "CLAUDE.md") : "";
+  });
+
   const resolveStylePolicy = Effect.fn("GitManager.resolveStylePolicy")(function* (
     cwd: string,
     settings: SourceControlTextGenerationSettings,
@@ -1249,16 +1360,7 @@ export const make = Effect.gen(function* () {
       case "repo_conventions": {
         const subjects = yield* readRecentCommitSubjects(cwd);
         const agentInstructions = yield* readRepositoryInstructions(cwd, "AGENTS.md");
-        const isClaudeWriter =
-          settings.modelSelection.instanceId === "claudeAgent" ||
-          (yield* providerRegistry.getProviders).some(
-            (provider) =>
-              provider.instanceId === settings.modelSelection.instanceId &&
-              provider.driver === "claudeAgent",
-          );
-        const claudeInstructions = isClaudeWriter
-          ? yield* readRepositoryInstructions(cwd, "CLAUDE.md")
-          : "";
+        const claudeInstructions = yield* readClaudeInstructions(cwd, settings);
         const examples = [
           ...(subjects.length > 0
             ? [["Recent commit subjects from this repository:", ...subjects].join("\n")]
@@ -1278,6 +1380,22 @@ export const make = Effect.gen(function* () {
           changeRequestInstructions: `${repositoryConventionsTextGenerationPolicy.changeRequestInstructions}\n\n${examples}`,
         };
       }
+    }
+  });
+  const hasWritingInstructions = Effect.fn("GitManager.hasWritingInstructions")(function* (
+    cwd: string,
+    settings: SourceControlTextGenerationSettings,
+  ) {
+    switch (settings.style.mode) {
+      case "conventional_commits":
+        return false;
+      case "custom":
+        return settings.style.customInstructions.trim() !== "";
+      case "repo_conventions":
+        return (
+          (yield* readRepositoryInstructions(cwd, "AGENTS.md")) !== "" ||
+          (yield* readClaudeInstructions(cwd, settings)) !== ""
+        );
     }
   });
   const randomUUIDv4 = (cwd: string) =>
@@ -2944,6 +3062,7 @@ export const make = Effect.gen(function* () {
       commitMessage?: string;
       includeBranch?: boolean;
       filePaths?: readonly string[];
+      threadContext?: ThreadContextRead | undefined;
       settings: SourceControlTextGenerationSettings;
     }) {
       const customCommit = parseCustomCommitMessage(input.commitMessage ?? "");
@@ -2966,6 +3085,9 @@ export const make = Effect.gen(function* () {
       }
 
       const policy = yield* resolveStylePolicy(input.cwd, input.settings);
+      const { commitProducedBy: producedBy, coAuthors } = input.threadContext
+        ? yield* input.threadContext
+        : NO_THREAD_CONTEXT;
 
       const generated = yield* textGeneration
         .generateCommitMessage({
@@ -2974,6 +3096,8 @@ export const make = Effect.gen(function* () {
           stagedSummary: limitContext(context.stagedSummary, 8_000),
           stagedPatch: limitContext(context.stagedPatch, 50_000),
           ...(input.includeBranch ? { includeBranch: true } : {}),
+          ...(producedBy ? { producedBy } : {}),
+          ...(coAuthors.length > 0 ? { coAuthors } : {}),
           ...(policy ? { policy } : {}),
           modelSelection: input.settings.modelSelection,
           projectId: input.settings.projectId,
@@ -2984,11 +3108,17 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+      // With nothing that could prohibit credit, T3 adds it even if the writer left it out.
+      // Otherwise the writer decides, since only it can read what the instructions say.
+      const body =
+        coAuthors.length > 0 && !(yield* hasWritingInstructions(input.cwd, input.settings))
+          ? appendCoAuthors(generated.body, coAuthors)
+          : generated.body;
       return {
         subject: generated.subject,
-        body: generated.body,
+        body,
         ...(generated.branch !== undefined ? { branch: generated.branch } : {}),
-        commitMessage: formatCommitMessage(generated.subject, generated.body),
+        commitMessage: formatCommitMessage(generated.subject, body),
       };
     },
   );
@@ -3004,6 +3134,7 @@ export const make = Effect.gen(function* () {
     progressReporter?: GitActionProgressReporter,
     actionId?: string,
     expectedBranch?: string,
+    threadContext?: ThreadContextRead,
   ) {
     const emit = (event: GitActionProgressPayload) =>
       progressReporter && actionId
@@ -3036,6 +3167,7 @@ export const make = Effect.gen(function* () {
         branch,
         ...(commitMessage ? { commitMessage } : {}),
         ...(filePaths ? { filePaths } : {}),
+        threadContext,
         settings,
       });
     }
@@ -3378,7 +3510,7 @@ export const make = Effect.gen(function* () {
     settings: SourceControlTextGenerationSettings,
     cwd: string,
     fallbackBranch: string | null,
-    threadId: ThreadId | undefined,
+    threadContext: ThreadContextRead,
     emit: GitActionProgressEmitter,
     pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
     expectedBranch: string | undefined,
@@ -3409,11 +3541,12 @@ export const make = Effect.gen(function* () {
                       .readChangeRequestTemplate({ cwd, treeish: baseRangeRef })
                       .pipe(Effect.map(Option.getOrUndefined))
                   : Effect.undefined,
-              thread: readThreadContext(threadId),
+              thread: threadContext,
             },
             { concurrency: "unbounded" },
           );
-          const { history: threadContext, producedBy } = thread;
+          const { history, producedBy } = thread;
+          const threadDigest = history();
 
           return yield* textGeneration.generatePrContent({
             cwd,
@@ -3423,7 +3556,7 @@ export const make = Effect.gen(function* () {
             diffSummary: limitContext(rangeContext.diffSummary, 20_000),
             diffPatch: limitContext(rangeContext.diffPatch, 60_000),
             ...(changeRequestTemplate ? { changeRequestTemplate } : {}),
-            ...(threadContext ? { threadContext } : {}),
+            ...(threadDigest ? { threadContext: threadDigest } : {}),
             producedBy,
             ...(policy ? { policy } : {}),
             modelSelection: settings.modelSelection,
@@ -4873,6 +5006,7 @@ export const make = Effect.gen(function* () {
     beforeCheckout: Effect.Effect<void, GitManagerServiceError>,
     commitMessage?: string,
     filePaths?: readonly string[],
+    threadContext?: ThreadContextRead,
   ) {
     // A detached checkout is identified by its commit; an unborn one has neither.
     const readStartPoint = Effect.fn("GitManager.readStartPoint")(function* (
@@ -4892,6 +5026,7 @@ export const make = Effect.gen(function* () {
       ...(commitMessage ? { commitMessage } : {}),
       ...(filePaths ? { filePaths } : {}),
       includeBranch: true,
+      threadContext,
       settings,
     });
     if (!suggestion) {
@@ -4962,6 +5097,7 @@ export const make = Effect.gen(function* () {
   const runStackedAction: GitManager["Service"]["runStackedAction"] = Effect.fn("runStackedAction")(
     function* (input, options) {
       const progress = yield* createProgressEmitter(input, options);
+      const threadContext = yield* Effect.cached(readThreadContext(input.threadId));
       const currentPhase = yield* Ref.make<Option.Option<GitActionProgressPhase>>(Option.none());
       const createdBranch = yield* Ref.make<string | undefined>(undefined);
       const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
@@ -5069,6 +5205,7 @@ export const make = Effect.gen(function* () {
             options?.beforeCheckout ?? Effect.void,
             input.commitMessage,
             input.filePaths,
+            threadContext,
           );
           branchStep = result.branchStep;
           commitMessageForStep = result.resolvedCommitMessage;
@@ -5104,6 +5241,7 @@ export const make = Effect.gen(function* () {
                   options?.progressReporter,
                   progress.actionId,
                   stepBranch,
+                  threadContext,
                 ),
               ),
             )
@@ -5166,7 +5304,7 @@ export const make = Effect.gen(function* () {
                     textGenerationSettings,
                     input.cwd,
                     currentBranch,
-                    input.threadId,
+                    threadContext,
                     progress.emit,
                     "pushRemote" in push && push.pushRemote && push.upstreamBranch
                       ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
