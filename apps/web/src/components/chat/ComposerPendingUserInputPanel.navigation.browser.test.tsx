@@ -29,6 +29,7 @@ import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { pendingDraftWork } from "./pendingDraftWork";
+import type { PendingUserInput } from "../../session-logic";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -47,7 +48,11 @@ const prompt = {
   })),
 };
 
-function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]) {
+function questionProjection(
+  threadId: ThreadId,
+  requestIds = ["first", "second"],
+  questions: PendingUserInput["questions"] = prompt.questions,
+) {
   const projection = makeThreadProjectionFixture();
   return {
     ...projection,
@@ -80,7 +85,7 @@ function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]
       updatedAt: projection.updatedAt,
       type: "user_input_request" as const,
       requestId: RuntimeRequestId.make(id),
-      questions: prompt.questions,
+      questions,
     })),
   } satisfies OrchestrationV2ThreadProjection;
 }
@@ -225,6 +230,7 @@ function PanelProbe(props: ProbeProps) {
         questionIndex={state.activePendingQuestionIndex}
         onToggleOption={state.onSelectActivePendingUserInputOption}
         onAdvance={state.onAdvanceActivePendingUserInput}
+        onSubmit={state.onAdvanceActivePendingUserInput}
         onDismiss={() => {}}
       />
     </>
@@ -255,6 +261,37 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
   await act(() => vi.advanceTimersByTime(200));
   await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
   await expect.element(elsewhere).toHaveFocus();
+});
+
+it("a held or quick second Enter does not confirm the next multi-select question", async () => {
+  const questions = prompt.questions.map((question, index) => ({
+    ...question,
+    multiSelect: true,
+    required: index === 0,
+  }));
+  await using screen = await render(
+    <PanelProbe
+      environmentId={EnvironmentId.make("enter-environment")}
+      projection={questionProjection(threadRef.threadId, ["first"], questions)}
+    />,
+  );
+  using _timers = fakeTimers();
+  const option = screen.getByRole("button", { name: /Incremental/ });
+
+  option.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Choose for question 1")).toBeVisible();
+
+  await userEvent.keyboard(" ");
+  await userEvent.keyboard("{Enter>3/}");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Choose for question 2")).toBeVisible();
+  await expect.element(option).toHaveFocus();
+  await expect.element(option).toHaveAttribute("aria-pressed", "false");
+
+  await act(() => vi.advanceTimersByTime(500));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
 });
 
 it("isolates drafts by environment, thread and request and discards only resolved requests", async () => {

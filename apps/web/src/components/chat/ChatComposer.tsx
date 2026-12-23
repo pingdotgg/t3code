@@ -5080,6 +5080,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       questionIndex={activePendingQuestionIndex}
                       onToggleOption={onSelectActivePendingUserInputOption}
                       onAdvance={onAdvanceActivePendingUserInput}
+                      onSubmit={submitComposerStable}
                       onDismiss={onDismissActivePendingUserInput}
                     />
                   </FileLinkOpenerContext>

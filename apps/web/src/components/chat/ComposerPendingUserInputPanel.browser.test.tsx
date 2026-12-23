@@ -31,7 +31,7 @@ const prompt: PendingUserInput = {
 
 function panel(
   onToggleOption: (questionId: string, optionValue: string) => boolean,
-  onAdvance = vi.fn(),
+  onSubmit = vi.fn(),
 ) {
   return (
     <ComposerPendingUserInputPanel
@@ -42,7 +42,8 @@ function panel(
       answers={{}}
       questionIndex={0}
       onToggleOption={onToggleOption}
-      onAdvance={onAdvance}
+      onAdvance={vi.fn()}
+      onSubmit={onSubmit}
       onDismiss={vi.fn()}
     />
   );
@@ -226,6 +227,7 @@ it("shows the next question from the top after the previous one was scrolled", a
         questionIndex={questionIndex}
         onToggleOption={vi.fn(() => true)}
         onAdvance={vi.fn()}
+        onSubmit={vi.fn()}
         onDismiss={vi.fn()}
       />
     </div>
@@ -246,8 +248,8 @@ it("shows the next question from the top after the previous one was scrolled", a
 
 it("Enter on a clicked multi-select option confirms the question, and Space still toggles", async () => {
   const onToggleOption = vi.fn(() => true);
-  const onAdvance = vi.fn();
-  await using screen = await render(panel(onToggleOption, onAdvance));
+  const onSubmit = vi.fn();
+  await using screen = await render(panel(onToggleOption, onSubmit));
 
   await screen.getByText("Incremental").click();
   await userEvent.keyboard("{Enter}");
@@ -257,5 +259,5 @@ it("Enter on a clicked multi-select option confirms the question, and Space stil
     ["question", "Incremental"],
     ["question", "Incremental"],
   ]);
-  expect(onAdvance).toHaveBeenCalledTimes(1);
+  expect(onSubmit).toHaveBeenCalledTimes(1);
 });

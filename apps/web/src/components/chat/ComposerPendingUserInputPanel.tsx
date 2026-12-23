@@ -38,6 +38,8 @@ interface PendingUserInputPanelProps {
   /** False when the option could not be taken; the panel then neither selects nor advances. */
   onToggleOption: (questionId: string, optionValue: string) => boolean;
   onAdvance: () => void;
+  /** Does what the composer's Submit button does. */
+  onSubmit: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }
 
@@ -51,6 +53,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   questionIndex,
   onToggleOption,
   onAdvance,
+  onSubmit,
   onDismiss,
 }: PendingUserInputPanelProps) {
   if (pendingUserInputs.length === 0) return null;
@@ -69,10 +72,13 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       questionIndex={questionIndex}
       onToggleOption={onToggleOption}
       onAdvance={onAdvance}
+      onSubmit={onSubmit}
       onDismiss={onDismiss}
     />
   );
 });
+
+const ENTER_IGNORED_AFTER_MOVE_MS = 500;
 
 const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
   prompt,
@@ -84,6 +90,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   questionIndex,
   onToggleOption,
   onAdvance,
+  onSubmit,
   onDismiss,
 }: {
   prompt: PendingUserInput;
@@ -95,6 +102,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => boolean;
   onAdvance: () => void;
+  /** Does what the composer's Submit button does. */
+  onSubmit: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
   const gt = useGT();
@@ -102,6 +111,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const canRespond = prompt.responseCapability !== "not_resumable";
   const responseDisabled = disabled || isResponding || !canRespond;
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const ignoreEnterUntilRef = useRef(0);
   const optionsRef = useRef<HTMLDivElement>(null);
   const questionTextId = useId();
   const advance = useStableCallback(onAdvance);
@@ -147,6 +157,24 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   // The panel's own window: a thread pop-out has its own keys and focus.
   const ownerDocument = useOwnerWindow().document;
 
+  /** Returns whether focus moved to another question's options. */
+  const moveToNextQuestion = (move: () => void) => {
+    const hadFocus = optionsRef.current?.contains(ownerDocument.activeElement) ?? false;
+    flushSync(move);
+    // The next question's options replace the focused one, so focus would fall to <body>.
+    const options = optionsRef.current;
+    if (!hadFocus || !options || options.contains(ownerDocument.activeElement)) return false;
+    (
+      options.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+      options.querySelector<HTMLElement>("button")
+    )?.focus();
+    return true;
+  };
+  // A quick second Enter was meant for the previous question, not for one nobody has read.
+  const ignoreEnterBriefly = () => {
+    ignoreEnterUntilRef.current = performance.now() + ENTER_IGNORED_AFTER_MOVE_MS;
+  };
+
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
     if (activeQuestion?.multiSelect) {
@@ -160,16 +188,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     }
     autoAdvanceTimerRef.current = window.setTimeout(() => {
       autoAdvanceTimerRef.current = null;
-      const hadFocus = optionsRef.current?.contains(ownerDocument.activeElement) ?? false;
-      flushSync(advance);
-      // The next question's options replace the focused one, so focus would fall to <body>.
-      const options = optionsRef.current;
-      if (!hadFocus || !options || options.contains(ownerDocument.activeElement)) return;
-      (
-        options.querySelector<HTMLElement>('[aria-pressed="true"]') ??
-        options.querySelector<HTMLElement>("button")
-      )?.focus();
+      const nextIsMultiSelect = prompt.questions[questionIndex + 1]?.multiSelect === true;
+      if (moveToNextQuestion(advance) && nextIsMultiSelect) ignoreEnterBriefly();
     }, 200);
+  };
+
+  const submitFromOption = () => {
+    if (moveToNextQuestion(onSubmit)) ignoreEnterBriefly();
   };
 
   const selectOptionFromShortcut = useEffectEvent(handleOptionSelection);
@@ -382,9 +407,16 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       disabled={disabled || isResponding}
                       // Like a checkbox: Space toggles, Enter confirms the question.
                       onKeyDown={(event) => {
-                        if (!activeQuestion.multiSelect || event.key !== "Enter") return;
+                        if (event.key !== "Enter") return;
+                        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+                          return;
+                        if (event.repeat || performance.now() < ignoreEnterUntilRef.current) {
+                          event.preventDefault();
+                          return;
+                        }
+                        if (!activeQuestion.multiSelect) return;
                         event.preventDefault();
-                        advance();
+                        submitFromOption();
                       }}
                       onClick={() => {
                         handleOptionSelection(activeQuestion.id, optionValue);
