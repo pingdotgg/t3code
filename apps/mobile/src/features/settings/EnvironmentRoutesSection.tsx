@@ -18,7 +18,8 @@ import {
   pendingRouteOrder,
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
-import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import { sessionGrantsScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -28,7 +29,7 @@ import {
   AUTH_SCOPE_OPTIONS,
   sessionPermissionsUnavailableMessage,
 } from "@t3tools/shared/authScopeOptions";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";

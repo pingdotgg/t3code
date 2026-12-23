@@ -3,7 +3,8 @@ import type {
   ModelParameterValue,
   SDKModel,
 } from "@cursor/sdk";
-import type { ModelSelection, ServerProviderModel } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 
 const CURSOR_SDK_PARAMETER_TO_PROVIDER_OPTION: Readonly<Record<string, string>> = {

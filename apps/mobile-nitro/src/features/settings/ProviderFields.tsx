@@ -21,7 +21,8 @@ import {
   readProviderConfigBoolean,
   readSelectValue,
 } from "@t3tools/client-runtime/provider-settings-form";
-import { isSecretReference, type ProviderInstanceConfig } from "@t3tools/contracts";
+import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 

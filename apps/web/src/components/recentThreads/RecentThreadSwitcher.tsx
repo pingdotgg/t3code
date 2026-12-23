@@ -10,12 +10,12 @@ import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { type AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { use, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
