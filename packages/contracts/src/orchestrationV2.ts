@@ -271,12 +271,29 @@ export const sideChatContextThreadId = (lineage: OrchestrationV2AppThreadLineage
 
 /**
  * Subagents and side chats live inside their parent's view, and a workflow run's agent steps
- * inside the run's, never in thread lists.
+ * inside the run's, not in thread lists (`isListedByPin` is the exception).
  */
 export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage): boolean =>
   lineage.relationshipToParent !== "subagent" &&
   lineage.sideChat !== true &&
   lineage.workflowStep !== true;
+
+const toEpochMs = (at: DateTime.Utc | string) =>
+  typeof at === "string" ? Date.parse(at) : at.epochMilliseconds;
+
+/**
+ * Whether a pin gives a subagent or delegated task its own list row. Older servers copied the
+ * parent's pin onto new subagents; such a pin is older than its thread and does not count.
+ */
+export const isListedByPin = (thread: {
+  readonly lineage: OrchestrationV2AppThreadLineage;
+  readonly createdAt: DateTime.Utc | string;
+  readonly pinnedAt?: DateTime.Utc | string | null | undefined;
+}): boolean =>
+  thread.pinnedAt != null &&
+  thread.lineage.sideChat !== true &&
+  thread.lineage.workflowStep !== true &&
+  toEpochMs(thread.pinnedAt) >= toEpochMs(thread.createdAt);
 
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",

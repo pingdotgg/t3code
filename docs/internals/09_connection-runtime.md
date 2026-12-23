@@ -50,7 +50,7 @@ active connections stay manageable without extending the credential's lifetime.
   failed subscription "reconnecting" when the transport is healthy.
 - Cached projections stay readable offline, but must never imply a live connection or overwrite
   newer live data on reconnect.
-- **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older
+- **Shell snapshots are intentionally partial.** Servers omit unpinned idle subagents and older
   settled threads on demand; left-out rows load via thread-family, shelf, and search queries. A
   missing shell row therefore never proves a thread is deleted—code that deletes data or worktrees
   on absence must verify with the family or server first. Clients commit a cursor after each

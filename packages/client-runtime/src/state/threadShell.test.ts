@@ -1306,6 +1306,8 @@ describe("filterVisibleThreadListThreads", () => {
       id: ThreadId.make(id),
       projectId: "project",
       archivedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      pinnedAt: null,
       lineage: {
         rootThreadId: ThreadId.make(id),
         parentThreadId: null,

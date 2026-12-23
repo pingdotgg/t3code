@@ -10,6 +10,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  isListedByPin,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
@@ -71,7 +72,7 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "waiting";
 
 /**
- * Whether a thread shows under its parent rather than in thread lists: a
+ * Whether a thread belongs under its parent, pinned or not: a
  * subagent, a side chat, or a task a linked environment delegated here whose parent the
  * client lists (`delegatedUnderParent`, by thread key). A task whose parent
  * the client cannot list stays in the lists, so its work is never out of reach.
@@ -85,6 +86,15 @@ export function isShownUnderParent(
     !isListedThreadLineage(lineage) ||
     (delegatedUnderParent.size > 0 && delegatedUnderParent.has(threadKey(ref)))
   );
+}
+
+/** Whether thread lists leave a thread to its parent's view. A pinned subagent keeps its own row. */
+export function isHiddenUnderParent(
+  ref: ScopedThreadRef,
+  thread: Parameters<typeof isListedByPin>[0],
+  delegatedUnderParent: ReadonlySet<string>,
+): boolean {
+  return isShownUnderParent(ref, thread.lineage, delegatedUnderParent) && !isListedByPin(thread);
 }
 
 /**
@@ -121,14 +131,14 @@ export function movedThreadCopyKeys(
   return new Set(departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])));
 }
 
-// Subagents, side chats and tasks delegated from a listed parent have no list row,
+// Subagents, side chats and tasks delegated from a listed parent have no list row unless pinned,
 // so an open one is represented by its nearest listed ancestor. A broken chain
 // (missing or archived parent, cycle) resolves to the thread itself, which then matches no row.
 export function resolveListedAncestorThreadRef(
   ref: ScopedThreadRef,
   threads: readonly Pick<
     EnvironmentThreadShell,
-    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt"
+    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt" | "pinnedAt"
   >[],
 ): ScopedThreadRef {
   const findThread = (target: ScopedThreadRef) =>
@@ -139,6 +149,7 @@ export function resolveListedAncestorThreadRef(
   let current = ref;
   let thread = findThread(current);
   while (thread !== undefined) {
+    if (thread.archivedAt === null && isListedByPin(thread)) return current;
     let parent: ScopedThreadRef;
     if (!isListedThreadLineage(thread.lineage)) {
       if (thread.lineage.parentThreadId === null) return ref;
@@ -1306,7 +1317,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         if (
           thread.archivedAt !== null ||
-          isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent) ||
+          isHiddenUnderParent({ environmentId, threadId: thread.id }, thread, underParent) ||
           (hidden.size > 0 && hidden.has(threadKey({ environmentId, threadId: thread.id }))) ||
           (liveDestinationCopies.size > 0 &&
             liveDestinationCopies.has(threadKey({ environmentId, threadId: thread.id })))

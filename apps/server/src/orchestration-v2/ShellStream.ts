@@ -13,6 +13,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  isListedByPin,
   isListedThreadLineage,
   isLiveSubagentShell,
   isMovedThreadId,
@@ -332,7 +333,10 @@ function omitIdleSubagentShellsWith(
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   const kept = subagentChainIds(
     threads,
-    (thread) => isLiveSubagentShell(thread) || facts.remoteTaskParentIds.has(thread.id),
+    (thread) =>
+      isLiveSubagentShell(thread) ||
+      facts.remoteTaskParentIds.has(thread.id) ||
+      isListedByPin(thread),
   );
   return threads.filter(
     (thread) => thread.lineage.relationshipToParent !== "subagent" || kept.has(thread.id),
@@ -382,9 +386,10 @@ function omitOlderSettledShellsWith(
 }
 
 /**
- * Idle subagents have no sidebar row; opted-in clients read them from their thread family. A child
- * stays while live or the parent of a linked environment's task, with every subagent above it, so
- * walks over shell rows never meet a gap. `guardShellChains` covers a dormant chain that wakes.
+ * Idle subagents have no sidebar row unless pinned; opted-in clients read them from their thread
+ * family. A child stays while live, pinned or the parent of a linked environment's task, with every
+ * subagent above it, so walks over shell rows never meet a gap. `guardShellChains` covers a dormant
+ * chain that wakes.
  */
 export function omitIdleSubagentShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
@@ -441,7 +446,11 @@ function selectSubscriberThreads(
   const facts = shellTrimFacts(index);
   const keptSubagentIds = subagentChainIds(
     index,
-    (entry) => !options.omitIdleSubagents || entry.mayBeLive || entry.hasRemoteTasks,
+    (entry) =>
+      !options.omitIdleSubagents ||
+      entry.mayBeLive ||
+      entry.hasRemoteTasks ||
+      entry.pinnedAt != null,
   );
   const ancestorIds = hiddenChildAncestorIds(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),

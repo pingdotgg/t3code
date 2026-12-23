@@ -190,7 +190,7 @@ describe("omitIdleSubagentShells", () => {
       ...overrides,
     });
 
-  it("drops idle children and dormant chains but keeps live ones and the chains above them", () => {
+  it("drops idle children and dormant chains but keeps live or pinned ones and the chains above them", () => {
     const threads = [
       row("root", null),
       row("idle", "root"),
@@ -212,6 +212,15 @@ describe("omitIdleSubagentShells", () => {
       // Nothing below it is live, so the whole chain waits for a wake to send it.
       row("dormant", "root"),
       row("dormant-child", "dormant"),
+      row("pinned", "root", {
+        createdAt: DateTime.makeUnsafe(1),
+        pinnedAt: DateTime.makeUnsafe(2),
+      }),
+      // An older server copied this pin from the parent.
+      row("inherited-pin", "root", {
+        createdAt: DateTime.makeUnsafe(2),
+        pinnedAt: DateTime.makeUnsafe(1),
+      }),
     ];
     expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
       "root",
@@ -221,6 +230,7 @@ describe("omitIdleSubagentShells", () => {
       "background",
       "middle",
       "grandchild",
+      "pinned",
     ]);
   });
 });
