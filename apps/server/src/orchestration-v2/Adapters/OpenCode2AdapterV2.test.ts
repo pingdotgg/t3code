@@ -118,10 +118,17 @@ const event = (
 });
 const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 
-const mcpRules = [
+const externalMcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-thread_opencode2-adapter_*", resource: "*", effect: "allow" },
 ];
+const automationRules = ["create", "update", "pause", "resume", "delete"].map((tool) => ({
+  action: `automation_${tool}`,
+  resource: "*",
+  effect: "deny",
+}));
+const mcpRules = [...externalMcpRules, ...automationRules];
+const externalT3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...externalMcpRules];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
 const TITLE = "Prime check";
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({
@@ -380,7 +387,10 @@ const resumed = (
       [
         ...opening,
         out("session.get", { sessionID: SESSION }),
-        replyData("session.get", sessionInfo()),
+        replyData(
+          "session.get",
+          sessionInfo({ permissions: options?.external === true ? externalT3Rules : t3Rules }),
+        ),
         ...noOpenRequests,
         ...(options?.external === true ? [] : noActiveSessions),
         ...(options?.version === "2.2.5" || options?.version === "2.2.6"
@@ -3488,7 +3498,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         [
           ...opening,
           out("session.get", { sessionID: SESSION }),
-          replyData("session.get", sessionInfo()),
+          replyData("session.get", sessionInfo({ permissions: externalT3Rules })),
           out("permission.list", { sessionID: SESSION }),
           replyData("permission.list", [shellAsk.data]),
           out("session.form.list", { sessionID: SESSION }),
@@ -6986,6 +6996,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               { action: "*", resource: "*", effect: "allow" },
               { action: "t3-code-*", resource: "*", effect: "deny" },
               { action: `${server}_*`, resource: "*", effect: "allow" },
+              ...automationRules,
             ],
           }),
         ),
@@ -8926,6 +8937,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             { action: "*", resource: "*", effect: "allow" },
             { action: "t3-code-*", resource: "*", effect: "deny" },
             { action: "t3-code-thread_opencode2-adapter_fork_*", resource: "*", effect: "allow" },
+            ...automationRules,
           ],
         }),
         reply("session.update", null),
