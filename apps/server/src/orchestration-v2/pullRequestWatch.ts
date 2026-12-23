@@ -49,7 +49,7 @@ const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? che
 // Only its description tells them apart: it names the command, or counts what Atlantis applied.
 // Some hosts put a check run's whole summary there, and its later lines can hold usage tips.
 const HELD_STATUS = /\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
-export const isHeldStatus = (check: PullRequestCheck) =>
+const isHeldStatus = (check: PullRequestCheck) =>
   check.status === "pending" && HELD_STATUS.test(check.description?.split("\n", 1)[0] ?? "");
 
 const runningReview = Schema.Struct({

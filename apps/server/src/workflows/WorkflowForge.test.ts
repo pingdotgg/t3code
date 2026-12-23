@@ -300,23 +300,3 @@ it.effect("an issue listing missing a tracker scope says it is incomplete", () =
     }).pipe(Effect.provide(makeForge(workspaceRoot, () => Effect.succeed(current))));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
-
-it("a status held for a person ends a wait on checks as failing", () => {
-  const standing = WorkflowForge.standingOf({
-    state: "open",
-    mergeability: "mergeable",
-    url: changeRequestDetail.url,
-    checks: [
-      { name: "test", status: "success", required: true, description: null, url: null },
-      {
-        name: "terragrunt-apply",
-        status: "pending",
-        required: true,
-        description: "Stacks changed — run @terragrunt-bot apply-and-merge to unblock merge",
-        url: null,
-      },
-    ],
-  });
-  assert.strictEqual(standing.checks, "failing");
-  assert.isTrue(WorkflowForge.isSettled("checks", standing, 0));
-});

@@ -27,7 +27,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as IssueService from "../issue/IssueService.ts";
-import { isHeldStatus } from "../orchestration-v2/pullRequestWatch.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -107,11 +106,10 @@ export const standingOf = (
     (check) =>
       check.status === "failure" ||
       check.status === "cancelled" ||
-      // Nothing moves these but a person, so a run waiting for one would wait for good.
-      check.status === "action-required" ||
-      isHeldStatus(check),
+      // Nothing moves it but a person, so a run waiting for it would wait for good.
+      check.status === "action-required",
   );
-  const pending = counted.some((check) => check.status === "pending" && !isHeldStatus(check));
+  const pending = counted.some((check) => check.status === "pending");
   return {
     state: detail.state,
     // Pending first: the wait is for none of them still running, even once one has failed.
