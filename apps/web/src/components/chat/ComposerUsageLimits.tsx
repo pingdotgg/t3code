@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import type { ProviderUsageLimitsReport } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -15,7 +15,7 @@ import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
-function accountLabel(account: ProviderUsageLimitsReport["accounts"][number]): string {
+function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
   if (!account.instanceId) return account.label;
   const driver = providerClients.get(account.driver)?.label ?? String(account.driver);
   const instance =
@@ -26,11 +26,7 @@ function accountLabel(account: ProviderUsageLimitsReport["accounts"][number]): s
     : driver;
 }
 
-function AccountSummary({
-  account,
-}: {
-  readonly account: ProviderUsageLimitsReport["accounts"][number];
-}) {
+function AccountSummary({ account }: { readonly account: UsageLimitsReport["accounts"][number] }) {
   const gt = useGT();
   const label = accountLabel(account);
   return (

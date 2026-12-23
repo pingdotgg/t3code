@@ -92,17 +92,18 @@ export function ResetCredits(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const canManage = useAtomValue(
-    environmentSession.sessionStateAtom(props.environmentId),
-    (result) => sessionHasScope(result, AuthProvidersManageScope),
-  );
   const [busy, setBusy] = useState(false);
   // A live reading can change the credit or its environment, so what was shown is what is sent.
   const [confirming, setConfirming] = useState<{
     readonly environmentId: EnvironmentId;
     readonly choice: ResetCreditChoice;
   } | null>(null);
+  const canManage = useAtomValue(
+    environmentSession.sessionStateAtom(confirming?.environmentId ?? props.environmentId),
+    (result) => sessionHasScope(result, AuthProvidersManageScope),
+  );
   const [status, setStatus] = useState<string | null>(null);
+  if (confirming !== null && !canManage) setConfirming(null);
 
   const redeem = async ({ environmentId, choice }: NonNullable<typeof confirming>) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
