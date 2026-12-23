@@ -15,7 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { beforeEach } from "vite-plus/test";
-import { settingsSecretLiteral } from "@t3tools/contracts";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 
 import { OpenCodeSettings } from "../settings.ts";
 import type { ProviderCompatibilityLookup } from "@t3tools/provider-core/server/compatibility";
@@ -645,6 +645,8 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         ["opencode", "flash-free", "flash", "2026-09-10", "active"],
         ["opencode", "big-pickle", undefined, "2025-10-17", "active"],
         ["openrouter", "opus-4-5", "claude-opus", "2025-11-24", "active"],
+        ["openrouter", "~vendor/flash-latest", "flash", "2026-09-10", "active", [1, 5]],
+        ["openrouter", "vendor/flash-2", "flash", "2026-11-17", "active", [1, 5]],
         ["opencode", "gemini-4-argon", "gemini", "2026-10-13", "active", [2, 10]],
         ["opencode", "gemini-4-carbon", "gemini", "2026-11-10", "active", [2, 10]],
         ["opencode", "gemini-4-hydrogen", "gemini", "2026-11-12", "active", [1.5, 7.5]],
