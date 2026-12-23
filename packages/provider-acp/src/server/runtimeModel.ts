@@ -1562,10 +1562,10 @@ export function parsePermissionRequest(
 const PERMISSION_CHOICE_QUESTION_ID = "permission_option";
 
 /**
- * Approve and Decline name one option per kind. A request offering several `allow_once` options
- * is a choice between them, so it is asked as a question listing every option, with `prompt`
- * (the text its approval card would show) as the question. Leaving it unanswered declines the
- * request. Undefined when the options cannot be told apart or labelled.
+ * Several options that are all `allow_once` are a choice Approve cannot make, so they are asked
+ * as a question under `prompt`, the approval card's text; leaving it unanswered declines.
+ * Undefined for a list with any other kind (a lasting grant, a rejection), which stays an
+ * approval, and when the options cannot be told apart or labelled.
  */
 export function permissionChoiceQuestion(
   options: ReadonlyArray<EffectAcpSchema.PermissionOption>,
@@ -1578,7 +1578,8 @@ export function permissionChoiceQuestion(
       ) => EffectAcpSchema.PermissionOption | undefined;
     }
   | undefined {
-  if (options.filter((option) => option.kind === "allow_once").length < 2) return undefined;
+  if (options.length < 2 || options.some((option) => option.kind !== "allow_once"))
+    return undefined;
   if (new Set(options.map((option) => option.optionId)).size !== options.length) return undefined;
   const labelled = options.map((option) => {
     const label = option.name.trim() || option.optionId.trim();

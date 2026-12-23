@@ -1979,7 +1979,6 @@ describe("AcpRegistryAdapter", () => {
                 options: [
                   { optionId: "personal", name: "Personal", kind: "allow_once" },
                   { optionId: "work", name: "Work", kind: "allow_once" },
-                  { optionId: "neither", name: "Neither", kind: "reject_once" },
                 ],
               });
               recordedOutcome = reply.outcome;
@@ -2000,7 +1999,6 @@ describe("AcpRegistryAdapter", () => {
           [
             ["Personal", "personal"],
             ["Work", "work"],
-            ["Neither", "neither"],
           ],
         );
         yield* turn.respond({
@@ -2058,7 +2056,26 @@ describe("AcpRegistryAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps the approval card for an operation that offers several allow_once options", () =>
+  it.effect.each([
+    {
+      name: "an operation that offers several allow_once options",
+      toolCall: { toolCallId: "run", title: "npm test", kind: "execute" },
+      options: [
+        { optionId: "a", name: "Yes", kind: "allow_once" },
+        { optionId: "b", name: "Yes, in this folder", kind: "allow_once" },
+      ],
+    },
+    {
+      name: "a request that mixes allow_once answers with a lasting grant and a rejection",
+      toolCall: { toolCallId: "publish", title: "Publish release?", kind: "other" },
+      options: [
+        { optionId: "personal", name: "Personal", kind: "allow_once" },
+        { optionId: "work", name: "Work", kind: "allow_once" },
+        { optionId: "always", name: "Always allow", kind: "allow_always" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    },
+  ] as const)("keeps the approval card for $name", ({ toolCall, options }) =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
         settings: { source: "local", commandPath: "cmd", commandArgs: ["acp"] },
@@ -2066,14 +2083,7 @@ describe("AcpRegistryAdapter", () => {
         continuationEnabled: false,
         runtime: {
           onPrompt: Effect.fn("approval.onPrompt")(function* (_p, _o, ctrl) {
-            yield* ctrl.requestPermission({
-              sessionId: ROOT,
-              toolCall: { toolCallId: "run", title: "npm test", kind: "execute" },
-              options: [
-                { optionId: "a", name: "Yes", kind: "allow_once" },
-                { optionId: "b", name: "Yes, in this folder", kind: "allow_once" },
-              ],
-            });
+            yield* ctrl.requestPermission({ sessionId: ROOT, toolCall, options });
             return END_TURN;
           }),
         },
