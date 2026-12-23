@@ -209,9 +209,9 @@ export const make = Effect.gen(function* () {
         input.projectId,
         (service, modelSelection) =>
           Effect.gen(function* () {
-            yield* Deferred.succeed(admitted, undefined);
             // Even when chat accepts audio, naming runners only receive the recording's metadata.
             const message = yield* voiceNaming.enrich(input);
+            yield* Deferred.succeed(admitted, undefined);
             return yield* service.generateBranchName({ ...input, message, modelSelection });
           }),
       ).pipe(Effect.raceFirst(admissionTimeout));
