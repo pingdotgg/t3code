@@ -15,6 +15,7 @@ import * as ByteSize from "../ByteSize.ts"
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
 import * as Context from "../Context.ts"
+import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import type * as Fiber from "../Fiber.ts"
@@ -25,6 +26,7 @@ import * as Layer from "../Layer.ts"
 import * as IpNetwork from "../net/IpNetwork.ts"
 import * as NetAddress from "../net/NetAddress.ts"
 import * as Option from "../Option.ts"
+import type * as RateLimiter from "../persistence/RateLimiter.ts"
 import type { Predicate } from "../Predicate.ts"
 import type { ReadonlyRecord } from "../Record.ts"
 import * as Result from "../Result.ts"
@@ -42,7 +44,8 @@ import * as TraceContext from "./HttpTraceContext.ts"
 import * as compressionInternal from "./internal/compression.ts"
 import * as decompressionInternal from "./internal/decompression.ts"
 import * as bodyInternal from "./internal/httpBody.ts"
-import { appendPreResponseHandlerUnsafe, CurrentRequestState } from "./internal/requestState.ts"
+import * as RedactedPath from "./internal/redactedPath.ts"
+import { appendPreResponseHandlerUnsafe, CurrentRequestState, type RequestState } from "./internal/requestState.ts"
 import * as tracing from "./internal/tracing.ts"
 import * as internalUrlParams from "./internal/urlParams.ts"
 import * as UrlParams from "./UrlParams.ts"
@@ -220,12 +223,16 @@ export const logger: <E, R>(
   Effect.withFiber((fiber) => {
     const request = Context.getUnsafe(fiber.context, HttpServerRequest)
     const state = Context.getOrUndefined(fiber.context, CurrentRequestState)
-    const path = internalUrlParams.stripSearchAndHash(request.url)
     return Effect.withLogSpan(
       Effect.flatMap(Effect.exit(httpApp), (exit) => {
         if (state?.loggerDisabled) {
           return exit
-        } else if (exit._tag === "Failure") {
+        }
+        // Read on exit because the router records `redactedPath` on match.
+        const path = state?.redactedPath !== undefined
+          ? RedactedPath.format(state.redactedPath)
+          : internalUrlParams.stripSearchAndHash(request.url)
+        if (exit._tag === "Failure") {
           const [response, cause] = causeResponseStripped(exit.cause)
           const message = Option.isSome(cause) &&
               !cause.value.reasons.every((reason) =>
@@ -268,14 +275,21 @@ export const isTracerDisabledUnsafe = (
 const responseSpanExit = (
   fiber: Fiber.Fiber<unknown, unknown>,
   request: HttpServerRequest,
-  response: HttpServerResponse
+  response: HttpServerResponse,
+  state: RequestState | undefined
 ): Exit.Exit<HttpServerResponse, HttpServerError> => {
   if (!(response.status >= 500 && response.status < 600)) {
     return Exit.succeed(response)
   }
   // The message is path-only, but exporters can still read `error.request.url`
   // after the request-scoped redacted names are gone.
-  const url = UrlParams.redactUrl(request.url, fiber.getRef(UrlParams.CurrentRedactedNames))
+  let url = UrlParams.redactUrl(
+    request.url,
+    withStateNames(fiber.getRef(UrlParams.CurrentRedactedNames), state?.redactedUrlParamNames)
+  )
+  if (state?.redactedPath !== undefined) {
+    url = RedactedPath.format(state.redactedPath) + url.slice(internalUrlParams.stripSearchAndHash(url).length)
+  }
   if (url !== request.url) {
     request = request.modify({ url })
   }
@@ -287,6 +301,12 @@ const responseSpanExit = (
     setStackTraceLimit(stackTraceLimit)
   }
 }
+
+const withStateNames = (
+  names: ReadonlyArray<string | RegExp>,
+  stateNames: ReadonlyArray<string | RegExp> | undefined
+): ReadonlyArray<string | RegExp> =>
+  stateNames === undefined || stateNames.length === 0 ? names : [...names, ...stateNames]
 
 /**
  * Middleware that creates a server trace span for each request and records request and response HTTP attributes.
@@ -313,11 +333,12 @@ export const tracer: <E, R>(
     internalEffect.onExitUnsafe<HttpServerResponse, unknown>(fiber, (exit) => {
       fiber.setContext(prevServices)
       const endTime = fiber.getRef(Clock).currentTimeNanosUnsafe()
+      const state = Context.getOrUndefined(prevServices, CurrentRequestState)
       if (Exit.isSuccess(exit) && (!span.sampled || fiber.getRef(Tracer) === nativeTracer)) {
-        span.end(endTime, responseSpanExit(fiber, request, exit.value))
+        span.end(endTime, responseSpanExit(fiber, request, exit.value, state))
         return undefined
       }
-      const redactedHeaderNames = fiber.getRef(Headers.CurrentRedactedNames)
+      const redactedHeaderNames = withStateNames(fiber.getRef(Headers.CurrentRedactedNames), state?.redactedHeaderNames)
       const headerFilter = fiber.getRef(TracerHeaderFilter)
       // Complete the span before the request fiber exits so shutdown can flush it.
       let response: HttpServerResponse
@@ -328,16 +349,21 @@ export const tracer: <E, R>(
         // OpenTelemetry only treats 5xx responses as server span errors; interrupts still fail the span.
         spanExit = Option.isSome(cause) && (response.status >= 500 || Cause.hasInterrupts(cause.value))
           ? Exit.failCause(cause.value)
-          : responseSpanExit(fiber, request, response)
+          : responseSpanExit(fiber, request, response, state)
       } else {
         response = exit.value
-        spanExit = responseSpanExit(fiber, request, response)
+        spanExit = responseSpanExit(fiber, request, response, state)
       }
       if (span.sampled) {
         span.attribute("http.request.method", request.method)
         const url = Request.toURL(request)
         if (Option.isSome(url)) {
-          tracing.addUrlAttributes(span, url.value, fiber.getRef(UrlParams.CurrentRedactedNames))
+          if (state?.redactedPath !== undefined) url.value.pathname = RedactedPath.format(state.redactedPath)
+          tracing.addUrlAttributes(
+            span,
+            url.value,
+            withStateNames(fiber.getRef(UrlParams.CurrentRedactedNames), state?.redactedUrlParamNames)
+          )
         }
         if (request.headers["user-agent"] !== undefined) {
           span.attribute("user_agent.original", request.headers["user-agent"])
@@ -353,6 +379,55 @@ export const tracer: <E, R>(
       return undefined
     })
     return httpApp
+  })
+)
+
+/**
+ * Middleware that sets `HttpTraceContext.CurrentBaggage` from the request's W3C `baggage` header.
+ *
+ * **Details**
+ *
+ * Preserves the current value when the header is absent. Parsing follows
+ * `HttpTraceContext.baggageFromHeader`. Use `HttpClient.withBaggage` to forward baggage.
+ *
+ * **Gotchas**
+ *
+ * Baggage is untrusted caller input. Validate it independently before using it
+ * for authorization.
+ *
+ * **Example** (Reading the tenant from request baggage)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { HttpMiddleware, HttpServerRequest, HttpServerResponse, HttpTraceContext } from "effect/http"
+ *
+ * const app = Effect.gen(function*() {
+ *   const baggage = yield* HttpTraceContext.CurrentBaggage
+ *   return HttpServerResponse.text(baggage.get("tenant")?.value ?? "unknown")
+ * }).pipe(HttpMiddleware.baggage)
+ *
+ * const request = HttpServerRequest.fromWeb(
+ *   new Request("http://app.test/", { headers: { baggage: "tenant=acme" } })
+ * )
+ *
+ * const response = await Effect.runPromise(
+ *   Effect.provideService(app, HttpServerRequest.HttpServerRequest, request)
+ * )
+ * await HttpServerResponse.toWeb(response).text() // => "acme"
+ * ```
+ *
+ * @stability unstable
+ * @category tracing
+ * @since 4.1.8
+ */
+export const baggage: <E, R>(
+  httpApp: Effect.Effect<HttpServerResponse, E, HttpServerRequest | R>
+) => Effect.Effect<HttpServerResponse, E, HttpServerRequest | R> = make((httpApp) =>
+  Effect.withFiber((fiber) => {
+    const header = Context.getUnsafe(fiber.context, HttpServerRequest).headers.baggage
+    return header === undefined
+      ? httpApp
+      : Effect.provideService(httpApp, TraceContext.CurrentBaggage, TraceContext.baggageFromHeader(header))
   })
 )
 
@@ -537,8 +612,8 @@ export const cors = (options?: {
     : (origin: string) => (opts.allowedOrigins as ReadonlyArray<string>).includes(origin)
 
   const allowOrigin = typeof opts.allowedOrigins === "function" || opts.allowedOrigins.length > 1
-    ? ((originHeader: string): ReadonlyRecord<string, string> => {
-      if (!isAllowedOrigin(originHeader)) return { vary: "Origin" }
+    ? ((originHeader: string | undefined): ReadonlyRecord<string, string> => {
+      if (originHeader === undefined || !isAllowedOrigin(originHeader)) return { vary: "Origin" }
       return {
         "access-control-allow-origin": originHeader,
         vary: "Origin"
@@ -584,7 +659,7 @@ export const cors = (options?: {
     ? { "access-control-expose-headers": opts.exposedHeaders.join(",") }
     : undefined
 
-  const maxAge = opts.maxAge
+  const maxAge = opts.maxAge === 0 || opts.maxAge
     ? { "access-control-max-age": opts.maxAge.toString() }
     : undefined
 
@@ -646,6 +721,138 @@ export const cors = (options?: {
       return httpApp
     })
 }
+
+/**
+ * Creates middleware that consumes tokens from the supplied `RateLimiter`
+ * before running the HTTP app. Requests over quota receive an empty 429 by default.
+ *
+ * **Details**
+ *
+ * Each request consumes `tokens` (default `1`) from `key` using `algorithm`
+ * (default `"fixed-window"`). Responses include `RateLimit-Limit` and
+ * `RateLimit-Remaining` token counts and a `RateLimit-Reset` duration in seconds,
+ * rounded up. These headers also apply to responses rendered from errors.
+ * When the quota is exceeded, the middleware skips the app and uses
+ * `exceededResponse` if supplied. Both `Retry-After` and `RateLimit-Reset` then
+ * report the wait until the request would be allowed. For a token bucket,
+ * this is the wait for enough tokens, not a full refill.
+ *
+ * With an infinite reset duration, the middleware omits `RateLimit-Reset` and
+ * leaves `Retry-After` unchanged, preserving any value supplied by the app or
+ * `exceededResponse`.
+ *
+ * `exceededResponse` can also fail, for example with a declared 429 error
+ * inside an `HttpApiMiddleware`; the headers are added to the encoded error
+ * response. When several `rateLimit` middlewares apply, the quota headers come
+ * from the rule with the lowest remaining token count. Ties use the last rule
+ * whose pre-response handler runs.
+ *
+ * **Gotchas**
+ *
+ * `key` is the full store key. Prefix it per rule (for example `login:`),
+ * because rules sharing a key share one counter. Store failures and `key`
+ * failures are not mapped to a response and stay in the error channel.
+ *
+ * **Example** (Limiting login attempts per client address)
+ *
+ * ```ts
+ * import { Effect, Option } from "effect"
+ * import { HttpMiddleware, HttpRouter, HttpServerResponse } from "effect/http"
+ * import { RateLimiter } from "effect/persistence"
+ *
+ * const LoginLimit = HttpRouter.middleware(Effect.gen(function*() {
+ *   const limiter = yield* RateLimiter.RateLimiter
+ *   return HttpMiddleware.rateLimit({
+ *     limiter,
+ *     limit: 20,
+ *     window: "1 minute",
+ *     key: (request) => `login:${Option.getOrElse(request.peerAddress, () => "unknown")}`,
+ *     exceededResponse: () => HttpServerResponse.text("slow down", { status: 429 })
+ *   })
+ * }))
+ * ```
+ *
+ * @stability unstable
+ * @category middleware
+ * @since 4.1.8
+ */
+export const rateLimit = <E2 = never, R2 = never, E3 = never, R3 = never>(options: {
+  readonly limiter: RateLimiter.RateLimiter
+  readonly limit: number
+  readonly window: Duration.Input
+  readonly key: (request: HttpServerRequest) => string | Effect.Effect<string, E2, R2>
+  readonly algorithm?: "fixed-window" | "token-bucket" | undefined
+  readonly tokens?: number | undefined
+  readonly exceededResponse?:
+    | ((
+      exceeded: RateLimiter.RateLimitExceeded,
+      request: HttpServerRequest
+    ) => HttpServerResponse | Effect.Effect<HttpServerResponse, E3, R3>)
+    | undefined
+}): <E, R>(
+  httpApp: Effect.Effect<HttpServerResponse, E, R>
+) => Effect.Effect<
+  HttpServerResponse,
+  E | E2 | E3 | RateLimiter.RateLimiterError,
+  R | R2 | R3 | HttpServerRequest
+> => {
+  const exceededResponse = options.exceededResponse ?? (() => Response.empty({ status: 429 }))
+  const window = Duration.fromInputUnsafe(options.window)
+  return (httpApp) =>
+    Effect.withFiber((fiber) => {
+      const request = Context.getUnsafe(fiber.context, HttpServerRequest)
+      const consume = (key: string) =>
+        Effect.matchEffect(
+          options.limiter.consume({
+            algorithm: options.algorithm,
+            window,
+            limit: options.limit,
+            tokens: options.tokens,
+            key,
+            onExceeded: "fail"
+          }),
+          {
+            onFailure: (error): Effect.Effect<HttpServerResponse, E3 | RateLimiter.RateLimiterError, R3> => {
+              if (error.reason._tag !== "RateLimitExceeded") return Effect.fail(error)
+              appendPreResponseHandlerUnsafe(
+                fiber.context,
+                rateLimitHeaders(error.reason.limit, 0, error.reason.retryAfter, true)
+              )
+              const response = exceededResponse(error.reason, request)
+              return Effect.isEffect(response) ? response : Effect.succeed(response)
+            },
+            onSuccess: (result) => {
+              appendPreResponseHandlerUnsafe(
+                fiber.context,
+                rateLimitHeaders(result.limit, Math.max(0, Math.floor(result.remaining)), result.resetAfter, false)
+              )
+              return httpApp
+            }
+          }
+        )
+      const key = options.key(request)
+      return typeof key === "string" ? consume(key) : Effect.flatMap(key, consume)
+    })
+}
+
+const rateLimitHeaders =
+  (limit: number, remaining: number, reset: Duration.Duration, exceeded: boolean) =>
+  (_request: HttpServerRequest, response: HttpServerResponse) => {
+    const current = response.headers["ratelimit-remaining"]
+    if (current !== undefined && Number(current) < remaining) return Effect.succeed(response)
+    const headers: Record<string, string> = {
+      "ratelimit-limit": limit.toString(),
+      "ratelimit-remaining": remaining.toString()
+    }
+    if (!Duration.isFinite(reset)) {
+      // Remove a previous rule's reset time; preserve the app's or custom response's Retry-After.
+      return Effect.succeed(Response.setHeaders(Response.removeHeader(response, "ratelimit-reset"), headers))
+    }
+    const seconds = Math.ceil(Duration.toSeconds(reset)).toString()
+    headers["ratelimit-reset"] = seconds
+    if (exceeded) headers["retry-after"] = seconds
+    return Effect.succeed(Response.setHeaders(response, headers))
+  }
 
 /**
  * Middleware that compresses HTTP response bodies based on the request's

@@ -47,8 +47,10 @@ export const NativePrimaryColumnContext = createContext<{
   readonly presented: boolean;
   readonly selectedThreadKey: string | null;
   readonly selectedPullRequestKey: string | null;
+  readonly selectedIssueKey: string | null;
 } | null>(null);
 export const NativeWorkspaceInspectorContext = createContext<{
+  readonly routeKey: string | undefined;
   readonly content: InspectorContent | undefined;
   readonly visible: boolean;
-}>({ content: undefined, visible: false });
+}>({ routeKey: undefined, content: undefined, visible: false });

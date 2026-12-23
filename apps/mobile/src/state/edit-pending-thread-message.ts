@@ -1,4 +1,6 @@
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
+import { getMessages, msg } from "gt-react-native";
+
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -45,7 +47,11 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
     const attachmentIds = new Set(snapshot.attachments.map((attachment) => attachment.id));
     for (const attachment of message.attachments) attachmentIds.add(attachment.id);
     if (attachmentIds.size > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-      throw new Error("Remove attachments from the composer before editing this message.");
+      throw new Error(
+        (await getMessages())(
+          msg("Remove attachments from the composer before editing this message."),
+        ),
+      );
     }
     try {
       await mergeComposerDraftContent(draftKey, message);
@@ -56,6 +62,7 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
       ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),
       ...(message.runtimeMode ? { runtimeMode: message.runtimeMode } : {}),
       ...(message.interactionMode ? { interactionMode: message.interactionMode } : {}),
+      ...(message.freshContext ? { freshContext: true } : {}),
     });
     rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };
     await flushComposerDrafts();

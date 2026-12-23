@@ -1,35 +1,62 @@
-import { readLocalApi } from "~/localApi";
+import { getMessages, msg, plural, part } from "gt-react";
 
-let pendingConfirmations = 0;
+import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
 
-export function isTerminalCloseConfirmPending(): boolean {
-  return pendingConfirmations > 0;
+import { requestConfirmDialog } from "~/confirmDialog";
+
+const pendingConfirmations = new Map<Window, number>();
+
+/** Whether a terminal-close action is waiting on settings or user confirmation. */
+export function isTerminalCloseConfirmPending(view: Window): boolean {
+  return pendingConfirmations.has(view);
 }
 
 export async function confirmTerminalClose(
   labels: readonly [string, ...string[]],
+  view: Window,
 ): Promise<boolean> {
-  const localApi = readLocalApi();
-  if (!localApi) return true;
-  pendingConfirmations += 1;
+  const m = await getMessages();
+  pendingConfirmations.set(view, (pendingConfirmations.get(view) ?? 0) + 1);
   try {
-    return await localApi.dialogs.confirm(
-      labels.length === 1
-        ? [
-            `Close terminal "${labels[0]}"?`,
-            "This stops the running process and clears its history.",
-          ].join("\n")
-        : [
-            `Close ${labels.length} terminals?`,
-            `This stops their running processes and clears their histories: ${labels
-              .map((label) => `"${label}"`)
-              .join(", ")}.`,
-          ].join("\n"),
-      { variant: "destructive" },
+    let shouldConfirm = true;
+    try {
+      await ensureClientSettingsHydrated();
+      shouldConfirm = getClientSettings().confirmTerminalClose;
+    } catch {
+      // If saved settings cannot be read, keep the destructive confirmation.
+    }
+    if (view.closed) return false;
+    if (!shouldConfirm) return true;
+    return (
+      (await requestConfirmDialog(
+        labels.length === 1
+          ? [
+              m(msg`Close terminal "${{ label: labels[0] }}"?`),
+              m(msg("This stops the running process and clears its history.")),
+            ].join("\n")
+          : [
+              m(
+                msg`Close ${plural(
+                  { count: labels.length },
+                  {
+                    one: part`${{ count: labels.length }} terminal`,
+                    other: part`${{ count: labels.length }} terminals`,
+                  },
+                )}?`,
+              ),
+              m(
+                msg`This stops their running processes and clears their histories: ${{ labels: labels.map((label) => `"${label}"`).join(", ") }}.`,
+              ),
+            ].join("\n"),
+        { variant: "destructive" },
+        view,
+      )) ?? false
     );
   } catch {
     return false;
   } finally {
-    pendingConfirmations -= 1;
+    const remaining = pendingConfirmations.get(view)! - 1;
+    if (remaining === 0) pendingConfirmations.delete(view);
+    else pendingConfirmations.set(view, remaining);
   }
 }

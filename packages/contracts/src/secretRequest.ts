@@ -20,12 +20,31 @@ export const SecretRequestAnswerInput = Schema.Struct({
   turnItemId: TurnItemId,
   answer: Schema.Union([
     Schema.Struct({ type: Schema.Literal("save"), secret: TrimmedNonEmptyString }),
+    /** A request with `fields`: one value per field name; an optional field left empty is omitted. */
+    Schema.Struct({
+      type: Schema.Literal("save"),
+      values: Schema.Record(Schema.String, TrimmedNonEmptyString),
+    }),
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
+
+/** A key pasted into the composer, kept out of chat in an owner-only file like a `file` answer. */
+export const SecretStorePastedInput = Schema.Union([
+  Schema.Struct({
+    threadId: ThreadId,
+    value: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  }),
+  /** Read once through a configured secret provider; only servers advertising `pastedSecretReferences` accept it. */
+  Schema.Struct({ threadId: ThreadId, reference: SecretReference }),
+]);
+export type SecretStorePastedInput = typeof SecretStorePastedInput.Type;
+
+export const SecretStorePastedResult = Schema.Struct({ file: Schema.String });
+export type SecretStorePastedResult = typeof SecretStorePastedResult.Type;
 
 /** What the agent reads when its card ends without a secret. */
 export const SECRET_REQUEST_UNSAVED_NOTE = {
@@ -41,6 +60,7 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   load_failed: "Could not load the secret request.",
   not_found: "This secret request no longer exists.",
   already_answered: "This secret request was already answered.",
+  fields_mismatch: "This request asks for different values. Update the app and try again.",
   agent_stopped: "The agent that asked has stopped, so this secret can't be used.",
   store_failed: "Could not store the secret.",
   reference_unreadable: "Could not read the secret from the secret provider.",

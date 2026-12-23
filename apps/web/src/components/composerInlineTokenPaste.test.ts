@@ -7,15 +7,14 @@ import {
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { importPastedComposerText, pastesCopiedComposerContext } from "./composerInlineTokenPaste";
+import { importPastedComposerText, readPastedComposerClipboard } from "./composerInlineTokenPaste";
 
 const thread = {
   environmentId: EnvironmentId.make("env-1"),
   threadId: ThreadId.make("thread-1"),
 };
-const clipboard = (data: Record<string, string>) => ({
-  getData: (type: string) => data[type] ?? "",
-});
+const clipboard = (data: Record<string, string>) =>
+  readPastedComposerClipboard({ getData: (type) => data[type] ?? "" });
 const chip = (title: string) =>
   `[${title}](t3-context://v1/thread/${threadContextRecord(thread, title).contextId})`;
 
@@ -31,15 +30,23 @@ describe("importPastedComposerText", () => {
   it("pastes a copied thread link back as the chip it was copied from", () => {
     const target = threadChipCopyTarget(thread, "Fix the login flow");
     const imported: Array<ComposerContextClipboardFragment> = [];
-    const text = importPastedComposerText(
-      clipboard({
-        "text/plain": `See ${target.value}`,
-        [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment(target.fragment!)!,
-      }),
-      importAll(imported),
-    );
+    const paste = clipboard({
+      "text/plain": `See ${target.value}`,
+      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment(target.fragment!)!,
+    });
+    expect(paste.hasCopiedContext).toBe(true);
+    const text = importPastedComposerText(paste, importAll(imported));
     expect(text).toBe(`See ${chip("Fix the login flow")}`);
     expect(imported.map((fragment) => fragment.records)).toEqual([target.fragment!.records]);
+  });
+
+  it("allows folding when a pasted URL names a different thread than the copied chip", () => {
+    const target = threadChipCopyTarget(thread, "Fix the login flow");
+    const paste = clipboard({
+      "text/plain": "See https://app.t3.codes/threads/env-2/thread-1",
+      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment(target.fragment!)!,
+    });
+    expect(paste.hasCopiedContext).toBe(false);
   });
 
   it("makes a chip of a v2 link pasted without T3's clipboard format", () => {
@@ -48,49 +55,15 @@ describe("importPastedComposerText", () => {
       importAll([]),
     );
     expect(text).toBe(chip("Login"));
-  });
-
-  it("keeps the link when the composer cannot take the thread", () => {
-    const pasted = "https://app.t3.codes/threads/env-1/thread-1";
-    expect(importPastedComposerText(clipboard({ "text/plain": pasted }), () => new Map())).toBe(
-      pasted,
-    );
+    const withBrackets = clipboard({
+      "text/plain": String.raw`[Fix \[login\]](https://app.t3.codes/threads/env-1/thread-1)`,
+    });
+    expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
   });
 
   it("imports CRLF and CR clipboard text with LF line breaks", () => {
     expect(
       importPastedComposerText(clipboard({ "text/plain": "x\r\n\r\ny\rz" }), () => new Map()),
     ).toBe("x\n\ny\nz");
-  });
-});
-
-describe("pastesCopiedComposerContext", () => {
-  it("counts a copied chip but not a bare thread link", () => {
-    const target = threadChipCopyTarget(thread, "Fix the login flow");
-    expect(
-      pastesCopiedComposerContext(
-        clipboard({
-          "text/plain": `See ${target.value}`,
-          [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment(target.fragment!)!,
-        }),
-      ),
-    ).toBe(true);
-    expect(
-      pastesCopiedComposerContext(
-        clipboard({ "text/plain": "See https://app.t3.codes/threads/env-1/thread-1" }),
-      ),
-    ).toBe(false);
-  });
-
-  it("ignores a copied fragment the pasted text does not reference", () => {
-    const target = threadChipCopyTarget(thread, "Fix the login flow");
-    expect(
-      pastesCopiedComposerContext(
-        clipboard({
-          "text/plain": "See https://app.t3.codes/threads/env-1/thread-2",
-          [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment(target.fragment!)!,
-        }),
-      ),
-    ).toBe(false);
   });
 });

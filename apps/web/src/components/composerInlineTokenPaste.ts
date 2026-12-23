@@ -16,39 +16,41 @@ import {
   threadLinkContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 
+import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 import { readThreadShell } from "~/state/entities";
 
 const threadTitle = (ref: ScopedThreadRef) => readThreadShell(ref)?.title;
 
-const readCopiedComposerContext = (clipboardData: Pick<DataTransfer, "getData">) =>
-  decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)) ??
-  decodeComposerContextClipboardHtml(clipboardData.getData("text/html"));
-
-// Matches ProseMirror's default clipboard parser, which a custom handlePaste bypasses.
+// Matches ProseMirror's default clipboard parser, which a custom handlePaste bypasses. A leading
+// BOM is not content, and kept it would stop a first-line fence from opening a code block.
 export function readPastedPlainText(clipboardData: Pick<DataTransfer, "getData">): string {
-  return clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+  return clipboardData
+    .getData("text/plain")
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n");
 }
 
-/** Pasted thread links count as context too, so they become chips like a copied chip does. */
-export function readPastedComposerContext(
+export function readPastedComposerClipboard(
   clipboardData: Pick<DataTransfer, "getData">,
-  decodedFragment = readCopiedComposerContext(clipboardData),
-): ComposerContextClipboardFragment | null {
-  const pastedText = clipboardData.getData("text/plain");
-  const threads = threadLinkContextReferences(
-    pastedText,
-    decodedFragment?.records ?? [],
-    threadTitle,
-  );
+  plainTextOnly = false,
+) {
+  const plain = readPastedPlainText(clipboardData);
+  if (plainTextOnly || !plain) return { text: plain, context: null, hasCopiedContext: false };
+  const html = clipboardData.getData("text/html");
+  const text = restorePastedMarkdownLinks(plain, html);
+  const copied =
+    decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)) ??
+    decodeComposerContextClipboardHtml(html);
+  const threads = threadLinkContextReferences(text, copied?.records ?? [], threadTitle);
   const source =
-    decodedFragment?.source ??
+    copied?.source ??
     (threads.records[0] ? { environmentId: threads.records[0].environmentId } : null);
-  if (source === null) return null;
+  if (source === null) return { text, context: null, hasCopiedContext: false };
   const pastedIds = new Set<string>(
     collectComposerContextReferences(threads.text).map((occurrence) => occurrence.contextId),
   );
   const records = new Map<string, ComposerContextRecord>();
-  for (const record of [...(decodedFragment?.records ?? []), ...threads.records]) {
+  for (const record of [...(copied?.records ?? []), ...threads.records]) {
     if (
       record.kind === "preview-annotation" &&
       !("payload" in record) &&
@@ -59,35 +61,29 @@ export function readPastedComposerContext(
     }
     records.set(record.contextId, record);
   }
-  return {
+  const context: ComposerContextClipboardFragment = {
     version: 1,
     source,
     records: [...records.values()].filter((record) => pastedIds.has(record.contextId)),
   };
+  // A plain URL for another environment can replace a copied record with the same thread ID.
+  const hasCopiedContext =
+    copied?.records.some(
+      (record) => pastedIds.has(record.contextId) && records.get(record.contextId) === record,
+    ) ?? false;
+  return { text, context, hasCopiedContext };
 }
 
-/** Whether the paste references context copied from T3, which folding it into a file would drop. */
-export function pastesCopiedComposerContext(clipboardData: Pick<DataTransfer, "getData">): boolean {
-  const copied = readCopiedComposerContext(clipboardData);
-  if (copied === null) return false;
-  const copiedIds = new Set<string>(copied.records.map((record) => record.contextId));
-  return (
-    readPastedComposerContext(clipboardData, copied)?.records.some((record) =>
-      copiedIds.has(record.contextId),
-    ) ?? false
-  );
-}
+export type PastedComposerClipboard = ReturnType<typeof readPastedComposerClipboard>;
 
 export function importPastedComposerText(
-  clipboardData: Pick<DataTransfer, "getData">,
+  { text: pastedText, context: fragment }: PastedComposerClipboard,
   importContextFragment?: (
     fragment: ComposerContextClipboardFragment,
   ) => ReadonlyMap<string, string>,
 ): string {
-  const pastedText = readPastedPlainText(clipboardData);
-  const fragment = importContextFragment ? readPastedComposerContext(clipboardData) : null;
   const rewrittenIds =
-    fragment && fragment.records.length > 0 ? importContextFragment!(fragment) : null;
+    fragment && fragment.records.length > 0 ? importContextFragment?.(fragment) : null;
   if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
   const nextId = (contextId: string) => {
     const id = rewrittenIds.get(contextId);

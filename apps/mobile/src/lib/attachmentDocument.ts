@@ -1,11 +1,23 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import {
+  errorDisplayMessage,
+  MarkedText,
+  messageFromError,
+  translatableMessage,
+  translatableError,
+} from "@t3tools/client-runtime/errors";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Dialog from "../components/ui/Dialog";
+import { msg, useMessages } from "gt-react-native";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
-import { filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
+import { downloadWithRetry, readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
+import {
+  isFilePreviewDecodeError,
+  filePreviewKind,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+} from "@t3tools/shared/filePreview";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import * as Effect from "effect/Effect";
@@ -16,7 +28,14 @@ import { useEffect, useRef, useState } from "react";
 import type { FileBackedComposerAttachment } from "./composerImages";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
 import { downloadAndShareAttachment, shareLocalAttachment } from "./attachmentDownload";
-import { refreshAssetUrl, useFreshAssetUrl, useRefreshAssetUrl } from "../state/assets";
+import {
+  type AuthorizedAssetUrl,
+  refreshAssetUrl,
+  useFreshAssetUrl,
+  useNewSession,
+  useRefreshAssetUrl,
+} from "../state/assets";
+import { useShownValue } from "./useShownValue";
 import { attachmentDocumentPresentation } from "./attachmentDocumentPresentation";
 
 const isLocalUri = (uri: string) => /^(file|content):/.test(uri);
@@ -34,18 +53,22 @@ interface AttachmentTextKey {
   readonly revision: number;
 }
 
-async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
+async function readAttachmentText(
+  key: AttachmentTextKey,
+  signal: AbortSignal,
+  newUrl: string | null,
+) {
   if (isLocalUri(key.uri)) {
     return readFilePreviewResponse({ ok: true, body: new File(key.uri).readableStream() }, signal);
   }
   // Reauthorize before source reads; the opening URL may have expired.
-  let target = key.uri;
-  if (key.authorizedAt === null || Date.now() - key.authorizedAt > STALE_URL_MS) {
+  let target = newUrl ?? key.uri;
+  if (!newUrl && (key.authorizedAt === null || Date.now() - key.authorizedAt > STALE_URL_MS)) {
     const refreshed =
       key.environmentId === null
         ? null
         : await refreshAssetUrl(key.environmentId, key.resource, signal).catch(() => null);
-    if (!refreshed) throw new Error("Reconnect to this environment and try again.");
+    if (!refreshed) throw translatableError(msg("Reconnect to this environment and try again."));
     target = refreshed;
   }
   const response = await fetch(target, {
@@ -55,33 +78,44 @@ async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
       ...(key.revision > 0 ? { "Cache-Control": "no-cache" } : {}),
     },
   });
-  return readFilePreviewResponse(response, signal);
+  // The size of a host file can be out of date, but an attachment never changes.
+  const size = key.resource._tag === "attachment" ? key.sizeBytes : 0;
+  return readFilePreviewResponse(response, signal, size);
 }
 
 class AttachmentTextReadError extends Schema.TaggedError<AttachmentTextReadError>()(
   "AttachmentTextReadError",
   {
     message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
     cause: Schema.Defect(),
   },
 ) {}
 
 // Plain-object keys compare structurally (Effect `Equal`/`Hash`). Unmounting the
 // last reader interrupts the read, which aborts the fetch.
-const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
+export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
   Atom.make(
     Effect.tryPromise({
-      try: (signal) => readAttachmentText(key, signal),
+      try: (signal) =>
+        downloadWithRetry((newUrl) => readAttachmentText(key, signal, newUrl), {
+          signal,
+          canRetry: () => !isLocalUri(key.uri),
+          refresh: async () =>
+            key.environmentId && refreshAssetUrl(key.environmentId, key.resource, signal),
+        }),
       catch: (cause) =>
         new AttachmentTextReadError({
-          message: cause instanceof Error ? cause.message : "Could not read this file.",
+          ...(cause instanceof Error
+            ? messageFromError(cause)
+            : translatableMessage(msg("Could not read this file."))),
           cause,
         }),
     }),
   ).pipe(Atom.withLabel("attachment-text")),
 );
 
-const noAttachmentText = Atom.make(
+export const noAttachmentText = Atom.make(
   AsyncResult.initial<{ text: string; truncated: boolean }, AttachmentTextReadError>(),
 ).pipe(Atom.withLabel("attachment-text:none"));
 
@@ -94,7 +128,12 @@ export function useAttachmentDocument(input: {
   readonly environmentId: EnvironmentId | null;
   readonly attachment: FileBackedComposerAttachment | null;
 }) {
-  const kind = filePreviewKind(input, { richDocuments: false });
+  const resolve = useMessages();
+  const richKind = filePreviewKind(input);
+  const kind =
+    richKind === "epub" && !input.attachment && input.environmentId
+      ? "epub"
+      : filePreviewKind(input, { richDocuments: false });
   const delimiter = filePreviewDelimiter(input);
   const shareController = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight attachment share download when the component unmounts
@@ -116,9 +155,18 @@ export function useAttachmentDocument(input: {
   const localPreview = localAttachmentPreviewState(useAtomValue(localPreviewAtom));
   const refreshLocalPreview = useAtomRefresh(localPreviewAtom);
   const remote = useFreshAssetUrl(environmentId, attachment ? null : resource, revision);
-  const remoteUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;
-  const uri = attachment ? localPreview.uri : (remoteUrl?.url ?? null);
   const needsText = kind === "text" || kind === "markdown" || (kind === "html" && !rendered);
+  // The first URL stays until Retry: a dropped connection clears `remote`, but not the file's own
+  // download. A text of unknown size is read again from the URL minted after a reconnect, as
+  // nothing shows that a read of it was cut.
+  const urlKey = JSON.stringify([environmentId, resource, revision]);
+  const [kept, setKept] = useState<{ key: string; url: AuthorizedAssetUrl } | null>(null);
+  const freshUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;
+  const keepsUrl = !needsText || input.sizeBytes > 0;
+  if (freshUrl !== null && (kept?.key !== urlKey || (!keepsUrl && kept.url !== freshUrl)))
+    setKept({ key: urlKey, url: freshUrl });
+  const remoteUrl = kept?.key === urlKey ? kept.url : freshUrl;
+  const uri = attachment ? localPreview.uri : (remoteUrl?.url ?? null);
   const text = useAtomValue(
     uri && needsText
       ? attachmentTextAtom({
@@ -131,11 +179,20 @@ export function useAttachmentDocument(input: {
         })
       : noAttachmentText,
   );
-  const content = AsyncResult.isSuccess(text) ? text.value : null;
-  const contentError = AsyncResult.isFailure(text)
-    ? (Option.getOrNull(AsyncResult.error(text))?.message ?? "Could not read this file.")
-    : null;
-  const table = content && delimiter ? parseDelimitedPreview(content.text, delimiter) : null;
+  const content = useShownValue(
+    urlKey,
+    needsText && AsyncResult.isSuccess(text) ? text.value : null,
+  );
+  const readError = content === null ? Option.getOrNull(AsyncResult.error(text)) : null;
+  const openNative = needsText && isFilePreviewDecodeError(readError?.cause);
+  const contentError =
+    readError && !openNative
+      ? (errorDisplayMessage(readError, resolve) ?? resolve(msg("Could not read this file.")))
+      : null;
+  const table =
+    content && delimiter
+      ? parseDelimitedPreview(content.text, delimiter, { inputComplete: !content.truncated })
+      : null;
   const presentation = attachmentDocumentPresentation({
     kind,
     hasTable: table !== null,
@@ -143,10 +200,37 @@ export function useAttachmentDocument(input: {
     rendered,
   });
   const error = attachment
-    ? localPreview.error && (localPreview.error.message || "The local file is unavailable.")
-    : AsyncResult.isFailure(remote)
-      ? (Option.getOrNull(AsyncResult.error(remote))?.message ?? "The attachment is unavailable.")
+    ? localPreview.error &&
+      (errorDisplayMessage(localPreview.error, resolve) ??
+        resolve(msg("The local file is unavailable.")))
+    : remoteUrl === null && AsyncResult.isFailure(remote)
+      ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(remote)), resolve) ??
+        resolve(msg("The attachment is unavailable.")))
       : null;
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadError = loadFailed && !needsText ? resolve(msg("Could not read this file.")) : null;
+  const retriedLoad = useRef(false);
+  const [loadedRevision, setLoadedRevision] = useState(-1);
+  if (needsText && loadedRevision !== -1) setLoadedRevision(-1);
+  const reload = () => {
+    setLoadFailed(false);
+    setRevision((value) => value + 1);
+    if (attachment) refreshLocalPreview();
+  };
+  const handleLoad = () => setLoadedRevision(revision);
+  const handleLoadError = () => {
+    if (retriedLoad.current) return setLoadFailed(true);
+    retriedLoad.current = true;
+    reload();
+  };
+  useNewSession(environmentId, () => {
+    retriedLoad.current = false;
+    // Android sets no time limit, so a load over a connection that went silent never fails.
+    const loaded = needsText
+      ? content !== null || openNative
+      : loadError === null && (loadedRevision === revision || !["html", "epub"].includes(kind));
+    if (!loaded) reload();
+  });
   const share = async () => {
     if (!uri || sharing) return;
     setSharing(true);
@@ -166,28 +250,30 @@ export function useAttachmentDocument(input: {
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
-        "Could not share file",
-        cause instanceof Error ? cause.message : "Please try again.",
+        resolve(msg("Could not share file")),
+        errorDisplayMessage(cause, resolve) ?? resolve(msg("Please try again.")),
       );
     }
   };
   return {
-    kind,
+    kind: openNative ? ("unsupported" as const) : kind,
     ...presentation,
     uri,
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
     resource,
     content,
     table,
-    error: error ?? contentError,
-    needsText,
+    error: error ?? contentError ?? loadError,
+    needsText: needsText && !openNative,
     rendered,
     setRendered,
     revision,
     retry: () => {
-      setRevision((value) => value + 1);
-      if (attachment) refreshLocalPreview();
+      retriedLoad.current = false;
+      reload();
     },
+    /** For a web view that loads `uri`. A load that fails is tried once more, then the error shows. */
+    loadEvents: { onLoad: handleLoad, onLoadError: handleLoadError },
     share,
     sharing,
   };
