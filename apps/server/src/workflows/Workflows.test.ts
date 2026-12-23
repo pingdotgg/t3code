@@ -3013,6 +3013,25 @@ it.effect("a daily schedule written another way after a restart keeps its next t
       key,
       `trigger:standup/daily:9:00:all:${dayAfter}`,
     ]);
+    // Saved an hour's zone to the east, a time moves to 09:00 here instead of starting early.
+    const [upcoming] = yield* saved;
+    const early = DateTime.formatIso(
+      DateTime.subtract(DateTime.makeUnsafe(upcoming!.next_at), { hours: 1 }),
+    );
+    yield* db((sql) => sql`UPDATE workflow_triggers SET next_at = ${early}`);
+    yield* TestClock.setTime(Date.parse(early) + 60_000);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
+    assert.deepStrictEqual(yield* saved, [upcoming!]);
+    // If its run had started before a crash, 09:00 here is that same run, not a second one.
+    const earlyKey = `trigger:standup/daily:9:00:all:${early}`;
+    yield* db(
+      (sql) => sql`UPDATE workflow_runs SET idempotency_key = ${earlyKey}
+        WHERE idempotency_key = ${key}`,
+    );
+    yield* db((sql) => sql`UPDATE workflow_triggers SET next_at = ${early}`);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
+    yield* TestClock.setTime(Date.parse(upcoming!.next_at) + 60_000);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
