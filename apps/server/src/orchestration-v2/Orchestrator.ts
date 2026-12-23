@@ -134,6 +134,7 @@ import {
   backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
+  isPullRequestWatchTask,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -21022,10 +21023,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return "applied" as const;
           }
           if (thread.archivedAt !== null) return "superseded" as const;
-          // Unlike settle, thread.archive accepts a busy thread and cancels its work.
+          // Unlike settle, thread.archive accepts a busy thread and cancels its work, so hold here for
+          // unfinished runs, queued follow-ups and the background work settling waits on.
           const { runs } = yield* projectionStore
             .getThreadRecords(input.threadId, ["runs"], {
-              runStatuses: ["preparing", "starting", "running", "waiting"],
+              runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
               includeLatestRun: true,
             })
             .pipe(
@@ -21033,12 +21035,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
-          // The latest run plus any active one, so an idle, unchanged thread has only the expected run.
-          if (runs.some((run) => isActiveRun(run) || run.id !== input.expectedLatestRunId)) {
+          const shell = yield* projectionStore
+            .getThreadShell(input.threadId)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+              ),
+            );
+          if (
+            runs.some(
+              (run) =>
+                isActiveRun(run) || run.status === "queued" || run.id !== input.expectedLatestRunId,
+            ) ||
+            backgroundWorkHoldsCompletion(
+              (shell?.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
+            )
+          ) {
             return yield* new OrchestratorDispatchError({
               commandId: input.commandId,
               commandType: "thread.archive",
-              cause: "The thread received more work before archival.",
+              cause: "The thread still has work to finish before archival.",
             });
           }
           yield* dispatchCascade({
