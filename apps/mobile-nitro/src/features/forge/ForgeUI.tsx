@@ -7,7 +7,7 @@ import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -35,7 +35,10 @@ export function LabelPills(props: {
               paddingTop: 2,
               paddingBottom: 2,
             }}
-            style={{ background: color ? `${color}24` : theme.groupedCard, cornerRadius: 10 }}
+            style={{
+              background: color ? colorWithAlpha(color, 0x24 / 255) : theme.groupedCard,
+              cornerRadius: 10,
+            }}
           >
             {color ? (
               <View
@@ -129,6 +132,7 @@ export function CommentComposer(props: {
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const sides = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const input = useRef<TextInputRef>(null);
@@ -219,6 +223,7 @@ export function CommentComposer(props: {
         />
         <Pressable
           onPress={send}
+          accessibilityTitle={m(msg("Post comment"))}
           layout={{
             width: SEND_SIZE,
             height: SEND_SIZE,
