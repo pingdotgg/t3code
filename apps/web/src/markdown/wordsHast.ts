@@ -1358,61 +1358,6 @@ function decodeMathMarkerIndex(digits: string): number {
   return value;
 }
 
-function plainSearchSegments(node: Root | Element, breaks: boolean): string[] {
-  const segments: string[] = [];
-  let text = "";
-  const flush = () => {
-    if (text.trim()) segments.push(text);
-    text = "";
-  };
-  const visit = (current: Root | Root["children"][number], inPre: boolean) => {
-    if (current.type === "text") {
-      if (inPre) {
-        text += current.value;
-      } else if (breaks && /[\r\n]/.test(current.value)) {
-        const [first, ...rest] = current.value.split(/\r\n|\r|\n/);
-        text += first!;
-        for (const line of rest) {
-          flush();
-          text = ` ${line}`;
-        }
-      } else {
-        text += current.value.replace(/\r\n|\r|\n/g, " ");
-      }
-      return;
-    }
-    if (current.type !== "element") return;
-    const block = THREAD_FIND_BLOCK_TAGS.has(current.tagName);
-    if (block) flush();
-    for (const child of current.children) visit(child, inPre || current.tagName === "pre");
-    if (block) flush();
-  };
-  for (const child of node.children) visit(child, false);
-  flush();
-  return segments;
-}
-
-function isolatedMathSearchText(walk: Walk, raw: string): string {
-  const slice = raw.replace(/\r\n?/g, "\n").replace(/\n(?:[ \t]*>[ \t]?)+/g, "\n");
-  const plain = sanitizeChatHast(
-    tokenize(
-      decoder.decode(
-        renderToHtml(
-          slice.includes("[") && slice.includes("]") ? `${walk.definitions(slice)}${slice}` : slice,
-          {
-            ...walk.renderOptions,
-            math: false,
-            texDelimiters: false,
-            leadingWhitespace: false,
-          },
-        ),
-      ),
-      () => 0,
-    ).root,
-  );
-  return plainSearchSegments(plain, walk.options.breaks).join(THREAD_FIND_MATH_SEGMENT_SEPARATOR);
-}
-
 interface MathSearchTarget {
   readonly entry: StashedMath;
   readonly start: number;
@@ -1569,8 +1514,6 @@ function populateMathSearchText(walk: Walk): void {
       target.entry.searchText = result;
     } else if (!sawOpen[index] && !sawClose[index]) {
       target.entry.searchText = "";
-    } else {
-      target.entry.searchText = isolatedMathSearchText(walk, target.raw);
     }
   }
 }
@@ -1974,35 +1917,15 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const insights = options.insights ? insightSource(text, renderOptions) : null;
   const source = insights?.source ?? text;
   const tree = insights?.tree ?? parse(source, renderOptions);
-  let documentDefinitions: Map<string, string> | undefined;
+  let documentDefinitions: string[] | undefined;
   const walk: Walk = {
-    definitions: (markdown) => {
-      if (!markdown.includes("[") || !markdown.includes("]")) return "";
-      const local = markdown.includes("]:") ? markdownReferenceDefinitionMap(markdown) : undefined;
-      const doc = (documentDefinitions ??= markdownReferenceDefinitionMap(source));
-      if (!local?.size && doc.size === 0) return "";
-      const seen = new Set<string>();
-      let prefix = "";
-      for (const [key, definition] of local ?? []) {
-        seen.add(key);
-        prefix += `${definition}\n\n`;
-      }
-      if (doc.size > 0) {
-        for (const match of markdown.matchAll(REFERENCE_LABEL_RE)) {
-          const raw = match[1]!;
-          for (const candidate of raw.includes(">")
-            ? [raw, raw.replace(/(\r\n?|\n)(?:[ \t]*>)+/g, "$1")]
-            : [raw]) {
-            const key = referenceLabelKey(candidate);
-            const definition = key && !seen.has(key) ? doc.get(key) : undefined;
-            if (definition === undefined) continue;
-            seen.add(key);
-            prefix += `${definition}\n\n`;
-          }
-        }
-      }
-      return prefix;
-    },
+    definitions: (markdown) =>
+      [
+        ...markdownReferenceDefinitions(markdown),
+        ...(documentDefinitions ??= markdownReferenceDefinitions(source)),
+      ]
+        .map((definition) => `${definition}\n\n`)
+        .join(""),
     render: (markdown, indent) =>
       parse(markdown, {
         ...renderOptions,
@@ -2249,55 +2172,38 @@ export function markdownFootnoteCitations(markdown: string, labels: readonly str
  * block cannot consume the lookups.
  */
 export function markdownReferenceDefinitions(markdown: string): string[] {
-  return [...markdownReferenceDefinitionMap(markdown).values()];
-}
-
-const REFERENCE_LABEL_RE = /\[((?:[^\\[\]]|\\[\s\S]){1,999})\]/g;
-
-function referenceLabelKey(label: string): string {
-  return label
-    .replace(/[ \t\r\n\f\v]+/g, " ")
-    .replace(/^ | $/g, "")
-    .toUpperCase()
-    .toLowerCase();
-}
-
-function markdownReferenceDefinitionMap(markdown: string): Map<string, string> {
-  if (!markdown.includes("]:")) return new Map();
   const labels = new Map<string, string>();
-  for (const match of markdown.matchAll(/\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:/g)) {
+  for (const match of markdown.matchAll(/\[((?:[^\\[\]]|\\.){1,999})\]:/g)) {
     // A label wrapped inside a blockquote continues after `>` prefixes, which may also be text.
     for (const raw of [match[1]!, match[1]!.replace(/(\r\n?|\n)(?:[ \t]*>)+/g, "$1")]) {
       const label = raw.replace(/[ \t\r\n\f\v]+/g, " ");
-      const key = referenceLabelKey(label);
+      const key = label.replace(/^ | $/g, "").toLowerCase();
       if (key !== "" && !labels.has(key)) labels.set(key, label);
     }
   }
-  if (labels.size === 0) return new Map();
+  if (labels.size === 0) return [];
   let probe = "";
-  const lookups = new Map<number, readonly [string, string]>();
-  for (const [key, label] of labels) {
-    lookups.set(probe.length, [key, label]);
+  const lookups = new Map<number, string>();
+  for (const label of labels.values()) {
+    lookups.set(probe.length, label);
     probe += `[${label}]\n\n`;
   }
   probe += markdown.replace(/^\uFEFF/, "");
-  const definitions = new Map<string, string>();
+  const definitions: string[] = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      const entry = lookups.get(child.position?.start.offset ?? -1);
+      const label = lookups.get(child.position?.start.offset ?? -1);
       if (
         child.tagName === "a" &&
-        entry !== undefined &&
+        label !== undefined &&
         child.properties.dataFootnoteRef === undefined
       ) {
-        const [key, label] = entry;
         const href = String(child.properties.href ?? "")
           .replace(/&/g, "&amp;")
           .replace(/[<>\\\n]/g, encodeURIComponent);
         const title = child.properties.title;
-        definitions.set(
-          key,
+        definitions.push(
           `[${label}]: <${href}>${typeof title === "string" ? ` "${title.replace(/\s+/g, " ").replace(/["\\]/g, "\\$&").replace(/&/g, "&amp;")}"` : ""}`,
         );
       } else visit(child);
