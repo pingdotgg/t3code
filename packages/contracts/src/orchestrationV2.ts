@@ -688,6 +688,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
   /** Set by a rename or a naming launch until a generated title replaces it; absent reads false. */
   titleRenamed: Schema.optional(Schema.Boolean),
+  /** The first message did not name a subject; the next completed run titles the thread again. */
+  titleNeedsRefinement: Schema.optional(Schema.Boolean),
   rollbackRequestId: Schema.optional(CommandId),
   rollbackFailure: Schema.optional(
     Schema.NullOr(
@@ -3907,6 +3909,7 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     requestId: CommandId,
     title: Schema.optional(TrimmedNonEmptyString),
+    needsRefinement: Schema.optional(Schema.Boolean),
     outcome: Schema.optional(ThreadTitleRegenerationOutcome),
   }),
   Schema.Struct({

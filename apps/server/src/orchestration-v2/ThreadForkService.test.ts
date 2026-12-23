@@ -257,6 +257,7 @@ it.effect("does not carry the source's rollback, limit recovery, move or title j
         completedAt: snoozedAt,
         status: "renamed",
       },
+      titleNeedsRefinement: true,
     };
     const result = yield* planFork(sourceRun, {
       ...makeSourceProjection(sourceRun),
@@ -271,6 +272,7 @@ it.effect("does not carry the source's rollback, limit recovery, move or title j
       "movedSubagentBranches",
       "unsettledAt",
       "lastTitleRegeneration",
+      "titleNeedsRefinement",
     ] as const;
     assert.deepEqual(
       sourceOnlyFields.filter((field) => result.targetThread[field] != null),
