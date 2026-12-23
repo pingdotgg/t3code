@@ -2871,8 +2871,8 @@ export const layer: Layer.Layer<
             handoffs: [...handoffs, ...resumedRetryHandoff.handoffs],
             providerThread: { ...resumed.success, id: providerThread.id },
             budget: context.budget,
-            deferInline: leadingCommand,
-            deferIfOverBudget: slashCommand,
+            // A command always passes this check: its history waits when it cannot fit.
+            deferInline: slashCommand,
             alreadyDeliveredItemIds: context.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -3420,9 +3420,13 @@ export const layer: Layer.Layer<
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
+          // Files of a switch handoff that stays pending wait with it, or the next prompt resends them.
           const missedAttachments = deferInline
             ? []
-            : pendingAttachments(retryHandoff).filter(
+            : (delivery.overBudget
+                ? retryHandoff.attachments
+                : pendingAttachments(retryHandoff)
+              ).filter(
                 (missed) =>
                   !turnInput.message.attachments.some((current) => current.id === missed.id),
               );

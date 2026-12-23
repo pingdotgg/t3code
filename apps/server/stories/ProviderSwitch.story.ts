@@ -627,6 +627,44 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     );
   });
 
+  it.effect("[#59390] sends an unanswered file once when a skill's history cannot fit", () => {
+    const t = Thread.ref("antigravity-over-budget-skill");
+    const recording = ChatFileAttachment.make({
+      type: "file",
+      id: ChatAttachmentId.make("voice-note-22345678-1234-1234-1234-123456789abc"),
+      name: "recording.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 1,
+    });
+    // Leaves no room for history in the default context window.
+    const skill = `/agent-delivery ${"a".repeat(96_000)}`;
+    return story(
+      Story.when(Thread.create(t)),
+      Story.when(Thread.send(t, "", { attachments: [recording] })),
+      Story.turnStarts(t, "", { provider: codex }),
+      Story.emit(
+        Provider.turnFailed(t, { message: "429 Too Many Requests", class: "usage_limit" }),
+      ),
+      Story.when(Thread.switchProvider(t, antigravityModel)),
+      Story.when(Thread.send(t, skill)),
+      Story.call(codex.unloadThread, { threadId: t }),
+      Story.succeed(codex.unloadThread),
+      Story.call(antigravity.startTurn, { threadId: t, text: skill, attachments: [] }),
+      Story.succeed(antigravity.startTurn),
+      Story.emit(Provider.turnRunning(t)),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "What changed?")),
+      Story.call(antigravity.startTurn, {
+        threadId: t,
+        text: /What changed\?$/,
+        attachments: ["recording.wav"],
+      }),
+      Story.succeed(antigravity.startTurn),
+      Story.emit(Provider.turnRunning(t)),
+      Story.emit(Provider.turnCompleted(t)),
+    );
+  });
+
   it.effect("[#59390] keeps the side chat digest off an Antigravity skill prompt", () => {
     const parent = Thread.ref("antigravity-side-parent");
     const side = Thread.ref("antigravity-side-chat");
