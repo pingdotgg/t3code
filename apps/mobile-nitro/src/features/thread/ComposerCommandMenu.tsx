@@ -68,10 +68,19 @@ import {
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { memo, useEffect, useState } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
-import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import {
+  List,
+  ListDataSource,
+  type ListItem,
+  type ListRenderers,
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 
 import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import type { ModelOption } from "../modelPicker/modelOptions.ts";
@@ -111,6 +120,8 @@ const PATH_SEARCH_DEBOUNCE_MS = 200;
 const PATH_SEARCH_LIMIT = 20;
 const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
 const MAX_LIST_HEIGHT = 180;
+// More rows than this always fill MAX_LIST_HEIGHT, so a windowed list can take it as a fixed height.
+const MAX_UNWINDOWED_ROWS = 20;
 
 type CommandItem =
   | {
@@ -728,6 +739,74 @@ function Row(props: {
   );
 }
 
+interface MenuRowData {
+  readonly item: CommandItem;
+  readonly slashSkill: boolean;
+  readonly first: boolean;
+}
+
+function MenuRow(props: MenuRowData & { readonly onSelect: (item: CommandItem) => void }) {
+  const theme = useTheme();
+  return (
+    <View>
+      {props.first ? null : <View layout={{ height: 0.5 }} style={{ background: theme.border }} />}
+      <Row
+        item={props.item}
+        slashSkill={props.slashSkill}
+        onPress={() => props.onSelect(props.item)}
+      />
+    </View>
+  );
+}
+
+type WindowedRows = { readonly row: MenuRowData };
+
+const SelectItemContext = createContext<(item: CommandItem) => void>(() => {});
+
+function WindowedMenuRow(props: MenuRowData) {
+  return <MenuRow {...props} onSelect={useContext(SelectItemContext)} />;
+}
+
+const WINDOWED_RENDERERS: ListRenderers<WindowedRows> = {
+  row: ({ item }) => <WindowedMenuRow {...item.data} />,
+};
+
+function windowedRows(rows: ReadonlyArray<MenuRowData>): ListItem<WindowedRows>[] {
+  // The native list throws on a repeated key, and a provider may list a command twice.
+  const seen = new Set<string>();
+  return rows.map((data, index) => {
+    const key = seen.has(data.item.id) ? `${data.item.id}#${index}` : data.item.id;
+    seen.add(key);
+    return { type: "row", key, data };
+  });
+}
+
+function WindowedMenuRows(props: {
+  readonly rows: ReadonlyArray<MenuRowData>;
+  readonly onSelect: (item: CommandItem) => void;
+}) {
+  const { rows } = props;
+  const [dataSource] = useState(() => {
+    const source = new ListDataSource<WindowedRows>();
+    source.replaceData(windowedRows(rows));
+    return source;
+  });
+  // The native List owns its rows outside React.
+  useLayoutEffect(() => {
+    dataSource.replaceData(windowedRows(rows));
+  }, [dataSource, rows]);
+  return (
+    <SelectItemContext.Provider value={props.onSelect}>
+      <List
+        dataSource={dataSource}
+        renderers={WINDOWED_RENDERERS}
+        estimatedItemSize={40}
+        layout={{ flex: undefined, height: MAX_LIST_HEIGHT }}
+      />
+    </SelectItemContext.Provider>
+  );
+}
+
 function MenuPopover(props: {
   readonly threadRef: ScopedThreadRef;
   readonly draftKey: string;
@@ -953,6 +1032,11 @@ function MenuPopover(props: {
     }
     if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
   };
+  const rows = items.map((item, index): MenuRowData => ({
+    item,
+    slashSkill: trigger.kind === "slash-command" && item.type === "skill",
+    first: index === 0,
+  }));
   return (
     <View
       style={{
@@ -982,20 +1066,13 @@ function MenuPopover(props: {
           {label}
         </Text>
       )}
-      {pullRequestNotice === null ? (
+      {rows.length > MAX_UNWINDOWED_ROWS ? (
+        <WindowedMenuRows rows={rows} onSelect={select} />
+      ) : pullRequestNotice === null ? (
         <ScrollView layout={{ flex: undefined, maxHeight: MAX_LIST_HEIGHT }}>
           <ScrollViewContent>
-            {items.map((item, index) => (
-              <View key={item.id}>
-                {index === 0 ? null : (
-                  <View layout={{ height: 0.5 }} style={{ background: theme.border }} />
-                )}
-                <Row
-                  item={item}
-                  slashSkill={trigger.kind === "slash-command" && item.type === "skill"}
-                  onPress={() => select(item)}
-                />
-              </View>
+            {rows.map((row) => (
+              <MenuRow key={row.item.id} {...row} onSelect={select} />
             ))}
           </ScrollViewContent>
         </ScrollView>

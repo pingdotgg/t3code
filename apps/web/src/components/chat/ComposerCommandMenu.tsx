@@ -24,6 +24,7 @@ import {
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   memo,
@@ -115,6 +116,11 @@ export type ComposerCommandItem =
       description: string;
     };
 
+// The scroll area's max-h-72.
+const ESTIMATED_LIST_SIZE = { height: 288, width: 640 } as const;
+// Clears the scroll area's fades, like its own scroll padding.
+const HIGHLIGHT_SCROLL_MARGIN = { start: 24, end: 24 } as const;
+
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
 
 function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget | null) {
@@ -140,6 +146,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const gt = useGT();
   const m = useMessages();
   const listRef = useRef<HTMLDivElement>(null);
+  const virtualListRef = useRef<LegendListRef>(null);
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
   const pointerHighlightedItemIdRef = useRef<string | null>(null);
   const previousActiveItemIdRef = useRef(props.activeItemId);
@@ -157,6 +165,24 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     onHighlightedItemChange(itemId);
   };
 
+  const scrollItemIntoView = useEffectEvent(
+    (itemId: string, row: HTMLElement | null, viewport: HTMLElement) => {
+      const index = props.items.findIndex((item) => item.id === itemId);
+      // After filtering, a mounted row still sits at its old position here, so the first row
+      // cannot be scrolled to by its element.
+      if (index === 0) viewport.scrollTop = 0;
+      else if (index === props.items.length - 1) viewport.scrollTop = viewport.scrollHeight;
+      else if (row) row.scrollIntoView({ block: "nearest" });
+      else if (index > 0) {
+        void virtualListRef.current?.scrollIndexIntoView({
+          index,
+          animated: false,
+          viewportMargin: HIGHLIGHT_SCROLL_MARGIN,
+        });
+      }
+    },
+  );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
   useLayoutEffect(() => {
     const pointerHighlightedItemId = pointerHighlightedItemIdRef.current;
@@ -165,11 +191,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     const el = listRef.current.querySelector<HTMLElement>(
       `[data-composer-item-id="${CSS.escape(props.activeItemId)}"]`,
     );
-    if (pointerHighlightedItemId !== props.activeItemId) {
-      el?.scrollIntoView({ block: "nearest" });
+    const viewport = listRef.current.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    );
+    if (viewport && pointerHighlightedItemId !== props.activeItemId) {
+      scrollItemIntoView(props.activeItemId, el, viewport);
     }
-    highlightScrollTopRef.current =
-      el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
+    highlightScrollTopRef.current = viewport?.scrollTop ?? null;
   }, [props.activeItemId]);
 
   // Passive so the editor has published aria-controls for the new highlight in its own layout effect.
@@ -231,6 +259,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     <Command
       autoHighlight={false}
       mode="none"
+      virtualized
       onItemHighlighted={(highlightedValue, { reason }) => {
         const itemId = typeof highlightedValue === "string" ? highlightedValue : null;
         if (reason === "pointer" && itemId !== null && itemId !== props.activeItemId) {
@@ -265,21 +294,42 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup>
-              {props.items.map((item) => (
-                <ComposerCommandMenuItem
-                  key={item.id}
-                  optionId={composerSuggestionOptionId(props.listId, item.id)}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                  onDescriptionDismissedChange={setDescriptionDismissed}
-                  onPointerHighlight={onPointerHighlight}
-                  onSelect={props.onSelect}
-                />
-              ))}
+            <CommandGroup
+              ref={(node) =>
+                setScrollElement(
+                  node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null,
+                )
+              }
+            >
+              <LegendList<ComposerCommandItem>
+                ref={virtualListRef}
+                scrollElement={scrollElement}
+                data={props.items}
+                keyExtractor={(item) => item.id}
+                getItemType={(item) => item.type}
+                // The editor's aria-activedescendant needs the highlighted row in the DOM.
+                alwaysRender={{ keys: props.activeItemId ? [props.activeItemId] : [] }}
+                extraData={{ props, descriptionDismissed }}
+                renderItem={({ item, index }) => (
+                  <ComposerCommandMenuItem
+                    optionId={composerSuggestionOptionId(props.listId, item.id)}
+                    index={index}
+                    itemCount={props.items.length}
+                    item={item}
+                    triggerKind={props.triggerKind}
+                    resolvedTheme={props.resolvedTheme}
+                    isActive={props.activeItemId === item.id}
+                    descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+                    onDescriptionDismissedChange={setDescriptionDismissed}
+                    onPointerHighlight={onPointerHighlight}
+                    onSelect={props.onSelect}
+                  />
+                )}
+                estimatedItemSize={30}
+                // Fills the first frame; without a size the list mounts a few rows, measures, then adds the rest.
+                showImmediately
+                estimatedListSize={ESTIMATED_LIST_SIZE}
+              />
             </CommandGroup>
           </CommandList>
         ) : (
@@ -307,6 +357,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
 
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   optionId: string;
+  index: number;
+  itemCount: number;
   item: ComposerCommandItem;
   triggerKind: ComposerTriggerKind | null;
   resolvedTheme: "light" | "dark";
@@ -341,6 +393,10 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   return (
     <CommandItem
       render={<div id={props.optionId} />}
+      index={props.index}
+      // Only nearby options are mounted, so the browser cannot count the set itself.
+      aria-posinset={props.index + 1}
+      aria-setsize={props.itemCount}
       aria-selected={props.isActive}
       value={props.item.id}
       data-composer-item-id={props.item.id}

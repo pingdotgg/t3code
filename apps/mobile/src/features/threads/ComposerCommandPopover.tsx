@@ -12,9 +12,17 @@ import type {
 } from "@t3tools/contracts";
 import type { ComposerTriggerKind } from "@t3tools/shared/composerTrigger";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { LegendList } from "@legendapp/list/react-native";
 import { type M, msg, useMessages } from "gt-react-native";
 import { memo } from "react";
-import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ViewStyle,
+} from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -86,6 +94,10 @@ export type ComposerCommandItem =
       readonly label: string;
       readonly description: string;
     };
+
+const MAX_LIST_HEIGHT = 180;
+// More rows than this always fill MAX_LIST_HEIGHT, so a windowed list can take it as a fixed height.
+const MAX_UNWINDOWED_ROWS = 20;
 
 interface ComposerCommandPopoverProps {
   readonly items: ReadonlyArray<ComposerCommandItem>;
@@ -250,9 +262,19 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
   props: ComposerCommandPopoverProps,
 ) {
   const m = useMessages();
+  const { width } = useWindowDimensions();
   // UIKit can treat the results as the screen's main scroll view and resize the menu mid-swipe.
   usePreventHeaderMinimization();
   const label = groupLabel(props.triggerKind, props.items, m);
+  const renderRow = (item: ComposerCommandItem, index: number) => (
+    <CommandRow
+      key={item.id}
+      item={item}
+      onPress={() => props.onSelect(item)}
+      isLast={index === props.items.length - 1}
+      isSlashSkill={props.triggerKind === "slash-command" && item.type === "skill"}
+    />
+  );
 
   return (
     <PopoverSurface>
@@ -263,21 +285,28 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
           </Text>
         </View>
       ) : null}
-      {props.items.length > 0 ? (
+      {props.items.length > MAX_UNWINDOWED_ROWS ? (
+        // oxlint-disable-next-line t3code/require-registered-list-scroll -- A popover over the composer, with no navigation header of its own.
+        <LegendList
+          data={props.items}
+          extraData={props}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item, index }) => renderRow(item, index)}
+          estimatedItemSize={40}
+          estimatedListSize={{ height: MAX_LIST_HEIGHT, width }}
+          showImmediately
+          recycleItems
+          style={{ height: MAX_LIST_HEIGHT }}
+          keyboardShouldPersistTaps="always"
+          showsVerticalScrollIndicator={false}
+        />
+      ) : props.items.length > 0 ? (
         <ScrollView
-          className="max-h-[180px]"
+          style={{ maxHeight: MAX_LIST_HEIGHT }}
           keyboardShouldPersistTaps="always"
           showsVerticalScrollIndicator={false}
         >
-          {props.items.map((item, index) => (
-            <CommandRow
-              key={item.id}
-              item={item}
-              onPress={() => props.onSelect(item)}
-              isLast={index === props.items.length - 1}
-              isSlashSkill={props.triggerKind === "slash-command" && item.type === "skill"}
-            />
-          ))}
+          {props.items.map(renderRow)}
         </ScrollView>
       ) : (
         <View className="px-3.5 py-2.5">
