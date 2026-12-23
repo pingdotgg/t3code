@@ -3084,6 +3084,65 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  // OpenCode automations start turns in an unloaded thread's session without prepareTurn.
+  it.effect.each(["same", "moved"] as const)(
+    "keeps T3 MCP registered across idle unload and a server restart (%s provider session)",
+    (owner) =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        yield* setMcpSession(mcp);
+        const server = "t3-code-c26f2f1fb6fbbcc2";
+        const gate = makeProviderReplayGate(["restart", "settled"]);
+        const restored = yield* Deferred.make<void>();
+        let mcpCalls = 0;
+        const { thread, session } = yield* openResumed(
+          [
+            ...req("mcp.add", "<any>"),
+            ...promptSeq(),
+            execOk(),
+            ev("session.execution.succeeded", { sessionID: "ses_other" }, "restart"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            // A fresh process has no runtime MCP servers, and an automation may run before T3's next turn.
+            // A thread another provider session now owns must not get that session's credential here.
+            ...(owner === "same"
+              ? req("mcp.add", { server, "location[directory]": WORK, config: "<any>" })
+              : []),
+            ev("session.execution.succeeded", { sessionID: "ses_other" }, "settled"),
+            ...req("mcp.remove", { server, "location[directory]": WORK }),
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) =>
+              path === `/api/experimental/mcp/${server}` && ++mcpCalls === 2
+                ? Deferred.succeed(restored, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+        );
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+        yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        assert.equal(mcpCalls, 1);
+        if (owner === "moved") {
+          yield* mcp.set({
+            ...(yield* mcp.read(threadId))!,
+            providerSessionId: "mcp:other-session",
+            authorizationHeader: "Bearer other-credential",
+          });
+        }
+        gate.release("restart");
+        if (owner === "same") {
+          yield* Deferred.await(restored);
+          // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects.
+          yield* TestClock.adjust("250 millis");
+        }
+        yield* Effect.promise(() => gate.waitForReached("settled"));
+        gate.release("settled");
+      }),
+  );
+
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
