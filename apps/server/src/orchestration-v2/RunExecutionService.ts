@@ -2729,6 +2729,11 @@ export const layer: Layer.Layer<
             : {
                 restartContinuationOfRunId: input.run.restartContinuationOfRunId,
               }),
+          ...(input.run.usageLimitContinuationOfRunId === undefined
+            ? {}
+            : {
+                usageLimitContinuationOfRunId: input.run.usageLimitContinuationOfRunId,
+              }),
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,

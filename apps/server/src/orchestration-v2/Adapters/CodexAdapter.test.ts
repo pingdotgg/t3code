@@ -7204,19 +7204,60 @@ describe("CodexAdapter native goals", () => {
   );
 
   it.effect.each([
-    { name: "worker wake", resumeOnWake: true, activates: true },
-    { name: "operator pause", resumeOnWake: false, activates: false },
-  ])(
-    "handles a persisted paused goal after adapter restart ($name)",
-    ({ resumeOnWake, activates }) =>
+    { name: "worker wake", status: "paused", resumeOnWake: true, activates: true },
+    { name: "operator pause", status: "paused", activates: false },
+    { name: "limit auto-resume", status: "usage_limited", autoResume: true, activates: true },
+    {
+      name: "limit auto-resume, outdated stored goal",
+      status: "usage_limited",
+      stored: "active",
+      autoResume: true,
+      activates: true,
+    },
+    {
+      name: "auto-resume refused again",
+      status: "usage_limited",
+      autoResume: true,
+      refused: "before start returns",
+      activates: false,
+      goalSets: [],
+    },
+    {
+      name: "auto-resume refused during activation",
+      status: "usage_limited",
+      autoResume: true,
+      refused: "during activation",
+      activates: false,
+      goalSets: ["active", "usageLimited"],
+    },
+    { name: "message after a limit", status: "usage_limited", activates: false },
+    { name: "auto-resume, operator pause", status: "paused", autoResume: true, activates: false },
+  ] as const)(
+    "handles a persisted stopped goal after adapter restart ($name)",
+    ({ name, status, activates, ...row }) =>
       Effect.gen(function* () {
-        const { harness, thread } = yield* openCodexHarness({
-          scenario: `durable-goal-${resumeOnWake}`,
+        let starts = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `durable-goal-${name}`,
           client: {
             onRequest: (method, params, ctrl, fallback) => {
               const p = params as { readonly threadId?: string; readonly status?: string };
               if (method === "thread/goal/get") {
-                return Effect.succeed({ goal: codexGoal(p.threadId!, "paused", 10) });
+                const native = status === "usage_limited" ? "usageLimited" : status;
+                return Effect.succeed({ goal: codexGoal(p.threadId!, native, 10) });
+              }
+              if (method === "thread/goal/set" && "refused" in row) {
+                const goal = codexGoal(p.threadId!, p.status!, 10);
+                return (
+                  p.status === "active"
+                    ? ctrl.completeTurn({
+                        threadId: p.threadId!,
+                        turnId: "fake-codex-turn-2",
+                        status: "failed",
+                        error: { message: "Limit reached.", codexErrorInfo: "usageLimitExceeded" },
+                      })
+                    : Effect.void
+                ).pipe(Effect.as({ goal }));
               }
               if (method === "thread/goal/set") {
                 return ctrl
@@ -7229,19 +7270,54 @@ describe("CodexAdapter native goals", () => {
                   )
                   .pipe(Effect.as({ goal: codexGoal(p.threadId!, p.status!, 10) }));
               }
+              if (
+                method === "turn/start" &&
+                ++starts === 2 &&
+                "refused" in row &&
+                row.refused === "before start returns"
+              ) {
+                // Only the notification carries the 429; the completion's status is null.
+                const turn = { threadId: p.threadId!, turnId: "fake-codex-turn-2" };
+                const message = "Provider stopped.";
+                return ctrl.emitTurnStarted(turn).pipe(
+                  Effect.andThen(
+                    ctrl.emitError({
+                      ...turn,
+                      message,
+                      willRetry: false,
+                      codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+                    }),
+                  ),
+                  Effect.andThen(
+                    ctrl.completeTurn({
+                      ...turn,
+                      status: "failed",
+                      error: {
+                        message,
+                        codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: null } },
+                      },
+                    }),
+                  ),
+                  Effect.andThen(fallback()),
+                );
+              }
               return fallback();
             },
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              "refused" in row && turnId === "fake-codex-turn-2"
+                ? Effect.void
+                : controller.completeTurn({ threadId, turnId, status: "completed" }),
           },
         });
         const providerThread = {
           ...thread.currentProviderThread(),
           goal: {
             objective,
-            status: "paused" as const,
+            status: "stored" in row ? row.stored : status,
             tokensUsed: 10,
             tokenBudget: null,
             timeUsedSeconds: 3,
-            ...(resumeOnWake ? { resumeOnWake: true as const } : {}),
+            ...("resumeOnWake" in row ? { resumeOnWake: true as const } : {}),
           },
         };
         const turnInput = (yield* thread.startTurn("Child finished")).input;
@@ -7255,12 +7331,22 @@ describe("CodexAdapter native goals", () => {
           runOrdinal: 2,
           providerTurnOrdinal: 2,
           providerThread,
+          ...("autoResume" in row
+            ? { usageLimitContinuationOfRunId: RunId.make("run-limited-goal") }
+            : {}),
         });
         yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
         if (activates) {
           assert.equal(providerGoals(harness).at(-1), "complete");
         } else {
-          assert.notInclude(providerGoals(harness), "active");
+          assert.deepEqual(
+            controller
+              .requests()
+              .flatMap((r) =>
+                r.method === "thread/goal/set" ? [(r.params as { status?: string }).status] : [],
+              ),
+            "goalSets" in row ? [...row.goalSets] : [],
+          );
         }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
