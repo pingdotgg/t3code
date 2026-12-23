@@ -1085,7 +1085,7 @@ export function PullRequestScreen() {
         data: { message: activityError ?? m(msg("Loading activity…")) },
       });
     } else {
-      const filtered = filterPullRequestActivity(activity, filter);
+      const filtered = filterPullRequestActivity(activity, filter, pr?.provider);
       items.push({
         type: "filters",
         key: "filters",
@@ -1160,20 +1160,21 @@ export function PullRequestScreen() {
     if (embedWidth <= 0) return;
     if (section === "overview") {
       if (pr && pr.body.trim().length > 0) {
-        prewarmMarkdown(pr.body, theme, m, { width: embedWidth });
+        prewarmMarkdown(pr.body, theme, m, { variant: "forge", width: embedWidth });
       }
       return;
     }
     if (section === "activity" && activity !== null) {
       // TimelineComment sits inside a 32pt rail + 12pt gap + 24pt card horizontal padding.
       const commentWidth = Math.max(0, embedWidth - 68);
-      const filtered = filterPullRequestActivity(activity, filter);
+      const filtered = filterPullRequestActivity(activity, filter, pr?.provider);
       const events = pullRequestActivityEvents(filtered.activity, filter.newestFirst);
       let prewarmed = 0;
       for (const event of events) {
         if (event.kind !== "comment") continue;
         if (event.comment.body.trim().length === 0) continue;
         prewarmMarkdown(commentPreviewMarkdown(event.comment.body), theme, m, {
+          variant: "forge",
           width: commentWidth,
         });
         prewarmed += 1;
