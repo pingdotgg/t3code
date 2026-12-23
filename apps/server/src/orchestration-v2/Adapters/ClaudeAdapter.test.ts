@@ -829,6 +829,29 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, true), "1");
   });
 
+  it("starts only delegated Claude threads without Artifact tools, unless the environment sets them", () => {
+    const rootThreadId = ThreadId.make("parent");
+    const main = {
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
+    };
+    const child = {
+      lineage: {
+        parentThreadId: rootThreadId,
+        relationshipToParent: "subagent" as const,
+        rootThreadId,
+      },
+    };
+    const environmentFor = (
+      environment: NodeJS.ProcessEnv,
+      appThread: Parameters<typeof ClaudeAdapter.claudeQueryEnvironment>[1],
+    ) => ClaudeAdapter.claudeQueryEnvironment(environment, appThread, undefined);
+    assert.deepEqual(environmentFor({}, main), {});
+    assert.deepEqual(environmentFor({}, child), { CLAUDE_CODE_ARTIFACT: "0" });
+    assert.deepEqual(environmentFor({ CLAUDE_CODE_ARTIFACT: "1" }, child), {
+      CLAUDE_CODE_ARTIFACT: "1",
+    });
+  });
+
   it.each([
     {
       name: "read-only fullAccess never",
@@ -2654,6 +2677,76 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
   );
 
   it.effect.each([
+    { when: "while its launching turn still runs", background: true },
+    { when: "after its turn ended", background: true },
+    { when: "during a later turn", background: true },
+    { when: "in the foreground of its turn", background: false },
+  ] as const)("asks for a subagent's tool $when", ({ when, background }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      yield* h.startTurn("Clean up in the background.");
+      yield* h.claude.emitAndWait(
+        F.taskStarted({
+          taskId: "cleaner",
+          toolUseId: "toolu-cleaner",
+          description: "Clean the build",
+          taskType: "local_agent",
+          isBackgrounded: background,
+        }),
+      );
+      if (when === "after its turn ended" || when === "during a later turn") yield* h.finishTurn();
+      if (when === "during a later turn") {
+        yield* h.startTurn("Something else.", { attemptId: RunAttemptId.make("attempt-later") });
+      }
+
+      const ask = (toolUseID: string) =>
+        h.claude
+          .requestToolPermission({
+            toolName: "Bash",
+            toolInput: { command: "rm -rf build" },
+            toolUseID,
+            agentID: "cleaner",
+          })
+          .pipe(Effect.forkScoped);
+      const accepted = yield* ask("toolu-first");
+      const first = yield* h.harness.awaitRequest();
+      const card = yield* h.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "approval_request" && e.turnItem.requestId === first.id,
+      );
+      const node = h.harness.eventsOf("node.updated").find((e) => e.node.id === first.nodeId)?.node;
+      const subagent = h.harness.eventsOf("subagent.updated").at(-1)?.subagent;
+      if (background) {
+        // No turn owns it, so no turn's end can drop it and no other turn can show it as its own.
+        assert.isNull(first.providerTurnId);
+        assert.isNull(card.turnItem.runId);
+        assert.isNull(node?.runId);
+        assert.equal(node?.parentNodeId, subagent?.id);
+        assert.equal(
+          card.turnItem.type === "approval_request" ? card.turnItem.appName : undefined,
+          "Clean the build",
+        );
+      } else {
+        assert.equal(first.providerTurnId, h.lastProviderTurn().id);
+        assert.isNotNull(card.turnItem.runId);
+      }
+      yield* h.runtime.respondToRuntimeRequest({ requestId: first.id, decision: "accept" });
+      assert.equal((yield* Fiber.join(accepted))?.behavior, "allow");
+
+      // Claude withdraws the request when the subagent stops or its process exits.
+      const withdrawn = yield* ask("toolu-second");
+      const second = yield* h.harness.awaitRequest((r) => r.id !== first.id);
+      yield* Fiber.interrupt(withdrawn);
+      const closed = yield* h.harness.awaitEventOf(
+        "runtime_request.updated",
+        (e) => e.runtimeRequest.id === second.id && e.runtimeRequest.status === "cancelled",
+      );
+      // The session stores a request that has no provider turn only when the event names a thread.
+      assert.equal(closed.threadId, background ? h.threadId : undefined);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { reported: "auto", when: "runs in Auto" },
     { reported: "default", when: "cannot run in Auto" },
   ] as const)("asks about a tool Claude sends back when the thread $when", ({ reported }) =>
@@ -4403,6 +4496,31 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.isDefined(undelivered);
       assert.match(undelivered ?? "", /resend|send it again|re-send/i);
       assert.include(undelivered, "PELICAN");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #63203 Claude Code reports T3's own move as "manually backgrounded by user"
+  it.effect("tells Claude that T3 can cause a move reported as backgrounded by the user", () =>
+    Effect.gen(function* () {
+      const moves: Array<string> = [];
+      const h = yield* makeClaudeHarness({
+        query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(makeMcpSession(h.threadId));
+      const turn = yield* h.startTurn("Run the slow build in the foreground.");
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          { id: "toolu-build", name: "Bash", input: { command: "sleep 60" } },
+          { userMessageUuids: [h.claude.promptUuid(0)] },
+        ),
+      );
+      yield* h.steerTurn(turn, "The docs build is green.", { creationSource: "server" });
+      yield* TestClock.adjust("3 seconds");
+      assert.deepEqual(moves, ["toolu-build"]);
+
+      const systemPrompt = h.claude.latestOptions()?.systemPrompt as { readonly append?: string };
+      const told = [systemPrompt.append, encodeJsonString(h.claude.offers())].join("\n");
+      assert.match(told, /backgrounded by (the )?user/i);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -8746,8 +8864,10 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* TestClock.adjust(firedAfter);
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.awaitContinuation(1);
+        assert.isFalse(yield* h.runtime.releaseOnNetworkChange!);
         const now = yield* DateTime.now;
         yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 4 });
+        assert.isTrue(yield* h.runtime.releaseOnNetworkChange!);
         if (rescheduled) {
           for (const frame of scheduleWakeupFrames({
             toolUseId: "toolu_schedule_wakeup_2",
@@ -8815,26 +8935,37 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "owes a wake turn when a task finishes during the last model request, not before the next tool round",
-    () =>
+  it.effect.each(["local_bash", "local_agent"] as const)(
+    "owes a wake turn when a %s task finishes during the last model request, not before the next tool round",
+    (taskType) =>
       Effect.gen(function* () {
+        const isCommand = taskType === "local_bash";
+        const taskStarted = (taskId: string, toolUseId: string) =>
+          F.taskStarted({
+            taskId,
+            toolUseId,
+            description: WAKE_TASK_DESCRIPTION,
+            isBackgrounded: true,
+            taskType,
+          });
+        const firstStarted = taskStarted(WAKE_TASK_ID, WAKE_TOOL_USE_ID);
         // Finishes during last model request -> wake owed
         yield* Effect.scoped(
           Effect.gen(function* () {
             const h = yield* makeClaudeHarness();
             yield* h.startTurn("Run sleep in background, then reply.");
             yield* h.claude.emitAll([
-              wakeTaskStarted,
+              firstStarted,
               wakeNotification,
               F.assistantText("one\ntwo\nthree"),
               turnOneResult,
             ]);
             yield* h.awaitTerminal(1);
-            assert.isTrue(yield* h.hasPendingBackgroundWork);
+            assert.equal(yield* h.hasPendingBackgroundWork, isCommand);
+            assert.isFalse(yield* h.runtime.releaseOnNetworkChange!);
             assert.deepStrictEqual(
               h.publishedRoster().map((t) => t.taskId),
-              [WAKE_TASK_ID],
+              isCommand ? [WAKE_TASK_ID] : [],
             );
 
             yield* h.claude.emitAndWait(wakeTurnInit);
@@ -8844,6 +8975,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             yield* h.claude.emitAndWait(wakeResult);
             yield* h.awaitTerminal(2);
             assert.isFalse(yield* h.hasPendingBackgroundWork);
+            assert.isTrue(yield* h.runtime.releaseOnNetworkChange!);
             assert.deepStrictEqual(h.publishedRoster(), []);
           }),
         );
@@ -8854,7 +8986,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             const h = yield* makeClaudeHarness();
             yield* h.startTurn("Run sleep in background, then read the file.");
             yield* h.claude.emitAll([
-              wakeTaskStarted,
+              firstStarted,
               wakeNotification,
               F.assistantToolUse({ id: "toolu_read_after_notice", name: "Read", input: {} }),
               F.toolResult({ toolUseId: "toolu_read_after_notice", content: "one" }),
@@ -8862,7 +8994,44 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             ]);
             yield* h.awaitTerminal(1);
             assert.isFalse(yield* h.hasPendingBackgroundWork);
+            assert.isTrue(yield* h.runtime.releaseOnNetworkChange!);
             assert.deepStrictEqual(h.publishedRoster(), []);
+          }),
+        );
+
+        // Finishes while Claude reports another one -> the wake owes a wake
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            const second = {
+              taskId: "second-last-request",
+              toolUseId: "toolu_second_last_request",
+            };
+            yield* h.startTurn("Run both in background.");
+            yield* h.claude.emitAll([
+              firstStarted,
+              taskStarted(second.taskId, second.toolUseId),
+              turnOneResult,
+            ]);
+            yield* h.awaitTerminal(1);
+            yield* h.claude.emitAndWait(wakeNotification);
+            yield* h.claude.emitAndWait(wakeTurnInit);
+            yield* h.awaitContinuation(1);
+            yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+            yield* h.claude.emitAll([
+              F.taskNotification({ ...second, summary: WAKE_SUMMARY }),
+              wakeAssistant,
+              wakeResult,
+            ]);
+            yield* h.awaitTerminal(2);
+            assert.isFalse(yield* h.runtime.releaseOnNetworkChange!);
+
+            yield* h.claude.emitAndWait(F.init());
+            yield* h.awaitContinuation(2);
+            yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+            yield* h.claude.emitAll([F.assistantText("Second done."), wakeResult]);
+            yield* h.awaitTerminal(3);
+            assert.isTrue(yield* h.runtime.releaseOnNetworkChange!);
           }),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
@@ -9418,6 +9587,97 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #63339 a held cross-session message left no trace in the receiving thread
+  it.effect("tells the receiving thread when a cross-session message is held and expires", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+      const notices = () =>
+        new Set(
+          h.harness
+            .eventsOf("turn_item.updated")
+            .filter(
+              ({ turnItem }) =>
+                turnItem.type === "system_notice" || turnItem.type === "notification",
+            )
+            .map(({ turnItem }) => encodeJsonString(turnItem)),
+        );
+      const before = notices().size;
+      const hold = {
+        type: "system",
+        subtype: "peer_message_hold",
+        lane: "socket",
+        from: "uds:/run/user/1000/cc-socks/222902.sock",
+        from_name: "Sender thread",
+        hold_id: "1dcf5178-8620-4c5b-8275-88940a0b68eb",
+      };
+
+      yield* h.claude.emitAndWait(
+        F.raw({
+          ...hold,
+          state: "held",
+          cause: "mode-mismatch",
+          can_deliver: true,
+          session_class: "bypass",
+        }),
+      );
+      yield* h.harness.awaitMatchingEvent(() => notices().size > before, "held notice");
+      const held = notices();
+      assert.isAbove(held.size, before, "no notice for the held message");
+      assert.isTrue([...held].some((notice) => notice.includes("Sender thread")));
+
+      yield* h.claude.emitAndWait(F.raw({ ...hold, state: "dropped", outcome: "expired" }));
+      yield* h.harness.awaitMatchingEvent(() => notices().size > held.size, "expired notice");
+      assert.isAbove(notices().size, held.size, "no notice for the expired message");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("stores held-message notices without a run once a failed turn leaves it idle", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const hold = (id: string, cause?: string) =>
+        F.raw({
+          type: "system",
+          subtype: "peer_message_hold",
+          hold_id: id,
+          from: "uds:/tmp/sender.sock",
+          state: "held",
+          ...(cause === undefined ? {} : { cause }),
+        });
+      const notices = () =>
+        h.harness
+          .eventsOf("turn_item.updated")
+          .filter(({ turnItem }) => turnItem.type === "system_notice");
+      yield* h.startTurn("Wait for a message.");
+      yield* h.claude.emitAndWait(hold("active", "mode-mismatch"));
+      yield* h.harness.awaitMatchingEvent(() => notices().length === 1, "notice in a turn");
+      assert.deepEqual(
+        notices().map((event) => event.sessionScoped),
+        [undefined],
+      );
+
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "API Error: 502 Bad Gateway",
+          isError: true,
+          apiErrorStatus: 502,
+          terminalReason: "api_error",
+        }),
+      );
+      assert.equal((yield* h.awaitTerminal(1)).status, "failed");
+      // Only waits for room in Claude Code's queue, so it gets no notice.
+      yield* h.claude.emitAndWait(hold("queued"));
+      yield* h.claude.emitAndWait(hold("idle", "explicit-setting"));
+      yield* h.harness.awaitMatchingEvent(() => notices().length > 1, "notice while idle");
+      assert.deepEqual(
+        notices().map((event) => event.sessionScoped),
+        [undefined, true],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #17531 a mod holding a tool behind a focused pane fails the turn; passive pane keeps running
   it.effect.each([
     { label: "fails a turn whose mod requests focus for a pane T3 cannot show", focus: true },
@@ -9567,10 +9827,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
 
         if (emptyLevel === "before" || emptyLevel === "sibling") {
           yield* h.claude.emitAndWait(F.bgTasksChanged([]));
+          assert.isFalse(yield* h.runtime.releaseOnNetworkChange!);
         }
         yield* h.claude.emitAndWait(wakeNotification);
         if (emptyLevel === "after") yield* h.claude.emitAndWait(F.bgTasksChanged([]));
         assert.isFalse(yield* h.hasPendingBackgroundWork);
+        assert.isFalse(yield* h.runtime.releaseOnNetworkChange!);
 
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.startWakeTurn("Background task completed.", {
@@ -9612,6 +9874,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           rosters.at(-1)?.taskIds,
           emptyLevel === "sibling" ? [[secondTaskId, true]] : [],
         );
+        assert.equal(yield* h.runtime.releaseOnNetworkChange!, emptyLevel !== "sibling");
 
         if (emptyLevel === "sibling") {
           assert.isTrue(rosters.at(-1)?.pendingWork);
@@ -9879,6 +10142,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                 e.message.text === WAKE_ASSISTANT_TEXT,
             ),
         );
+        assert.isTrue(yield* h.runtime.releaseOnNetworkChange!);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 });
