@@ -570,7 +570,7 @@ export const ProjectWriteFileInput = Schema.Struct({
   // and `contents`, or a deleted one, stays as it is and the write fails with `changed_on_disk`.
   // Omitted, it replaces what is there.
   ifRevisions: Schema.optional(Schema.Array(Schema.String)),
-  // A file already there with text other than `contents` stays as it is and the write fails with
+  // A file already there stays as it is. Unless it is known to hold `contents`, the write fails with
   // `already_exists`. Send it only to a server with the `projectFileCreateOnly` capability: older
   // ones ignore it and replace the file.
   createOnly: Schema.optional(Schema.Boolean),

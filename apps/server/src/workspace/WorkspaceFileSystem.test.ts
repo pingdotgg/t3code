@@ -606,6 +606,18 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* fileSystem.writeFile(file, new Uint8Array([0, 1, 2]));
         expect((yield* Effect.flip(create("second plan\n")))._tag).toBe("WorkspaceFileExistsError");
         expect([...(yield* fileSystem.readFile(file))]).toEqual([0, 1, 2]);
+
+        // Writable but not readable: the text cannot be compared, and a confirmed save still works.
+        yield* fileSystem.writeFileString(file, "private notes\n");
+        yield* fileSystem.chmod(file, 0o200);
+        expect((yield* Effect.flip(create("second plan\n")))._tag).toBe("WorkspaceFileExistsError");
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "plan.md",
+          contents: "second plan\n",
+        });
+        yield* fileSystem.chmod(file, 0o600);
+        expect(yield* fileSystem.readFileString(file)).toBe("second plan\n");
       }),
     );
 

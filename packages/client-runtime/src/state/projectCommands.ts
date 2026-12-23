@@ -112,9 +112,7 @@ const isProjectFileCreateUnsupportedError = Schema.is(ProjectFileCreateUnsupport
 /** What a person confirms before a refused `createOnly` write is sent again without it, as `msg()` text. */
 export function projectFileReplaceWarning(error: unknown): string | null {
   if (isProjectWriteFileError(error) && error.failure === "already_exists")
-    return msg(
-      "The workspace already has a file with other contents at this path. They will be lost.",
-    );
+    return msg("The workspace already has a file at this path. Its contents will be lost.");
   if (isProjectFileCreateUnsupportedError(error))
     return msg(
       "This server is too old to check for a file at this path. If there is one, its contents will be lost.",

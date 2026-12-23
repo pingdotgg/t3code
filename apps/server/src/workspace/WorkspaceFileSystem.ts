@@ -771,7 +771,11 @@ export const make = Effect.gen(function* () {
       Effect.uninterruptible,
       Effect.catchTags({
         WorkspaceFileExistsError: (error) =>
-          diskHolds([]).pipe(Effect.flatMap((same) => (same ? Effect.void : Effect.fail(error)))),
+          diskHolds([]).pipe(
+            // A file that cannot be read may still be writable, so the person decides.
+            Effect.catchTags({ WorkspaceFileSystemOperationError: () => Effect.succeed(false) }),
+            Effect.flatMap((same) => (same ? Effect.void : Effect.fail(error))),
+          ),
       }),
     );
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
